@@ -1,8 +1,32 @@
-# Resume here (last saved 2026-11-21)
+# Resume here (last saved 2026-11-23)
 
 Tell Claude: "Read RESUME.md and carry on."
 
-## Update 2026-11-20 (latest): pitch offset look reworked (page 0.8.46, pitchOffset 1.0.6, on the Pi)
+## Update 2026-11-23 (latest): EFIS bezel redesign, discussion only (no code or hardware changed)
+- **State:** the Mac, the Pi and GitHub match (page 0.8.46, pitchOffset 1.0.6, server 1.7.12).
+- **David's plan for the new bezel:** keep the power button; add a USB-C port wired for USB 2.0 only to a Pi USB port
+  (keyboard, memory stick, data on and off); add a second encoder.
+- **Second encoder is a second seesaw on the existing I2C bus.** David ruled out wiring encoders to GPIOs. Daisy-chain
+  by STEMMA QT, A0 jumper on the second board = 0x37.
+- **David's layout idea:** top knob beside the PFD is QNH only; lower knob beside the HSI is the multifunction knob,
+  default the heading bug.
+- **Proposed by Claude, not yet agreed:**
+  - QNH knob: turn changes QNH directly, first click after idle only highlights it, highlight stays a few seconds
+    after a change; push does nothing; long press = QNH from GPS on the ground.
+  - Lower knob: at home turn moves the heading bug, push opens the list (selected altitude, altitude source,
+    brightness, pitch offset), long press syncs; home after 10 s. 3 s hold on either knob = full brightness.
+  - If the QNH knob stops answering, QNH joins the lower knob's list. Read each knob independently and back off a
+    failed one (a failing read can block about 1 s). Try clearing a hung bus (not tested).
+  - Knobs of different diameter or knurl, to tell apart by touch.
+- **Open question for David:** direct turn on QNH with the first-click guard, or keep push-to-edit (he chose
+  push-to-edit on 2026-11-14 when one knob did everything).
+- **Before finalizing the bezel:** soak test two seesaws on the software I2C bus with the real cable length (several
+  hours, log bad reads and dropouts). Only one device has been on that bus so far. Asked whether he has a spare board.
+- **USB-C notes:** Pi is the host, so 56k pull-ups to 5 V on CC1 and CC2 (not 5.1k pull-downs); tie A6-B6 and A7-B7;
+  D+/D- twisted pair; ESD protection at the connector; polyfuse or current-limit switch on 5 V. Log to internal
+  storage and use the port to copy off (a stick left in the panel is a snag and vibration risk).
+
+## Update 2026-11-20: pitch offset look reworked (page 0.8.46, pitchOffset 1.0.6, on the Pi)
 - **State:** the Mac, the Pi and GitHub match (page files only, no server restart; David presses ctrl-shift-R).
 - **Pitch offset look, after feature 14:** the knob's selected (2 px) / editing (3 px) outline is now the symbol's
   own shape drawn wider in cyan, not a box; one offset label beside the wing, shown only while the item is
