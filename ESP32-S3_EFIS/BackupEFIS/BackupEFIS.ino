@@ -30,7 +30,7 @@
 #include <Arduino_GFX_Library.h>	// "GFX Library for Arduino" by moononournation
 #include "FreeSansBold12pt7b.h"	// font for the pitch ladder labels
 
-#define VERSION "1.0.1"
+#define VERSION "1.0.2"
 
 /*****************************************************************************
  * Defines to help with debugging
@@ -156,12 +156,36 @@ static float roll = 0.0;
 static float slip = 0.0;
 
 //----------------------------------------------------------------------------
-// Colour tables for the sky and ground gradients. Entry 0 is the colour at
-// the horizon, the last entry is the far colour. Filled in setup().
+// Colour tables for the sky and ground gradients, one entry per pixel of
+// distance from the horizon. Entry 0 is the colour at the horizon, the last
+// entry is the far colour. Filled in setup().
+//
+// Dithering: the display colours have only 32 levels of red and blue (64 of
+// green), so a smooth gradient would show as wide flat bands. Instead each
+// entry holds 16 versions of the colour, one for each pixel of a 4 x 4
+// pattern (DITHER_PATTERN). Where the exact colour falls between two display
+// colours, some pixels of the pattern get the lower one and some the upper
+// one, in proportion, so from a normal viewing distance the eye sees the
+// colour in between and the bands disappear.
 //----------------------------------------------------------------------------
 #define GRADIENT_STEPS	((int)(GRADIENT_DEGREES * PITCH_RATIO) + 1)
-static uint16_t skyColours[GRADIENT_STEPS];
-static uint16_t groundColours[GRADIENT_STEPS];
+#define DITHER_CELLS	16		// 4 x 4 pattern
+static uint16_t skyColours[GRADIENT_STEPS][DITHER_CELLS];
+static uint16_t groundColours[GRADIENT_STEPS][DITHER_CELLS];
+
+// Declared here because the Arduino build cannot work out the declaration
+// of a function that takes a two dimensional table
+void fillGradientTable(uint16_t table[][DITHER_CELLS], uint32_t startColour, uint32_t endColour);
+
+// The 4 x 4 ordered dither pattern (a Bayer matrix): the order in which the
+// 16 pixels of each 4 x 4 block switch to the upper colour. The order is
+// spread out so the switched pixels never bunch together.
+static const uint8_t DITHER_PATTERN[4][4] = {
+	{  0,  8,  2, 10 },
+	{ 12,  4, 14,  6 },
+	{  3, 11,  1,  9 },
+	{ 15,  7, 13,  5 }
+};
 
 //----------------------------------------------------------------------------
 // Half width of each row of the round display, so the sky and ground are
@@ -267,21 +291,46 @@ uint16_t rgb565(uint32_t colour) {
 }
 
 //----------------------------------------------------------------------------
-// Fill a gradient table from startColour (at the horizon) to endColour.
+// Reduce one colour channel (0.0 to 255.0) to the number of levels the
+// display has (bits = 5 for red and blue, 6 for green), for one cell of the
+// dither pattern. The fraction left over decides whether this cell gets the
+// level below or the level above: cell 0 switches up first, cell 15 last.
+//----------------------------------------------------------------------------
+int ditherChannel(float value, int bits, int cell) {
+	int maxLevel = (1 << bits) - 1;
+	float scaled = value * maxLevel / 255.0;		// e.g. 0.0 to 31.0
+	int level = (int)scaled;						// the level below
+	float fraction = scaled - level;				// how far towards the level above
+	float threshold = (cell + 0.5) / DITHER_CELLS;
+	if (fraction > threshold && level < maxLevel) {
+		level++;
+	}
+	return level;
+}
+
+//----------------------------------------------------------------------------
+// Fill a gradient table from startColour (at the horizon) to endColour,
+// with the 16 dithered versions of every entry (see DITHER_PATTERN).
 // The change eases off towards the end so the gradient blends into the far
 // colour with no visible edge (the same easing as the Pi EFIS).
 //----------------------------------------------------------------------------
-void fillGradientTable(uint16_t *table, uint32_t startColour, uint32_t endColour) {
+void fillGradientTable(uint16_t table[][DITHER_CELLS], uint32_t startColour, uint32_t endColour) {
 	for (int i = 0; i < GRADIENT_STEPS; i++) {
 		float t = (float)i / (GRADIENT_STEPS - 1);
 		float k = 1 - (1 - t) * (1 - t);		// ease out
-		uint32_t colour = 0;
-		for (int shift = 16; shift >= 0; shift -= 8) {
-			int a = (startColour >> shift) & 0xFF;
-			int b = (endColour >> shift) & 0xFF;
-			colour |= (uint32_t)lroundf(a + (b - a) * k) << shift;
+
+		// The exact colour at this distance, kept as fractions (not rounded)
+		float red = ((startColour >> 16) & 0xFF) + ((float)((endColour >> 16) & 0xFF) - ((startColour >> 16) & 0xFF)) * k;
+		float green = ((startColour >> 8) & 0xFF) + ((float)((endColour >> 8) & 0xFF) - ((startColour >> 8) & 0xFF)) * k;
+		float blue = (startColour & 0xFF) + ((float)(endColour & 0xFF) - (startColour & 0xFF)) * k;
+
+		// One display colour for each cell of the dither pattern
+		for (int cell = 0; cell < DITHER_CELLS; cell++) {
+			int r = ditherChannel(red, 5, cell);
+			int g = ditherChannel(green, 6, cell);
+			int b = ditherChannel(blue, 5, cell);
+			table[i][cell] = (r << 11) | (g << 5) | b;
 		}
-		table[i] = rgb565(colour);
 	}
 }
 
@@ -374,16 +423,20 @@ void drawSkyAndGround() {
 		float dx = xStart - CENTRE_X;
 		int32_t distance = (int32_t)lroundf((-dx * s + dy * c - horizonOffset) * 256);
 
+		// the row of the dither pattern for this row of the display
+		const uint8_t *ditherRow = DITHER_PATTERN[y & 3];
+
 		uint16_t *pixel = frame + y * SCREEN_SIZE + xStart;
 		for (int x = xStart; x < xEnd; x++) {
 			int32_t whole = distance >> 8;		// whole pixels (rounds down)
+			int cell = ditherRow[x & 3];		// this pixel's cell in the dither pattern
 			if (whole == 0 || whole == -1) {
 				*pixel = lineColour;			// the 2 pixel horizon line
 			} else if (whole > 0) {
-				*pixel = groundColours[whole < GRADIENT_STEPS ? whole : GRADIENT_STEPS - 1];
+				*pixel = groundColours[whole < GRADIENT_STEPS ? whole : GRADIENT_STEPS - 1][cell];
 			} else {
 				int up = -whole;
-				*pixel = skyColours[up < GRADIENT_STEPS ? up : GRADIENT_STEPS - 1];
+				*pixel = skyColours[up < GRADIENT_STEPS ? up : GRADIENT_STEPS - 1][cell];
 			}
 			pixel++;
 			distance += stepPerPixel;
