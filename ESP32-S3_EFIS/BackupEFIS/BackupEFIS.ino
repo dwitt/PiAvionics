@@ -55,7 +55,7 @@
 #include "FreeSans7pt7b.h"			// small labels in the information strip (made for this sketch, see the file)
 #include <Adafruit_seesaw.h>		// the rotary encoder (Adafruit seesaw encoder on the STEMMA QT port)
 
-#define VERSION "1.0.78"
+#define VERSION "1.0.79"
 
 /*****************************************************************************
  * Defines to help with debugging
@@ -215,6 +215,7 @@ static SemaphoreHandle_t bufferFreeSemaphore = NULL;
 #define UTC_BOX_WIDTH		76
 #define INFO_LABEL_GAP		3		// between a label (GS, GSL) and its value
 #define INFO_UNIT_GAP		3		// between a value and a unit
+#define TRACK_MIN_SPEED		10.0	// knots: below this the GPS track is not shown (as the Pi EFIS's HSI)
 #define PITCH_CLIP_LEFT		(TAPE_BAND_CUT_X + 2)
 #define PITCH_CLIP_RIGHT	(SCREEN_SIZE - 1 - TAPE_BAND_CUT_X - 2)
 
@@ -2397,7 +2398,7 @@ void drawHeadingTape() {
 	//------------------------------------------------------------------------
 	float trackOffset = fmodf(track - heading + 540.0, 360.0) - 180.0;	// -180 to 180 degrees
 	int trackX = (int)lroundf(CENTRE_X + trackOffset * HDG_PIXELS_PER_DEGREE);
-	if (valid.gps && trackX - TRACK_DIAMOND_HALF_WIDTH >= visibleLeft && trackX + TRACK_DIAMOND_HALF_WIDTH <= visibleRight) {
+	if (trackValid() && trackX - TRACK_DIAMOND_HALF_WIDTH >= visibleLeft && trackX + TRACK_DIAMOND_HALF_WIDTH <= visibleRight) {
 		int16_t topY = TRACK_DIAMOND_Y - TRACK_DIAMOND_HALF_HEIGHT;
 		int16_t bottomY = TRACK_DIAMOND_Y + TRACK_DIAMOND_HALF_HEIGHT;
 		int16_t leftX = trackX - TRACK_DIAMOND_HALF_WIDTH;
@@ -3136,10 +3137,11 @@ int textAdvance(const GFXfont *font, const char *text) {
 }
 
 /*****************************************************************************
- * Draw the OAT and UTC boxes in the bottom row
+ * Draw the OAT, track and UTC boxes in the bottom row
  *
  * The OAT box sits just right of the heading bug box and the UTC box just
- * left of the QNH box, the same height, black with rounded corners and a
+ * left of the QNH box; the track box fills the space between them (BOTTOM_
+ * BOX_GAP from each). All the same height, black with rounded corners and a
  * grey outline. Values in white FreeSans 12 point (17 pixel digits, as the
  * other boxes), right justified; the units (C, Z) in FreeSans 7 point,
  * centred vertically on the digits.
@@ -3181,6 +3183,35 @@ void drawFields() {
 	canvas->setFont(valueFont);
 	canvas->setCursor(unitLeft - 7 - textAdvance(valueFont, text), baseline);
 	canvas->print(text);
+
+	// The GPS track, in the GPS magenta like GS and GSL: the label TRK at the
+	// left (it never moves), whole degrees (001 to 360) right justified with a
+	// degree sign. Dashes when the GPS has failed or below TRACK_MIN_SPEED.
+	const int oatRight = HDG_BUG_BOX_INNER + BOTTOM_BOX_GAP + OAT_BOX_WIDTH - 1;
+	const int utcLeft = QNH_BOX_LEFT - BOTTOM_BOX_GAP - UTC_BOX_WIDTH + 1;
+	left = oatRight + 1 + BOTTOM_BOX_GAP;
+	right = utcLeft - 1 - BOTTOM_BOX_GAP;
+	canvas->fillRoundRect(left, QNH_BOX_TOP, right - left + 1, QNH_BOX_HEIGHT, BUG_BOX_RADIUS, black);
+	canvas->drawRoundRect(left, QNH_BOX_TOP, right - left + 1, QNH_BOX_HEIGHT, BUG_BOX_RADIUS, outline);
+	uint16_t magenta = rgb565(GPS_TEXT_COLOUR);
+	canvas->setTextColor(magenta);
+	unitAt("TRK", left + 5);
+	const int degreeSpace = 6;
+	int valueRight = right - 4 - degreeSpace;
+	if (trackValid()) {
+		int whole = (int)lroundf(track) % 360;
+		if (whole <= 0) {
+			whole += 360;
+		}
+		snprintf(text, sizeof(text), "%03d", whole);
+		canvas->drawCircle(valueRight + 3, digitTop + 2, 2, magenta);	// the degree sign
+	} else {
+		snprintf(text, sizeof(text), "---");
+	}
+	canvas->setFont(valueFont);
+	canvas->setCursor(valueRight - textAdvance(valueFont, text), baseline);
+	canvas->print(text);
+	canvas->setTextColor(white);
 
 	// UTC: hours:minutes and a Z
 	right = QNH_BOX_LEFT - BOTTOM_BOX_GAP;
@@ -3512,3 +3543,11 @@ void memorySpeedTest() {
 	heap_caps_free(strip);
 }
 #endif
+
+/*****************************************************************************
+ * The GPS track is shown only when the GPS is working and the aircraft is
+ * moving fast enough for the track to mean something (TRACK_MIN_SPEED)
+ *****************************************************************************/
+bool trackValid() {
+	return valid.gps && groundSpeed >= TRACK_MIN_SPEED;
+}
