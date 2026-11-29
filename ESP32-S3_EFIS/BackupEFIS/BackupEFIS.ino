@@ -54,13 +54,14 @@
 #include "FreeSans14pt7b.h"		// heading tape labels (made for this sketch, see the file)
 #include <Adafruit_seesaw.h>		// the rotary encoder (Adafruit seesaw encoder on the STEMMA QT port)
 
-#define VERSION "1.0.41"
+#define VERSION "1.0.43"
 
 /*****************************************************************************
  * Defines to help with debugging
  *****************************************************************************/
 #define DEBUG					// Comment out for production code
 #define SIMULATE				// Comment out when the data comes from CAN
+#define STATIC_TEST				// With SIMULATE: hold everything still at round values (to check the bugs)
 
 /*****************************************************************************
  * Create the display objects
@@ -961,6 +962,21 @@ void readEncoder() {
  * The periods are different so the combinations keep changing.
  *****************************************************************************/
 void simulateData() {
+#ifdef STATIC_TEST
+	// Everything still, at values the bugs can be set to exactly (the bugs
+	// start on them): 90 knots, 3500 feet, heading 330
+	pitch = 2.0;
+	roll = 0.0;
+	slip = 0.0;
+	airspeed = 90.0;
+	altitude = 3500.0;
+	verticalSpeed = 0.0;
+	qnh = 29.92;
+	heading = 330.0;
+	track = 330.0;
+	return;
+#endif
+
 	float seconds = millis() / 1000.0;
 
 	roll = 25.0 * sinf(2 * PI * seconds / 14.0);	// +/- 25 degrees, every 14 s
@@ -2123,7 +2139,7 @@ void drawHeadingTape() {
 	float bugOffset = fmodf(headingBug - heading + 540.0, 360.0) - 180.0;	// -180 to 180 degrees
 	int bugEdge = rowHalfWidth[bandTop] - HDG_BUG_HALF_WIDTH;				// furthest the bug can be from the middle
 	int bugX = CENTRE_X + constrain((int)lroundf(bugOffset * HDG_PIXELS_PER_DEGREE), -bugEdge, bugEdge);
-	drawHeadingBug(bugX, bandTop, rgb565(SETTING_COLOUR));
+	drawHeadingBugWithBorder(bugX, bandTop);
 
 	//------------------------------------------------------------------------
 	// Clear what ran off the edge of the circle on the band's rows. The sky
@@ -2596,7 +2612,13 @@ void drawEdgeBug(int y, bool leftSide) {
 	auto circleEdge = [leftSide](int row) -> int {
 		return leftSide ? CENTRE_X - rowHalfWidth[row] : CENTRE_X + rowHalfWidth[row] - 1;
 	};
-	drawSideBug(tipX, y, leftSide, EDGE_BUG_HALF_HEIGHT, EDGE_BUG_NOTCH, circleEdge, rgb565(SETTING_COLOUR));
+	// A black border: the whole bug in black, then the cyan 1 pixel smaller
+	// on the top, bottom and notch sides (the outer end runs off the screen).
+	// The border is inside the bug's outline, so the gap to the pointer box
+	// stays EDGE_BUG_GAP.
+	int inward = leftSide ? 1 : -1;
+	drawSideBug(tipX, y, leftSide, EDGE_BUG_HALF_HEIGHT, EDGE_BUG_NOTCH, circleEdge, rgb565(OUTLINE_COLOUR));
+	drawSideBug(tipX - inward, y, leftSide, EDGE_BUG_HALF_HEIGHT - 1, EDGE_BUG_NOTCH, circleEdge, rgb565(SETTING_COLOUR));
 }
 
 //----------------------------------------------------------------------------
@@ -2616,8 +2638,28 @@ void drawHeadingBug(int x, int top, uint16_t colour, float size) {
 		canvas->drawFastHLine(x + cut + 1, y, halfWidth - cut, colour);		// right of the notch
 	}
 }
-void drawHeadingBug(int x, int top, uint16_t colour) {
-	drawHeadingBug(x, top, colour, 1.0);
+//----------------------------------------------------------------------------
+// The heading bug on the tape, with a black border: the bug in black, then
+// the cyan 1 pixel smaller all round, the V included (the border is inside
+// the bug's outline)
+//----------------------------------------------------------------------------
+void drawHeadingBugWithBorder(int x, int top) {
+	const int halfWidth = HDG_BUG_HALF_WIDTH;
+	const int height = HDG_BUG_HEIGHT;
+	uint16_t black = rgb565(OUTLINE_COLOUR);
+	uint16_t cyan = rgb565(SETTING_COLOUR);
+	for (int row = 0; row < height; row++) {
+		// the notch is widest at the top and closes to a point at the bottom
+		int cut = (int)lroundf((float)HDG_BUG_NOTCH_HALF * (height - row) / height);
+		int y = top + row;
+		canvas->drawFastHLine(x - halfWidth, y, halfWidth - cut, black);
+		canvas->drawFastHLine(x + cut + 1, y, halfWidth - cut, black);
+		if (row > 0 && row < height - 1) {
+			// the cyan: 1 pixel in from the ends and from the notch
+			canvas->drawFastHLine(x - halfWidth + 1, y, halfWidth - cut - 2, cyan);
+			canvas->drawFastHLine(x + cut + 2, y, halfWidth - cut - 2, cyan);
+		}
+	}
 }
 
 /*****************************************************************************
