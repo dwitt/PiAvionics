@@ -30,7 +30,7 @@
 #include <Arduino_GFX_Library.h>	// "GFX Library for Arduino" by moononournation
 #include "FreeSansBold12pt7b.h"	// font for the pitch ladder labels
 
-#define VERSION "1.0.2"
+#define VERSION "1.0.3"
 
 /*****************************************************************************
  * Defines to help with debugging
@@ -118,9 +118,26 @@ Arduino_Canvas *canvas = new Arduino_Canvas(480, 480, display);
 #define PITCH_2_5_HALF		11		// 2.5 and 7.5 degrees, only near the horizon
 #define PITCH_LABEL_GAP		6		// gap between a 10 degree mark and its label
 
+// How the sky and ground are shaded. Choose one of the three styles:
+//    SKY_STYLE_EFIS:   graded over 40 degrees from the horizon (as on the Pi EFIS)
+//    SKY_STYLE_GARMIN: graded over 10 degrees only, then the far colour (as
+//                      the figures in the Garmin GI 275 Pilot's Guide)
+//    SKY_STYLE_FLAT:   one sky colour and one ground colour, no shading
+//                      (the horizon colours). Fastest: whole runs of pixels
+//                      are filled at once.
+#define SKY_STYLE_EFIS		1
+#define SKY_STYLE_GARMIN	2
+#define SKY_STYLE_FLAT		3
+
+#define SKY_STYLE			SKY_STYLE_GARMIN
+
 // The sky and ground are graded over this many degrees of pitch from the
-// horizon, beyond that they are the far colour (as on the Pi EFIS)
+// horizon, beyond that they are the far colour
+#if SKY_STYLE == SKY_STYLE_GARMIN
+#define GRADIENT_DEGREES	10.0
+#else
 #define GRADIENT_DEGREES	40.0
+#endif
 
 // Slip/skid trapezoid, under the roll pointer
 #define SLIP_PIXELS_PER_G	120		// sideways movement of the trapezoid per g
@@ -198,6 +215,8 @@ static int16_t rowHalfWidth[SCREEN_SIZE];
 //----------------------------------------------------------------------------
 static uint32_t frameCount = 0;
 static uint32_t frameTimeStamp = 0;
+static uint32_t skyMicros = 0;			// time spent drawing the sky and ground
+static uint32_t flushMicros = 0;		// time spent copying the canvas to the display
 
 /*****************************************************************************
  * Setup Code
@@ -243,7 +262,13 @@ void loop() {
 #endif
 
 	// Draw the whole picture into the canvas, back to front
+	uint32_t startMicros = micros();
+#if SKY_STYLE == SKY_STYLE_FLAT
+	drawFlatSkyAndGround();
+#else
 	drawSkyAndGround();
+#endif
+	skyMicros += micros() - startMicros;
 	drawPitchLadder();
 	drawBankArc();
 	drawRollPointer();
@@ -251,14 +276,22 @@ void loop() {
 	drawAircraftSymbol();
 
 	// Copy the finished picture to the display
+	startMicros = micros();
 	canvas->flush();
+	flushMicros += micros() - startMicros;
 
 #ifdef DEBUG
 	// Print the frame rate once every 5 seconds
 	frameCount++;
 	if (millis() - frameTimeStamp >= 5000) {
-		Serial.printf("%.1f frames per second\n", frameCount * 1000.0 / (millis() - frameTimeStamp));
+		// frames per second, and the average time per frame for the sky and
+		// ground and for the copy to the display, in milliseconds
+		Serial.printf("%.1f frames per second, sky and ground %.1f ms, copy to display %.1f ms\n",
+			frameCount * 1000.0 / (millis() - frameTimeStamp),
+			skyMicros / 1000.0 / frameCount, flushMicros / 1000.0 / frameCount);
 		frameCount = 0;
+		skyMicros = 0;
+		flushMicros = 0;
 		frameTimeStamp = millis();
 	}
 #endif
@@ -441,6 +474,70 @@ void drawSkyAndGround() {
 			pixel++;
 			distance += stepPerPixel;
 		}
+	}
+}
+
+/*****************************************************************************
+ * Draw flat sky and ground with the white horizon line (SKY_STYLE_FLAT)
+ *
+ * Each row of the circle is split where the horizon crosses it: sky on one
+ * side, ground on the other. The two parts are filled as whole runs of
+ * pixels, which is much faster than choosing a colour for every pixel.
+ * The horizon line is then drawn over the top.
+ *****************************************************************************/
+void drawFlatSkyAndGround() {
+	uint16_t *frame = canvas->getFramebuffer();
+
+	float angle = roll * DEG_TO_RAD;
+	float c = cosf(angle);
+	float s = sinf(angle);
+	float horizonOffset = pitch * PITCH_RATIO;	// nose up moves the horizon down
+
+	uint16_t skyColour = rgb565(SKY_HORIZON_COLOUR);
+	uint16_t groundColour = rgb565(GROUND_HORIZON_COLOUR);
+
+	for (int y = 0; y < SCREEN_SIZE; y++) {
+		int halfWidth = rowHalfWidth[y];
+		int xStart = CENTRE_X - halfWidth;
+		int xEnd = CENTRE_X + halfWidth;
+		float dy = y - CENTRE_Y;
+
+		// A pixel is ground when its distance below the horizon is positive:
+		//    -dx * s + dy * c - horizonOffset > 0
+		// Find the x where the distance is zero (where the horizon crosses
+		// this row) and which side of it is ground.
+		int split;					// first pixel of the right hand part
+		bool groundOnLeft;
+		if (fabsf(s) < 0.0001) {
+			// wings level: the whole row is sky or ground
+			split = xEnd;
+			groundOnLeft = (dy * c - horizonOffset > 0);
+		} else {
+			float crossX = CENTRE_X + (dy * c - horizonOffset) / s;
+			split = constrain((int)lroundf(crossX), xStart, xEnd);
+			groundOnLeft = (s > 0);		// distance falls to the right when s > 0
+		}
+
+		uint16_t leftColour = groundOnLeft ? groundColour : skyColour;
+		uint16_t rightColour = groundOnLeft ? skyColour : groundColour;
+
+		uint16_t *pixel = frame + y * SCREEN_SIZE + xStart;
+		for (int x = xStart; x < split; x++) {
+			*pixel++ = leftColour;
+		}
+		for (int x = split; x < xEnd; x++) {
+			*pixel++ = rightColour;
+		}
+	}
+
+	// The horizon line, 2 pixels wide, cut off at the edge of the circle
+	// (so nothing is drawn in the black corners outside the circle)
+	if (fabsf(horizonOffset) < SCREEN_RADIUS - 2) {
+		float halfLength = sqrtf(SCREEN_RADIUS * SCREEN_RADIUS - horizonOffset * horizonOffset) - 2;
+		int16_t x0, y0, x1, y1;
+		rollToScreen(-halfLength, horizonOffset, x0, y0);
+		rollToScreen(halfLength, horizonOffset, x1, y1);
+		drawWideLine(x0, y0, x1, y1, rgb565(LINE_COLOUR));
 	}
 }
 
