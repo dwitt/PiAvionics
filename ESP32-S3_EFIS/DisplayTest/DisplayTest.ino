@@ -1,10 +1,13 @@
 // DisplayTest - Qualia ESP32-S3 RGB666 + 480x480 round display bring-up test
-// Cycles red/green/blue/white fills, then an alignment pattern (edge ring,
-// crosshair, version text). Serial prints each step at 115200.
+// Shows an alignment pattern (edge ring, crosshair, version text); optionally
+// cycles red/green/blue/white fills first (CYCLE_COLORS). Serial at 115200.
 
 #include <Arduino_GFX_Library.h>
 
-#define VERSION "1.0.1"
+#define VERSION "1.0.2"
+
+// Uncomment to cycle colour fills; otherwise the alignment pattern stays on screen.
+// #define CYCLE_COLORS
 
 // Panel select: 480x480 round panels the library knows about.
 // #define PANEL_TL028WVC01   // 2.8" round
@@ -59,7 +62,6 @@ void pattern() {
   gfx->setTextSize(2);
   gfx->setCursor(150, 280);
   gfx->print("DisplayTest " VERSION);
-  delay(4000);
 }
 
 void setup() {
@@ -74,12 +76,18 @@ void setup() {
   expander->pinMode(PCA_TFT_BACKLIGHT, OUTPUT);
   expander->digitalWrite(PCA_TFT_BACKLIGHT, HIGH);
   Serial.println("display up, backlight on");
+#ifndef CYCLE_COLORS
+  pattern();
+#endif
 }
 
 void loop() {
+#ifdef CYCLE_COLORS
   step("red", RGB565_RED);
   step("green", RGB565_GREEN);
   step("blue", RGB565_BLUE);
   step("white", RGB565_WHITE);
   pattern();
+  delay(4000);
+#endif
 }
