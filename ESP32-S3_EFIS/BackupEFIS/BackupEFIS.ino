@@ -49,8 +49,10 @@
 #include <esp_cache.h>				// to write the drawing out of the CPU cache to PSRAM
 #include "FreeSansBold12pt7b.h"	// font for the pitch ladder and tape labels
 #include "FreeSansBold18pt7b.h"	// font for the airspeed in the pointer box
+#include "FreeSans12pt7b.h"		// regular (not bold) fonts for the tape labels
+#include "FreeSans18pt7b.h"
 
-#define VERSION "1.0.19"
+#define VERSION "1.0.20"
 
 /*****************************************************************************
  * Defines to help with debugging
@@ -282,15 +284,19 @@ static SemaphoreHandle_t bufferFreeSemaphore = NULL;
 // 12, ...). The heading box sits under the middle of the band with its notch
 // pointing up into it.
 //----------------------------------------------------------------------------
+// The band is darkened like the bands behind the other tapes, and comes down
+// a third of the way past the top of the heading box, round it (as the
+// GI 275's ADI page). The labels are lined up with the bottom of the band.
 #define HDG_TAPE_TOP		372		// top of the band
-#define HDG_TAPE_HEIGHT		26		// height of the band
 #define HDG_PIXELS_PER_DEGREE	2.5	// about 70 degrees either side of the middle
-#define HDG_MAJOR_TICK		10		// every 10 degrees, down from the top of the band
-#define HDG_MINOR_TICK		6		// every 5 degrees
+#define HDG_MAJOR_TICK		14		// every 10 degrees, down from the top of the band
+#define HDG_MINOR_TICK		8		// every 5 degrees
+#define HDG_LABEL_GAP		3		// gap between the bottom of a label and the bottom of the band
 
 #define HDG_BOX_HALF_WIDTH	38		// heading box, half its width
-#define HDG_BOX_TOP			(HDG_TAPE_TOP + HDG_TAPE_HEIGHT - 2)	// overlaps the band a little
+#define HDG_BOX_TOP			396		// top of the heading box
 #define HDG_BOX_HEIGHT		32
+#define HDG_TAPE_BOTTOM		(HDG_BOX_TOP + HDG_BOX_HEIGHT / 3)	// bottom of the band (not included)
 #define HDG_BOX_NOTCH		8		// how far the notch points up into the band
 
 //----------------------------------------------------------------------------
@@ -331,7 +337,8 @@ static SemaphoreHandle_t bufferFreeSemaphore = NULL;
 #define VS_BOX_COLOUR			0x202020	// dark grey inside of the vertical speed box
 #define VS_OUTLINE_COLOUR		0xA0A0A0	// grey outline of the vertical speed box
 #define SETTING_COLOUR			0x20E0D0	// cyan: values the pilot sets (QNH), as the GI 275
-#define HDG_TAPE_COLOUR			0x101010	// almost black heading band
+#define TAPE_TEXT_COLOUR		0xBBBBBB	// grey tape labels (as the Pi EFIS ribbons)
+#define TAPE_TICK_COLOUR		0xBBBBBB	// grey tape tick marks (as the Pi EFIS ribbons)
 #define BALL_COLOUR				0xD0D0D0	// light grey slip ball (as the Pi EFIS)
 #define BALL_OUTLINE_COLOUR		0x333333	// dark edges of the ball and the tube
 
@@ -945,6 +952,9 @@ void drawSkyAndGround() {
 			fillSkySpan<true>(pixel, distance, stepPerPixel, xStart, CENTRE_X - inner, ditherRow, darkLineColour);
 			fillSkySpan<false>(pixel, distance, stepPerPixel, CENTRE_X - inner, CENTRE_X + inner, ditherRow, lineColour);
 			fillSkySpan<true>(pixel, distance, stepPerPixel, CENTRE_X + inner, xEnd, ditherRow, darkLineColour);
+		} else if (y >= HDG_TAPE_TOP && y < HDG_TAPE_BOTTOM) {
+			// The band behind the heading tape: the whole row darker
+			fillSkySpan<true>(pixel, distance, stepPerPixel, xStart, xEnd, ditherRow, darkLineColour);
 		} else {
 			fillSkySpan<false>(pixel, distance, stepPerPixel, xStart, xEnd, ditherRow, lineColour);
 		}
@@ -1284,8 +1294,8 @@ void drawAirspeedTape() {
 	// Tick marks every 5 knots, labels every 20 knots. A tick is a horizontal
 	// line 2 pixels high from the edge of the circle to past the strip.
 	//------------------------------------------------------------------------
-	canvas->setFont(&FreeSansBold12pt7b);
-	canvas->setTextColor(white);
+	canvas->setFont(&FreeSans12pt7b);
+	canvas->setTextColor(rgb565(TAPE_TEXT_COLOUR));
 
 	float lowestShown = yToSpeed(SPEED_TAPE_BOTTOM);
 	float highestShown = yToSpeed(SPEED_TAPE_TOP);
@@ -1485,8 +1495,7 @@ void drawAltitudeTape() {
 	// Tick marks every 50 feet, labels every 200 feet. Each tick is a white
 	// line 2 pixels high with a black edge (as the airspeed tape).
 	//------------------------------------------------------------------------
-	canvas->setFont(&FreeSansBold12pt7b);
-	canvas->setTextColor(white);
+	canvas->setTextColor(rgb565(TAPE_TEXT_COLOUR));		// the fonts are set in drawAltitudeLabel
 
 	float lowestShown = yToAltitude(ALT_TAPE_BOTTOM);
 	float highestShown = yToAltitude(ALT_TAPE_TOP);
@@ -1763,29 +1772,26 @@ void drawQnhBox() {
  *****************************************************************************/
 void drawHeadingTape() {
 	uint16_t white = rgb565(LINE_COLOUR);
+	uint16_t grey = rgb565(TAPE_TICK_COLOUR);
 	uint16_t black = rgb565(POINTER_BOX_COLOUR);
 	const int bandTop = HDG_TAPE_TOP;
-	const int bandBottom = HDG_TAPE_TOP + HDG_TAPE_HEIGHT;
+	const int bandBottom = HDG_TAPE_BOTTOM;
 
 	// The visible part of each row of the band
 	auto rowLeft = [](int y) -> int { return CENTRE_X - rowHalfWidth[y]; };
 	auto rowRight = [](int y) -> int { return CENTRE_X + rowHalfWidth[y] - 1; };
 
-	//------------------------------------------------------------------------
-	// The band, a row at a time inside the circle
-	//------------------------------------------------------------------------
-	for (int y = bandTop; y < bandBottom; y++) {
-		canvas->drawFastHLine(rowLeft(y), y, rowRight(y) - rowLeft(y) + 1, rgb565(HDG_TAPE_COLOUR));
-	}
-	// The narrowest row is the bottom one: ticks and labels must fit in it
+	// (The darker band itself is drawn with the sky and ground, see
+	// drawSkyAndGround.) The narrowest row is the bottom one: ticks and
+	// labels must fit in it
 	const int visibleLeft = rowLeft(bandBottom - 1);
 	const int visibleRight = rowRight(bandBottom - 1);
 
 	//------------------------------------------------------------------------
 	// Ticks every 5 degrees and labels every 30 degrees
 	//------------------------------------------------------------------------
-	canvas->setFont(&FreeSansBold12pt7b);
-	canvas->setTextColor(white);
+	canvas->setFont(&FreeSans12pt7b);
+	canvas->setTextColor(rgb565(TAPE_TEXT_COLOUR));
 
 	float halfSpan = (CENTRE_X - visibleLeft) / HDG_PIXELS_PER_DEGREE;	// degrees either side shown
 	int first = ((int)floorf((heading - halfSpan) / 5)) * 5;
@@ -1810,12 +1816,13 @@ void drawHeadingTape() {
 			uint16_t boxW, boxH;
 			canvas->getTextBounds(label, 0, 0, &boxX, &boxY, &boxW, &boxH);
 			if (x - boxW / 2 >= visibleLeft && x + boxW / 2 <= visibleRight) {
-				canvas->setCursor(x - boxW / 2 - boxX, bandTop + (HDG_TAPE_HEIGHT - boxH) / 2 - boxY);
+				// lined up with the bottom of the band
+				canvas->setCursor(x - boxW / 2 - boxX, bandBottom - HDG_LABEL_GAP - boxH - boxY);
 				canvas->print(label);
 			}
 		} else {
 			int length = (compass % 10 == 0) ? HDG_MAJOR_TICK : HDG_MINOR_TICK;
-			canvas->fillRect(x - 1, bandTop, 2, length, white);
+			canvas->fillRect(x - 1, bandTop, 2, length, grey);
 		}
 	}
 
@@ -1932,7 +1939,7 @@ void drawAltitudeLabel(int feet, int right, int y) {
 
 	// The hundreds digit, small, at the right
 	snprintf(text, sizeof(text), "%d", (feet / 100) % 10);
-	canvas->setFont(&FreeSansBold12pt7b);
+	canvas->setFont(&FreeSans12pt7b);
 	canvas->getTextBounds(text, 0, 0, &boxX, &boxY, &boxW, &boxH);
 	int smallLeft = right - boxW;
 	canvas->setCursor(smallLeft - boxX, baseline);
@@ -1941,7 +1948,7 @@ void drawAltitudeLabel(int feet, int right, int y) {
 	// The thousands, large, to the left of it
 	if (feet >= 1000) {
 		snprintf(text, sizeof(text), "%d", feet / 1000);
-		canvas->setFont(&FreeSansBold18pt7b);
+		canvas->setFont(&FreeSans18pt7b);
 		canvas->getTextBounds(text, 0, 0, &boxX, &boxY, &boxW, &boxH);
 		canvas->setCursor(smallLeft - 1 - boxW - boxX, baseline);
 		canvas->print(text);
@@ -1967,6 +1974,9 @@ void darkenTapeBands() {
 		inner = max(inner, CENTRE_X - TAPE_BAND_CUT_X);		// the vertical cut
 		darkenRow(y, CENTRE_X - outer, CENTRE_X - inner - 1);	// left band
 		darkenRow(y, CENTRE_X + inner, CENTRE_X + outer - 1);	// right band
+	}
+	for (int y = HDG_TAPE_TOP; y < HDG_TAPE_BOTTOM; y++) {			// the heading band
+		darkenRow(y, CENTRE_X - rowHalfWidth[y], CENTRE_X + rowHalfWidth[y] - 1);
 	}
 }
 
@@ -1999,7 +2009,7 @@ void darkenRow(int y, int x0, int x1) {
 /*****************************************************************************
  * Draw a tape tick mark that starts at the edge of the circle
  *
- * A white line 2 pixels high (rows y - 1 and y) with a black edge one pixel
+ * A grey line 2 pixels high (rows y - 1 and y) with a black edge one pixel
  * round it (rows y - 2 and y + 1, and one pixel past the inner end), as the
  * GI 275. Each of the 4 rows starts at that row's own edge of the circle:
  * the edge curves, so using the middle row's edge for all of them left
@@ -2010,7 +2020,7 @@ void darkenRow(int y, int x0, int x1) {
  * from the left edge), false for the altitude tape (from the right edge).
  *****************************************************************************/
 void drawEdgeTick(int y, int innerEnd, bool leftSide) {
-	uint16_t white = rgb565(LINE_COLOUR);
+	uint16_t white = rgb565(TAPE_TICK_COLOUR);		// the grey of the tape ticks
 	uint16_t black = rgb565(OUTLINE_COLOUR);
 
 	for (int row = y - 2; row <= y + 1; row++) {
