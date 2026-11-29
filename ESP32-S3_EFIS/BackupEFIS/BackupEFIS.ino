@@ -54,7 +54,7 @@
 #include "FreeSans14pt7b.h"		// heading tape labels (made for this sketch, see the file)
 #include <Adafruit_seesaw.h>		// the rotary encoder (Adafruit seesaw encoder on the STEMMA QT port)
 
-#define VERSION "1.0.49"
+#define VERSION "1.0.50"
 
 /*****************************************************************************
  * Defines to help with debugging
@@ -392,7 +392,9 @@ static SemaphoreHandle_t bufferFreeSemaphore = NULL;
 // corners are rounded); the heading bug box is the mirror of the QNH box.
 #define BUG_BOX_TOP				80
 #define BUG_BOX_HEIGHT			26
-#define BUG_BOX_INNER			128		// inner edge of the top left box (the top right box mirrors it)
+#define SPEED_BUG_BOX_INNER		116		// inner edge of the selected airspeed box (top left): room for 3 digits
+#define ALT_BUG_BOX_INNER		351		// inner edge of the selected altitude box (top right): room for 5 digits
+#define HDG_BUG_BOX_INNER		100		// inner edge of the heading bug box (bottom left): room for 3 digits
 #define BUG_BOX_RADIUS			6		// rounded inner corners
 #define BUG_SYMBOL_GAP			4		// between the value and the small bug symbol
 
@@ -2021,36 +2023,40 @@ void drawVerticalSpeedBox() {
  * Draw the QNH box (bottom right)
  *
  * The altimeter setting in inches of mercury, in cyan (a value the pilot
- * sets), with a small IN after it, in a black box with a cyan outline (as the
+ * sets), with a small INHG after it, in a black box with a cyan outline (as the
  * GI 275) that runs off the edge of the circle on the right.
  *****************************************************************************/
 void drawQnhBox() {
 	uint16_t cyan = rgb565(SETTING_COLOUR);
 	int midY = QNH_BOX_TOP + QNH_BOX_HEIGHT / 2;
 
-	// The box runs off the edge of the circle like the bug boxes; its
-	// contents are centred in the part that shows
+	// The box runs off the edge of the circle like the bug boxes
 	drawEdgeBox(false, QNH_BOX_TOP, QNH_BOX_HEIGHT, QNH_BOX_LEFT, cyan);
-	int width = (CENTRE_X + rowHalfWidth[midY] - 1 - 4) - QNH_BOX_LEFT;
 
-	// The value, then IN in the small built in font, the two together centred
+	// The value then INHG in the small built in font, centred vertically on
+	// the value, the two right justified in the part of the box that shows
+	// (so the value stays put when its digits change)
+	const char *units = "INHG";
+	const int unitsWidth = 4 * 6;				// 4 characters of the built in font, 6 pixels each
+	const int unitsHeight = 7;					// its capital letters are 7 pixels high
+	const int unitsGap = 3;
+	int right = CENTRE_X + rowHalfWidth[midY] - 1 - 5;	// end of the part that shows, less a margin
+	int unitsLeft = right - unitsWidth + 1;
+
 	char text[8];
 	snprintf(text, sizeof(text), "%.2f", qnh);
 	canvas->setFont(&FreeSans12pt7b);			// regular (not bold), as the tape labels
 	int16_t boxX, boxY;
 	uint16_t boxW, boxH;
 	canvas->getTextBounds(text, 0, 0, &boxX, &boxY, &boxW, &boxH);
-	const int unitsWidth = 12;					// "IN" in the built in font (2 x 6 pixels)
-	int startX = QNH_BOX_LEFT + (width - boxW - 2 - unitsWidth) / 2;
-
 	canvas->setTextColor(cyan);
-	canvas->setCursor(startX - boxX, midY - boxH / 2 - boxY);
+	canvas->setCursor(unitsLeft - unitsGap - textAdvance(&FreeSans12pt7b, text), midY - boxH / 2 - boxY);
 	canvas->print(text);
 
 	canvas->setFont(NULL);
 	canvas->setTextSize(1);
-	canvas->setCursor(startX + boxW + 2, midY - boxH / 2);		// level with the top of the value
-	canvas->print("IN");
+	canvas->setCursor(unitsLeft, midY - unitsHeight / 2);
+	canvas->print(units);
 }
 
 /*****************************************************************************
@@ -2204,12 +2210,13 @@ void drawHeadingTape() {
 	const int degreeSignSpace = 8;				// room for the small circle after the digits
 	int textLeft = CENTRE_X - (digitsWidth + degreeSignSpace) / 2;
 	int textTop = boxTop + (HDG_BOX_HEIGHT - boxH) / 2 + 1;
+	canvas->setTextColor(white);
 	canvas->setCursor(textLeft, textTop - boxY);
 	canvas->print(text);
 
 	// The degree sign (the fonts do not have one): a small circle, 2 pixels
 	// thick, level with the top of the digits
-	int signX = textLeft + digitsWidth + degreeSignSpace / 2 - 1;
+	int signX = textLeft + digitsWidth + degreeSignSpace / 2;
 	canvas->drawCircle(signX, textTop + 3, 3, white);
 	canvas->drawCircle(signX, textTop + 3, 2, white);
 }
@@ -2689,8 +2696,8 @@ void drawBugBoxes() {
 	//------------------------------------------------------------------------
 	// The top boxes, running off the edge of the circle (see drawEdgeBox())
 	//------------------------------------------------------------------------
-	drawEdgeBox(true, BUG_BOX_TOP, BUG_BOX_HEIGHT, BUG_BOX_INNER, outlineFor(SELECT_SPEED));
-	drawEdgeBox(false, BUG_BOX_TOP, BUG_BOX_HEIGHT, SCREEN_SIZE - 1 - BUG_BOX_INNER, outlineFor(SELECT_ALTITUDE));
+	drawEdgeBox(true, BUG_BOX_TOP, BUG_BOX_HEIGHT, SPEED_BUG_BOX_INNER, outlineFor(SELECT_SPEED));
+	drawEdgeBox(false, BUG_BOX_TOP, BUG_BOX_HEIGHT, ALT_BUG_BOX_INNER, outlineFor(SELECT_ALTITUDE));
 
 	// The visible middle of each top box, to centre its contents in
 	int midY = BUG_BOX_TOP + BUG_BOX_HEIGHT / 2;
@@ -2734,14 +2741,14 @@ void drawBugBoxes() {
 
 	// Selected airspeed, top left, with a small speed bug (notch on the right)
 	snprintf(text, sizeof(text), "%d", (int)lroundf(speedBug));
-	int symbolLeft = valueAndSymbolRight(text, BUG_BOX_INNER - 5, symbolWidth, midY);
+	int symbolLeft = valueAndSymbolRight(text, SPEED_BUG_BOX_INNER - 5, symbolWidth, midY);
 	int symbolOuter = symbolLeft;
 	drawSideBug(symbolLeft + symbolWidth - symbolNotch, midY, true, symbolHalf, symbolNotch,
 		[symbolOuter](int) { return symbolOuter; }, cyan);
 
 	// Selected altitude, top right, with a small altitude bug (notch on the left)
 	snprintf(text, sizeof(text), "%d", (int)lroundf(altitudeBug));
-	symbolLeft = valueAndSymbol(text, SCREEN_SIZE - 1 - BUG_BOX_INNER + 2, rightVisible - 4, symbolWidth, midY);
+	symbolLeft = valueAndSymbolRight(text, rightVisible - 5, symbolWidth, midY);	// right justified too
 	int symbolRight = symbolLeft + symbolWidth - 1;
 	drawSideBug(symbolLeft + symbolNotch, midY, false, symbolHalf, symbolNotch,
 		[symbolRight](int) { return symbolRight; }, cyan);
@@ -2750,7 +2757,7 @@ void drawBugBoxes() {
 	// Heading bug, bottom left: the mirror of the QNH box, running off the
 	// edge of the circle like the top boxes, with a small heading bug
 	//------------------------------------------------------------------------
-	const int right = SCREEN_SIZE - 1 - QNH_BOX_LEFT;		// the inner side
+	const int right = HDG_BUG_BOX_INNER;					// the inner side
 	drawEdgeBox(true, QNH_BOX_TOP, QNH_BOX_HEIGHT, right, outlineFor(SELECT_HEADING));
 	const int left = CENTRE_X - rowHalfWidth[QNH_BOX_TOP + QNH_BOX_HEIGHT / 2] + 4;	// the visible part
 	int whole = (int)lroundf(headingBug) % 360;
