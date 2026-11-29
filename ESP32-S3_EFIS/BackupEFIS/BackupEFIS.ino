@@ -55,7 +55,7 @@
 #include "FreeSans7pt7b.h"			// small labels in the information strip (made for this sketch, see the file)
 #include <Adafruit_seesaw.h>		// the rotary encoder (Adafruit seesaw encoder on the STEMMA QT port)
 
-#define VERSION "1.0.64"
+#define VERSION "1.0.65"
 
 /*****************************************************************************
  * Defines to help with debugging
@@ -198,8 +198,8 @@ static SemaphoreHandle_t bufferFreeSemaphore = NULL;
 #define INFO_BOX_HEIGHT		QNH_BOX_HEIGHT					// 28
 #define INFO_BOX_MARGIN		1		// the box's bottom corners are this far inside the circle
 
-// The fields in the long box, left to right: OAT, UTC, GPS ground speed,
-// GPS track and GPS altitude (GSL), with a grey bar between each. Each field
+// The fields in the long box, left to right: OAT, GPS ground speed, GPS
+// track, GPS altitude (GSL) and UTC, with a grey bar between each. Each field
 // has a fixed width (its widest value) and its value is right justified in
 // it, so nothing moves when the numbers change.
 #define INFO_END_MARGIN		4		// clear space inside each end of the box
@@ -2943,11 +2943,11 @@ int textAdvance(const GFXfont *font, const char *text) {
  *
  * In the box, left to right, with a grey bar between each:
  *    -15°C     outside air temperature, whole degrees C
- *    23:59Z    the time, UTC (from the GPS)
  *    GS 999    GPS ground speed, knots
  *    TRK 359°  GPS track, magnetic
  *    GSL 9999  GPS altitude above sea level, feet (the label is left off
  *              above 9999 feet: the fifth digit takes its place)
+ *    23:59Z    the time, UTC (from the GPS)
  * Values are FreeSans 12 point (17 pixel digits, as the boxes above): white
  * for the OAT and the time, magenta for the GPS readouts (GS, TRK, GSL,
  * their labels too), as the Pi EFIS. Labels FreeSans 7 point (grey, or
@@ -3058,16 +3058,8 @@ void drawFields() {
 	valueEndingAt(text, right - cWidth - degreeWidth);
 	x = barAfter(right);
 
-	// 2. UTC: hours:minutes and a small Z
-	right = x + fieldWidth[1];
-	int zWidth = textAdvance(unitFont, "Z");
-	unitAt("Z", right - zWidth);
-	snprintf(text, sizeof(text), "%02d:%02d", utcHour, utcMinute);
-	valueEndingAt(text, right - zWidth - INFO_UNIT_GAP);
-	x = barAfter(right);
-
-	// 3. GS: the label, then the ground speed in knots (from here on, the GPS
-	// readouts, in magenta)
+	// 2. GS: the label, then the ground speed in knots (GS, TRK and GSL are
+	// the GPS readouts, in magenta, together in the middle)
 	useGpsColours();
 	right = x + fieldWidth[2];
 	snprintf(text, sizeof(text), "%d", (int)lroundf(groundSpeed));
@@ -3075,7 +3067,7 @@ void drawFields() {
 	labelEndingAt("GS", left - INFO_LABEL_GAP);
 	x = barAfter(right);
 
-	// 4. TRK: the label, the track in whole degrees, a degree sign
+	// 3. TRK: the label, the track in whole degrees, a degree sign
 	right = x + fieldWidth[3];
 	degreeAt(right - degreeWidth);
 	int whole = (int)lroundf(track) % 360;
@@ -3087,11 +3079,20 @@ void drawFields() {
 	labelEndingAt("TRK", left - INFO_LABEL_GAP);
 	x = barAfter(right);
 
-	// 5. GSL: the label (only up to 9999 feet), then the GPS altitude
+	// 4. GSL: the label (only up to 9999 feet), then the GPS altitude
 	right = x + fieldWidth[4];
 	snprintf(text, sizeof(text), "%d", (int)lroundf(gpsAltitude));
 	left = valueEndingAt(text, right);
 	if (gpsAltitude < 9999.5) {
 		labelEndingAt("GSL", left - INFO_LABEL_GAP);
 	}
+	x = barAfter(right);
+
+	// 5. UTC, at the right hand end in white: hours:minutes and a small Z
+	colour = white;
+	right = x + fieldWidth[1];
+	int zWidth = textAdvance(unitFont, "Z");
+	unitAt("Z", right - zWidth);
+	snprintf(text, sizeof(text), "%02d:%02d", utcHour, utcMinute);
+	valueEndingAt(text, right - zWidth - INFO_UNIT_GAP);
 }
