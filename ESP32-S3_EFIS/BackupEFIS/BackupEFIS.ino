@@ -55,7 +55,7 @@
 #include "FreeSans7pt7b.h"			// small labels in the information strip (made for this sketch, see the file)
 #include <Adafruit_seesaw.h>		// the rotary encoder (Adafruit seesaw encoder on the STEMMA QT port)
 
-#define VERSION "1.0.68"
+#define VERSION "1.0.69"
 
 /*****************************************************************************
  * Defines to help with debugging
@@ -2941,8 +2941,8 @@ int textAdvance(const GFXfont *font, const char *text) {
  * The OAT box sits just right of the heading bug box and the UTC box just
  * left of the QNH box, the same height, black with rounded corners and a
  * grey outline. Values in white FreeSans 12 point (17 pixel digits, as the
- * other boxes), right justified; the units (C, Z) in FreeSans 7 point lined
- * up with the top of the digits.
+ * other boxes), right justified; the units (C, Z) in FreeSans 7 point,
+ * centred vertically on the digits.
  *****************************************************************************/
 void drawFields() {
 	uint16_t black = rgb565(POINTER_BOX_COLOUR);
@@ -2955,13 +2955,13 @@ void drawFields() {
 	const int digitTop = baseline - digitHeight;
 	char text[8];
 
-	// A unit (C, Z) with its left edge at x, lined up with the top of the digits
+	// A unit (C, Z) with its left edge at x, centred vertically on the digits
 	auto unitAt = [&](const char *unit, int x) {
 		int16_t bx, by;
 		uint16_t bw, bh;
 		canvas->setFont(unitFont);
 		canvas->getTextBounds(unit, 0, 0, &bx, &by, &bw, &bh);
-		canvas->setCursor(x, digitTop - by);
+		canvas->setCursor(x, digitTop + (digitHeight - bh) / 2 - by);
 		canvas->print(unit);
 	};
 	canvas->setTextColor(white);
@@ -2996,8 +2996,9 @@ void drawFields() {
  * Draw the GPS boxes at the top: ground speed (left) and GSL (right)
  *
  * They run off the edge of the circle like the bug boxes under them. The
- * value and its label are in the Pi EFIS's GPS magenta, right justified:
- * "GS 166" and "GSL 3781" (the GSL label is left off above 9999 feet).
+ * value and its label are in the Pi EFIS's GPS magenta: the label at the
+ * left of the box (it never moves), the value right justified, "GS 166" and
+ * "GSL 3781" (the GSL label is left off above 9999 feet).
  *****************************************************************************/
 void drawGpsBoxes() {
 	uint16_t magenta = rgb565(GPS_TEXT_COLOUR);
@@ -3013,26 +3014,32 @@ void drawGpsBoxes() {
 	drawEdgeBox(true, BUG_BOX_TOP, BUG_BOX_HEIGHT, GS_BOX_INNER, outline);
 	drawEdgeBox(false, BUG_BOX_TOP, BUG_BOX_HEIGHT, GSL_BOX_INNER, outline);
 
-	// A value ending at "right", with its label before it, centred on the digits
-	auto labelledValue = [&](const char *label, const char *value, int right) {
-		int valueLeft = right - textAdvance(valueFont, value);
+	// The label starting at labelLeft (left justified, so it never moves),
+	// centred vertically on the digits, and the value ending at valueRight
+	// (right justified)
+	auto labelledValue = [&](const char *label, int labelLeft, const char *value, int valueRight) {
 		canvas->setTextColor(magenta);
 		canvas->setFont(valueFont);
-		canvas->setCursor(valueLeft, baseline);
+		canvas->setCursor(valueRight - textAdvance(valueFont, value), baseline);
 		canvas->print(value);
 		if (label != NULL) {
 			int16_t bx, by;
 			uint16_t bw, bh;
 			canvas->setFont(labelFont);
 			canvas->getTextBounds(label, 0, 0, &bx, &by, &bw, &bh);
-			canvas->setCursor(valueLeft - INFO_LABEL_GAP - textAdvance(labelFont, label), digitTop + (digitHeight - bh) / 2 - by);
+			canvas->setCursor(labelLeft, digitTop + (digitHeight - bh) / 2 - by);
 			canvas->print(label);
 		}
 	};
 
+	// Ground speed: the label just inside the edge of the circle, the value at
+	// the box's inner side
 	snprintf(text, sizeof(text), "%d", (int)lroundf(groundSpeed));
-	labelledValue("GS", text, GS_BOX_INNER - 5);
+	labelledValue("GS", CENTRE_X - rowHalfWidth[midY] + 5, text, GS_BOX_INNER - 5);
 
+	// GSL: the label at the box's inner side, the value just inside the edge
+	// of the circle (the label is left off above 9999 feet, where a fifth
+	// digit could reach it)
 	snprintf(text, sizeof(text), "%d", (int)lroundf(gpsAltitude));
-	labelledValue(gpsAltitude < 9999.5 ? "GSL" : NULL, text, CENTRE_X + rowHalfWidth[midY] - 1 - 5);
+	labelledValue(gpsAltitude < 9999.5 ? "GSL" : NULL, GSL_BOX_INNER + 5, text, CENTRE_X + rowHalfWidth[midY] - 1 - 5);
 }
