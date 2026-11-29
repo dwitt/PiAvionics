@@ -13,9 +13,10 @@
  *    - slip/skid trapezoid under the roll pointer
  *    - yellow aircraft symbol
  *
- * How it draws: every frame is drawn into an off screen canvas (in PSRAM) and
- * then copied to the display in one go, so the display never shows a half
- * drawn frame.
+ * How it draws (double buffering): there are two picture buffers in PSRAM.
+ * The display shows one while the next frame is drawn into the other, then
+ * the two are swapped. The display never shows a half drawn frame and
+ * nothing has to be copied.
  *****************************************************************************/
 
 /*****************************************************************************
@@ -28,9 +29,12 @@
  *****************************************************************************/
 
 #include <Arduino_GFX_Library.h>	// "GFX Library for Arduino" by moononournation
+#include <esp_lcd_panel_rgb.h>		// Espressif RGB display driver (part of the ESP32 core)
+#include <esp_lcd_panel_ops.h>
+#include <esp_cache.h>				// to write the drawing out of the CPU cache to PSRAM
 #include "FreeSansBold12pt7b.h"	// font for the pitch ladder labels
 
-#define VERSION "1.0.5"
+#define VERSION "1.0.6"
 
 /*****************************************************************************
  * Defines to help with debugging
@@ -50,37 +54,51 @@ Arduino_XCA9554SWSPI *expander = new Arduino_XCA9554SWSPI(
 	PCA_TFT_RESET, PCA_TFT_CS, PCA_TFT_SCK, PCA_TFT_MOSI, &Wire, 0x3F);
 
 //----------------------------------------------------------------------------
-// The picture goes to the display over the parallel RGB bus. The timing
-// values are the ones Adafruit uses for this display.
+// The picture goes to the display over the parallel RGB bus. The display is
+// set up with Espressif's RGB driver directly (not the GFX library's panel
+// class) because the library only allows one picture buffer.
 //
-// Bounce buffer: the display is fed all the time from the frame buffer in
+// Timing: the values Adafruit uses for this display. With a 12 MHz pixel
+// clock the display is refreshed about 40 times a second:
+//    (480 + 50 + 2 + 44) x (480 + 16 + 2 + 18) = 297,216 clocks per refresh
+//
+// Bounce buffer: the display is fed all the time from the picture buffer in
 // PSRAM. When the drawing code is also busy with PSRAM, the feed can fall
 // behind and the picture jumps sideways (the left edge shows on the right).
 // With a bounce buffer the feed comes from a small buffer in the fast
 // internal RAM instead, which is refilled from PSRAM a few rows at a time.
 //----------------------------------------------------------------------------
+#define PIXEL_CLOCK_HZ		12000000
 #define BOUNCE_BUFFER_ROWS	10		// rows of the display in each half of the bounce buffer
 
-Arduino_ESP32RGBPanel *rgbpanel = new Arduino_ESP32RGBPanel(
-	TFT_DE, TFT_VSYNC, TFT_HSYNC, TFT_PCLK,
-	TFT_R1, TFT_R2, TFT_R3, TFT_R4, TFT_R5,
-	TFT_G0, TFT_G1, TFT_G2, TFT_G3, TFT_G4, TFT_G5,
-	TFT_B1, TFT_B2, TFT_B3, TFT_B4, TFT_B5,
-	1 /* hsync_polarity */, 50 /* hsync_front_porch */, 2 /* hsync_pulse_width */, 44 /* hsync_back_porch */,
-	1 /* vsync_polarity */, 16 /* vsync_front_porch */, 2 /* vsync_pulse_width */, 18 /* vsync_back_porch */,
-	0 /* pclk_active_neg */, GFX_NOT_DEFINED /* prefer_speed */, false /* useBigEndian */,
-	0 /* de_idle_high */, 0 /* pclk_idle_high */, 480 * BOUNCE_BUFFER_ROWS /* bounce_buffer_size_px */);
-
-Arduino_RGB_Display *display = new Arduino_RGB_Display(
-	480 /* width */, 480 /* height */, rgbpanel, 0 /* rotation */, true /* auto_flush */,
-	expander, GFX_NOT_DEFINED /* RST */, TL021WVC02_init_operations, sizeof(TL021WVC02_init_operations));
+static esp_lcd_panel_handle_t panel = NULL;
 
 //----------------------------------------------------------------------------
-// Everything is drawn into this canvas, then the canvas is copied to the
-// display with canvas->flush(). The canvas is 480 x 480 x 2 bytes (450 KB),
-// which is placed in PSRAM.
+// Double buffering: two picture buffers (450 KB each, in PSRAM), and a
+// canvas for each one so the GFX drawing functions draw straight into it.
+// drawIndex is the buffer being drawn into; the display shows the other one.
 //----------------------------------------------------------------------------
-Arduino_Canvas *canvas = new Arduino_Canvas(480, 480, display);
+static uint16_t *frameBuffers[2];
+
+// A GFX canvas that draws into a buffer it is given (one of the display's
+// picture buffers) instead of making its own
+class BufferCanvas : public Arduino_Canvas {
+public:
+	BufferCanvas(uint16_t *buffer) : Arduino_Canvas(480, 480, nullptr) {
+		_framebuffer = buffer;
+	}
+};
+static BufferCanvas *canvases[2];
+static int drawIndex = 0;
+
+// The canvas being drawn into this frame (one of the two above). All the
+// drawing functions use this.
+static Arduino_Canvas *canvas = NULL;
+
+// Given by the display driver (from an interrupt) each time it has finished
+// reading a whole picture buffer, so after a swap we know when the old
+// buffer is free to draw into again
+static SemaphoreHandle_t bufferFreeSemaphore = NULL;
 
 /*****************************************************************************
  * Display geometry
@@ -216,7 +234,7 @@ static int16_t rowHalfWidth[SCREEN_SIZE];
 static uint32_t frameCount = 0;
 static uint32_t frameTimeStamp = 0;
 static uint32_t skyMicros = 0;			// time spent drawing the sky and ground
-static uint32_t flushMicros = 0;		// time spent copying the canvas to the display
+static uint32_t waitMicros = 0;			// time spent waiting for the other buffer to be free
 
 /*****************************************************************************
  * Setup Code
@@ -227,16 +245,13 @@ void setup() {
 	Serial.println("BackupEFIS " VERSION);
 
 	//------------------------------------------------------------------------
-	// Start the display. The I2C bus to the I/O expander runs at 1 MHz
-	// (as in Adafruit's examples). canvas->begin() also starts the display.
+	// Start the display (see setupDisplay() below), then turn the backlight on
 	//------------------------------------------------------------------------
-	Wire.setClock(1000000);
-	if (!canvas->begin()) {
-		Serial.println("Display or canvas failed to start");
+	if (!setupDisplay()) {
+		Serial.println("Display failed to start");
 	}
 	expander->pinMode(PCA_TFT_BACKLIGHT, OUTPUT);
 	expander->digitalWrite(PCA_TFT_BACKLIGHT, HIGH);
-	canvas->fillScreen(rgb565(OUTLINE_COLOUR));	// black outside the circle
 
 	//------------------------------------------------------------------------
 	// Prepare the tables used when drawing every frame
@@ -275,26 +290,150 @@ void loop() {
 	drawSlipSkid();
 	drawAircraftSymbol();
 
-	// Copy the finished picture to the display
+	// Show the finished picture, and wait until the other buffer is free
+	// to draw the next frame into
 	startMicros = micros();
-	canvas->flush();
-	flushMicros += micros() - startMicros;
+	swapBuffers();
+	waitMicros += micros() - startMicros;
 
 #ifdef DEBUG
 	// Print the frame rate once every 5 seconds
 	frameCount++;
 	if (millis() - frameTimeStamp >= 5000) {
 		// frames per second, and the average time per frame for the sky and
-		// ground and for the copy to the display, in milliseconds
-		Serial.printf("%.1f frames per second, sky and ground %.1f ms, copy to display %.1f ms\n",
+		// ground and for the swap (mostly waiting for the display), in ms
+		Serial.printf("%.1f frames per second, sky and ground %.1f ms, swap and wait %.1f ms\n",
 			frameCount * 1000.0 / (millis() - frameTimeStamp),
-			skyMicros / 1000.0 / frameCount, flushMicros / 1000.0 / frameCount);
+			skyMicros / 1000.0 / frameCount, waitMicros / 1000.0 / frameCount);
 		frameCount = 0;
 		skyMicros = 0;
-		flushMicros = 0;
+		waitMicros = 0;
 		frameTimeStamp = millis();
 	}
 #endif
+}
+
+/*****************************************************************************
+ * Display set up and double buffering
+ *****************************************************************************/
+//----------------------------------------------------------------------------
+// Called by the display driver (in an interrupt) when it has finished
+// reading a whole picture buffer. Lets swapBuffers() carry on.
+//----------------------------------------------------------------------------
+static bool IRAM_ATTR onBufferFree(esp_lcd_panel_handle_t panel, const esp_lcd_rgb_panel_event_data_t *eventData, void *userData) {
+	BaseType_t higherPriorityTaskWoken = pdFALSE;
+	xSemaphoreGiveFromISR(bufferFreeSemaphore, &higherPriorityTaskWoken);
+	return higherPriorityTaskWoken == pdTRUE;
+}
+
+//----------------------------------------------------------------------------
+// Start the display:
+//    1. Send the display's own set up commands (the TL021WVC02 list from the
+//       GFX library) through the I/O expander, after a software reset.
+//    2. Start the ESP32-S3 RGB output with two picture buffers and the
+//       bounce buffer.
+//    3. Make a canvas for each picture buffer and clear both to black (the
+//       corners outside the circle are never drawn again).
+// Returns false if something failed.
+//----------------------------------------------------------------------------
+bool setupDisplay() {
+	// 1. The I2C bus to the I/O expander runs at 1 MHz (as in Adafruit's examples)
+	Wire.setClock(1000000);
+	if (!expander->begin()) {
+		return false;
+	}
+	expander->sendCommand(0x01);		// software reset of the display
+	delay(120);
+	expander->batchOperation(TL021WVC02_init_operations, sizeof(TL021WVC02_init_operations));
+
+	// 2. The RGB output. The pins are the Qualia's (see pins_arduino.h for
+	// the board); the display takes 16 bits per pixel: 5 blue, 6 green, 5 red.
+	esp_lcd_rgb_panel_config_t config = {};
+	config.clk_src = LCD_CLK_SRC_DEFAULT;
+	config.timings.pclk_hz = PIXEL_CLOCK_HZ;
+	config.timings.h_res = SCREEN_SIZE;
+	config.timings.v_res = SCREEN_SIZE;
+	config.timings.hsync_pulse_width = 2;
+	config.timings.hsync_back_porch = 44;
+	config.timings.hsync_front_porch = 50;
+	config.timings.vsync_pulse_width = 2;
+	config.timings.vsync_back_porch = 18;
+	config.timings.vsync_front_porch = 16;
+	config.data_width = 16;
+	config.bits_per_pixel = 16;
+	config.num_fbs = 2;									// double buffering
+	config.bounce_buffer_size_px = SCREEN_SIZE * BOUNCE_BUFFER_ROWS;
+	config.sram_trans_align = 8;
+	config.psram_trans_align = 64;
+	config.hsync_gpio_num = TFT_HSYNC;
+	config.vsync_gpio_num = TFT_VSYNC;
+	config.de_gpio_num = TFT_DE;
+	config.pclk_gpio_num = TFT_PCLK;
+	config.disp_gpio_num = GPIO_NUM_NC;					// no display enable pin
+	const int dataPins[16] = {
+		TFT_B1, TFT_B2, TFT_B3, TFT_B4, TFT_B5,
+		TFT_G0, TFT_G1, TFT_G2, TFT_G3, TFT_G4, TFT_G5,
+		TFT_R1, TFT_R2, TFT_R3, TFT_R4, TFT_R5 };
+	for (int i = 0; i < 16; i++) {
+		config.data_gpio_nums[i] = (gpio_num_t)dataPins[i];
+	}
+	config.flags.fb_in_psram = 1;						// picture buffers in PSRAM
+
+	if (esp_lcd_new_rgb_panel(&config, &panel) != ESP_OK) {
+		return false;
+	}
+
+	// Ask to be told each time a picture buffer has been fully read
+	bufferFreeSemaphore = xSemaphoreCreateBinary();
+	esp_lcd_rgb_panel_event_callbacks_t callbacks = {};
+	callbacks.on_frame_buf_complete = onBufferFree;
+	esp_lcd_rgb_panel_register_event_callbacks(panel, &callbacks, NULL);
+
+	esp_lcd_panel_reset(panel);
+	esp_lcd_panel_init(panel);
+
+	// 3. A canvas for each picture buffer, both cleared to black
+	void *buffer0 = NULL;
+	void *buffer1 = NULL;
+	esp_lcd_rgb_panel_get_frame_buffer(panel, 2, &buffer0, &buffer1);
+	frameBuffers[0] = (uint16_t *)buffer0;
+	frameBuffers[1] = (uint16_t *)buffer1;
+	for (int i = 0; i < 2; i++) {
+		canvases[i] = new BufferCanvas(frameBuffers[i]);
+		canvases[i]->begin(GFX_SKIP_OUTPUT_BEGIN);
+		canvases[i]->fillScreen(rgb565(OUTLINE_COLOUR));	// black outside the circle
+		esp_cache_msync(frameBuffers[i], SCREEN_SIZE * SCREEN_SIZE * 2, ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_UNALIGNED);
+	}
+
+	// Draw into buffer 0 first
+	drawIndex = 0;
+	canvas = canvases[drawIndex];
+	return true;
+}
+
+//----------------------------------------------------------------------------
+// Show the buffer that has just been drawn, then wait until the display has
+// finished reading the other one, so the next frame can be drawn into it.
+//----------------------------------------------------------------------------
+void swapBuffers() {
+	uint16_t *finished = frameBuffers[drawIndex];
+
+	// The drawing may still be partly in the CPU cache: write it out to PSRAM
+	// so the display sees all of it
+	esp_cache_msync(finished, SCREEN_SIZE * SCREEN_SIZE * 2, ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_UNALIGNED);
+
+	// Clear any old "buffer free" signal, then ask the driver to show the
+	// finished buffer. Because the buffer is one of the driver's own, it is
+	// switched to, not copied.
+	xSemaphoreTake(bufferFreeSemaphore, 0);
+	esp_lcd_panel_draw_bitmap(panel, 0, 0, SCREEN_SIZE, SCREEN_SIZE, finished);
+
+	// Wait until the display has finished reading the buffer it was showing
+	xSemaphoreTake(bufferFreeSemaphore, pdMS_TO_TICKS(100));
+
+	// Draw the next frame into the other buffer
+	drawIndex = 1 - drawIndex;
+	canvas = canvases[drawIndex];
 }
 
 /*****************************************************************************
