@@ -22,7 +22,7 @@
  *    - white horizon line and pitch ladder with labels
  *    - bank arc that turns with the horizon, fixed yellow roll pointer
  *    - slip/skid trapezoid under the roll pointer
- *    - yellow aircraft symbol
+ *    - yellow aircraft symbol (two L shaped wings and a dot, as the Pi EFIS)
  *
  * How it draws (double buffering): there are two picture buffers in PSRAM.
  * The display shows one while the next frame is drawn into the other, then
@@ -52,7 +52,7 @@
 #include "FreeSans12pt7b.h"		// regular (not bold) fonts for the tape labels
 #include "FreeSans18pt7b.h"
 
-#define VERSION "1.0.23"
+#define VERSION "1.0.24"
 
 /*****************************************************************************
  * Defines to help with debugging
@@ -201,6 +201,17 @@ static SemaphoreHandle_t bufferFreeSemaphore = NULL;
 // Slip/skid trapezoid, under the roll pointer
 #define SLIP_PIXELS_PER_G	120		// sideways movement of the trapezoid per g
 #define SLIP_MAX_PIXELS		40		// limit of the sideways movement
+
+// The aircraft symbol (as the Pi EFIS, and the GI 275's other symbol): two
+// yellow L shapes, each a wing with a short leg down at its inner end, and a
+// yellow dot in the middle, all with a black edge and round ends. Distances
+// are from the centre of the display.
+#define AIRCRAFT_WING_INNER	30		// inner end of each wing (where the leg goes down)
+#define AIRCRAFT_WING_OUTER	100		// outer end of each wing
+#define AIRCRAFT_LEG		20		// how far the legs go down
+#define AIRCRAFT_LINE_HALF	2		// yellow lines are 2 x 2 + 1 = 5 pixels wide
+#define AIRCRAFT_EDGE		2		// black edge round the yellow
+#define AIRCRAFT_DOT		4		// radius of the yellow dot
 
 //----------------------------------------------------------------------------
 // Airspeed tape, on the left, hugging the edge of the display (as the GI 275).
@@ -1258,34 +1269,38 @@ void drawSlipSkid() {
 
 /*****************************************************************************
  * Draw the aircraft symbol
- * A yellow chevron (an upside down V) with its point at the centre of the
- * display, outlined in black. Each wing is a four sided shape, filled as
- * two triangles.
+ * Two yellow L shapes and a yellow dot, outlined in black (as the Pi EFIS).
+ * Each L is a horizontal wing from AIRCRAFT_WING_OUTER in to
+ * AIRCRAFT_WING_INNER, with a leg down AIRCRAFT_LEG at its inner end. The
+ * lines have round ends. Everything is drawn twice: first wider in black (the
+ * edge), then in yellow on top.
  *****************************************************************************/
 void drawAircraftSymbol() {
+	// A straight line, across or up and down, with round ends: a filled
+	// rectangle with a filled circle at each end. half is the half width.
+	auto roundLine = [](int x0, int y0, int x1, int y1, int half, uint16_t colour) {
+		int left = min(x0, x1), right = max(x0, x1);
+		int top = min(y0, y1), bottom = max(y0, y1);
+		canvas->fillRect(left - half, top - half, right - left + 2 * half + 1, bottom - top + 2 * half + 1, colour);
+		canvas->fillCircle(x0, y0, half, colour);
+		canvas->fillCircle(x1, y1, half, colour);
+	};
+
 	uint16_t yellow = rgb565(POINTER_COLOUR);
 	uint16_t black = rgb565(OUTLINE_COLOUR);
 
-	// Corners of the right wing, relative to the centre. The left wing is the
-	// mirror image.
-	const int16_t tipY = 0;			// the point of the chevron
-	const int16_t innerY = 12;		// where the underside of the chevron meets in the middle
-	const int16_t wingX = 80;		// wing tip, across
-	const int16_t wingY = 28;		// wing tip, down
-	const int16_t wingInnerX = 52;	// inner corner of the wing tip
+	// First the black edge, then the yellow on top
+	for (int pass = 0; pass < 2; pass++) {
+		uint16_t colour = (pass == 0) ? black : yellow;
+		int half = (pass == 0) ? AIRCRAFT_LINE_HALF + AIRCRAFT_EDGE : AIRCRAFT_LINE_HALF;
 
-	for (int side = -1; side <= 1; side += 2) {
-		int16_t ax = CENTRE_X, ay = CENTRE_Y + tipY;
-		int16_t bx = CENTRE_X + side * wingX, by = CENTRE_Y + wingY;
-		int16_t cx = CENTRE_X + side * wingInnerX, cy = CENTRE_Y + wingY;
-		int16_t dx = CENTRE_X, dy = CENTRE_Y + innerY;
-
-		canvas->fillTriangle(ax, ay, bx, by, cx, cy, yellow);
-		canvas->fillTriangle(ax, ay, cx, cy, dx, dy, yellow);
-
-		canvas->drawLine(ax, ay, bx, by, black);
-		canvas->drawLine(bx, by, cx, cy, black);
-		canvas->drawLine(cx, cy, dx, dy, black);
+		for (int side = -1; side <= 1; side += 2) {
+			int innerX = CENTRE_X + side * AIRCRAFT_WING_INNER;
+			int outerX = CENTRE_X + side * AIRCRAFT_WING_OUTER;
+			roundLine(outerX, CENTRE_Y, innerX, CENTRE_Y, half, colour);				// the wing
+			roundLine(innerX, CENTRE_Y, innerX, CENTRE_Y + AIRCRAFT_LEG, half, colour);	// the leg
+		}
+		canvas->fillCircle(CENTRE_X, CENTRE_Y, (pass == 0) ? AIRCRAFT_DOT + AIRCRAFT_EDGE : AIRCRAFT_DOT, colour);
 	}
 }
 
