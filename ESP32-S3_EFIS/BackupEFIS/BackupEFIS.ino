@@ -52,7 +52,7 @@
 #include "FreeSans12pt7b.h"		// regular (not bold) fonts for the tape labels
 #include "FreeSans18pt7b.h"
 
-#define VERSION "1.0.20"
+#define VERSION "1.0.21"
 
 /*****************************************************************************
  * Defines to help with debugging
@@ -137,13 +137,14 @@ static SemaphoreHandle_t bufferFreeSemaphore = NULL;
 #define PITCH_RATIO			(SCREEN_SIZE / PITCH_DEGREES)	// about 8.7 pixels per degree
 
 // The bank arc, its tick marks and the roll pointer
-// The arc is close to the top of the display (as the GI 275), with short
-// tick marks so they stay on the display
-#define BANK_ARC_RADIUS		208		// radius of the bank arc
-#define MAJOR_TICK_LENGTH	16		// 30 and 60 degree marks
-#define MINOR_TICK_LENGTH	9		// 10, 20 and 45 degree marks
-#define ZERO_TRIANGLE_SIZE	14		// white triangle at zero bank, outside the arc
-#define ROLL_POINTER_SIZE	20		// fixed yellow triangle, inside the arc
+// The arc is close to the top of the display, with long marks reaching out
+// towards the edge and large triangles (sizes measured from the GI 275
+// photo: its 30 and 60 degree marks run from about 200 to 231 pixels out)
+#define BANK_ARC_RADIUS		200		// radius of the bank arc
+#define MAJOR_TICK_LENGTH	30		// 30 and 60 degree marks
+#define MINOR_TICK_LENGTH	14		// 10, 20 and 45 degree marks
+#define ZERO_TRIANGLE_SIZE	22		// white triangle at zero bank, outside the arc
+#define ROLL_POINTER_SIZE	24		// fixed yellow triangle, inside the arc
 
 // Where the bank arc swings down beside the tapes it is not drawn, so it
 // never runs through the tape labels. The areas are the full height below
@@ -832,16 +833,19 @@ void drawWideLine(int16_t x0, int16_t y0, int16_t x1, int16_t y1, uint16_t colou
 }
 
 //----------------------------------------------------------------------------
-// Draw text centred on (x, y), white with a black outline (as the Pi EFIS
-// pitch labels). The outline is the text drawn in black one pixel around.
+// Draw text white with a black outline (as the Pi EFIS pitch labels),
+// centred vertically on y. The outline is the text drawn in black one pixel
+// around. align: -1 the text ends at x, 0 it is centred on x, 1 it starts
+// at x.
 //----------------------------------------------------------------------------
-void drawOutlinedText(const char *text, int16_t x, int16_t y) {
+void drawOutlinedText(const char *text, int16_t x, int16_t y, int align) {
 	int16_t boxX, boxY;
 	uint16_t boxW, boxH;
 	canvas->getTextBounds(text, 0, 0, &boxX, &boxY, &boxW, &boxH);
 
-	// cursor position that puts the middle of the text on (x, y)
-	int16_t cursorX = x - boxW / 2 - boxX;
+	// cursor position that puts the text where it is asked for
+	int16_t left = (align < 0) ? x - boxW : (align == 0) ? x - boxW / 2 : x;
+	int16_t cursorX = left - boxX;
 	int16_t cursorY = y - boxH / 2 - boxY;
 
 	canvas->setTextColor(rgb565(OUTLINE_COLOUR));
@@ -1037,7 +1041,7 @@ void drawPitchLadder() {
 	uint16_t lineColour = rgb565(LINE_COLOUR);
 	float horizonOffset = pitch * PITCH_RATIO;
 
-	canvas->setFont(&FreeSansBold12pt7b);
+	canvas->setFont(&FreeSans12pt7b);		// regular (not bold), as the Pi EFIS
 
 	// Work in steps of 2.5 degrees (tenths of a degree avoid rounding errors)
 	for (int tenths = -900; tenths <= 900; tenths += 25) {
@@ -1064,7 +1068,9 @@ void drawPitchLadder() {
 		float y = horizonOffset - tenths / 10.0 * PITCH_RATIO;
 
 		// Skip marks that are not fully inside the mask circle
-		float reach = (halfLength == PITCH_10_HALF) ? halfLength + 40 : halfLength;
+		// (a 10 degree mark reaches out to the far side of its label: up to
+		// 36 pixels for "-20")
+		float reach = (halfLength == PITCH_10_HALF) ? halfLength + PITCH_LABEL_GAP + 36 : halfLength;
 		if (y * y + reach * reach > PITCH_MASK_RADIUS * PITCH_MASK_RADIUS) {
 			continue;
 		}
@@ -1074,17 +1080,19 @@ void drawPitchLadder() {
 		rollToScreen(halfLength, y, x1, y1);
 		drawWideLine(x0, y0, x1, y1, lineColour);
 
-		// Labels on both sides of the 10 degree marks. The text is not
+		// Labels on both sides of the 10 degree marks: the pitch angle, so
+		// minus below the horizon ("-10"), as the Pi EFIS. The left label
+		// ends at the mark, the right label starts at it. The text is not
 		// turned with the roll (the GFX library cannot rotate text), it is
 		// moved to the turned position.
 		if (halfLength == PITCH_10_HALF) {
-			char label[4];
-			snprintf(label, sizeof(label), "%d", absTenths / 10);
+			char label[5];
+			snprintf(label, sizeof(label), "%d", tenths / 10);
 			int16_t lx, ly;
-			rollToScreen(-(halfLength + PITCH_LABEL_GAP + 14), y, lx, ly);
-			drawOutlinedText(label, lx, ly);
-			rollToScreen(halfLength + PITCH_LABEL_GAP + 14, y, lx, ly);
-			drawOutlinedText(label, lx, ly);
+			rollToScreen(-(halfLength + PITCH_LABEL_GAP), y, lx, ly);
+			drawOutlinedText(label, lx, ly, -1);
+			rollToScreen(halfLength + PITCH_LABEL_GAP, y, lx, ly);
+			drawOutlinedText(label, lx, ly, 1);
 		}
 	}
 }
