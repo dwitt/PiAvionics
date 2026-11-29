@@ -55,7 +55,7 @@
 #include "FreeSans7pt7b.h"			// small labels in the information strip (made for this sketch, see the file)
 #include <Adafruit_seesaw.h>		// the rotary encoder (Adafruit seesaw encoder on the STEMMA QT port)
 
-#define VERSION "1.0.71"
+#define VERSION "1.0.73"
 
 /*****************************************************************************
  * Defines to help with debugging
@@ -157,6 +157,17 @@ static SemaphoreHandle_t bufferFreeSemaphore = NULL;
 #define MAJOR_TICK_LENGTH	30		// 30 and 60 degree marks
 #define MINOR_TICK_LENGTH	14		// 10, 20 and 45 degree marks
 #define ZERO_TRIANGLE_SIZE	22		// white triangle at zero bank, outside the arc
+
+// Standard rate turn marks (the GI 275's "Standard Rate Turn Bank Angle
+// Pointers", drawn as the Pi EFIS draws them): green triangles outside the
+// arc, their points on it, at the bank angle that gives a standard rate turn
+// (3 degrees a second) at the current true airspeed:
+//    tan(bank) = TAS (m/s) x rate (radians a second) / g
+// They turn with the arc, so the fixed pointer lines up with one at standard
+// rate. Not shown below STANDARD_RATE_MIN_TAS (on the ground).
+#define STANDARD_RATE_HEIGHT	14		// triangle height (outwards from the arc)
+#define STANDARD_RATE_HALF		7		// half its width
+#define STANDARD_RATE_MIN_TAS	30.0	// knots
 #define ROLL_POINTER_SIZE	24		// fixed yellow triangle, inside the arc
 
 // Where the bank arc swings down beside the tapes it is not drawn, so it
@@ -361,11 +372,10 @@ static SemaphoreHandle_t bufferFreeSemaphore = NULL;
 // Slip ball under the heading box (as the Pi EFIS: a ball in a tube that is
 // darker than what is behind it, with two lines marking the centre)
 //----------------------------------------------------------------------------
-#define BALL_CENTRE_Y		456
-#define BALL_DIAMETER		16
-#define BALL_TRAVEL			3		// the tube is this many ball diameters each side (as the Pi EFIS)
-#define BALL_TUBE_HALF		(BALL_TRAVEL * BALL_DIAMETER + BALL_DIAMETER / 2 + 2)	// half the tube length
-#define BALL_TUBE_HALF_HEIGHT	(BALL_DIAMETER / 2 + 2)
+#define BALL_CENTRE_Y		450
+#define BALL_DIAMETER		20
+#define BALL_TUBE_HALF		58		// half the tube length (the circle is narrow down here)
+#define BALL_TUBE_HALF_HEIGHT	(BALL_DIAMETER / 2 + 2)		// the tube is 24 pixels high
 
 // The QNH box at the bottom right, in cyan (as the GI 275)
 #define QNH_BOX_LEFT		356		// the inner side of the QNH box
@@ -469,7 +479,8 @@ static SemaphoreHandle_t bufferFreeSemaphore = NULL;
 #define ALT_TREND_INSET			4		// the altitude trend line ends this far in from the edge of the circle
 #define TAPE_TEXT_COLOUR		0xBBBBBB	// grey tape labels (as the Pi EFIS ribbons)
 #define TAPE_TICK_COLOUR		0xBBBBBB	// grey tape tick marks (as the Pi EFIS ribbons)
-#define BALL_COLOUR				0xD0D0D0	// light grey slip ball (as the Pi EFIS)
+#define BALL_COLOUR				0xE0E0E0	// light grey slip ball, at its brightest (it is shaded as a sphere)
+#define STANDARD_RATE_COLOUR	0x00FF00	// green standard rate turn marks (as the Pi EFIS)
 #define BALL_OUTLINE_COLOUR		0x333333	// dark edges of the ball and the tube
 
 /*****************************************************************************
@@ -697,8 +708,9 @@ void setup() {
 	altBoxCanvas->begin(GFX_SKIP_OUTPUT_BEGIN);
 
 	// The pitch ladder labels, drawn once with their outlines (see
-	// preparePitchLabels())
+	// preparePitchLabels()), and the shaded slip ball
 	preparePitchLabels();
+	prepareShadedBall();
 
 	//------------------------------------------------------------------------
 	// The encoder. The display is started, so the I2C bus can slow down to
@@ -1439,6 +1451,30 @@ void drawBankArc() {
 		if (major) {
 			// major marks are 3 pixels wide on the Pi EFIS
 			canvas->drawLine(x0 - 1, y0, x1 - 1, y1, lineColour);
+		}
+	}
+
+	// The standard rate turn marks (see STANDARD_RATE_HEIGHT)
+	float tas = trueAirspeed();
+	if (tas >= STANDARD_RATE_MIN_TAS) {
+		const float knotsToMetresPerSecond = 0.514444;
+		const float gravity = 9.80665;
+		float bank = atanf(tas * knotsToMetresPerSecond * 3.0 * DEG_TO_RAD / gravity);	// radians
+		uint16_t green = rgb565(STANDARD_RATE_COLOUR);
+		uint16_t black = rgb565(OUTLINE_COLOUR);
+		for (int side = -1; side <= 1; side += 2) {
+			float a = side * bank;
+			float sa = sinf(a), ca = cosf(a);
+			// the point on the arc, and the base's two corners outside it
+			float outer = BANK_ARC_RADIUS + STANDARD_RATE_HEIGHT;
+			int16_t px, py, ax, ay, bx, by;
+			rollToScreen(BANK_ARC_RADIUS * sa, -BANK_ARC_RADIUS * ca, px, py);
+			rollToScreen(outer * sa + STANDARD_RATE_HALF * ca, -outer * ca + STANDARD_RATE_HALF * sa, ax, ay);
+			rollToScreen(outer * sa - STANDARD_RATE_HALF * ca, -outer * ca - STANDARD_RATE_HALF * sa, bx, by);
+			if (!inTapeArea(px, py) && !inTapeArea(ax, ay) && !inTapeArea(bx, by)) {
+				canvas->fillTriangle(px, py, ax, ay, bx, by, green);
+				canvas->drawTriangle(px, py, ax, ay, bx, by, black);	// a 1 pixel black edge
+			}
 		}
 	}
 
@@ -2321,8 +2357,8 @@ void drawHeadingTape() {
  * Draw the slip ball (under the heading box)
  *
  * As the Pi EFIS: a tube with round ends that darkens whatever is behind it
- * (to 75%), with a dark edge, two dark lines marking the centre, and a light
- * grey ball that moves sideways with the slip. The ball uses the same slip
+ * (to 75%), with a dark edge, two white lines marking the centre, and a
+ * light grey ball, shaded as a sphere, that moves sideways with the slip. The ball uses the same slip
  * value and scale as the trapezoid under the roll pointer.
  *****************************************************************************/
 void drawSlipBall() {
@@ -2350,15 +2386,15 @@ void drawSlipBall() {
 	//------------------------------------------------------------------------
 	int travel = BALL_TUBE_HALF - BALL_DIAMETER / 2 - 2;
 	int offset = constrain((int)lroundf(slip * SLIP_PIXELS_PER_G), -travel, travel);
-	canvas->fillCircle(CENTRE_X + offset, BALL_CENTRE_Y, BALL_DIAMETER / 2, rgb565(BALL_COLOUR));
-	canvas->drawCircle(CENTRE_X + offset, BALL_CENTRE_Y, BALL_DIAMETER / 2, edge);
+	drawShadedBall(CENTRE_X + offset, BALL_CENTRE_Y, BALL_DIAMETER / 2);
 
 	//------------------------------------------------------------------------
-	// The two centre lines, a ball's width apart, over the ball
+	// The two centre lines, a ball's width apart, white and in front of the
+	// ball (as the Pi EFIS)
 	//------------------------------------------------------------------------
 	int lineOffset = BALL_DIAMETER / 2 + 2;
-	canvas->fillRect(CENTRE_X - lineOffset - 1, top + 1, 2, bottom - top - 1, rgb565(OUTLINE_COLOUR));
-	canvas->fillRect(CENTRE_X + lineOffset, top + 1, 2, bottom - top - 1, rgb565(OUTLINE_COLOUR));
+	canvas->fillRect(CENTRE_X - lineOffset - 1, top + 1, 2, bottom - top - 1, rgb565(LINE_COLOUR));
+	canvas->fillRect(CENTRE_X + lineOffset, top + 1, 2, bottom - top - 1, rgb565(LINE_COLOUR));
 }
 
 /*****************************************************************************
@@ -3090,4 +3126,61 @@ float trueAirspeed() {
  *****************************************************************************/
 float standardPressure(float feet) {
 	return 1013.25 * powf(1 - 6.8756e-6 * feet, 5.2559);
+}
+
+/*****************************************************************************
+ * The slip ball, shaded so it looks round: each pixel is lit as a point on a
+ * sphere, with the light from the upper left (as the Pi EFIS's ball, which
+ * has a highlight upper left and a shadow lower right).
+ *
+ * The shading never changes, so the ball is worked out once at start up
+ * (prepareShadedBall) into a small picture, and each frame just copies it
+ * into place (drawShadedBall). Working it out every frame cost 1.5 ms.
+ *****************************************************************************/
+#define BALL_PICTURE_SIZE	(BALL_DIAMETER + 1)		// the ball's picture, square
+static uint16_t ballPicture[BALL_PICTURE_SIZE * BALL_PICTURE_SIZE];
+static bool ballPixelInside[BALL_PICTURE_SIZE * BALL_PICTURE_SIZE];	// false round the corners
+
+void prepareShadedBall() {
+	const int radius = BALL_DIAMETER / 2;
+	// The direction of the light: up, to the left and towards the viewer
+	const float lx = -0.45, ly = -0.55, lz = 0.70;
+	const float lightLength = sqrtf(lx * lx + ly * ly + lz * lz);
+	const float brightest = (BALL_COLOUR & 0xFF);			// grey level at full light
+
+	for (int dy = -radius; dy <= radius; dy++) {
+		for (int dx = -radius; dx <= radius; dx++) {
+			int i = (dy + radius) * BALL_PICTURE_SIZE + (dx + radius);
+			float r2 = (float)(dx * dx + dy * dy) / (radius * radius);
+			ballPixelInside[i] = (r2 <= 1.0f);
+			if (!ballPixelInside[i]) {
+				continue;
+			}
+			// the sphere's surface direction at this pixel
+			float nx = dx / (float)radius, ny = dy / (float)radius, nz = sqrtf(1.0f - r2);
+			float light = (nx * lx + ny * ly + nz * lz) / lightLength;	// -1 to 1
+			if (light < 0) {
+				light = 0;
+			}
+			float shine = powf(light, 12);						// a small bright highlight
+			float level = 0.30f + 0.55f * light + 0.35f * shine;	// 0.30 in shadow, up to 1.2 in the highlight
+			int grey = constrain((int)(brightest * level), 0, 255);
+			// the outermost ring is the ball's thin dark edge
+			bool edge = (dx * dx + dy * dy) > (radius - 1) * (radius - 1);
+			ballPicture[i] = edge ? rgb565(BALL_OUTLINE_COLOUR) : rgb565((grey << 16) | (grey << 8) | grey);
+		}
+	}
+}
+
+void drawShadedBall(int cx, int cy, int radius) {
+	uint16_t *frame = canvas->getFramebuffer();
+	for (int row = 0; row < BALL_PICTURE_SIZE; row++) {
+		uint16_t *pixel = frame + (cy - radius + row) * SCREEN_SIZE + (cx - radius);
+		for (int column = 0; column < BALL_PICTURE_SIZE; column++) {
+			int i = row * BALL_PICTURE_SIZE + column;
+			if (ballPixelInside[i]) {
+				pixel[column] = ballPicture[i];
+			}
+		}
+	}
 }
