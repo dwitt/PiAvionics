@@ -52,10 +52,11 @@
 #include "FreeSans12pt7b.h"		// regular (not bold) fonts for the tape labels
 #include "FreeSans18pt7b.h"
 #include "FreeSans14pt7b.h"		// heading tape labels (made for this sketch, see the file)
-#include "FreeSans9pt7b.h"			// small units (the C of the OAT)
+#include "FreeSans9pt7b.h"			// small units (the C of the OAT, the Z of the time)
+#include "FreeSans7pt7b.h"			// small labels in the information strip (made for this sketch, see the file)
 #include <Adafruit_seesaw.h>		// the rotary encoder (Adafruit seesaw encoder on the STEMMA QT port)
 
-#define VERSION "1.0.61"
+#define VERSION "1.0.62"
 
 /*****************************************************************************
  * Defines to help with debugging
@@ -63,6 +64,7 @@
 #define DEBUG					// Comment out for production code
 #define SIMULATE				// Comment out when the data comes from CAN
 //#define STATIC_TEST			// With SIMULATE: hold everything still at round values (to check the bugs)
+#define STRIP_WIDEST_TEST		// Show the information strip's fields at their widest (to check the spacing)
 
 /*****************************************************************************
  * Create the display objects
@@ -196,6 +198,15 @@ static SemaphoreHandle_t bufferFreeSemaphore = NULL;
 #define INFO_BOX_TOP		(STRIP_TOP + 1)					// 351
 #define INFO_BOX_HEIGHT		QNH_BOX_HEIGHT					// 28
 #define INFO_BOX_MARGIN		1		// the box's bottom corners are this far inside the circle
+
+// The fields in the long box, left to right: OAT, UTC, GPS ground speed,
+// GPS track and GPS altitude (GSL), with a grey bar between each. Each field
+// has a fixed width (its widest value) and its value is right justified in
+// it, so nothing moves when the numbers change.
+#define INFO_END_MARGIN		4		// clear space inside each end of the box
+#define INFO_BAR_SPACE		3		// clear space either side of a bar
+#define INFO_LABEL_GAP		3		// between a label (GS, TRK, GSL) and its value
+#define INFO_UNIT_GAP		3		// between a value and a unit or degree sign
 #define PITCH_CLIP_TOP		(CENTRE_Y - 130)											// 110
 #define PITCH_CLIP_BOTTOM	(QNH_BOX_TOP + QNH_BOX_HEIGHT - 1 - PITCH_CLIP_FIELDS_GAP)	// 339
 #define PITCH_CLIP_LEFT		(TAPE_BAND_CUT_X + 2)
@@ -514,6 +525,13 @@ static float verticalSpeed = 0.0;
 static float qnh = 29.92;
 //    oat: outside air temperature, degrees C (from the AIR module)
 static float oat = 12.0;
+//    groundSpeed: GPS ground speed, knots; gpsAltitude: GPS altitude above
+//    sea level (GSL), feet (both from the GPS module)
+static float groundSpeed = 0.0;
+static float gpsAltitude = 0.0;
+//    utcHour, utcMinute: the time, UTC (from the GPS module's time message)
+static int utcHour = 0;
+static int utcMinute = 0;
 //    heading: degrees magnetic, 0 to 359.9
 static float heading = 0.0;
 //    track: GPS ground track, degrees magnetic (from the GPS module)
@@ -994,6 +1012,20 @@ void readEncoder() {
  * The periods are different so the combinations keep changing.
  *****************************************************************************/
 void simulateData() {
+#ifdef STRIP_WIDEST_TEST
+	// After the rest of the simulation (below), the information strip's
+	// values are set to their widest, so the spacing can be checked
+	simulateMotion();
+	oat = -15.0;
+	utcHour = 23;
+	utcMinute = 59;
+	groundSpeed = 999.0;
+	track = 359.0;
+	gpsAltitude = 9999.0;
+}
+
+void simulateMotion() {
+#endif
 #ifdef STATIC_TEST
 	// Everything still, at values the bugs can be set to exactly (the bugs
 	// start on them): 90 knots, 3500 feet, heading 330
@@ -1005,6 +1037,10 @@ void simulateData() {
 	verticalSpeed = 0.0;
 	qnh = 29.92;
 	oat = 12.0;
+	groundSpeed = 90.0;
+	gpsAltitude = 3500.0;
+	utcHour = 14;
+	utcMinute = 32;
 	heading = 330.0;
 	track = 330.0;
 	return;
@@ -1027,6 +1063,11 @@ void simulateData() {
 	verticalSpeed = altitudeSwing * (2 * PI / altitudePeriod) * cosf(2 * PI * seconds / altitudePeriod) * 60.0;
 	qnh = 29.92;
 	oat = 12.0 + 3.0 * sinf(2 * PI * seconds / 200.0);		// 9 to 15 degrees C, slowly
+	groundSpeed = airspeed + 6.0;							// a little tailwind
+	gpsAltitude = altitude + 60.0;							// GPS altitude a little above the altimeter
+	long clockMinutes = 14 * 60 + 32 + (long)(seconds / 60);	// the time, starting at 14:32
+	utcHour = (clockMinutes / 60) % 24;
+	utcMinute = clockMinutes % 60;
 
 	// Heading turns slowly all the way round, 3 degrees a second
 	heading = fmodf(300.0 + seconds * 3.0, 360.0);
@@ -2900,41 +2941,143 @@ int textAdvance(const GFXfont *font, const char *text) {
  * corners inside the circle: the circle is narrowest at the box's bottom
  * row, so that row sets the width.
  *
- * The box will hold several pieces of information. For now it has the
- * outside air temperature at its left end.
+ * In the box, left to right, with a grey bar between each:
+ *    -15°C     outside air temperature, whole degrees C
+ *    23:59Z    the time, UTC (from the GPS)
+ *    GS 999    GPS ground speed, knots
+ *    TRK 359°  GPS track, magnetic
+ *    GSL 9999  GPS altitude above sea level, feet (the label is left off
+ *              above 9999 feet: the fifth digit takes its place)
+ * Values are white FreeSans 12 point (17 pixel digits, as the boxes above),
+ * labels grey FreeSans 7 point, the units (C, Z) FreeSans 9 point lined up
+ * with the top of the digits. Each field has a fixed width (its widest
+ * value) and its value is right justified in it, so nothing moves.
  *****************************************************************************/
 void drawFields() {
 	uint16_t black = rgb565(POINTER_BOX_COLOUR);
 	uint16_t white = rgb565(LINE_COLOUR);
+	uint16_t grey = rgb565(TAPE_TEXT_COLOUR);
+	uint16_t outline = rgb565(VS_OUTLINE_COLOUR);
 
 	// The long box
 	const int boxBottom = INFO_BOX_TOP + INFO_BOX_HEIGHT - 1;
 	const int boxLeft = CENTRE_X - rowHalfWidth[boxBottom] + INFO_BOX_MARGIN;
 	const int boxRight = CENTRE_X + rowHalfWidth[boxBottom] - 1 - INFO_BOX_MARGIN;
 	canvas->fillRoundRect(boxLeft, INFO_BOX_TOP, boxRight - boxLeft + 1, INFO_BOX_HEIGHT, BUG_BOX_RADIUS, black);
-	canvas->drawRoundRect(boxLeft, INFO_BOX_TOP, boxRight - boxLeft + 1, INFO_BOX_HEIGHT, BUG_BOX_RADIUS, rgb565(VS_OUTLINE_COLOUR));
+	canvas->drawRoundRect(boxLeft, INFO_BOX_TOP, boxRight - boxLeft + 1, INFO_BOX_HEIGHT, BUG_BOX_RADIUS, outline);
 
 	//------------------------------------------------------------------------
-	// The outside air temperature at the left end: whole degrees, a degree
-	// sign (a small circle: the fonts do not have one) and a small C
+	// Sizes of the pieces (the fonts' character spacing)
 	//------------------------------------------------------------------------
-	const int digitHeight = 17;								// FreeSans 12 point digits
-	int baseline = INFO_BOX_TOP + (INFO_BOX_HEIGHT + digitHeight) / 2;
+	const GFXfont *valueFont = &FreeSans12pt7b;
+	const GFXfont *unitFont = &FreeSans9pt7b;
+	const GFXfont *labelFont = &FreeSans7pt7b;
+	const int digitHeight = 17;									// FreeSans 12 point digits
+	const int degreeWidth = 6;									// the drawn degree sign and its space
+	const int baseline = INFO_BOX_TOP + (INFO_BOX_HEIGHT + digitHeight) / 2;
+	const int digitTop = baseline - digitHeight;
+
+	// The width of each field at its widest
+	const int fieldWidth[5] = {
+		textAdvance(valueFont, "-15") + degreeWidth + textAdvance(unitFont, "C"),					// OAT
+		textAdvance(valueFont, "23:59") + INFO_UNIT_GAP + textAdvance(unitFont, "Z"),				// UTC
+		textAdvance(labelFont, "GS") + INFO_LABEL_GAP + textAdvance(valueFont, "999"),				// GS
+		textAdvance(labelFont, "TRK") + INFO_LABEL_GAP + textAdvance(valueFont, "359") + degreeWidth,	// TRK
+		textAdvance(labelFont, "GSL") + INFO_LABEL_GAP + textAdvance(valueFont, "9999")				// GSL
+	};
+	const int barWidth = 1 + 2 * INFO_BAR_SPACE;
+
+	// The fields and bars together, centred in the box
+	int total = 4 * barWidth;
+	for (int i = 0; i < 5; i++) {
+		total += fieldWidth[i];
+	}
+	int x = boxLeft + (boxRight - boxLeft + 1 - total) / 2;
+
+	//------------------------------------------------------------------------
+	// Little helpers: print text ending at "right" (returns where it starts),
+	// a degree sign, a unit lined up with the top of the digits, and a label
+	// centred on the digits
+	//------------------------------------------------------------------------
+	auto valueEndingAt = [&](const char *text, int right) -> int {
+		int left = right - textAdvance(valueFont, text);
+		canvas->setFont(valueFont);
+		canvas->setTextColor(white);
+		canvas->setCursor(left, baseline);
+		canvas->print(text);
+		return left;
+	};
+	auto degreeAt = [&](int left) {
+		canvas->drawCircle(left + 3, digitTop + 2, 2, white);
+	};
+	auto unitAt = [&](const char *text, int left) {
+		int16_t bx, by;
+		uint16_t bw, bh;
+		canvas->setFont(unitFont);
+		canvas->getTextBounds(text, 0, 0, &bx, &by, &bw, &bh);
+		canvas->setTextColor(white);
+		canvas->setCursor(left, digitTop - by);
+		canvas->print(text);
+	};
+	auto labelEndingAt = [&](const char *text, int right) {
+		int16_t bx, by;
+		uint16_t bw, bh;
+		canvas->setFont(labelFont);
+		canvas->getTextBounds(text, 0, 0, &bx, &by, &bw, &bh);
+		canvas->setTextColor(grey);
+		canvas->setCursor(right - textAdvance(labelFont, text), digitTop + (digitHeight - bh) / 2 - by);
+		canvas->print(text);
+	};
+	auto barAfter = [&](int fieldRight) -> int {
+		int barX = fieldRight + INFO_BAR_SPACE;
+		canvas->drawFastVLine(barX, INFO_BOX_TOP + 5, INFO_BOX_HEIGHT - 10, outline);
+		return barX + 1 + INFO_BAR_SPACE;			// where the next field starts
+	};
+
 	char text[8];
+	int right;
+
+	// 1. OAT: whole degrees, a degree sign and a small C
+	right = x + fieldWidth[0];
+	int cWidth = textAdvance(unitFont, "C");
+	unitAt("C", right - cWidth);
+	degreeAt(right - cWidth - degreeWidth);
 	snprintf(text, sizeof(text), "%d", (int)lroundf(oat));
-	canvas->setTextColor(white);
-	canvas->setFont(&FreeSans12pt7b);
-	int x = boxLeft + 10;
-	canvas->setCursor(x, baseline);
-	canvas->print(text);
-	x += textAdvance(&FreeSans12pt7b, text) + 3;
-	int digitTop = baseline - digitHeight;
-	canvas->drawCircle(x, digitTop + 2, 2, white);
-	// The C is lined up with the top of the digits (and the degree sign)
-	int16_t boxX, boxY;
-	uint16_t boxW, boxH;
-	canvas->setFont(&FreeSans9pt7b);
-	canvas->getTextBounds("C", 0, 0, &boxX, &boxY, &boxW, &boxH);
-	canvas->setCursor(x + 4, digitTop - boxY);
-	canvas->print("C");
+	valueEndingAt(text, right - cWidth - degreeWidth);
+	x = barAfter(right);
+
+	// 2. UTC: hours:minutes and a small Z
+	right = x + fieldWidth[1];
+	int zWidth = textAdvance(unitFont, "Z");
+	unitAt("Z", right - zWidth);
+	snprintf(text, sizeof(text), "%02d:%02d", utcHour, utcMinute);
+	valueEndingAt(text, right - zWidth - INFO_UNIT_GAP);
+	x = barAfter(right);
+
+	// 3. GS: the label, then the ground speed in knots
+	right = x + fieldWidth[2];
+	snprintf(text, sizeof(text), "%d", (int)lroundf(groundSpeed));
+	int left = valueEndingAt(text, right);
+	labelEndingAt("GS", left - INFO_LABEL_GAP);
+	x = barAfter(right);
+
+	// 4. TRK: the label, the track in whole degrees, a degree sign
+	right = x + fieldWidth[3];
+	degreeAt(right - degreeWidth);
+	int whole = (int)lroundf(track) % 360;
+	if (whole == 0) {
+		whole = 360;
+	}
+	snprintf(text, sizeof(text), "%03d", whole);
+	left = valueEndingAt(text, right - degreeWidth);
+	labelEndingAt("TRK", left - INFO_LABEL_GAP);
+	x = barAfter(right);
+
+	// 5. GSL: the label (only up to 9999 feet), then the GPS altitude
+	right = x + fieldWidth[4];
+	snprintf(text, sizeof(text), "%d", (int)lroundf(gpsAltitude));
+	left = valueEndingAt(text, right);
+	if (gpsAltitude < 9999.5) {
+		labelEndingAt("GSL", left - INFO_LABEL_GAP);
+	}
 }
