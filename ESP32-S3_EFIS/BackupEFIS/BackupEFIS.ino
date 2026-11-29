@@ -53,7 +53,7 @@
 #include "FreeSans18pt7b.h"
 #include "FreeSans14pt7b.h"		// heading tape labels (made for this sketch, see the file)
 
-#define VERSION "1.0.33"
+#define VERSION "1.0.34"
 
 /*****************************************************************************
  * Defines to help with debugging
@@ -307,10 +307,16 @@ static SemaphoreHandle_t bufferFreeSemaphore = NULL;
 // round the heading box to the box's bottom edge. The labels are lined up
 // with the bottom of the band, level with the bottom of the box.
 #define HDG_TAPE_TOP		(HDG_BOX_TOP - HDG_BOX_NOTCH - POINTER_EDGE_GAP)	// top of the band
-#define HDG_PIXELS_PER_DEGREE	5.0	// about 45 degrees either side of the middle
-#define HDG_MAJOR_TICK		32		// every 10 degrees, down from the top of the band
-#define HDG_MINOR_TICK		17		// every 5 degrees
-#define HDG_LABEL_TICK		8		// a short tick above each label (every 30 degrees)
+#define HDG_PIXELS_PER_DEGREE	4		// a whole number, so the ticks are evenly spaced (20 pixels every 5 degrees); about 60 degrees either side
+// The long ticks (every 10 degrees, and above each label) all stop just above
+// the tops of the labels: from the top of the band down to HDG_TICK_LABEL_GAP
+// above the labels, which are HDG_LABEL_HEIGHT high (FreeSans 14 point
+// letters) and sit HDG_LABEL_GAP above the bottom of the band. The short
+// ticks (every 5 degrees) are about half as long.
+#define HDG_LABEL_HEIGHT	20
+#define HDG_TICK_LABEL_GAP	3
+#define HDG_MAJOR_TICK		(HDG_TAPE_BOTTOM - HDG_LABEL_GAP - HDG_LABEL_HEIGHT - HDG_TICK_LABEL_GAP - HDG_TAPE_TOP)
+#define HDG_MINOR_TICK		15
 #define HDG_LABEL_GAP		3		// gap between the bottom of a label and the bottom of the band
 #define TRACK_DIAMOND_HALF_WIDTH	6	// GPS track diamond on the heading tape
 #define TRACK_DIAMOND_HALF_HEIGHT	8
@@ -1951,8 +1957,8 @@ void drawHeadingTape() {
 				canvas->setCursor(x - boxW / 2 - boxX, bandBottom - HDG_LABEL_GAP - boxH - boxY);
 				canvas->print(label);
 			}
-			// and a short tick above it
-			canvas->fillRect(x - 1, bandTop, 2, HDG_LABEL_TICK, grey);
+			// and a long tick above it, down to just above the label
+			canvas->fillRect(x - 1, bandTop, 2, HDG_MAJOR_TICK, grey);
 		} else {
 			int length = (compass % 10 == 0) ? HDG_MAJOR_TICK : HDG_MINOR_TICK;
 			canvas->fillRect(x - 1, bandTop, 2, length, grey);
