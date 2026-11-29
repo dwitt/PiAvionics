@@ -55,13 +55,15 @@
 #include "FreeSans7pt7b.h"			// small labels in the information strip (made for this sketch, see the file)
 #include <Adafruit_seesaw.h>		// the rotary encoder (Adafruit seesaw encoder on the STEMMA QT port)
 
-#define VERSION "1.0.74"
+#define VERSION "1.0.75"
 
 /*****************************************************************************
  * Defines to help with debugging
  *****************************************************************************/
 #define DEBUG					// Comment out for production code
-#define SIMULATE				// Comment out when the data comes from CAN
+//#define SIMULATE				// Comment out when the data comes from CAN
+#define SERIAL_CAN_BRIDGE		// Without SIMULATE: the CAN frames come from the Mac over the USB serial
+								// port (can_bridge.sh), until the CAN transceiver is fitted (see CanInput.ino)
 //#define STATIC_TEST			// With SIMULATE: hold everything still at round values (to check the bugs)
 //#define STRIP_WIDEST_TEST		// Show the information strip's fields at their widest (to check the spacing)
 //#define GSL_5_DIGIT_TEST		// Hold the GPS altitude at 12500 feet (to see the GSL box with 5 digits)
@@ -515,8 +517,8 @@ static AircraftSettings settings = {
  * Define locally global variables
  *****************************************************************************/
 //----------------------------------------------------------------------------
-// The flight data shown on the display. These will be filled from the CAN
-// messages; for now they are simulated (see simulateData()).
+// The flight data shown on the display, filled from the CAN messages (see
+// CanInput.ino), or simulated (SIMULATE, see simulateData()).
 // The signs follow the CAN messages and the Pi EFIS:
 //    pitch: degrees, positive is nose up
 //    roll:  degrees, a positive value turns the picture clockwise on the
@@ -549,6 +551,8 @@ static int utcMinute = 0;
 static float heading = 0.0;
 //    track: GPS ground track, degrees magnetic (from the GPS module)
 static float track = 0.0;
+//    canFrameCount: CAN frames decoded (CanInput.ino), for the debug print
+static uint32_t canFrameCount = 0;
 
 //----------------------------------------------------------------------------
 // The bugs (the pilot's targets). Fixed test values for now; they will be
@@ -672,6 +676,9 @@ static uint32_t lastPrintMicros = 0;	// how long the last print took (to find pa
  * Setup Code
  *****************************************************************************/
 void setup() {
+	// Room for the CAN frames from the Mac (SERIAL_CAN_BRIDGE): about 75
+	// lines of 21 characters a second, read once a frame
+	Serial.setRxBufferSize(2048);
 	Serial.begin(115200);
 	// Never wait to send serial output. With the board's own USB serial
 	// (Hardware CDC mode), a print waits for the Mac to collect the text, and
@@ -750,6 +757,8 @@ void loop() {
 
 #ifdef SIMULATE
 	simulateData();
+#elif defined(SERIAL_CAN_BRIDGE)
+	readBridgeFrames();
 #endif
 	updateTrends();
 	readEncoder();
@@ -804,12 +813,12 @@ void loop() {
 		// ground and for the swap (mostly waiting for the display), in ms
 		// Also the longest frame, and how long the previous print took
 		uint32_t printStart = micros();
-		Serial.printf("%.1f frames per second, sky and ground %.1f ms, pitch ladder %.1f ms, airspeed tape %.1f ms, altitude tape %.1f ms, heading %.1f ms, swap and wait %.1f ms, longest frame %.1f ms, last print %.1f ms, encoder %s\n",
+		Serial.printf("%.1f frames per second, sky and ground %.1f ms, pitch ladder %.1f ms, airspeed tape %.1f ms, altitude tape %.1f ms, heading %.1f ms, swap and wait %.1f ms, longest frame %.1f ms, last print %.1f ms, encoder %s, %lu CAN frames\n",
 			frameCount * 1000.0 / (millis() - frameTimeStamp),
 			skyMicros / 1000.0 / frameCount, ladderMicros / 1000.0 / frameCount, speedTapeMicros / 1000.0 / frameCount,
 			altTapeMicros / 1000.0 / frameCount, headingMicros / 1000.0 / frameCount,
 			waitMicros / 1000.0 / frameCount, longestFrameMicros / 1000.0, lastPrintMicros / 1000.0,
-			encoderFound ? "found" : "not found");
+			encoderFound ? "found" : "not found", (unsigned long)canFrameCount);
 		lastPrintMicros = micros() - printStart;
 		longestFrameMicros = 0;
 		speedTapeMicros = 0;

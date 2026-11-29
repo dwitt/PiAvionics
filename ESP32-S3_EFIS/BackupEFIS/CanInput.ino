@@ -1,0 +1,174 @@
+/*****************************************************************************
+ * CanInput.ino - part of BackupEFIS (see VERSION in BackupEFIS.ino)
+ *
+ * The flight data from the CAN bus: handleCanFrame() decodes one CAN frame
+ * into the display's variables (pitch, roll, airspeed, ...). The formats are
+ * those of CAN Reference/Can Docs.md, decoded the same way as the Pi EFIS
+ * server (aio_server.py) and the Backup_Display.
+ *
+ * Until the CAN transceiver is fitted, the frames come from the Mac over the
+ * USB serial port (SERIAL_CAN_BRIDGE): can_bridge.sh on the Mac runs candump
+ * on the Pi EFIS and sends every frame of the Pi's bus here as one line of
+ * text, in candump's own format:
+ *    028#0000590100000000
+ * (the ID in hex, a #, then the data bytes in hex). When the transceiver is
+ * fitted, the ESP32's own CAN controller (TWAI) will call handleCanFrame()
+ * with the same frames, and the bridge goes away.
+ *
+ * Values sent as 0x7FFF (the "no value" marker) are not used for now: the
+ * last good value stays on the display. The red X's will use them later.
+ *****************************************************************************/
+
+//----------------------------------------------------------------------------
+// The CAN message IDs (CAN Reference/Can Docs.md)
+//----------------------------------------------------------------------------
+const uint16_t ID_AIR_DATA = 0x28;			// airspeed (kt), altitude (ft), vertical speed (ft/min)
+const uint16_t ID_OAT = 0x2A;				// outside air temperature (C x 10)
+const uint16_t ID_STATIC_PRESSURE = 0x2B;	// static pressure (hPa x 10), ...
+const uint16_t ID_QNH_FIRST = 0x2C;			// the shared QNH, from any device, 0x2C to 0x2F
+const uint16_t ID_QNH_LAST = 0x2F;
+const uint16_t ID_AHRS_ORIENT = 0x48;		// heading, pitch, roll, turn rate (degrees x 10)
+const uint16_t ID_AHRS_ACCEL = 0x49;		// acceleration X, Y, Z (m/s^2 x 100)
+const uint16_t ID_GPS_SPEED_TRACK = 0x64;	// ground speed (kt), GPS altitude (ft), true and magnetic track (degrees)
+const uint16_t ID_TIME_SYNC = 0x66;			// year, month, day, hour, minute, second (UTC)
+
+const int16_t NO_VALUE = 0x7FFF;			// the "no value" marker
+const int32_t NO_VALUE_32 = 0x7FFFFFFF;
+
+// Turn rate from the AHRS, degrees a second (not shown yet)
+static float turnRate = 0.0;
+
+// Little endian numbers in a frame's data bytes
+int16_t int16At(const uint8_t *b, int i) {
+	return (int16_t)(b[i] | (b[i + 1] << 8));
+}
+int32_t int32At(const uint8_t *b, int i) {
+	return (int32_t)((uint32_t)b[i] | ((uint32_t)b[i + 1] << 8) | ((uint32_t)b[i + 2] << 16) | ((uint32_t)b[i + 3] << 24));
+}
+
+/*****************************************************************************
+ * Decode one CAN frame (8 data bytes) into the display's variables. Frames
+ * this display does not use are ignored.
+ *****************************************************************************/
+void handleCanFrame(uint16_t id, const uint8_t *b) {
+	canFrameCount++;
+
+	if (id == ID_AIR_DATA) {
+		// The altitude is already corrected with the QNH by the AIR module.
+		// It is 4 bytes (2 to 5), as aio_server.py reads it ("<hlh"); the
+		// table in Can Docs.md still shows 3.
+		int16_t speed = int16At(b, 0);
+		int32_t feet = int32At(b, 2);
+		int16_t climb = int16At(b, 6);
+		if (speed != NO_VALUE) airspeed = speed;
+		if (feet != NO_VALUE_32) altitude = feet;
+		if (climb != NO_VALUE) verticalSpeed = climb;
+
+	} else if (id == ID_OAT) {
+		int16_t tenths = int16At(b, 0);
+		if (tenths != NO_VALUE) oat = tenths / 10.0;
+
+	} else if (id == ID_STATIC_PRESSURE) {
+		int16_t tenths = int16At(b, 0);
+		if (tenths != NO_VALUE) staticPressure = tenths / 10.0;
+
+	} else if (id >= ID_QNH_FIRST && id <= ID_QNH_LAST) {
+		// Bytes 0-1: hPa; bytes 2-3: inches of mercury x 400 (x 100, x 4)
+		int16_t x400 = int16At(b, 2);
+		if (x400 > 0 && x400 != NO_VALUE) qnh = x400 / 400.0;
+
+	} else if (id == ID_AHRS_ORIENT) {
+		// Already in the aircraft's directions (as the Pi EFIS uses them)
+		int16_t h = int16At(b, 0), p = int16At(b, 2), r = int16At(b, 4), t = int16At(b, 6);
+		if (h != NO_VALUE) heading = h / 10.0;
+		if (p != NO_VALUE) pitch = p / 10.0;
+		if (r != NO_VALUE) roll = r / 10.0;
+		if (t != NO_VALUE) turnRate = t / 10.0;
+
+	} else if (id == ID_AHRS_ACCEL) {
+		// The slip: sideways acceleration over the vertical one (in g, as the
+		// Pi EFIS's slip ball works it out). The vertical is about +981 when
+		// sitting level.
+		int16_t y = int16At(b, 2), z = int16At(b, 4);
+		if (y != NO_VALUE && z != NO_VALUE && z != 0) slip = (float)y / z;
+
+	} else if (id == ID_GPS_SPEED_TRACK) {
+		int16_t speed = int16At(b, 0), feet = int16At(b, 2), magTrack = int16At(b, 6);
+		if (speed != NO_VALUE) groundSpeed = speed;
+		if (feet != NO_VALUE) gpsAltitude = feet;
+		if (magTrack != NO_VALUE) track = magTrack;
+
+	} else if (id == ID_TIME_SYNC) {
+		// Bytes: year, month, day, hour, minute, second
+		utcHour = b[3];
+		utcMinute = b[4];
+	}
+}
+
+#ifdef SERIAL_CAN_BRIDGE
+/*****************************************************************************
+ * Read the frames the Mac sends over the USB serial port (see the top of this
+ * file). Called once a frame of the display; it takes whatever has arrived
+ * and never waits. Lines that are not a whole frame are skipped.
+ *****************************************************************************/
+int hexDigit(char c) {
+	if (c >= '0' && c <= '9') return c - '0';
+	if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+	if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+	return -1;
+}
+
+void readBridgeFrames() {
+	static char line[40];
+	static int length = 0;
+
+	while (Serial.available() > 0) {
+		char c = Serial.read();
+		if (c != '\n' && c != '\r') {
+			if (length < (int)sizeof(line) - 1) {
+				line[length++] = c;
+			}
+			continue;
+		}
+		// The end of a line: decode it
+		line[length] = 0;
+		int used = length;
+		length = 0;
+		if (used == 0) {
+			continue;
+		}
+
+		// The ID, in hex, up to the #
+		int i = 0;
+		uint16_t id = 0;
+		while (i < used && line[i] != '#') {
+			int d = hexDigit(line[i++]);
+			if (d < 0) {
+				break;
+			}
+			id = (id << 4) | d;
+		}
+		if (i >= used || line[i] != '#') {
+			continue;
+		}
+		i++;
+
+		// The data bytes, two hex digits each (short frames are padded with 0)
+		uint8_t data[8] = {};
+		int count = 0;
+		bool good = true;
+		while (i + 1 < used && count < 8) {
+			int high = hexDigit(line[i]), low = hexDigit(line[i + 1]);
+			if (high < 0 || low < 0) {
+				good = false;
+				break;
+			}
+			data[count++] = (high << 4) | low;
+			i += 2;
+		}
+		if (good) {
+			handleCanFrame(id, data);
+		}
+	}
+}
+#endif
