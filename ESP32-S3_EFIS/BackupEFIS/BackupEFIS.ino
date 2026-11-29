@@ -55,7 +55,7 @@
 #include "FreeSans9pt7b.h"			// small units (the C of the OAT)
 #include <Adafruit_seesaw.h>		// the rotary encoder (Adafruit seesaw encoder on the STEMMA QT port)
 
-#define VERSION "1.0.59"
+#define VERSION "1.0.60"
 
 /*****************************************************************************
  * Defines to help with debugging
@@ -186,13 +186,16 @@ static SemaphoreHandle_t bufferFreeSemaphore = NULL;
 // are 2 pixels inside the tape bands' vertical cuts.
 #define PITCH_CLIP_FIELDS_GAP	10
 
-// The strip of fields between the pitch ladder's clip and the heading tape:
-// each field is a black box with rounded corners and a grey outline (as the
-// bug boxes), its value in white FreeSans 12 point, right justified
-#define FIELD_BOX_TOP		(PITCH_CLIP_BOTTOM + 6)		// 345
-#define FIELD_BOX_HEIGHT	26
-#define OAT_BOX_LEFT		(HDG_BUG_BOX_INNER + 8)		// the OAT box, just right of the heading bug box
-#define OAT_BOX_WIDTH		64
+// The information strip: the rows between the bottom of the heading bug and
+// QNH boxes and the top of the heading tape are black, and hold one long box
+// (black with a grey outline and rounded corners, as the other boxes) as
+// high as those boxes, 1 pixel clear of the strip's top and bottom, as wide
+// as it can be with its corners inside the circle
+#define STRIP_TOP			(QNH_BOX_TOP + QNH_BOX_HEIGHT)	// 350, the row below the boxes
+#define STRIP_BOTTOM		(HDG_TAPE_TOP - 1)				// 379, the row above the heading tape
+#define INFO_BOX_TOP		(STRIP_TOP + 1)					// 351
+#define INFO_BOX_HEIGHT		QNH_BOX_HEIGHT					// 28
+#define INFO_BOX_MARGIN		1		// the box's bottom corners are this far inside the circle
 #define PITCH_CLIP_TOP		(CENTRE_Y - 130)											// 110
 #define PITCH_CLIP_BOTTOM	(QNH_BOX_TOP + QNH_BOX_HEIGHT - 1 - PITCH_CLIP_FIELDS_GAP)	// 339
 #define PITCH_CLIP_LEFT		(TAPE_BAND_CUT_X + 2)
@@ -2887,36 +2890,48 @@ int textAdvance(const GFXfont *font, const char *text) {
 }
 
 /*****************************************************************************
- * Draw the fields in the strip above the heading tape
+ * Draw the information strip above the heading tape
  *
- * Each field is a black box with rounded corners and a grey outline (as the
- * bug boxes) with its value in white, right justified so it does not move
- * when its digits change. For now: the outside air temperature (no label: the
- * degrees C say what it is), just right of the heading bug box.
+ * The strip's rows are black (each cut at the edge of the circle). On it is
+ * one long box, black with a grey outline and rounded corners as the other
+ * boxes, as wide as it can be with its corners inside the circle: the circle
+ * is narrowest at the box's bottom row, so that row sets the width. The
+ * black corners of the strip either side of the box are left as they are.
+ *
+ * The box will hold several pieces of information. For now it has the
+ * outside air temperature at its left end.
  *****************************************************************************/
 void drawFields() {
+	uint16_t black = rgb565(POINTER_BOX_COLOUR);
 	uint16_t white = rgb565(LINE_COLOUR);
-	canvas->fillRoundRect(OAT_BOX_LEFT, FIELD_BOX_TOP, OAT_BOX_WIDTH, FIELD_BOX_HEIGHT, BUG_BOX_RADIUS, rgb565(POINTER_BOX_COLOUR));
-	canvas->drawRoundRect(OAT_BOX_LEFT, FIELD_BOX_TOP, OAT_BOX_WIDTH, FIELD_BOX_HEIGHT, BUG_BOX_RADIUS, rgb565(VS_OUTLINE_COLOUR));
 
-	// From the right: a small C (FreeSans 9 point), a degree sign (a small
-	// circle: the fonts do not have one), then the whole degrees
+	// The black strip
+	for (int y = STRIP_TOP; y <= STRIP_BOTTOM; y++) {
+		canvas->drawFastHLine(CENTRE_X - rowHalfWidth[y], y, 2 * rowHalfWidth[y], black);
+	}
+
+	// The long box
+	const int boxBottom = INFO_BOX_TOP + INFO_BOX_HEIGHT - 1;
+	const int boxLeft = CENTRE_X - rowHalfWidth[boxBottom] + INFO_BOX_MARGIN;
+	const int boxRight = CENTRE_X + rowHalfWidth[boxBottom] - 1 - INFO_BOX_MARGIN;
+	canvas->drawRoundRect(boxLeft, INFO_BOX_TOP, boxRight - boxLeft + 1, INFO_BOX_HEIGHT, BUG_BOX_RADIUS, rgb565(VS_OUTLINE_COLOUR));
+
+	//------------------------------------------------------------------------
+	// The outside air temperature at the left end: whole degrees, a degree
+	// sign (a small circle: the fonts do not have one) and a small C
+	//------------------------------------------------------------------------
 	const int digitHeight = 17;								// FreeSans 12 point digits
-	int baseline = FIELD_BOX_TOP + (FIELD_BOX_HEIGHT + digitHeight) / 2;
-	int right = OAT_BOX_LEFT + OAT_BOX_WIDTH - 5;
-	canvas->setTextColor(white);
-
-	int cLeft = right - textAdvance(&FreeSans9pt7b, "C");
-	canvas->setFont(&FreeSans9pt7b);
-	canvas->setCursor(cLeft, baseline);
-	canvas->print("C");
-
-	int degreeX = cLeft - 4;
-	canvas->drawCircle(degreeX, baseline - digitHeight + 2, 2, white);
-
+	int baseline = INFO_BOX_TOP + (INFO_BOX_HEIGHT + digitHeight) / 2;
 	char text[8];
 	snprintf(text, sizeof(text), "%d", (int)lroundf(oat));
+	canvas->setTextColor(white);
 	canvas->setFont(&FreeSans12pt7b);
-	canvas->setCursor(degreeX - 3 - textAdvance(&FreeSans12pt7b, text), baseline);
+	int x = boxLeft + 10;
+	canvas->setCursor(x, baseline);
 	canvas->print(text);
+	x += textAdvance(&FreeSans12pt7b, text) + 3;
+	canvas->drawCircle(x, baseline - digitHeight + 2, 2, white);
+	canvas->setFont(&FreeSans9pt7b);
+	canvas->setCursor(x + 4, baseline);
+	canvas->print("C");
 }
