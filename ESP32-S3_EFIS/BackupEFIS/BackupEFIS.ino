@@ -56,7 +56,7 @@
 #include "FreeSans7pt7b.h"			// small labels in the information strip (made for this sketch, see the file)
 #include <Adafruit_seesaw.h>		// the rotary encoder (Adafruit seesaw encoder on the STEMMA QT port)
 
-#define VERSION "1.0.62"
+#define VERSION "1.0.63"
 
 /*****************************************************************************
  * Defines to help with debugging
@@ -454,6 +454,7 @@ static SemaphoreHandle_t bufferFreeSemaphore = NULL;
 #define VS_OUTLINE_COLOUR		0xA0A0A0	// grey outline of the vertical speed box and the bug boxes
 #define SETTING_COLOUR			0x20E0D0	// cyan: values the pilot sets (QNH), as the GI 275
 #define TREND_COLOUR			0xFF00FF	// magenta trend vectors (as the GI 275)
+#define GPS_TEXT_COLOUR			0xFF6AFF	// GPS readouts: magenta lightened so small digits are easy to read (as the Pi EFIS)
 #define VNE_EXCEEDED_COLOUR		0xFF0000	// red inside of the airspeed box above Vne
 #define VNE_CAUTION_COLOUR		0xFFFF00	// yellow airspeed digits when the trend reaches Vne
 
@@ -2948,8 +2949,10 @@ int textAdvance(const GFXfont *font, const char *text) {
  *    TRK 359°  GPS track, magnetic
  *    GSL 9999  GPS altitude above sea level, feet (the label is left off
  *              above 9999 feet: the fifth digit takes its place)
- * Values are white FreeSans 12 point (17 pixel digits, as the boxes above),
- * labels grey FreeSans 7 point, the units (C, Z) FreeSans 9 point lined up
+ * Values are FreeSans 12 point (17 pixel digits, as the boxes above): white
+ * for the OAT and the time, magenta for the GPS readouts (GS, TRK, GSL,
+ * their labels too), as the Pi EFIS. Labels FreeSans 7 point (grey, or
+ * magenta for the GPS readouts), the units (C, Z) FreeSans 9 point lined up
  * with the top of the digits. Each field has a fixed width (its widest
  * value) and its value is right justified in it, so nothing moves.
  *****************************************************************************/
@@ -2999,23 +3002,33 @@ void drawFields() {
 	// a degree sign, a unit lined up with the top of the digits, and a label
 	// centred on the digits
 	//------------------------------------------------------------------------
+	// The colour of the field being drawn: white for the air data and the
+	// time (as the Pi EFIS's UTC box), magenta for the GPS readouts (GS,
+	// TRK, GSL: value, label and degree sign, as the Pi EFIS)
+	uint16_t colour = white;
+	uint16_t labelColour = grey;
+	auto useGpsColours = [&]() {
+		colour = rgb565(GPS_TEXT_COLOUR);
+		labelColour = colour;
+	};
+
 	auto valueEndingAt = [&](const char *text, int right) -> int {
 		int left = right - textAdvance(valueFont, text);
 		canvas->setFont(valueFont);
-		canvas->setTextColor(white);
+		canvas->setTextColor(colour);
 		canvas->setCursor(left, baseline);
 		canvas->print(text);
 		return left;
 	};
 	auto degreeAt = [&](int left) {
-		canvas->drawCircle(left + 3, digitTop + 2, 2, white);
+		canvas->drawCircle(left + 3, digitTop + 2, 2, colour);
 	};
 	auto unitAt = [&](const char *text, int left) {
 		int16_t bx, by;
 		uint16_t bw, bh;
 		canvas->setFont(unitFont);
 		canvas->getTextBounds(text, 0, 0, &bx, &by, &bw, &bh);
-		canvas->setTextColor(white);
+		canvas->setTextColor(colour);
 		canvas->setCursor(left, digitTop - by);
 		canvas->print(text);
 	};
@@ -3024,7 +3037,7 @@ void drawFields() {
 		uint16_t bw, bh;
 		canvas->setFont(labelFont);
 		canvas->getTextBounds(text, 0, 0, &bx, &by, &bw, &bh);
-		canvas->setTextColor(grey);
+		canvas->setTextColor(labelColour);
 		canvas->setCursor(right - textAdvance(labelFont, text), digitTop + (digitHeight - bh) / 2 - by);
 		canvas->print(text);
 	};
@@ -3054,7 +3067,9 @@ void drawFields() {
 	valueEndingAt(text, right - zWidth - INFO_UNIT_GAP);
 	x = barAfter(right);
 
-	// 3. GS: the label, then the ground speed in knots
+	// 3. GS: the label, then the ground speed in knots (from here on, the GPS
+	// readouts, in magenta)
+	useGpsColours();
 	right = x + fieldWidth[2];
 	snprintf(text, sizeof(text), "%d", (int)lroundf(groundSpeed));
 	int left = valueEndingAt(text, right);
