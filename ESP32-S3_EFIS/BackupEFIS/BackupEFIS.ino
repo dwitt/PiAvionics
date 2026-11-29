@@ -28,6 +28,10 @@
  * 2.1" 480 x 480 round TTL TFT display (TL021WVC02)
  *
  * Arduino core: esp32:esp32 3.3.x (board: Adafruit Qualia ESP32-S3 RGB666)
+ * Build with Tools > USB Mode: "Hardware CDC and JTAG" (and USB CDC On Boot:
+ * Enabled). With the default TinyUSB mode the uploads often got stuck in the
+ * bootloader and needed the BOOT and RESET buttons. With arduino-cli:
+ *    --fqbn esp32:esp32:adafruit_qualia_s3_rgb666:USBMode=hwcdc,CDCOnBoot=cdc
  * The 4.0 alpha core does not work with the GFX library.
  *****************************************************************************/
 
@@ -38,7 +42,7 @@
 #include "FreeSansBold12pt7b.h"	// font for the pitch ladder and tape labels
 #include "FreeSansBold18pt7b.h"	// font for the airspeed in the pointer box
 
-#define VERSION "1.0.10"
+#define VERSION "1.0.11"
 
 /*****************************************************************************
  * Defines to help with debugging
@@ -187,7 +191,7 @@ static SemaphoreHandle_t bufferFreeSemaphore = NULL;
 #define SPEED_PIXELS_PER_KNOT	3.8		// about 60 knots from top to bottom
 #define SPEED_TAPE_MIN		20		// the tape starts at 20 knots (as the GI 275)
 
-#define SPEED_STRIP_WIDTH	20		// colour strip, inwards from the edge of the circle (reaches the pointer box)
+#define SPEED_STRIP_WIDTH	14		// colour strip, inwards from the edge of the circle
 #define SPEED_MINOR_PAST	5		// a 5 knot tick sticks out this far past the strip
 #define SPEED_MAJOR_PAST	16		// a 10 knot tick sticks out this far past the strip
 #define SPEED_LABEL_PAST	22		// labels (every 20 knots) start this far past the strip
@@ -225,8 +229,8 @@ static SemaphoreHandle_t bufferFreeSemaphore = NULL;
 // Airspeed tape colour strip (the usual airspeed indicator colours)
 #define SPEED_RED_COLOUR		0xFF0000	// below Vso and above Vne
 #define SPEED_WHITE_COLOUR		0xFFFFFF	// flap operating range, Vso to Vfe
-#define SPEED_GREEN_COLOUR		0x00C000	// normal operating range, Vs1 to Vno
-#define SPEED_YELLOW_COLOUR		0xFFFF00	// caution range, Vno to Vne
+#define SPEED_GREEN_COLOUR		0x08A040	// normal operating range, Vs1 to Vno (the GI 275's green)
+#define SPEED_YELLOW_COLOUR		0xE0C820	// caution range, Vno to Vne (a little deeper, so white shows on it)
 #define POINTER_BOX_COLOUR		0x000000	// black inside of the airspeed pointer box
 
 /*****************************************************************************
@@ -1072,6 +1076,9 @@ void drawAirspeedTape() {
 		int stripEnd = left + SPEED_STRIP_WIDTH;
 		bool major = (knots % 10 == 0);
 		int right = stripEnd + (major ? SPEED_MAJOR_PAST : SPEED_MINOR_PAST);
+		// A black edge one pixel round the tick (as the GI 275), so it
+		// shows up on the yellow and white parts of the strip and on the sky
+		canvas->fillRect(left, y - 2, right - left + 1, 4, rgb565(OUTLINE_COLOUR));
 		canvas->fillRect(left, y - 1, right - left, 2, white);
 
 		if (knots % SPEED_LABEL_EVERY == 0) {
