@@ -37,7 +37,7 @@
 #include "FreeSansBold12pt7b.h"	// font for the pitch ladder and tape labels
 #include "FreeSansBold18pt7b.h"	// font for the airspeed in the pointer box
 
-#define VERSION "1.0.7"
+#define VERSION "1.0.8"
 
 /*****************************************************************************
  * Defines to help with debugging
@@ -165,28 +165,28 @@ static SemaphoreHandle_t bufferFreeSemaphore = NULL;
 #define SLIP_MAX_PIXELS		40		// limit of the sideways movement
 
 //----------------------------------------------------------------------------
-// Airspeed tape, on the left. From the edge of the display inwards: the
-// colour strip, the tick marks, the labels. The pointer box with the
-// indicated airspeed is across the middle, pointing at the strip.
-// The tape shows 60 knots from top to bottom (as the GI 275 with the
-// +/- 2000 fpm vertical speed range).
+// Airspeed tape, on the left, hugging the edge of the display (as the GI 275).
+// The colour strip runs round the inside of the edge of the circle. The tick
+// marks are horizontal lines that start at the edge of the circle (over the
+// strip) and stick out past the strip, so they follow the curve as well.
+// The labels follow the curve the same way. The pointer box with the
+// indicated airspeed is across the middle, its notch reaching into the strip.
+// The sizes were measured from the photo of the GI 275 (EFIS.png).
 //----------------------------------------------------------------------------
-#define SPEED_TAPE_TOP		140		// top of the tape window
-#define SPEED_TAPE_BOTTOM	340		// bottom of the tape window
-#define SPEED_TAPE_KNOTS	60		// knots shown from top to bottom
-#define SPEED_PIXELS_PER_KNOT	((float)(SPEED_TAPE_BOTTOM - SPEED_TAPE_TOP) / SPEED_TAPE_KNOTS)
+#define SPEED_TAPE_TOP		112		// top of the tape window
+#define SPEED_TAPE_BOTTOM	330		// bottom of the tape window
+#define SPEED_PIXELS_PER_KNOT	3.8		// about 60 knots from top to bottom
 #define SPEED_TAPE_MIN		20		// the tape starts at 20 knots (as the GI 275)
 
-#define SPEED_STRIP_X		42		// left edge of the colour strip
-#define SPEED_STRIP_WIDTH	8
-#define SPEED_TICK_X		(SPEED_STRIP_X + SPEED_STRIP_WIDTH)	// tick marks start at the strip
-#define SPEED_MAJOR_TICK	14		// every 10 knots, with a label
-#define SPEED_MINOR_TICK	8		// every 5 knots in between
-#define SPEED_LABEL_X		70		// left edge of the labels
+#define SPEED_STRIP_WIDTH	12		// colour strip, inwards from the edge of the circle
+#define SPEED_MINOR_PAST	5		// a 5 knot tick sticks out this far past the strip
+#define SPEED_MAJOR_PAST	16		// a 10 knot tick sticks out this far past the strip
+#define SPEED_LABEL_PAST	22		// labels (every 20 knots) start this far past the strip
+#define SPEED_LABEL_EVERY	20		// knots between labels
 
-#define SPEED_BOX_LEFT		58		// pointer box, left edge (the notch points left from here)
-#define SPEED_BOX_RIGHT		140		// pointer box, right edge
-#define SPEED_BOX_HALF		20		// pointer box, half height
+#define SPEED_BOX_LEFT		22		// pointer box, left edge (the notch points left from here)
+#define SPEED_BOX_RIGHT		113		// pointer box, right edge
+#define SPEED_BOX_HALF		18		// pointer box, half height
 #define SPEED_BOX_NOTCH		10		// how far the notch sticks out to the left
 
 /*****************************************************************************
@@ -943,8 +943,11 @@ void drawAircraftSymbol() {
  * of the tape inside the tape window (SPEED_TAPE_TOP to SPEED_TAPE_BOTTOM) is
  * drawn. The tape has no background: the sky and ground show through.
  *
- * Draws only inside its own area on the left of the display (x from
- * SPEED_STRIP_X - SPEED_BOX_NOTCH to SPEED_BOX_RIGHT).
+ * Everything on the tape is placed from the edge of the circle on its row
+ * (circleLeft() below), which is what makes the tape follow the curve.
+ *
+ * Draws only inside its own area on the left of the display (x up to
+ * SPEED_BOX_RIGHT).
  *****************************************************************************/
 void drawAirspeedTape() {
 	// Screen y of a speed on the tape: the current airspeed is at the centre,
@@ -952,52 +955,77 @@ void drawAirspeedTape() {
 	auto speedToY = [](float knots) -> float {
 		return CENTRE_Y - (knots - airspeed) * SPEED_PIXELS_PER_KNOT;
 	};
-
-	//------------------------------------------------------------------------
-	// The colour strip, one coloured band per speed range. Each band is cut
-	// to the tape window and to the bottom of the tape (SPEED_TAPE_MIN).
-	//------------------------------------------------------------------------
-	auto drawBand = [&](float fromKnots, float toKnots, uint32_t colour, int x, int width) {
-		fromKnots = max(fromKnots, (float)SPEED_TAPE_MIN);
-		int yTop = (int)lroundf(speedToY(toKnots));		// higher speed is higher up
-		int yBottom = (int)lroundf(speedToY(fromKnots));
-		yTop = max(yTop, SPEED_TAPE_TOP);
-		yBottom = min(yBottom, SPEED_TAPE_BOTTOM);
-		if (yBottom > yTop) {
-			canvas->fillRect(x, yTop, width, yBottom - yTop, rgb565(colour));
-		}
+	// The speed on the tape at screen row y (the reverse of speedToY)
+	auto yToSpeed = [](int y) -> float {
+		return airspeed + (CENTRE_Y - y) / SPEED_PIXELS_PER_KNOT;
 	};
-	const float topOfTape = 999;		// "all the way up" for the red above Vne
+	// The first visible pixel of row y at the left edge of the circle
+	auto circleLeft = [](int y) -> int {
+		return CENTRE_X - rowHalfWidth[y];
+	};
 
-	// Red below Vso and above Vne, green and yellow across the full width
-	drawBand(SPEED_TAPE_MIN, settings.vso, SPEED_RED_COLOUR, SPEED_STRIP_X, SPEED_STRIP_WIDTH);
-	drawBand(settings.vs1, settings.vno, SPEED_GREEN_COLOUR, SPEED_STRIP_X, SPEED_STRIP_WIDTH);
-	drawBand(settings.vno, settings.vne, SPEED_YELLOW_COLOUR, SPEED_STRIP_X, SPEED_STRIP_WIDTH);
-	drawBand(settings.vne, topOfTape, SPEED_RED_COLOUR, SPEED_STRIP_X, SPEED_STRIP_WIDTH);
-	// The white flap range is half the width, on the outer side, so the green
-	// still shows beside it where the two overlap (Vs1 to Vfe)
-	drawBand(settings.vso, settings.vfe, SPEED_WHITE_COLOUR, SPEED_STRIP_X, SPEED_STRIP_WIDTH / 2);
-
-	//------------------------------------------------------------------------
-	// Tick marks every 5 knots and labels every 10 knots. Only the speeds
-	// that are in the tape window are drawn.
-	//------------------------------------------------------------------------
 	uint16_t white = rgb565(LINE_COLOUR);
+
+	//------------------------------------------------------------------------
+	// The colour strip, drawn a row at a time: each row is coloured by the
+	// speed on the tape at that row, from the edge of the circle inwards.
+	// The white flap range only takes the outer half of the strip, so the
+	// green still shows beside it where the two overlap (Vs1 to Vfe).
+	//------------------------------------------------------------------------
+	uint16_t red = rgb565(SPEED_RED_COLOUR);
+	uint16_t green = rgb565(SPEED_GREEN_COLOUR);
+	uint16_t yellow = rgb565(SPEED_YELLOW_COLOUR);
+
+	for (int y = SPEED_TAPE_TOP; y <= SPEED_TAPE_BOTTOM; y++) {
+		float knots = yToSpeed(y);
+		if (knots < SPEED_TAPE_MIN) {
+			continue;					// below the bottom of the tape: no strip
+		}
+
+		// colour of the full width of the strip (0 = nothing)
+		uint16_t colour = 0;
+		bool hasColour = true;
+		if (knots < settings.vso || knots >= settings.vne) {
+			colour = red;
+		} else if (knots >= settings.vno) {
+			colour = yellow;
+		} else if (knots >= settings.vs1) {
+			colour = green;
+		} else {
+			hasColour = false;			// between Vso and Vs1 there is only the white
+		}
+
+		int left = circleLeft(y);
+		if (hasColour) {
+			canvas->drawFastHLine(left, y, SPEED_STRIP_WIDTH, colour);
+		}
+		if (knots >= settings.vso && knots < settings.vfe) {
+			canvas->drawFastHLine(left, y, SPEED_STRIP_WIDTH / 2, white);
+		}
+	}
+
+	//------------------------------------------------------------------------
+	// Tick marks every 5 knots, labels every 20 knots. A tick is a horizontal
+	// line 2 pixels high from the edge of the circle to past the strip.
+	//------------------------------------------------------------------------
 	canvas->setFont(&FreeSansBold12pt7b);
 	canvas->setTextColor(white);
 
-	float lowestShown = airspeed - SPEED_TAPE_KNOTS / 2.0;
+	float lowestShown = yToSpeed(SPEED_TAPE_BOTTOM);
+	float highestShown = yToSpeed(SPEED_TAPE_TOP);
 	int firstTick = max(SPEED_TAPE_MIN, ((int)floorf(lowestShown / 5) + 1) * 5);
-	for (int knots = firstTick; knots <= airspeed + SPEED_TAPE_KNOTS / 2.0; knots += 5) {
+	for (int knots = firstTick; knots <= highestShown; knots += 5) {
 		int y = (int)lroundf(speedToY(knots));
 		if (y < SPEED_TAPE_TOP || y > SPEED_TAPE_BOTTOM) {
 			continue;
 		}
+		int left = circleLeft(y);
+		int stripEnd = left + SPEED_STRIP_WIDTH;
 		bool major = (knots % 10 == 0);
-		int length = major ? SPEED_MAJOR_TICK : SPEED_MINOR_TICK;
-		canvas->fillRect(SPEED_TICK_X, y - 1, length, 2, white);	// 2 pixel tick
+		int right = stripEnd + (major ? SPEED_MAJOR_PAST : SPEED_MINOR_PAST);
+		canvas->fillRect(left, y - 1, right - left, 2, white);
 
-		if (major) {
+		if (knots % SPEED_LABEL_EVERY == 0) {
 			// Label, centred on the tick vertically, if all of it fits in
 			// the tape window
 			char label[5];
@@ -1007,7 +1035,7 @@ void drawAirspeedTape() {
 			canvas->getTextBounds(label, 0, 0, &boxX, &boxY, &boxW, &boxH);
 			int top = y - boxH / 2;
 			if (top >= SPEED_TAPE_TOP && top + boxH <= SPEED_TAPE_BOTTOM) {
-				canvas->setCursor(SPEED_LABEL_X - boxX, top - boxY);
+				canvas->setCursor(stripEnd + SPEED_LABEL_PAST - boxX, top - boxY);
 				canvas->print(label);
 			}
 		}
