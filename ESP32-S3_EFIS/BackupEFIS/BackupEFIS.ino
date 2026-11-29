@@ -54,7 +54,7 @@
 #include "FreeSans14pt7b.h"		// heading tape labels (made for this sketch, see the file)
 #include <Adafruit_seesaw.h>		// the rotary encoder (Adafruit seesaw encoder on the STEMMA QT port)
 
-#define VERSION "1.0.48"
+#define VERSION "1.0.49"
 
 /*****************************************************************************
  * Defines to help with debugging
@@ -2192,19 +2192,24 @@ void drawHeadingTape() {
 	}
 	char text[4];
 	snprintf(text, sizeof(text), "%03d", whole);
+	// The digits are placed by the font's digit spacing and centred on the
+	// width of "000" (as the Pi EFIS), so they stay in the same places
+	// whatever the heading (centring on the digits' own shapes moved them
+	// about, a 1 being narrower than an 8)
 	canvas->setFont(&FreeSansBold18pt7b);
 	int16_t boxX, boxY;
 	uint16_t boxW, boxH;
-	canvas->getTextBounds(text, 0, 0, &boxX, &boxY, &boxW, &boxH);
+	canvas->getTextBounds("000", 0, 0, &boxX, &boxY, &boxW, &boxH);
+	const int digitsWidth = textAdvance(&FreeSansBold18pt7b, "000");
 	const int degreeSignSpace = 8;				// room for the small circle after the digits
-	int textLeft = CENTRE_X - (boxW + degreeSignSpace) / 2;
+	int textLeft = CENTRE_X - (digitsWidth + degreeSignSpace) / 2;
 	int textTop = boxTop + (HDG_BOX_HEIGHT - boxH) / 2 + 1;
-	canvas->setCursor(textLeft - boxX, textTop - boxY);
+	canvas->setCursor(textLeft, textTop - boxY);
 	canvas->print(text);
 
 	// The degree sign (the fonts do not have one): a small circle, 2 pixels
 	// thick, level with the top of the digits
-	int signX = textLeft + boxW + degreeSignSpace / 2 + 1;
+	int signX = textLeft + digitsWidth + degreeSignSpace / 2 - 1;
 	canvas->drawCircle(signX, textTop + 3, 3, white);
 	canvas->drawCircle(signX, textTop + 3, 2, white);
 }
@@ -2704,6 +2709,22 @@ void drawBugBoxes() {
 		return groupLeft + boxW + BUG_SYMBOL_GAP;
 	};
 
+	// The same, but right justified: the symbol ends at "right" and the value
+	// ends BUG_SYMBOL_GAP before it, so the symbol never moves and the value
+	// only grows or shrinks on its left. The value is placed by the font's
+	// digit spacing (textAdvance), not by the shape of its digits, so a
+	// narrow 1 does not move anything either. Returns where the symbol starts.
+	auto valueAndSymbolRight = [&](const char *text, int right, int symbolWidth, int y) -> int {
+		int16_t boxX, boxY;
+		uint16_t boxW, boxH;
+		canvas->getTextBounds(text, 0, 0, &boxX, &boxY, &boxW, &boxH);
+		int symbolLeft = right - symbolWidth + 1;
+		int textEnd = symbolLeft - BUG_SYMBOL_GAP;
+		canvas->setCursor(textEnd - textAdvance(&FreeSans12pt7b, text), y - boxH / 2 - boxY);
+		canvas->print(text);
+		return symbolLeft;
+	};
+
 	char text[8];
 	// The small side bug symbols: 5 pixels wide and 13 high with a 3 pixel
 	// notch (about the size of the Pi EFIS's selected altitude symbol)
@@ -2713,7 +2734,7 @@ void drawBugBoxes() {
 
 	// Selected airspeed, top left, with a small speed bug (notch on the right)
 	snprintf(text, sizeof(text), "%d", (int)lroundf(speedBug));
-	int symbolLeft = valueAndSymbol(text, leftVisible + 4, BUG_BOX_INNER - 2, symbolWidth, midY);
+	int symbolLeft = valueAndSymbolRight(text, BUG_BOX_INNER - 5, symbolWidth, midY);
 	int symbolOuter = symbolLeft;
 	drawSideBug(symbolLeft + symbolWidth - symbolNotch, midY, true, symbolHalf, symbolNotch,
 		[symbolOuter](int) { return symbolOuter; }, cyan);
@@ -2743,7 +2764,7 @@ void drawBugBoxes() {
 	const int headingSymbolHeight = 5;
 	const int headingSymbolNotch = 3;
 	int y = QNH_BOX_TOP + QNH_BOX_HEIGHT / 2;
-	symbolLeft = valueAndSymbol(text, left, right, 2 * headingSymbolHalf + 1, y);
+	symbolLeft = valueAndSymbolRight(text, right - 5, 2 * headingSymbolHalf + 1, y);
 	drawDownBug(symbolLeft + headingSymbolHalf, y - headingSymbolHeight / 2, y + headingSymbolHeight / 2,
 		headingSymbolHalf, headingSymbolNotch, cyan);
 }
@@ -2777,4 +2798,19 @@ void drawEdgeBox(bool leftSide, int top, int height, int inner, uint16_t outline
 			canvas->drawPixel(start, row, outline);
 		}
 	}
+}
+
+//----------------------------------------------------------------------------
+// The width of text by the font's spacing: the sum of each character's
+// advance (how far the cursor moves after it). For the digits of these fonts
+// it is the same for every digit, unlike the width of their shapes.
+//----------------------------------------------------------------------------
+int textAdvance(const GFXfont *font, const char *text) {
+	int width = 0;
+	for (const char *c = text; *c; c++) {
+		if (*c >= font->first && *c <= font->last) {
+			width += font->glyph[*c - font->first].xAdvance;
+		}
+	}
+	return width;
 }
