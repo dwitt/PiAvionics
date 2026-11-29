@@ -54,7 +54,7 @@
 #include "FreeSans14pt7b.h"		// heading tape labels (made for this sketch, see the file)
 #include <Adafruit_seesaw.h>		// the rotary encoder (Adafruit seesaw encoder on the STEMMA QT port)
 
-#define VERSION "1.0.52"
+#define VERSION "1.0.53"
 
 /*****************************************************************************
  * Defines to help with debugging
@@ -304,10 +304,10 @@ static SemaphoreHandle_t bufferFreeSemaphore = NULL;
 // per minute with an up or down arrow, e.g. an up arrow and 0.6 for a climb
 // of 600 feet per minute (as the GI 275)
 #define VS_BOX_LEFT			360
-#define VS_BOX_RIGHT		424
+#define VS_BOX_RIGHT		430		// wide enough for an arrow and 0.00
 #define VS_BOX_TOP			(CENTRE_Y + ALT_BOX_HALF + 3)
 #define VS_BOX_HEIGHT		26
-#define VS_ZERO_BAND		50		// within this many feet per minute it shows 0.0 and no arrow
+#define VS_ZERO_BAND		10		// within this many feet per minute it shows 0.00 and no arrow
 
 //----------------------------------------------------------------------------
 // Heading tape along the bottom (as the GI 275): a dark band with a tick
@@ -1399,14 +1399,16 @@ void drawRollPointer() {
 	int16_t baseY = tipY + ROLL_POINTER_SIZE;
 	int16_t half = ROLL_POINTER_SIZE / 2;
 
+	// A black triangle 1 pixel bigger all round, then the yellow on top, so
+	// the border shows clearly (as the Pi EFIS)
+	canvas->fillTriangle(CENTRE_X, tipY - 2, CENTRE_X - half - 2, baseY + 1, CENTRE_X + half + 2, baseY + 1, rgb565(OUTLINE_COLOUR));
 	canvas->fillTriangle(CENTRE_X, tipY, CENTRE_X - half, baseY, CENTRE_X + half, baseY, rgb565(POINTER_COLOUR));
-	canvas->drawTriangle(CENTRE_X, tipY, CENTRE_X - half, baseY, CENTRE_X + half, baseY, rgb565(OUTLINE_COLOUR));
 }
 
 /*****************************************************************************
  * Draw the slip/skid trapezoid
- * A white trapezoid just under the roll pointer, the same width as the base
- * of the pointer. It moves sideways with the slip (sideways acceleration).
+ * A yellow trapezoid with a black border just under the roll pointer (as the
+ * Pi EFIS), the same width as the base of the pointer. It moves sideways with the slip (sideways acceleration).
  *****************************************************************************/
 void drawSlipSkid() {
 	int16_t offset = (int16_t)lroundf(slip * SLIP_PIXELS_PER_G);
@@ -1418,16 +1420,20 @@ void drawSlipSkid() {
 	int16_t bottomHalf = topHalf + 4;				// bottom edge a little wider
 	int16_t x = CENTRE_X + offset;
 
-	uint16_t white = rgb565(LINE_COLOUR);
+	uint16_t yellow = rgb565(POINTER_COLOUR);
 	uint16_t black = rgb565(OUTLINE_COLOUR);
 
-	// The trapezoid is filled as two triangles, then outlined
-	canvas->fillTriangle(x - topHalf, top, x + topHalf, top, x + bottomHalf, top + height, white);
-	canvas->fillTriangle(x - topHalf, top, x + bottomHalf, top + height, x - bottomHalf, top + height, white);
-	canvas->drawLine(x - topHalf, top, x + topHalf, top, black);
-	canvas->drawLine(x + topHalf, top, x + bottomHalf, top + height, black);
-	canvas->drawLine(x + bottomHalf, top + height, x - bottomHalf, top + height, black);
-	canvas->drawLine(x - bottomHalf, top + height, x - topHalf, top, black);
+	// Yellow with a black border (as the Pi EFIS): the trapezoid 1 pixel
+	// bigger all round in black, then the yellow on top. Each is filled as
+	// two triangles.
+	auto trapezoid = [&](int grow, uint16_t colour) {
+		int t = top - grow, b = top + height + grow;
+		int th = topHalf + grow, bh = bottomHalf + grow;
+		canvas->fillTriangle(x - th, t, x + th, t, x + bh, b, colour);
+		canvas->fillTriangle(x - th, t, x + bh, b, x - bh, b, colour);
+	};
+	trapezoid(1, black);
+	trapezoid(0, yellow);
 }
 
 /*****************************************************************************
@@ -1971,10 +1977,10 @@ void drawAltitudePointerBox() {
 /*****************************************************************************
  * Draw the vertical speed box (under the altitude pointer box)
  *
- * As the GI 275: thousands of feet per minute with one decimal, and an
- * arrow pointing up for a climb or down for a descent, e.g. an up arrow and
- * 0.6 for 600 feet per minute up. Close to zero it shows the letters V and S
- * (one above the other) and 0.0.
+ * Thousands of feet per minute with two decimals (the GI 275 shows one),
+ * and an arrow pointing up for a climb or down for a descent, e.g. an up
+ * arrow and 0.62 for 620 feet per minute up. Close to zero it shows the
+ * letters V and S (one above the other) and 0.00.
  *****************************************************************************/
 void drawVerticalSpeedBox() {
 	uint16_t white = rgb565(LINE_COLOUR);
@@ -1999,29 +2005,34 @@ void drawVerticalSpeedBox() {
 		canvas->setCursor(arrowX - 2, midY + 1);
 		canvas->print("S");
 	} else {
+		// A thin arrow: a 2 pixel shaft (columns arrowX - 1 and arrowX) and a
+		// head 4 pixels wider on each side, drawn as two halves so it is
+		// centred on the shaft
 		int direction = (verticalSpeed > 0) ? -1 : 1;	// -1 is up on the screen
 		int tipY = midY + direction * 9;
 		int tailY = midY - direction * 9;
-		canvas->fillRect(arrowX - 1, min(tipY, tailY), 3, 18, white);					// the shaft
-		canvas->fillTriangle(arrowX, tipY, arrowX - 5, tipY - direction * 6,
-			arrowX + 5, tipY - direction * 6, white);									// the head
+		int headBaseY = tipY - direction * 6;
+		canvas->fillRect(arrowX - 1, min(tipY, tailY), 2, 18, white);					// the shaft
+		canvas->fillTriangle(arrowX - 1, tipY, arrowX - 5, headBaseY, arrowX - 1, headBaseY, white);	// left half of the head
+		canvas->fillTriangle(arrowX, tipY, arrowX + 4, headBaseY, arrowX, headBaseY, white);			// right half
 	}
 
 	//------------------------------------------------------------------------
-	// The value: thousands of feet per minute, one decimal, right aligned
+	// The value: thousands of feet per minute, two decimals (10 feet per
+	// minute), right aligned by the font's digit spacing
 	//------------------------------------------------------------------------
 	float thousands = fabsf(verticalSpeed) / 1000.0;
 	if (fabsf(verticalSpeed) < VS_ZERO_BAND) {
 		thousands = 0.0;
 	}
 	char text[8];
-	snprintf(text, sizeof(text), "%.1f", thousands);
+	snprintf(text, sizeof(text), "%.2f", thousands);
 	canvas->setFont(&FreeSans12pt7b);			// regular (not bold), as the tape labels
 	canvas->setTextColor(white);
 	int16_t boxX, boxY;
 	uint16_t boxW, boxH;
 	canvas->getTextBounds(text, 0, 0, &boxX, &boxY, &boxW, &boxH);
-	canvas->setCursor(VS_BOX_RIGHT - 4 - boxW - boxX, midY - boxH / 2 - boxY);
+	canvas->setCursor(VS_BOX_RIGHT - 4 - textAdvance(&FreeSans12pt7b, text), midY - boxH / 2 - boxY);
 	canvas->print(text);
 }
 
