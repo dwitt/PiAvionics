@@ -55,7 +55,7 @@
 #include "FreeSans7pt7b.h"			// small labels in the information strip (made for this sketch, see the file)
 #include <Adafruit_seesaw.h>		// the rotary encoder (Adafruit seesaw encoder on the STEMMA QT port)
 
-#define VERSION "1.0.79"
+#define VERSION "1.0.80"
 
 /*****************************************************************************
  * Defines to help with debugging
@@ -210,9 +210,9 @@ static SemaphoreHandle_t bufferFreeSemaphore = NULL;
 // the UTC box just left of the QNH box, and the QNH box (right). The OAT and
 // UTC boxes are black with rounded corners and a grey outline, as the bug
 // boxes, their values right justified.
-#define BOTTOM_BOX_GAP		6		// between the OAT box and the heading bug box, and the UTC box and the QNH box
+#define BOTTOM_BOX_GAP		6		// from one box's outline to the next: 5 empty pixels between every pair in the bottom row
 #define OAT_BOX_WIDTH		62
-#define UTC_BOX_WIDTH		76
+#define UTC_BOX_WIDTH		79
 #define INFO_LABEL_GAP		3		// between a label (GS, GSL) and its value
 #define INFO_UNIT_GAP		3		// between a value and a unit
 #define TRACK_MIN_SPEED		10.0	// knots: below this the GPS track is not shown (as the Pi EFIS's HSI)
@@ -384,7 +384,7 @@ static SemaphoreHandle_t bufferFreeSemaphore = NULL;
 #define BALL_TUBE_HALF_HEIGHT	(BALL_DIAMETER / 2 + 2)		// the tube is 24 pixels high
 
 // The QNH box at the bottom right, in cyan (as the GI 275)
-#define QNH_BOX_LEFT		356		// the inner side of the QNH box
+#define QNH_BOX_LEFT		360		// the inner side of the QNH box (the mirror of the heading bug box)
 #define QNH_BOX_RIGHT		446
 #define QNH_BOX_TOP			(HDG_TAPE_TOP - 1 - QNH_BOX_HEIGHT)	// 351: just above the heading tape
 #define QNH_BOX_HEIGHT		28
@@ -433,7 +433,7 @@ static SemaphoreHandle_t bufferFreeSemaphore = NULL;
 #define GSL_BOX_INNER			338		// inner edge of the GSL box (top right)
 #define TAS_BOX_INNER			112		// inner edge of the true airspeed box (under the GS box)
 #define ALT_BUG_BOX_INNER		360		// inner edge of the selected altitude box (under the GSL box): room for 5 digits
-#define HDG_BUG_BOX_INNER		112		// inner edge of the heading bug box (bottom left): room for 3 digits and a degree sign
+#define HDG_BUG_BOX_INNER		108		// inner edge of the heading bug box (bottom left): 3 digits, a degree sign and the symbol, 6 px spare
 #define BUG_BOX_RADIUS			6		// rounded inner corners
 #define BUG_SYMBOL_GAP			4		// between the value and the small bug symbol
 
@@ -3189,8 +3189,8 @@ void drawFields() {
 	// degree sign. Dashes when the GPS has failed or below TRACK_MIN_SPEED.
 	const int oatRight = HDG_BUG_BOX_INNER + BOTTOM_BOX_GAP + OAT_BOX_WIDTH - 1;
 	const int utcLeft = QNH_BOX_LEFT - BOTTOM_BOX_GAP - UTC_BOX_WIDTH + 1;
-	left = oatRight + 1 + BOTTOM_BOX_GAP;
-	right = utcLeft - 1 - BOTTOM_BOX_GAP;
+	left = oatRight + BOTTOM_BOX_GAP;
+	right = utcLeft - BOTTOM_BOX_GAP;
 	canvas->fillRoundRect(left, QNH_BOX_TOP, right - left + 1, QNH_BOX_HEIGHT, BUG_BOX_RADIUS, black);
 	canvas->drawRoundRect(left, QNH_BOX_TOP, right - left + 1, QNH_BOX_HEIGHT, BUG_BOX_RADIUS, outline);
 	uint16_t magenta = rgb565(GPS_TEXT_COLOUR);
