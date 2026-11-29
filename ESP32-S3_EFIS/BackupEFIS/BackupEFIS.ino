@@ -53,7 +53,7 @@
 #include "FreeSans18pt7b.h"
 #include "FreeSans14pt7b.h"		// heading tape labels (made for this sketch, see the file)
 
-#define VERSION "1.0.28"
+#define VERSION "1.0.29"
 
 /*****************************************************************************
  * Defines to help with debugging
@@ -128,6 +128,12 @@ static SemaphoreHandle_t bufferFreeSemaphore = NULL;
 #define CENTRE_X			240		// centre of the round display
 #define CENTRE_Y			240
 #define SCREEN_RADIUS		240		// the visible circle
+
+// The gap between the tip of each pointer box's notch and what it points at:
+// the airspeed box's tip and the edge of the display on the left, the
+// altitude box's tip and the edge on the right, and the heading box's tip and
+// the top of the heading band. The same for all three so they look alike.
+#define POINTER_EDGE_GAP	12
 
 //----------------------------------------------------------------------------
 // Attitude indicator
@@ -234,7 +240,7 @@ static SemaphoreHandle_t bufferFreeSemaphore = NULL;
 #define SPEED_LABEL_PAST	22		// labels (every 20 knots) start this far past the strip
 #define SPEED_LABEL_EVERY	20		// knots between labels
 
-#define SPEED_BOX_LEFT		22		// pointer box, left edge (the notch points left from here)
+#define SPEED_BOX_LEFT		(POINTER_EDGE_GAP + SPEED_BOX_NOTCH)	// pointer box, left edge (the notch points left from here)
 #define SPEED_BOX_RIGHT		113		// pointer box, right edge
 #define SPEED_BOX_HALF		18		// pointer box, half height
 #define SPEED_BOX_NOTCH		10		// how far the notch sticks out to the left
@@ -270,7 +276,7 @@ static SemaphoreHandle_t bufferFreeSemaphore = NULL;
 // smaller digit and the last two digits roll in 20 foot steps (00, 20, 40,
 // 60, 80) in a window on the right (as the GI 275).
 #define ALT_BOX_LEFT		360		// left edge of the box
-#define ALT_BOX_RIGHT		458		// right edge (the notch points right from here)
+#define ALT_BOX_RIGHT		(SCREEN_SIZE - POINTER_EDGE_GAP - ALT_BOX_NOTCH)	// right edge (the notch points right from here)
 #define ALT_BOX_HALF		18		// half height of the box
 #define ALT_BOX_NOTCH		10		// how far the notch sticks out to the right
 #define ALT_ROLL_LEFT		428		// left edge of the window for the last two digits
@@ -300,7 +306,7 @@ static SemaphoreHandle_t bufferFreeSemaphore = NULL;
 // The band is darkened like the bands behind the other tapes, and comes down
 // round the heading box to the box's bottom edge. The labels are lined up
 // with the bottom of the band, level with the bottom of the box.
-#define HDG_TAPE_TOP		378		// top of the band
+#define HDG_TAPE_TOP		(HDG_BOX_TOP - HDG_BOX_NOTCH - POINTER_EDGE_GAP)	// top of the band
 #define HDG_PIXELS_PER_DEGREE	2.5	// about 70 degrees either side of the middle
 #define HDG_MAJOR_TICK		19		// every 10 degrees, down from the top of the band
 #define HDG_MINOR_TICK		10		// every 5 degrees
