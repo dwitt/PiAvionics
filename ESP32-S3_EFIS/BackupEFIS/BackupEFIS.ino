@@ -52,11 +52,10 @@
 #include "FreeSans12pt7b.h"		// regular (not bold) fonts for the tape labels
 #include "FreeSans18pt7b.h"
 #include "FreeSans14pt7b.h"		// heading tape labels (made for this sketch, see the file)
-#include "FreeSans9pt7b.h"			// small units (the C of the OAT, the Z of the time)
 #include "FreeSans7pt7b.h"			// small labels in the information strip (made for this sketch, see the file)
 #include <Adafruit_seesaw.h>		// the rotary encoder (Adafruit seesaw encoder on the STEMMA QT port)
 
-#define VERSION "1.0.63"
+#define VERSION "1.0.64"
 
 /*****************************************************************************
  * Defines to help with debugging
@@ -2952,8 +2951,8 @@ int textAdvance(const GFXfont *font, const char *text) {
  * Values are FreeSans 12 point (17 pixel digits, as the boxes above): white
  * for the OAT and the time, magenta for the GPS readouts (GS, TRK, GSL,
  * their labels too), as the Pi EFIS. Labels FreeSans 7 point (grey, or
- * magenta for the GPS readouts), the units (C, Z) FreeSans 9 point lined up
- * with the top of the digits. Each field has a fixed width (its widest
+ * magenta for the GPS readouts), the units (C, Z) the same FreeSans 7 point,
+ * lined up with the top of the digits. Each field has a fixed width (its widest
  * value) and its value is right justified in it, so nothing moves.
  *****************************************************************************/
 void drawFields() {
@@ -2973,7 +2972,7 @@ void drawFields() {
 	// Sizes of the pieces (the fonts' character spacing)
 	//------------------------------------------------------------------------
 	const GFXfont *valueFont = &FreeSans12pt7b;
-	const GFXfont *unitFont = &FreeSans9pt7b;
+	const GFXfont *unitFont = &FreeSans7pt7b;				// the units (C, Z) the same size as the labels
 	const GFXfont *labelFont = &FreeSans7pt7b;
 	const int digitHeight = 17;									// FreeSans 12 point digits
 	const int degreeWidth = 6;									// the drawn degree sign and its space
