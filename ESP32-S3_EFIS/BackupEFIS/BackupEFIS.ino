@@ -52,7 +52,7 @@
 #include "FreeSans12pt7b.h"		// regular (not bold) fonts for the tape labels
 #include "FreeSans18pt7b.h"
 
-#define VERSION "1.0.24"
+#define VERSION "1.0.25"
 
 /*****************************************************************************
  * Defines to help with debugging
@@ -301,8 +301,9 @@ static SemaphoreHandle_t bufferFreeSemaphore = NULL;
 // GI 275's ADI page). The labels are lined up with the bottom of the band.
 #define HDG_TAPE_TOP		372		// top of the band
 #define HDG_PIXELS_PER_DEGREE	2.5	// about 70 degrees either side of the middle
-#define HDG_MAJOR_TICK		14		// every 10 degrees, down from the top of the band
-#define HDG_MINOR_TICK		8		// every 5 degrees
+#define HDG_MAJOR_TICK		28		// every 10 degrees, down from the top of the band
+#define HDG_MINOR_TICK		15		// every 5 degrees (just clear of the corners of a 2 digit label)
+#define HDG_LABEL_TICK		8		// a short tick above each label (every 30 degrees)
 #define HDG_LABEL_GAP		3		// gap between the bottom of a label and the bottom of the band
 #define TRACK_DIAMOND_HALF_WIDTH	6	// GPS track diamond on the heading tape
 #define TRACK_DIAMOND_HALF_HEIGHT	8
@@ -1941,6 +1942,8 @@ void drawHeadingTape() {
 				canvas->setCursor(x - boxW / 2 - boxX, bandBottom - HDG_LABEL_GAP - boxH - boxY);
 				canvas->print(label);
 			}
+			// and a short tick above it
+			canvas->fillRect(x - 1, bandTop, 2, HDG_LABEL_TICK, grey);
 		} else {
 			int length = (compass % 10 == 0) ? HDG_MAJOR_TICK : HDG_MINOR_TICK;
 			canvas->fillRect(x - 1, bandTop, 2, length, grey);
