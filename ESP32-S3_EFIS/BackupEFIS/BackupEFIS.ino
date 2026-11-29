@@ -54,7 +54,7 @@
 #include "FreeSans14pt7b.h"		// heading tape labels (made for this sketch, see the file)
 #include <Adafruit_seesaw.h>		// the rotary encoder (Adafruit seesaw encoder on the STEMMA QT port)
 
-#define VERSION "1.0.40"
+#define VERSION "1.0.41"
 
 /*****************************************************************************
  * Defines to help with debugging
@@ -366,11 +366,12 @@ static SemaphoreHandle_t bufferFreeSemaphore = NULL;
 // parks at that end of the tape.
 //----------------------------------------------------------------------------
 // The bugs are the height of the short part of the pointer boxes, and their
-// V notch is the same size as the boxes' notches, with its tip the same
-// distance from the edge: when the bug is at the pointer the box's point
-// fits into the bug's V exactly, nothing overlapping.
+// V notch is the same size and shape as the boxes' notches. The bug sits
+// EDGE_BUG_GAP further out than the box's point, so when the bug is at the
+// pointer the box's point sits in the bug's V with that gap all round.
 #define EDGE_BUG_HALF_HEIGHT	SPEED_BOX_HALF		// the bug is 37 pixels high (the same as ALT_BOX_HALF)
-#define EDGE_BUG_TIP_INSET		POINTER_EDGE_GAP	// tip of the V notch, in from the edge of the circle
+#define EDGE_BUG_GAP			2					// space between the bug and the pointer box's notch
+#define EDGE_BUG_TIP_INSET		(POINTER_EDGE_GAP - EDGE_BUG_GAP)	// tip of the V notch, in from the edge of the circle
 #define EDGE_BUG_NOTCH			SPEED_BOX_NOTCH		// depth of the notch, and half its opening (the same as ALT_BOX_NOTCH)
 
 // The heading bug: a bar along the top of the heading band with a V notch cut
@@ -2561,20 +2562,21 @@ void drawPitchLabel(int degrees, int x, int y, int align) {
 //----------------------------------------------------------------------------
 template <typename OuterEdge>
 void drawSideBug(int tipX, int y, bool leftSide, int halfHeight, int notch, OuterEdge outerEdge, uint16_t colour) {
-	int innerSide = leftSide ? tipX + notch : tipX - notch;		// the side the notch is cut into
+	// The side the notch is cut into. The bug stops just short of this line
+	// (it is where the pointer box would start), so EDGE_BUG_GAP is the true
+	// number of empty pixels between the bug and the box.
+	int innerSide = leftSide ? tipX + notch : tipX - notch;
 	for (int row = y - halfHeight; row <= y + halfHeight; row++) {
 		int d = abs(row - y);
-		// how deep the notch is on this row: one pixel more than the pointer
-		// box's notch, so the box's point fits in with no pixel shared
-		int cut = (d <= notch) ? notch - d + 1 : 0;
+		int cut = (d < notch) ? notch - d : 0;					// how deep the notch is on this row
 		int outer = outerEdge(row);
 		if (leftSide) {
-			int right = innerSide - cut;
+			int right = innerSide - cut - 1;
 			if (right >= outer) {
 				canvas->drawFastHLine(outer, row, right - outer + 1, colour);
 			}
 		} else {
-			int left = innerSide + cut;
+			int left = innerSide + cut + 1;
 			if (outer >= left) {
 				canvas->drawFastHLine(left, row, outer - left + 1, colour);
 			}
