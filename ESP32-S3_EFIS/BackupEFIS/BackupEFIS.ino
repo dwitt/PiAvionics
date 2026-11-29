@@ -54,7 +54,7 @@
 #include "FreeSans14pt7b.h"		// heading tape labels (made for this sketch, see the file)
 #include <Adafruit_seesaw.h>		// the rotary encoder (Adafruit seesaw encoder on the STEMMA QT port)
 
-#define VERSION "1.0.51"
+#define VERSION "1.0.52"
 
 /*****************************************************************************
  * Defines to help with debugging
@@ -2141,12 +2141,12 @@ void drawHeadingTape() {
 
 	//------------------------------------------------------------------------
 	// The heading bug hanging from the top of the band. If it is off the band
-	// it parks half off the screen: its centre line meets its top edge at the
-	// edge of the circle. (Drawn before the track diamond, which goes on top of
-	// it, as the Pi EFIS.)
+	// it parks with the tip of its V notch on the edge of the circle (as the
+	// side bugs park with their V tips on the edge of the boxes). (Drawn before
+	// the track diamond, which goes on top of it, as the Pi EFIS.)
 	//------------------------------------------------------------------------
 	float bugOffset = fmodf(headingBug - heading + 540.0, 360.0) - 180.0;	// -180 to 180 degrees
-	int bugEdge = rowHalfWidth[bandTop];									// furthest the bug's centre can be from the middle
+	int bugEdge = rowHalfWidth[HDG_BUG_TIP_Y] - 1;							// furthest the V tip can be from the middle
 	int bugX = CENTRE_X + constrain((int)lroundf(bugOffset * HDG_PIXELS_PER_DEGREE), -bugEdge, bugEdge);
 	drawHeadingTapeBug(bugX);
 
