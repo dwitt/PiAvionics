@@ -53,7 +53,7 @@
 #include "FreeSans18pt7b.h"
 #include "FreeSans14pt7b.h"		// heading tape labels (made for this sketch, see the file)
 
-#define VERSION "1.0.29"
+#define VERSION "1.0.30"
 
 /*****************************************************************************
  * Defines to help with debugging
@@ -320,7 +320,7 @@ static SemaphoreHandle_t bufferFreeSemaphore = NULL;
 #define HDG_BOX_TOP			402		// top of the heading box
 #define HDG_BOX_HEIGHT		32
 #define HDG_TAPE_BOTTOM		(HDG_BOX_TOP + HDG_BOX_HEIGHT + 1)	// bottom of the band (not included): level with the bottom of the box
-#define HDG_BOX_NOTCH		8		// how far the notch points up into the band
+#define HDG_BOX_NOTCH		10		// how far the notch points up into the band (as the side boxes' notches)
 
 //----------------------------------------------------------------------------
 // Slip ball under the heading box (as the Pi EFIS: a ball in a tube that is
