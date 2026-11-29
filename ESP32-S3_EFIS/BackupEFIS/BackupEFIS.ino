@@ -54,7 +54,7 @@
 #include "FreeSans14pt7b.h"		// heading tape labels (made for this sketch, see the file)
 #include <Adafruit_seesaw.h>		// the rotary encoder (Adafruit seesaw encoder on the STEMMA QT port)
 
-#define VERSION "1.0.54"
+#define VERSION "1.0.56"
 
 /*****************************************************************************
  * Defines to help with debugging
@@ -375,6 +375,7 @@ static SemaphoreHandle_t bufferFreeSemaphore = NULL;
 #define EDGE_BUG_GAP			2					// space between the bug and the pointer box's notch
 #define EDGE_BUG_TIP_INSET		(SIDE_POINTER_EDGE_GAP - EDGE_BUG_GAP)	// tip of the V notch, in from the edge of the circle
 #define EDGE_BUG_NOTCH			SPEED_BOX_NOTCH		// depth of the notch, and half its opening (the same as ALT_BOX_NOTCH)
+#define BUG_BORDER				2					// black border round the bugs, inside their outline
 
 // The heading bug works like the side bugs, turned on its side: a rectangle
 // hanging from the top of the heading band, as wide as the side bugs are
@@ -1408,7 +1409,7 @@ void drawRollPointer() {
 /*****************************************************************************
  * Draw the slip/skid trapezoid
  * A yellow trapezoid with a black border just under the roll pointer (as the
- * Pi EFIS), the same width as the base of the pointer. It moves sideways with the slip (sideways acceleration).
+ * Pi EFIS). Its sides carry on the lines of the pointer's sides. It moves sideways with the slip (sideways acceleration).
  *****************************************************************************/
 void drawSlipSkid() {
 	int16_t offset = (int16_t)lroundf(slip * SLIP_PIXELS_PER_G);
@@ -1421,21 +1422,30 @@ void drawSlipSkid() {
 	const int pointerBottom = CENTRE_Y - BANK_ARC_RADIUS + ROLL_POINTER_SIZE;	// bottom of the yellow pointer
 	const int outerTop = pointerBottom + 1 + 2;		// below the pointer's border, with 1 pixel clear
 	const int outerBottom = pointerBottom + 11;
-	int16_t top = outerTop + border;				// the yellow part
-	int16_t height = outerBottom - border - top;
-	int16_t topHalf = ROLL_POINTER_SIZE / 2;		// top edge as wide as the pointer base
-	int16_t bottomHalf = topHalf + 4;				// bottom edge a little wider
-	int16_t x = CENTRE_X + offset;
+	int top = outerTop + border;					// the yellow part
+	int bottom = outerBottom - border;
+	int x = CENTRE_X + offset;
+
+	// The trapezoid continues the roll pointer's sides: the pointer widens
+	// by half its base for every row down from its tip, so the trapezoid's
+	// half width on any row is what the pointer's would be on that row
+	const int tipY = CENTRE_Y - BANK_ARC_RADIUS;
+	const float widening = (ROLL_POINTER_SIZE / 2.0) / ROLL_POINTER_SIZE;		// pixels each side per row
+	auto halfWidthAt = [&](int y) -> float { return (y - tipY) * widening; };
+	// A border "grow" pixels wide measured across a sloping side is a little
+	// more than that measured straight across
+	const float slopeFactor = sqrtf(1 + widening * widening);
 
 	uint16_t yellow = rgb565(POINTER_COLOUR);
 	uint16_t black = rgb565(OUTLINE_COLOUR);
 
 	// Yellow with a black border (as the Pi EFIS): the trapezoid "border"
-	// pixels bigger all round in black, then the yellow on top. Each is filled as
-	// two triangles.
+	// pixels bigger all round in black, then the yellow on top. Each is filled
+	// as two triangles.
 	auto trapezoid = [&](int grow, uint16_t colour) {
-		int t = top - grow, b = top + height + grow;
-		int th = topHalf + grow, bh = bottomHalf + grow;
+		int t = top - grow, b = bottom + grow;
+		int th = (int)lroundf(halfWidthAt(t) + grow * slopeFactor);
+		int bh = (int)lroundf(halfWidthAt(b) + grow * slopeFactor);
 		canvas->fillTriangle(x - th, t, x + th, t, x + bh, b, colour);
 		canvas->fillTriangle(x - th, t, x + bh, b, x - bh, b, colour);
 	};
@@ -2666,13 +2676,13 @@ void drawEdgeBug(int y, bool leftSide) {
 	auto circleEdge = [leftSide](int row) -> int {
 		return leftSide ? CENTRE_X - rowHalfWidth[row] : CENTRE_X + rowHalfWidth[row] - 1;
 	};
-	// A black border: the whole bug in black, then the cyan 1 pixel smaller
-	// on the top, bottom and notch sides (the outer end runs off the screen).
-	// The border is inside the bug's outline, so the gap to the pointer box
-	// stays EDGE_BUG_GAP.
+	// A black border: the whole bug in black, then the cyan BUG_BORDER
+	// pixels smaller on the top, bottom and notch sides (the outer end runs
+	// off the screen). The border is inside the bug's outline, so the gap to
+	// the pointer box stays EDGE_BUG_GAP.
 	int inward = leftSide ? 1 : -1;
 	drawSideBug(tipX, y, leftSide, EDGE_BUG_HALF_HEIGHT, EDGE_BUG_NOTCH, circleEdge, rgb565(OUTLINE_COLOUR));
-	drawSideBug(tipX - inward, y, leftSide, EDGE_BUG_HALF_HEIGHT - 1, EDGE_BUG_NOTCH, circleEdge, rgb565(SETTING_COLOUR));
+	drawSideBug(tipX - inward * BUG_BORDER, y, leftSide, EDGE_BUG_HALF_HEIGHT - BUG_BORDER, EDGE_BUG_NOTCH, circleEdge, rgb565(SETTING_COLOUR));
 }
 
 //----------------------------------------------------------------------------
@@ -2694,14 +2704,15 @@ void drawDownBug(int x, int top, int bottomEdge, int halfWidth, int notch, uint1
 
 //----------------------------------------------------------------------------
 // The heading bug on the tape at x, with a black border: the bug in black,
-// then the cyan 1 pixel smaller all round, the V included (the border is
-// inside the bug's outline, so the gap to the heading box stays EDGE_BUG_GAP)
+// then the cyan BUG_BORDER pixels smaller all round, the V included (the
+// border is inside the bug's outline, so the gap to the heading box stays
+// EDGE_BUG_GAP)
 //----------------------------------------------------------------------------
 void drawHeadingTapeBug(int x) {
 	const int top = HDG_TAPE_TOP;
 	const int bottomEdge = HDG_BUG_TIP_Y + HDG_BUG_NOTCH;		// the edge the V is cut into
 	drawDownBug(x, top, bottomEdge, HDG_BUG_HALF_WIDTH, HDG_BUG_NOTCH, rgb565(OUTLINE_COLOUR));
-	drawDownBug(x, top + 1, bottomEdge - 1, HDG_BUG_HALF_WIDTH - 1, HDG_BUG_NOTCH, rgb565(SETTING_COLOUR));
+	drawDownBug(x, top + BUG_BORDER, bottomEdge - BUG_BORDER, HDG_BUG_HALF_WIDTH - BUG_BORDER, HDG_BUG_NOTCH, rgb565(SETTING_COLOUR));
 }
 
 /*****************************************************************************
@@ -2752,12 +2763,13 @@ void drawBugBoxes() {
 	// only grows or shrinks on its left. The value is placed by the font's
 	// digit spacing (textAdvance), not by the shape of its digits, so a
 	// narrow 1 does not move anything either. Returns where the symbol starts.
-	auto valueAndSymbolRight = [&](const char *text, int right, int symbolWidth, int y) -> int {
+	// afterText: room left between the value and the gap (for a degree sign)
+	auto valueAndSymbolRight = [&](const char *text, int right, int symbolWidth, int y, int afterText) -> int {
 		int16_t boxX, boxY;
 		uint16_t boxW, boxH;
 		canvas->getTextBounds(text, 0, 0, &boxX, &boxY, &boxW, &boxH);
 		int symbolLeft = right - symbolWidth + 1;
-		int textEnd = symbolLeft - BUG_SYMBOL_GAP;
+		int textEnd = symbolLeft - BUG_SYMBOL_GAP - afterText;
 		canvas->setCursor(textEnd - textAdvance(&FreeSans12pt7b, text), y - boxH / 2 - boxY);
 		canvas->print(text);
 		return symbolLeft;
@@ -2772,14 +2784,14 @@ void drawBugBoxes() {
 
 	// Selected airspeed, top left, with a small speed bug (notch on the right)
 	snprintf(text, sizeof(text), "%d", (int)lroundf(speedBug));
-	int symbolLeft = valueAndSymbolRight(text, SPEED_BUG_BOX_INNER - 5, symbolWidth, midY);
+	int symbolLeft = valueAndSymbolRight(text, SPEED_BUG_BOX_INNER - 5, symbolWidth, midY, 0);
 	int symbolOuter = symbolLeft;
 	drawSideBug(symbolLeft + symbolWidth - symbolNotch, midY, true, symbolHalf, symbolNotch,
 		[symbolOuter](int) { return symbolOuter; }, cyan);
 
 	// Selected altitude, top right, with a small altitude bug (notch on the left)
 	snprintf(text, sizeof(text), "%d", (int)lroundf(altitudeBug));
-	symbolLeft = valueAndSymbolRight(text, rightVisible - 5, symbolWidth, midY);	// right justified too
+	symbolLeft = valueAndSymbolRight(text, rightVisible - 5, symbolWidth, midY, 0);	// right justified too
 	int symbolRight = symbolLeft + symbolWidth - 1;
 	drawSideBug(symbolLeft + symbolNotch, midY, false, symbolHalf, symbolNotch,
 		[symbolRight](int) { return symbolRight; }, cyan);
@@ -2802,7 +2814,12 @@ void drawBugBoxes() {
 	const int headingSymbolHeight = 5;
 	const int headingSymbolNotch = 3;
 	int y = QNH_BOX_TOP + QNH_BOX_HEIGHT / 2;
-	symbolLeft = valueAndSymbolRight(text, right - 5, 2 * headingSymbolHalf + 1, y);
+	// The value with a degree sign after it (a small circle: the fonts do not
+	// have one), level with the top of the digits
+	const int degreeSpace = 6;
+	symbolLeft = valueAndSymbolRight(text, right - 5, 2 * headingSymbolHalf + 1, y, degreeSpace);
+	int degreeX = symbolLeft - BUG_SYMBOL_GAP - degreeSpace + 3;
+	canvas->drawCircle(degreeX, y - 6, 2, cyan);
 	drawDownBug(symbolLeft + headingSymbolHalf, y - headingSymbolHeight / 2, y + headingSymbolHeight / 2,
 		headingSymbolHalf, headingSymbolNotch, cyan);
 }
