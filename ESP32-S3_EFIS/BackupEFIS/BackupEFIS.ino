@@ -54,7 +54,7 @@
 #include "FreeSans14pt7b.h"		// heading tape labels (made for this sketch, see the file)
 #include <Adafruit_seesaw.h>		// the rotary encoder (Adafruit seesaw encoder on the STEMMA QT port)
 
-#define VERSION "1.0.53"
+#define VERSION "1.0.54"
 
 /*****************************************************************************
  * Defines to help with debugging
@@ -303,8 +303,8 @@ static SemaphoreHandle_t bufferFreeSemaphore = NULL;
 // The vertical speed box, under the altitude pointer box: thousands of feet
 // per minute with an up or down arrow, e.g. an up arrow and 0.6 for a climb
 // of 600 feet per minute (as the GI 275)
-#define VS_BOX_LEFT			360
-#define VS_BOX_RIGHT		430		// wide enough for an arrow and 0.00
+#define VS_BOX_RIGHT		(ALT_ROLL_LEFT - 2)	// 1 pixel clear of the altitude box's taller window
+#define VS_BOX_LEFT			(VS_BOX_RIGHT - 70)	// 70 pixels wide: an arrow and 0.00
 #define VS_BOX_TOP			(CENTRE_Y + ALT_BOX_HALF + 3)
 #define VS_BOX_HEIGHT		26
 #define VS_ZERO_BAND		10		// within this many feet per minute it shows 0.00 and no arrow
@@ -1414,8 +1414,15 @@ void drawSlipSkid() {
 	int16_t offset = (int16_t)lroundf(slip * SLIP_PIXELS_PER_G);
 	offset = constrain(offset, -SLIP_MAX_PIXELS, SLIP_MAX_PIXELS);
 
-	int16_t top = CENTRE_Y - BANK_ARC_RADIUS + ROLL_POINTER_SIZE + 3;	// 3 pixel gap under the pointer
-	int16_t height = 7;
+	// The trapezoid has a 2 pixel black border (as the aircraft symbol). Its
+	// border starts 1 pixel below the roll pointer's black border (which
+	// ends 1 pixel below the pointer) and ends 11 pixels below the pointer.
+	const int border = 2;
+	const int pointerBottom = CENTRE_Y - BANK_ARC_RADIUS + ROLL_POINTER_SIZE;	// bottom of the yellow pointer
+	const int outerTop = pointerBottom + 1 + 2;		// below the pointer's border, with 1 pixel clear
+	const int outerBottom = pointerBottom + 11;
+	int16_t top = outerTop + border;				// the yellow part
+	int16_t height = outerBottom - border - top;
 	int16_t topHalf = ROLL_POINTER_SIZE / 2;		// top edge as wide as the pointer base
 	int16_t bottomHalf = topHalf + 4;				// bottom edge a little wider
 	int16_t x = CENTRE_X + offset;
@@ -1423,8 +1430,8 @@ void drawSlipSkid() {
 	uint16_t yellow = rgb565(POINTER_COLOUR);
 	uint16_t black = rgb565(OUTLINE_COLOUR);
 
-	// Yellow with a black border (as the Pi EFIS): the trapezoid 1 pixel
-	// bigger all round in black, then the yellow on top. Each is filled as
+	// Yellow with a black border (as the Pi EFIS): the trapezoid "border"
+	// pixels bigger all round in black, then the yellow on top. Each is filled as
 	// two triangles.
 	auto trapezoid = [&](int grow, uint16_t colour) {
 		int t = top - grow, b = top + height + grow;
@@ -1432,7 +1439,7 @@ void drawSlipSkid() {
 		canvas->fillTriangle(x - th, t, x + th, t, x + bh, b, colour);
 		canvas->fillTriangle(x - th, t, x + bh, b, x - bh, b, colour);
 	};
-	trapezoid(1, black);
+	trapezoid(border, black);
 	trapezoid(0, yellow);
 }
 
