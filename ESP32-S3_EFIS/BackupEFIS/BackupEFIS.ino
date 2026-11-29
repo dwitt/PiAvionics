@@ -53,7 +53,7 @@
 #include "FreeSans18pt7b.h"
 #include "FreeSans14pt7b.h"		// heading tape labels (made for this sketch, see the file)
 
-#define VERSION "1.0.35"
+#define VERSION "1.0.36"
 
 /*****************************************************************************
  * Defines to help with debugging
@@ -175,11 +175,12 @@ static SemaphoreHandle_t bufferFreeSemaphore = NULL;
 #define RIGHT_TAPE_AREA		(SCREEN_SIZE - LEFT_TAPE_AREA)
 
 // The pitch ladder is clipped to this rectangle: marks and labels that reach
-// its edge are cut off there (like a window), not left out. The bottom is 2
-// pixels above the heading band, the top the same distance above the centre
-// line, and the sides 2 pixels inside the tape bands' vertical cuts.
-#define PITCH_CLIP_BOTTOM	(HDG_TAPE_TOP - 2)
-#define PITCH_CLIP_TOP		(CENTRE_Y - (PITCH_CLIP_BOTTOM - CENTRE_Y))
+// its edge are cut off there (like a window), not left out. It is
+// PITCH_CLIP_HEIGHT high, split evenly above and below the centre line, and
+// its sides are 2 pixels inside the tape bands' vertical cuts.
+#define PITCH_CLIP_HEIGHT	260
+#define PITCH_CLIP_TOP		(CENTRE_Y - PITCH_CLIP_HEIGHT / 2)			// 110
+#define PITCH_CLIP_BOTTOM	(CENTRE_Y + PITCH_CLIP_HEIGHT / 2 - 1)		// 369
 #define PITCH_CLIP_LEFT		(TAPE_BAND_CUT_X + 2)
 #define PITCH_CLIP_RIGHT	(SCREEN_SIZE - 1 - TAPE_BAND_CUT_X - 2)
 
