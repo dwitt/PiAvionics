@@ -55,7 +55,7 @@
 #include "FreeSans7pt7b.h"			// small labels in the information strip (made for this sketch, see the file)
 #include <Adafruit_seesaw.h>		// the rotary encoder (Adafruit seesaw encoder on the STEMMA QT port)
 
-#define VERSION "1.0.67"
+#define VERSION "1.0.68"
 
 /*****************************************************************************
  * Defines to help with debugging
@@ -367,7 +367,7 @@ static SemaphoreHandle_t bufferFreeSemaphore = NULL;
 #define BALL_TUBE_HALF_HEIGHT	(BALL_DIAMETER / 2 + 2)
 
 // The QNH box at the bottom right, in cyan (as the GI 275)
-#define QNH_BOX_LEFT		362
+#define QNH_BOX_LEFT		356		// the inner side of the QNH box
 #define QNH_BOX_RIGHT		446
 #define QNH_BOX_TOP			(HDG_TAPE_TOP - 1 - QNH_BOX_HEIGHT)	// 351: just above the heading tape
 #define QNH_BOX_HEIGHT		28
@@ -410,9 +410,13 @@ static SemaphoreHandle_t bufferFreeSemaphore = NULL;
 #define BUG_BOX_TOP				80		// the GPS boxes: ground speed top left, GSL top right
 #define BUG_BOX2_TOP			(BUG_BOX_TOP + BUG_BOX_HEIGHT - 1)	// the selected airspeed and altitude boxes, under them (one shared outline)
 #define BUG_BOX_HEIGHT			26
-#define SPEED_BUG_BOX_INNER		124		// inner edge of the top left boxes (GS, selected airspeed)
-#define ALT_BUG_BOX_INNER		338		// inner edge of the top right boxes (GSL, selected altitude)
-#define HDG_BUG_BOX_INNER		100		// inner edge of the heading bug box (bottom left): room for 3 digits
+// (each box is only as wide as its contents need, so the stacked boxes at
+// the top do not line up on their inner sides)
+#define GS_BOX_INNER			124		// inner edge of the GPS ground speed box (top left)
+#define GSL_BOX_INNER			338		// inner edge of the GSL box (top right)
+#define SPEED_BUG_BOX_INNER		100		// inner edge of the selected airspeed box (under the GS box): room for 3 digits
+#define ALT_BUG_BOX_INNER		360		// inner edge of the selected altitude box (under the GSL box): room for 5 digits
+#define HDG_BUG_BOX_INNER		112		// inner edge of the heading bug box (bottom left): room for 3 digits and a degree sign
 #define BUG_BOX_RADIUS			6		// rounded inner corners
 #define BUG_SYMBOL_GAP			4		// between the value and the small bug symbol
 
@@ -3006,8 +3010,8 @@ void drawGpsBoxes() {
 	const int digitTop = baseline - digitHeight;
 	char text[8];
 
-	drawEdgeBox(true, BUG_BOX_TOP, BUG_BOX_HEIGHT, SPEED_BUG_BOX_INNER, outline);
-	drawEdgeBox(false, BUG_BOX_TOP, BUG_BOX_HEIGHT, ALT_BUG_BOX_INNER, outline);
+	drawEdgeBox(true, BUG_BOX_TOP, BUG_BOX_HEIGHT, GS_BOX_INNER, outline);
+	drawEdgeBox(false, BUG_BOX_TOP, BUG_BOX_HEIGHT, GSL_BOX_INNER, outline);
 
 	// A value ending at "right", with its label before it, centred on the digits
 	auto labelledValue = [&](const char *label, const char *value, int right) {
@@ -3027,7 +3031,7 @@ void drawGpsBoxes() {
 	};
 
 	snprintf(text, sizeof(text), "%d", (int)lroundf(groundSpeed));
-	labelledValue("GS", text, SPEED_BUG_BOX_INNER - 5);
+	labelledValue("GS", text, GS_BOX_INNER - 5);
 
 	snprintf(text, sizeof(text), "%d", (int)lroundf(gpsAltitude));
 	labelledValue(gpsAltitude < 9999.5 ? "GSL" : NULL, text, CENTRE_X + rowHalfWidth[midY] - 1 - 5);
