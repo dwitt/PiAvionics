@@ -52,8 +52,9 @@
 #include "FreeSans12pt7b.h"		// regular (not bold) fonts for the tape labels
 #include "FreeSans18pt7b.h"
 #include "FreeSans14pt7b.h"		// heading tape labels (made for this sketch, see the file)
+#include <Adafruit_seesaw.h>		// the rotary encoder (Adafruit seesaw encoder on the STEMMA QT port)
 
-#define VERSION "1.0.38"
+#define VERSION "1.0.39"
 
 /*****************************************************************************
  * Defines to help with debugging
@@ -256,10 +257,10 @@ static SemaphoreHandle_t bufferFreeSemaphore = NULL;
 // the pointer box, so the digits above and below it show as it rolls (as the
 // GI 275). The other digits roll only when the last digit goes from 9 to 0.
 #define SPEED_ROLL_LEFT		83		// left edge of the taller window
-// The digits are 25 pixels high. With 3 pixels between them and the window
-// 28 pixels each side of the centre, exactly two whole digits show when the
-// wheel is half way between two digits.
-#define SPEED_ROLL_HALF		28		// half height of the taller window
+// The taller window is the same height as the altitude box's (ALT_ROLL_HALF),
+// so the two boxes match. The digits are 25 pixels high and 28 apart, so the
+// window shows the current digit whole with the ones above and below cut off.
+#define SPEED_ROLL_HALF		ALT_ROLL_HALF	// half height of the taller window
 #define SPEED_DIGIT_PITCH	28		// distance between digits on the roll
 #define SPEED_DIGIT_WIDTH	21		// width of one digit (FreeSansBold18pt)
 
@@ -362,9 +363,13 @@ static SemaphoreHandle_t bufferFreeSemaphore = NULL;
 // while the bug stays rectangular. When the target is off the tape the bug
 // parks at that end of the tape.
 //----------------------------------------------------------------------------
-#define EDGE_BUG_HALF_HEIGHT	10		// the bug is 21 pixels high
-#define EDGE_BUG_TIP_INSET		16		// tip of the V notch, in from the edge of the circle
-#define EDGE_BUG_NOTCH			6		// depth of the notch, and half its opening
+// The bugs are the height of the short part of the pointer boxes, and their
+// V notch is the same size as the boxes' notches, with its tip the same
+// distance from the edge: when the bug is at the pointer the box's point
+// fits into the bug's V exactly, nothing overlapping.
+#define EDGE_BUG_HALF_HEIGHT	SPEED_BOX_HALF		// the bug is 37 pixels high (the same as ALT_BOX_HALF)
+#define EDGE_BUG_TIP_INSET		POINTER_EDGE_GAP	// tip of the V notch, in from the edge of the circle
+#define EDGE_BUG_NOTCH			SPEED_BOX_NOTCH		// depth of the notch, and half its opening (the same as ALT_BOX_NOTCH)
 
 // The heading bug: a bar along the top of the heading band with a V notch cut
 // down from its top edge (as the Pi EFIS's heading bug)
@@ -486,6 +491,31 @@ static float track = 0.0;
 static float speedBug = 90.0;			// knots
 static float altitudeBug = 3500.0;		// feet
 static float headingBug = 330.0;		// degrees magnetic
+
+//----------------------------------------------------------------------------
+// The rotary encoder (an Adafruit seesaw encoder with a push button, I2C
+// address 0x36, on the Qualia's STEMMA QT port, the same I2C bus as the
+// display's I/O expander). For now it sets the bugs:
+//    push: selects the next bug (speed, altitude, heading, then none); the
+//          selected bug's box has a cyan outline
+//    turn: changes the selected bug (faster when turned quickly)
+// The settings are the same as on the Backup_Display, which uses the same
+// encoder.
+//----------------------------------------------------------------------------
+#define ENCODER_I2C_ADDRESS		0x36
+#define SEESAW_SWITCH_PIN		24		// the push button, on the seesaw's pin 24
+#define ENCODER_SIGN			-1		// a clockwise turn gives a negative count on this encoder
+#define I2C_SPEED				400000	// the seesaw's top speed; the display start up uses 1 MHz
+#define I2C_TIMEOUT_MS			25		// a missing or stuck encoder cannot hold up the display for longer
+#define ENCODER_FAST_CLICKS		3		// this many clicks between two reads is a quick turn
+
+Adafruit_seesaw encoder(&Wire);
+static bool encoderFound = false;
+static bool encoderWasPressed = false;
+
+// Which bug the encoder changes
+enum SelectedBug { SELECT_NONE, SELECT_SPEED, SELECT_ALTITUDE, SELECT_HEADING };
+static SelectedBug selectedBug = SELECT_NONE;
 
 //----------------------------------------------------------------------------
 // Rates worked out on the display (see updateTrends())
@@ -618,6 +648,22 @@ void setup() {
 	// preparePitchLabels())
 	preparePitchLabels();
 
+	//------------------------------------------------------------------------
+	// The encoder. The display is started, so the I2C bus can slow down to
+	// the encoder's speed (the I/O expander is now only used for the
+	// backlight), with a timeout so the encoder can never stop the display.
+	//------------------------------------------------------------------------
+	Wire.setClock(I2C_SPEED);
+	Wire.setTimeOut(I2C_TIMEOUT_MS);
+	encoderFound = encoder.begin(ENCODER_I2C_ADDRESS);
+	if (encoderFound) {
+		encoder.pinMode(SEESAW_SWITCH_PIN, INPUT_PULLUP);
+		encoder.getEncoderDelta();			// forget turns made before now
+		Serial.printf("Encoder found, seesaw version %lu\n", (unsigned long)(encoder.getVersion() >> 16));
+	} else {
+		Serial.println("Encoder not found");
+	}
+
 	frameTimeStamp = millis();
 }
 
@@ -640,6 +686,7 @@ void loop() {
 	simulateData();
 #endif
 	updateTrends();
+	readEncoder();
 
 	// Draw the whole picture into the canvas, back to front
 	uint32_t startMicros = micros();
@@ -690,11 +737,12 @@ void loop() {
 		// ground and for the swap (mostly waiting for the display), in ms
 		// Also the longest frame, and how long the previous print took
 		uint32_t printStart = micros();
-		Serial.printf("%.1f frames per second, sky and ground %.1f ms, pitch ladder %.1f ms, airspeed tape %.1f ms, altitude tape %.1f ms, heading %.1f ms, swap and wait %.1f ms, longest frame %.1f ms, last print %.1f ms\n",
+		Serial.printf("%.1f frames per second, sky and ground %.1f ms, pitch ladder %.1f ms, airspeed tape %.1f ms, altitude tape %.1f ms, heading %.1f ms, swap and wait %.1f ms, longest frame %.1f ms, last print %.1f ms, encoder %s\n",
 			frameCount * 1000.0 / (millis() - frameTimeStamp),
 			skyMicros / 1000.0 / frameCount, ladderMicros / 1000.0 / frameCount, speedTapeMicros / 1000.0 / frameCount,
 			altTapeMicros / 1000.0 / frameCount, headingMicros / 1000.0 / frameCount,
-			waitMicros / 1000.0 / frameCount, longestFrameMicros / 1000.0, lastPrintMicros / 1000.0);
+			waitMicros / 1000.0 / frameCount, longestFrameMicros / 1000.0, lastPrintMicros / 1000.0,
+			encoderFound ? "found" : "not found");
 		lastPrintMicros = micros() - printStart;
 		longestFrameMicros = 0;
 		speedTapeMicros = 0;
@@ -855,6 +903,53 @@ void updateTrends() {
 	}
 	lastAirspeed = airspeed;
 	lastTrendMicros = now;
+}
+
+/*****************************************************************************
+ * Read the encoder, once a frame
+ *
+ * A push (acted on when the button is let go, as the Pi EFIS) selects the
+ * next bug: speed, altitude, heading, then none. A turn changes the selected
+ * bug: speed 1 knot a click, altitude 100 feet (as the GI 275), heading 1
+ * degree; turned quickly (ENCODER_FAST_CLICKS or more clicks since the last
+ * frame) the steps are 5 times bigger.
+ *****************************************************************************/
+void readEncoder() {
+	if (!encoderFound) {
+		return;
+	}
+
+	// The push button (pulled up, so pressed reads low)
+	bool pressed = !encoder.digitalRead(SEESAW_SWITCH_PIN);
+	if (encoderWasPressed && !pressed) {
+		switch (selectedBug) {
+			case SELECT_NONE:     selectedBug = SELECT_SPEED; break;
+			case SELECT_SPEED:    selectedBug = SELECT_ALTITUDE; break;
+			case SELECT_ALTITUDE: selectedBug = SELECT_HEADING; break;
+			case SELECT_HEADING:  selectedBug = SELECT_NONE; break;
+		}
+	}
+	encoderWasPressed = pressed;
+
+	// Turns since the last frame
+	int clicks = ENCODER_SIGN * encoder.getEncoderDelta();
+	if (clicks == 0 || selectedBug == SELECT_NONE) {
+		return;
+	}
+	int step = (abs(clicks) >= ENCODER_FAST_CLICKS) ? 5 : 1;
+	switch (selectedBug) {
+		case SELECT_SPEED:
+			speedBug = constrain(speedBug + clicks * step, (float)SPEED_TAPE_MIN, 250.0f);
+			break;
+		case SELECT_ALTITUDE:
+			altitudeBug = constrain(altitudeBug + clicks * step * 100, -1000.0f, 20000.0f);
+			break;
+		case SELECT_HEADING:
+			headingBug = fmodf(headingBug + clicks * step + 360.0f * 10, 360.0f);
+			break;
+		default:
+			break;
+	}
 }
 
 /*****************************************************************************
@@ -2531,6 +2626,10 @@ void drawHeadingBug(int x, int top, uint16_t colour) {
 void drawBugBoxes() {
 	uint16_t black = rgb565(POINTER_BOX_COLOUR);
 	uint16_t grey = rgb565(VS_OUTLINE_COLOUR);
+	// The outline of a box: cyan while the encoder has its bug selected
+	auto outlineFor = [&](SelectedBug bug) -> uint16_t {
+		return (selectedBug == bug) ? rgb565(SETTING_COLOUR) : grey;
+	};
 	uint16_t cyan = rgb565(SETTING_COLOUR);
 	canvas->setFont(&FreeSans12pt7b);
 	canvas->setTextColor(cyan);
@@ -2540,6 +2639,7 @@ void drawBugBoxes() {
 	// middle of the display). leftSide: true for the top left box.
 	//------------------------------------------------------------------------
 	auto topBox = [&](bool leftSide) {
+		uint16_t grey = outlineFor(leftSide ? SELECT_SPEED : SELECT_ALTITUDE);
 		const int top = BUG_BOX_TOP;
 		const int bottom = BUG_BOX_TOP + BUG_BOX_HEIGHT - 1;
 		const int inner = leftSide ? BUG_BOX_INNER : SCREEN_SIZE - 1 - BUG_BOX_INNER;
@@ -2607,7 +2707,7 @@ void drawBugBoxes() {
 	const int right = SCREEN_SIZE - QNH_BOX_LEFT;
 	const int width = right - left;
 	canvas->fillRoundRect(left, QNH_BOX_TOP, width, QNH_BOX_HEIGHT, 6, black);
-	canvas->drawRoundRect(left, QNH_BOX_TOP, width, QNH_BOX_HEIGHT, 6, grey);
+	canvas->drawRoundRect(left, QNH_BOX_TOP, width, QNH_BOX_HEIGHT, 6, outlineFor(SELECT_HEADING));
 	int whole = (int)lroundf(headingBug) % 360;
 	if (whole == 0) {
 		whole = 360;
