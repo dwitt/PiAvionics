@@ -55,7 +55,7 @@
 #include "FreeSans7pt7b.h"			// small labels in the information strip (made for this sketch, see the file)
 #include <Adafruit_seesaw.h>		// the rotary encoder (Adafruit seesaw encoder on the STEMMA QT port)
 
-#define VERSION "1.0.66"
+#define VERSION "1.0.67"
 
 /*****************************************************************************
  * Defines to help with debugging
@@ -168,7 +168,7 @@ static SemaphoreHandle_t bufferFreeSemaphore = NULL;
 // display in to an arc of TAPE_BAND_INNER_RADIUS, and is cut off straight
 // at the top and bottom.
 #define TAPE_BAND_TOP			108
-#define TAPE_BAND_BOTTOM		336
+#define TAPE_BAND_BOTTOM		(QNH_BOX_TOP - 1)	// down to the bottom row of boxes
 #define TAPE_BAND_INNER_RADIUS	165
 // The bands are also cut off by a vertical line, so they do not end in a
 // sharp point where the arc meets the top and bottom. The same distance in
@@ -181,33 +181,25 @@ static SemaphoreHandle_t bufferFreeSemaphore = NULL;
 
 // The pitch ladder is clipped to this rectangle: marks and labels that reach
 // its edge are cut off there (like a window), not left out. The top is 130
-// pixels above the centre line. The bottom is PITCH_CLIP_FIELDS_GAP above the
-// bottom edge of the heading bug and QNH boxes, which leaves a strip above
-// the heading tape for more information (OAT, ground speed ...). The sides
-// are 2 pixels inside the tape bands' vertical cuts.
-#define PITCH_CLIP_FIELDS_GAP	10
+// pixels above the centre line, the bottom 2 pixels above the bottom row of
+// boxes (heading bug, OAT, UTC, QNH). The sides are 2 pixels inside the tape
+// bands' vertical cuts.
+#define PITCH_CLIP_TOP		(CENTRE_Y - 130)			// 110
+#define PITCH_CLIP_BOTTOM	(QNH_BOX_TOP - 2)			// 349
 
-// The information strip: the rows between the bottom of the heading bug and
-// QNH boxes and the top of the heading tape are black, and hold one long box
-// (black with a grey outline and rounded corners, as the other boxes) as
-// high as those boxes, 1 pixel clear of the strip's top and bottom, as wide
-// as it can be with its corners inside the circle
-#define STRIP_TOP			(QNH_BOX_TOP + QNH_BOX_HEIGHT)	// 350, the row below the boxes
-#define STRIP_BOTTOM		(HDG_TAPE_TOP - 1)				// 379, the row above the heading tape
-#define INFO_BOX_TOP		(STRIP_TOP + 1)					// 351
-#define INFO_BOX_HEIGHT		QNH_BOX_HEIGHT					// 28
-#define INFO_BOX_MARGIN		1		// the box's bottom corners are this far inside the circle
+// The rows below the bottom boxes, down to the heading tape, are darkened
+// like the tape bands (with the heading band, in the sky pass)
+#define STRIP_TOP			(QNH_BOX_TOP + QNH_BOX_HEIGHT)	// 379
 
-// The fields in the long box, left to right: OAT, GPS ground speed, GPS
-// track, GPS altitude (GSL) and UTC, with a grey bar between each. Each field
-// has a fixed width (its widest value) and its value is right justified in
-// it, so nothing moves when the numbers change.
-#define INFO_END_MARGIN		4		// clear space inside each end of the box
-#define INFO_BAR_SPACE		3		// clear space either side of a bar
-#define INFO_LABEL_GAP		3		// between a label (GS, TRK, GSL) and its value
-#define INFO_UNIT_GAP		3		// between a value and a unit or degree sign
-#define PITCH_CLIP_TOP		(CENTRE_Y - 130)											// 110
-#define PITCH_CLIP_BOTTOM	(QNH_BOX_TOP + QNH_BOX_HEIGHT - 1 - PITCH_CLIP_FIELDS_GAP)	// 339
+// The bottom row: the heading bug box (left), the OAT box just right of it,
+// the UTC box just left of the QNH box, and the QNH box (right). The OAT and
+// UTC boxes are black with rounded corners and a grey outline, as the bug
+// boxes, their values right justified.
+#define BOTTOM_BOX_GAP		6		// between the OAT box and the heading bug box, and the UTC box and the QNH box
+#define OAT_BOX_WIDTH		62
+#define UTC_BOX_WIDTH		76
+#define INFO_LABEL_GAP		3		// between a label (GS, GSL) and its value
+#define INFO_UNIT_GAP		3		// between a value and a unit
 #define PITCH_CLIP_LEFT		(TAPE_BAND_CUT_X + 2)
 #define PITCH_CLIP_RIGHT	(SCREEN_SIZE - 1 - TAPE_BAND_CUT_X - 2)
 
@@ -263,8 +255,8 @@ static SemaphoreHandle_t bufferFreeSemaphore = NULL;
 // indicated airspeed is across the middle, its notch reaching into the strip.
 // The sizes were measured from the photo of the GI 275 (EFIS.png).
 //----------------------------------------------------------------------------
-#define SPEED_TAPE_TOP		112		// top of the tape window
-#define SPEED_TAPE_BOTTOM	330		// bottom of the tape window
+#define SPEED_TAPE_TOP		(BUG_BOX2_TOP + BUG_BOX_HEIGHT + 3)	// top of the tape window, below the selected airspeed box
+#define SPEED_TAPE_BOTTOM	(QNH_BOX_TOP - 2)					// bottom of the tape window, just above the bottom boxes
 #define SPEED_PIXELS_PER_KNOT	3.8		// about 60 knots from top to bottom
 #define SPEED_TAPE_MIN		20		// the tape starts at 20 knots (as the GI 275)
 
@@ -298,8 +290,8 @@ static SemaphoreHandle_t bufferFreeSemaphore = NULL;
 // major tick every 100 feet and a label every 200 feet (as the GI 275).
 // The tape shows about 500 feet from top to bottom.
 //----------------------------------------------------------------------------
-#define ALT_TAPE_TOP		112		// top of the tape window
-#define ALT_TAPE_BOTTOM		318		// bottom of the tape window (the QNH box is below)
+#define ALT_TAPE_TOP		SPEED_TAPE_TOP		// top of the tape window, below the selected altitude box
+#define ALT_TAPE_BOTTOM		SPEED_TAPE_BOTTOM	// bottom of the tape window, just above the QNH box
 #define ALT_PIXELS_PER_FOOT	0.45
 #define ALT_MINOR_TICK		12		// every 50 feet, inwards from the edge of the circle
 #define ALT_MAJOR_TICK		24		// every 100 feet
@@ -377,7 +369,7 @@ static SemaphoreHandle_t bufferFreeSemaphore = NULL;
 // The QNH box at the bottom right, in cyan (as the GI 275)
 #define QNH_BOX_LEFT		362
 #define QNH_BOX_RIGHT		446
-#define QNH_BOX_TOP			322
+#define QNH_BOX_TOP			(HDG_TAPE_TOP - 1 - QNH_BOX_HEIGHT)	// 351: just above the heading tape
 #define QNH_BOX_HEIGHT		28
 
 //----------------------------------------------------------------------------
@@ -415,10 +407,11 @@ static SemaphoreHandle_t bufferFreeSemaphore = NULL;
 // airspeed top left, selected altitude top right, heading bug bottom left.
 // The top boxes run off the edge of the circle on the outside (their inner
 // corners are rounded); the heading bug box is the mirror of the QNH box.
-#define BUG_BOX_TOP				80
+#define BUG_BOX_TOP				80		// the GPS boxes: ground speed top left, GSL top right
+#define BUG_BOX2_TOP			(BUG_BOX_TOP + BUG_BOX_HEIGHT - 1)	// the selected airspeed and altitude boxes, under them (one shared outline)
 #define BUG_BOX_HEIGHT			26
-#define SPEED_BUG_BOX_INNER		116		// inner edge of the selected airspeed box (top left): room for 3 digits
-#define ALT_BUG_BOX_INNER		351		// inner edge of the selected altitude box (top right): room for 5 digits
+#define SPEED_BUG_BOX_INNER		124		// inner edge of the top left boxes (GS, selected airspeed)
+#define ALT_BUG_BOX_INNER		338		// inner edge of the top right boxes (GSL, selected altitude)
 #define HDG_BUG_BOX_INNER		100		// inner edge of the heading bug box (bottom left): room for 3 digits
 #define BUG_BOX_RADIUS			6		// rounded inner corners
 #define BUG_SYMBOL_GAP			4		// between the value and the small bug symbol
@@ -427,7 +420,7 @@ static SemaphoreHandle_t bufferFreeSemaphore = NULL;
 // the edge of the box at that end of the tape (the selected airspeed or
 // altitude box at the top, the heading bug or QNH box at the bottom), so half
 // of it shows and the other half is under the box
-#define BUG_PARK_TOP			(BUG_BOX_TOP + BUG_BOX_HEIGHT - 1)	// the bottom edge of the top boxes
+#define BUG_PARK_TOP			(BUG_BOX2_TOP + BUG_BOX_HEIGHT - 1)	// the bottom edge of the selected airspeed and altitude boxes
 #define BUG_PARK_BOTTOM			QNH_BOX_TOP							// the top edge of the bottom boxes
 
 /*****************************************************************************
@@ -2799,11 +2792,18 @@ void drawBugBoxes() {
 	//------------------------------------------------------------------------
 	// The top boxes, running off the edge of the circle (see drawEdgeBox())
 	//------------------------------------------------------------------------
-	drawEdgeBox(true, BUG_BOX_TOP, BUG_BOX_HEIGHT, SPEED_BUG_BOX_INNER, outlineFor(SELECT_SPEED));
-	drawEdgeBox(false, BUG_BOX_TOP, BUG_BOX_HEIGHT, ALT_BUG_BOX_INNER, outlineFor(SELECT_ALTITUDE));
+	// The GPS boxes at the very top: ground speed (left) and GSL (right)
+	drawGpsBoxes();
 
-	// The visible middle of each top box, to centre its contents in
-	int midY = BUG_BOX_TOP + BUG_BOX_HEIGHT / 2;
+	// The selected airspeed and altitude boxes under them, sharing the GPS
+	// boxes' bottom outline (drawn after, so a selected box's cyan shows)
+	drawEdgeBox(true, BUG_BOX2_TOP, BUG_BOX_HEIGHT, SPEED_BUG_BOX_INNER, outlineFor(SELECT_SPEED));
+	drawEdgeBox(false, BUG_BOX2_TOP, BUG_BOX_HEIGHT, ALT_BUG_BOX_INNER, outlineFor(SELECT_ALTITUDE));
+	canvas->setFont(&FreeSans12pt7b);
+	canvas->setTextColor(cyan);
+
+	// The visible middle of each of those boxes, to centre its contents in
+	int midY = BUG_BOX2_TOP + BUG_BOX_HEIGHT / 2;
 	int leftVisible = CENTRE_X - rowHalfWidth[midY];
 	int rightVisible = CENTRE_X + rowHalfWidth[midY] - 1;
 
@@ -2932,167 +2932,103 @@ int textAdvance(const GFXfont *font, const char *text) {
 }
 
 /*****************************************************************************
- * Draw the information strip above the heading tape
+ * Draw the OAT and UTC boxes in the bottom row
  *
- * The strip's rows are darkened like the tape bands (drawn with the sky and
- * ground, see drawSkyAndGround), so the attitude shows through the corners
- * either side of the box. On it is one long box, black with a grey outline
- * and rounded corners as the other boxes, as wide as it can be with its
- * corners inside the circle: the circle is narrowest at the box's bottom
- * row, so that row sets the width.
- *
- * In the box, left to right, with a grey bar between each:
- *    -15°C     outside air temperature, whole degrees C
- *    GS 999    GPS ground speed, knots
- *    TRK 359°  GPS track, magnetic
- *    GSL 9999  GPS altitude above sea level, feet (the label is left off
- *              above 9999 feet: the fifth digit takes its place)
- *    23:59Z    the time, UTC (from the GPS)
- * Values are FreeSans 12 point (17 pixel digits, as the boxes above): white
- * for the OAT and the time, magenta for the GPS readouts (GS, TRK, GSL,
- * their labels too), as the Pi EFIS. Labels FreeSans 7 point (grey, or
- * magenta for the GPS readouts), the units (C, Z) the same FreeSans 7 point,
- * lined up with the top of the digits. Each field has a fixed width (its widest
- * value) and its value is right justified in it, so nothing moves.
+ * The OAT box sits just right of the heading bug box and the UTC box just
+ * left of the QNH box, the same height, black with rounded corners and a
+ * grey outline. Values in white FreeSans 12 point (17 pixel digits, as the
+ * other boxes), right justified; the units (C, Z) in FreeSans 7 point lined
+ * up with the top of the digits.
  *****************************************************************************/
 void drawFields() {
 	uint16_t black = rgb565(POINTER_BOX_COLOUR);
 	uint16_t white = rgb565(LINE_COLOUR);
-	uint16_t grey = rgb565(TAPE_TEXT_COLOUR);
 	uint16_t outline = rgb565(VS_OUTLINE_COLOUR);
-
-	// The long box
-	const int boxBottom = INFO_BOX_TOP + INFO_BOX_HEIGHT - 1;
-	const int boxLeft = CENTRE_X - rowHalfWidth[boxBottom] + INFO_BOX_MARGIN;
-	const int boxRight = CENTRE_X + rowHalfWidth[boxBottom] - 1 - INFO_BOX_MARGIN;
-	canvas->fillRoundRect(boxLeft, INFO_BOX_TOP, boxRight - boxLeft + 1, INFO_BOX_HEIGHT, BUG_BOX_RADIUS, black);
-	canvas->drawRoundRect(boxLeft, INFO_BOX_TOP, boxRight - boxLeft + 1, INFO_BOX_HEIGHT, BUG_BOX_RADIUS, outline);
-
-	//------------------------------------------------------------------------
-	// Sizes of the pieces (the fonts' character spacing)
-	//------------------------------------------------------------------------
 	const GFXfont *valueFont = &FreeSans12pt7b;
-	const GFXfont *unitFont = &FreeSans7pt7b;				// the units (C, Z) the same size as the labels
-	const GFXfont *labelFont = &FreeSans7pt7b;
-	const int digitHeight = 17;									// FreeSans 12 point digits
-	const int degreeWidth = 6;									// the drawn degree sign and its space
-	const int baseline = INFO_BOX_TOP + (INFO_BOX_HEIGHT + digitHeight) / 2;
+	const GFXfont *unitFont = &FreeSans7pt7b;
+	const int digitHeight = 17;
+	const int baseline = QNH_BOX_TOP + (QNH_BOX_HEIGHT + digitHeight) / 2;
 	const int digitTop = baseline - digitHeight;
+	char text[8];
 
-	// The width of each field at its widest
-	const int fieldWidth[5] = {
-		textAdvance(valueFont, "-15") + degreeWidth + textAdvance(unitFont, "C"),					// OAT
-		textAdvance(valueFont, "23:59") + INFO_UNIT_GAP + textAdvance(unitFont, "Z"),				// UTC
-		textAdvance(labelFont, "GS") + INFO_LABEL_GAP + textAdvance(valueFont, "999"),				// GS
-		textAdvance(labelFont, "TRK") + INFO_LABEL_GAP + textAdvance(valueFont, "359") + degreeWidth,	// TRK
-		textAdvance(labelFont, "GSL") + INFO_LABEL_GAP + textAdvance(valueFont, "9999")				// GSL
-	};
-	const int barWidth = 1 + 2 * INFO_BAR_SPACE;
-
-	// The fields and bars together, centred in the box
-	int total = 4 * barWidth;
-	for (int i = 0; i < 5; i++) {
-		total += fieldWidth[i];
-	}
-	int x = boxLeft + (boxRight - boxLeft + 1 - total) / 2;
-
-	//------------------------------------------------------------------------
-	// Little helpers: print text ending at "right" (returns where it starts),
-	// a degree sign, a unit lined up with the top of the digits, and a label
-	// centred on the digits
-	//------------------------------------------------------------------------
-	// The colour of the field being drawn: white for the air data and the
-	// time (as the Pi EFIS's UTC box), magenta for the GPS readouts (GS,
-	// TRK, GSL: value, label and degree sign, as the Pi EFIS)
-	uint16_t colour = white;
-	uint16_t labelColour = grey;
-	auto useGpsColours = [&]() {
-		colour = rgb565(GPS_TEXT_COLOUR);
-		labelColour = colour;
-	};
-
-	auto valueEndingAt = [&](const char *text, int right) -> int {
-		int left = right - textAdvance(valueFont, text);
-		canvas->setFont(valueFont);
-		canvas->setTextColor(colour);
-		canvas->setCursor(left, baseline);
-		canvas->print(text);
-		return left;
-	};
-	auto degreeAt = [&](int left) {
-		canvas->drawCircle(left + 3, digitTop + 2, 2, colour);
-	};
-	auto unitAt = [&](const char *text, int left) {
+	// A unit (C, Z) with its left edge at x, lined up with the top of the digits
+	auto unitAt = [&](const char *unit, int x) {
 		int16_t bx, by;
 		uint16_t bw, bh;
 		canvas->setFont(unitFont);
-		canvas->getTextBounds(text, 0, 0, &bx, &by, &bw, &bh);
-		canvas->setTextColor(colour);
-		canvas->setCursor(left, digitTop - by);
-		canvas->print(text);
+		canvas->getTextBounds(unit, 0, 0, &bx, &by, &bw, &bh);
+		canvas->setCursor(x, digitTop - by);
+		canvas->print(unit);
 	};
-	auto labelEndingAt = [&](const char *text, int right) {
-		int16_t bx, by;
-		uint16_t bw, bh;
-		canvas->setFont(labelFont);
-		canvas->getTextBounds(text, 0, 0, &bx, &by, &bw, &bh);
-		canvas->setTextColor(labelColour);
-		canvas->setCursor(right - textAdvance(labelFont, text), digitTop + (digitHeight - bh) / 2 - by);
-		canvas->print(text);
-	};
-	auto barAfter = [&](int fieldRight) -> int {
-		int barX = fieldRight + INFO_BAR_SPACE;
-		canvas->drawFastVLine(barX, INFO_BOX_TOP + 5, INFO_BOX_HEIGHT - 10, outline);
-		return barX + 1 + INFO_BAR_SPACE;			// where the next field starts
-	};
+	canvas->setTextColor(white);
 
-	char text[8];
-	int right;
-
-	// 1. OAT: whole degrees, a degree sign and a small C
-	right = x + fieldWidth[0];
-	int cWidth = textAdvance(unitFont, "C");
-	unitAt("C", right - cWidth);
-	degreeAt(right - cWidth - degreeWidth);
+	// The OAT: whole degrees, a degree sign (a small circle) and a C
+	int left = HDG_BUG_BOX_INNER + BOTTOM_BOX_GAP;
+	canvas->fillRoundRect(left, QNH_BOX_TOP, OAT_BOX_WIDTH, QNH_BOX_HEIGHT, BUG_BOX_RADIUS, black);
+	canvas->drawRoundRect(left, QNH_BOX_TOP, OAT_BOX_WIDTH, QNH_BOX_HEIGHT, BUG_BOX_RADIUS, outline);
+	int right = left + OAT_BOX_WIDTH - 5;
+	int unitLeft = right - textAdvance(unitFont, "C");
+	unitAt("C", unitLeft);
+	canvas->drawCircle(unitLeft - 4, digitTop + 2, 2, white);
 	snprintf(text, sizeof(text), "%d", (int)lroundf(oat));
-	valueEndingAt(text, right - cWidth - degreeWidth);
-	x = barAfter(right);
+	canvas->setFont(valueFont);
+	canvas->setCursor(unitLeft - 7 - textAdvance(valueFont, text), baseline);
+	canvas->print(text);
 
-	// 2. GS: the label, then the ground speed in knots (GS, TRK and GSL are
-	// the GPS readouts, in magenta, together in the middle)
-	useGpsColours();
-	right = x + fieldWidth[2];
-	snprintf(text, sizeof(text), "%d", (int)lroundf(groundSpeed));
-	int left = valueEndingAt(text, right);
-	labelEndingAt("GS", left - INFO_LABEL_GAP);
-	x = barAfter(right);
-
-	// 3. TRK: the label, the track in whole degrees, a degree sign
-	right = x + fieldWidth[3];
-	degreeAt(right - degreeWidth);
-	int whole = (int)lroundf(track) % 360;
-	if (whole == 0) {
-		whole = 360;
-	}
-	snprintf(text, sizeof(text), "%03d", whole);
-	left = valueEndingAt(text, right - degreeWidth);
-	labelEndingAt("TRK", left - INFO_LABEL_GAP);
-	x = barAfter(right);
-
-	// 4. GSL: the label (only up to 9999 feet), then the GPS altitude
-	right = x + fieldWidth[4];
-	snprintf(text, sizeof(text), "%d", (int)lroundf(gpsAltitude));
-	left = valueEndingAt(text, right);
-	if (gpsAltitude < 9999.5) {
-		labelEndingAt("GSL", left - INFO_LABEL_GAP);
-	}
-	x = barAfter(right);
-
-	// 5. UTC, at the right hand end in white: hours:minutes and a small Z
-	colour = white;
-	right = x + fieldWidth[1];
-	int zWidth = textAdvance(unitFont, "Z");
-	unitAt("Z", right - zWidth);
+	// UTC: hours:minutes and a Z
+	right = QNH_BOX_LEFT - BOTTOM_BOX_GAP;
+	left = right - UTC_BOX_WIDTH + 1;
+	canvas->fillRoundRect(left, QNH_BOX_TOP, UTC_BOX_WIDTH, QNH_BOX_HEIGHT, BUG_BOX_RADIUS, black);
+	canvas->drawRoundRect(left, QNH_BOX_TOP, UTC_BOX_WIDTH, QNH_BOX_HEIGHT, BUG_BOX_RADIUS, outline);
+	unitLeft = right - 5 - textAdvance(unitFont, "Z") + 1;
+	unitAt("Z", unitLeft);
 	snprintf(text, sizeof(text), "%02d:%02d", utcHour, utcMinute);
-	valueEndingAt(text, right - zWidth - INFO_UNIT_GAP);
+	canvas->setFont(valueFont);
+	canvas->setCursor(unitLeft - INFO_UNIT_GAP - textAdvance(valueFont, text), baseline);
+	canvas->print(text);
+}
+
+/*****************************************************************************
+ * Draw the GPS boxes at the top: ground speed (left) and GSL (right)
+ *
+ * They run off the edge of the circle like the bug boxes under them. The
+ * value and its label are in the Pi EFIS's GPS magenta, right justified:
+ * "GS 166" and "GSL 3781" (the GSL label is left off above 9999 feet).
+ *****************************************************************************/
+void drawGpsBoxes() {
+	uint16_t magenta = rgb565(GPS_TEXT_COLOUR);
+	uint16_t outline = rgb565(VS_OUTLINE_COLOUR);
+	const GFXfont *valueFont = &FreeSans12pt7b;
+	const GFXfont *labelFont = &FreeSans7pt7b;
+	const int digitHeight = 17;
+	const int midY = BUG_BOX_TOP + BUG_BOX_HEIGHT / 2;
+	const int baseline = BUG_BOX_TOP + (BUG_BOX_HEIGHT + digitHeight) / 2;
+	const int digitTop = baseline - digitHeight;
+	char text[8];
+
+	drawEdgeBox(true, BUG_BOX_TOP, BUG_BOX_HEIGHT, SPEED_BUG_BOX_INNER, outline);
+	drawEdgeBox(false, BUG_BOX_TOP, BUG_BOX_HEIGHT, ALT_BUG_BOX_INNER, outline);
+
+	// A value ending at "right", with its label before it, centred on the digits
+	auto labelledValue = [&](const char *label, const char *value, int right) {
+		int valueLeft = right - textAdvance(valueFont, value);
+		canvas->setTextColor(magenta);
+		canvas->setFont(valueFont);
+		canvas->setCursor(valueLeft, baseline);
+		canvas->print(value);
+		if (label != NULL) {
+			int16_t bx, by;
+			uint16_t bw, bh;
+			canvas->setFont(labelFont);
+			canvas->getTextBounds(label, 0, 0, &bx, &by, &bw, &bh);
+			canvas->setCursor(valueLeft - INFO_LABEL_GAP - textAdvance(labelFont, label), digitTop + (digitHeight - bh) / 2 - by);
+			canvas->print(label);
+		}
+	};
+
+	snprintf(text, sizeof(text), "%d", (int)lroundf(groundSpeed));
+	labelledValue("GS", text, SPEED_BUG_BOX_INNER - 5);
+
+	snprintf(text, sizeof(text), "%d", (int)lroundf(gpsAltitude));
+	labelledValue(gpsAltitude < 9999.5 ? "GSL" : NULL, text, CENTRE_X + rowHalfWidth[midY] - 1 - 5);
 }
