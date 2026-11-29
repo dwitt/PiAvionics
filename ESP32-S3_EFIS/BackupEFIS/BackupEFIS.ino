@@ -54,7 +54,7 @@
 #include "FreeSans14pt7b.h"		// heading tape labels (made for this sketch, see the file)
 #include <Adafruit_seesaw.h>		// the rotary encoder (Adafruit seesaw encoder on the STEMMA QT port)
 
-#define VERSION "1.0.39"
+#define VERSION "1.0.40"
 
 /*****************************************************************************
  * Defines to help with debugging
@@ -257,10 +257,11 @@ static SemaphoreHandle_t bufferFreeSemaphore = NULL;
 // the pointer box, so the digits above and below it show as it rolls (as the
 // GI 275). The other digits roll only when the last digit goes from 9 to 0.
 #define SPEED_ROLL_LEFT		83		// left edge of the taller window
-// The taller window is the same height as the altitude box's (ALT_ROLL_HALF),
-// so the two boxes match. The digits are 25 pixels high and 28 apart, so the
-// window shows the current digit whole with the ones above and below cut off.
-#define SPEED_ROLL_HALF		ALT_ROLL_HALF	// half height of the taller window
+// The digits are 25 pixels high. With 3 pixels between them and the window
+// 28 pixels each side of the centre, exactly two whole digits show when the
+// wheel is half way between two digits. (The altitude box's taller window is
+// made the same height, so the two boxes match.)
+#define SPEED_ROLL_HALF		28		// half height of the taller window
 #define SPEED_DIGIT_PITCH	28		// distance between digits on the roll
 #define SPEED_DIGIT_WIDTH	21		// width of one digit (FreeSansBold18pt)
 
@@ -288,9 +289,10 @@ static SemaphoreHandle_t bufferFreeSemaphore = NULL;
 #define ALT_BOX_HALF		18		// half height of the box
 #define ALT_BOX_NOTCH		10		// how far the notch sticks out to the right
 #define ALT_ROLL_LEFT		428		// left edge of the window for the last two digits
-// The small digits are 17 pixels high: 22 pixels apart and the window 21
-// pixels each side of the centre shows exactly two whole steps half way.
-#define ALT_ROLL_HALF		21
+// The taller window is the same height as the airspeed box's, so the two
+// boxes match. The small digits are 17 pixels high and 22 apart, so it shows
+// the current step whole with most of the steps above and below.
+#define ALT_ROLL_HALF		SPEED_ROLL_HALF
 #define ALT_STEP_PITCH		22		// distance between the steps on the roll
 #define ALT_BIG_PITCH		28		// distance between the large digits on their wheels
 #define ALT_BIG_WIDTH		19		// width of a large digit (FreeSansBold18pt)
@@ -2562,7 +2564,9 @@ void drawSideBug(int tipX, int y, bool leftSide, int halfHeight, int notch, Oute
 	int innerSide = leftSide ? tipX + notch : tipX - notch;		// the side the notch is cut into
 	for (int row = y - halfHeight; row <= y + halfHeight; row++) {
 		int d = abs(row - y);
-		int cut = (d < notch) ? notch - d : 0;					// how deep the notch is on this row
+		// how deep the notch is on this row: one pixel more than the pointer
+		// box's notch, so the box's point fits in with no pixel shared
+		int cut = (d <= notch) ? notch - d + 1 : 0;
 		int outer = outerEdge(row);
 		if (leftSide) {
 			int right = innerSide - cut;
