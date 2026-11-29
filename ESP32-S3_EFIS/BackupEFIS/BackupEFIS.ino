@@ -54,7 +54,7 @@
 #include "FreeSans14pt7b.h"		// heading tape labels (made for this sketch, see the file)
 #include <Adafruit_seesaw.h>		// the rotary encoder (Adafruit seesaw encoder on the STEMMA QT port)
 
-#define VERSION "1.0.57"
+#define VERSION "1.0.58"
 
 /*****************************************************************************
  * Defines to help with debugging
@@ -184,6 +184,13 @@ static SemaphoreHandle_t bufferFreeSemaphore = NULL;
 // the heading tape for more information (OAT, ground speed ...). The sides
 // are 2 pixels inside the tape bands' vertical cuts.
 #define PITCH_CLIP_FIELDS_GAP	10
+
+// The strip of fields between the pitch ladder's clip and the heading tape:
+// each field is a small grey label (the built in font) above its value
+// (FreeSans 12 point, white), as the GI 275's Misc. Field
+#define FIELD_LABEL_TOP		(PITCH_CLIP_BOTTOM + 4)		// top of the labels
+#define FIELD_VALUE_TOP		(FIELD_LABEL_TOP + 10)		// top of the values (17 pixels high)
+#define OAT_FIELD_LEFT		(HDG_BUG_BOX_INNER + 10)	// the OAT field, just right of the heading bug box
 #define PITCH_CLIP_TOP		(CENTRE_Y - 130)											// 110
 #define PITCH_CLIP_BOTTOM	(QNH_BOX_TOP + QNH_BOX_HEIGHT - 1 - PITCH_CLIP_FIELDS_GAP)	// 339
 #define PITCH_CLIP_LEFT		(TAPE_BAND_CUT_X + 2)
@@ -500,6 +507,8 @@ static float airspeed = 0.0;
 static float altitude = 0.0;
 static float verticalSpeed = 0.0;
 static float qnh = 29.92;
+//    oat: outside air temperature, degrees C (from the AIR module)
+static float oat = 12.0;
 //    heading: degrees magnetic, 0 to 359.9
 static float heading = 0.0;
 //    track: GPS ground track, degrees magnetic (from the GPS module)
@@ -737,6 +746,7 @@ void loop() {
 	drawVerticalSpeedBox();
 	drawQnhBox();
 	drawBugBoxes();
+	drawFields();
 	altTapeMicros += micros() - startMicros;
 
 	startMicros = micros();
@@ -989,6 +999,7 @@ void simulateData() {
 	altitude = 3500.0;
 	verticalSpeed = 0.0;
 	qnh = 29.92;
+	oat = 12.0;
 	heading = 330.0;
 	track = 330.0;
 	return;
@@ -1010,6 +1021,7 @@ void simulateData() {
 	altitude = 3450.0 + altitudeSwing * sinf(2 * PI * seconds / altitudePeriod);
 	verticalSpeed = altitudeSwing * (2 * PI / altitudePeriod) * cosf(2 * PI * seconds / altitudePeriod) * 60.0;
 	qnh = 29.92;
+	oat = 12.0 + 3.0 * sinf(2 * PI * seconds / 200.0);		// 9 to 15 degrees C, slowly
 
 	// Heading turns slowly all the way round, 3 degrees a second
 	heading = fmodf(300.0 + seconds * 3.0, 360.0);
@@ -2870,4 +2882,35 @@ int textAdvance(const GFXfont *font, const char *text) {
 		}
 	}
 	return width;
+}
+
+/*****************************************************************************
+ * Draw the fields in the strip above the heading tape
+ *
+ * Each field is a small grey label (the built in font) above its value in
+ * white (FreeSans 12 point), as the GI 275's Misc. Field but a size larger.
+ * For now: the outside air temperature, just right of the heading bug box.
+ *****************************************************************************/
+void drawFields() {
+	// The label
+	canvas->setFont(NULL);
+	canvas->setTextSize(1);
+	canvas->setTextColor(rgb565(TAPE_TEXT_COLOUR));
+	canvas->setCursor(OAT_FIELD_LEFT, FIELD_LABEL_TOP);
+	canvas->print("OAT");
+
+	// The value: whole degrees C with a degree sign (a small circle: the
+	// fonts do not have one) and a C
+	char text[8];
+	snprintf(text, sizeof(text), "%d", (int)lroundf(oat));
+	canvas->setFont(&FreeSans12pt7b);
+	canvas->setTextColor(rgb565(LINE_COLOUR));
+	const int digitHeight = 17;							// FreeSans 12 point digits
+	int baseline = FIELD_VALUE_TOP + digitHeight;
+	canvas->setCursor(OAT_FIELD_LEFT, baseline);
+	canvas->print(text);
+	int degreeX = OAT_FIELD_LEFT + textAdvance(&FreeSans12pt7b, text) + 3;
+	canvas->drawCircle(degreeX, FIELD_VALUE_TOP + 2, 2, rgb565(LINE_COLOUR));
+	canvas->setCursor(degreeX + 4, baseline);
+	canvas->print("C");
 }
