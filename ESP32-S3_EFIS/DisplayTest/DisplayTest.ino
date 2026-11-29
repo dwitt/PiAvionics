@@ -4,11 +4,11 @@
 
 #include <Arduino_GFX_Library.h>
 
-#define VERSION "1.0.0"
+#define VERSION "1.0.1"
 
 // Panel select: 480x480 round panels the library knows about.
-#define PANEL_TL028WVC01   // 2.8" round (try this first)
-// #define PANEL_TL021WVC02   // 2.1" round
+// #define PANEL_TL028WVC01   // 2.8" round
+#define PANEL_TL021WVC02   // 2.1" round (this unit)
 
 Arduino_XCA9554SWSPI *expander = new Arduino_XCA9554SWSPI(
     PCA_TFT_RESET, PCA_TFT_CS, PCA_TFT_SCK, PCA_TFT_MOSI, &Wire, 0x3F);
