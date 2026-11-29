@@ -54,7 +54,7 @@
 #include "FreeSans14pt7b.h"		// heading tape labels (made for this sketch, see the file)
 #include <Adafruit_seesaw.h>		// the rotary encoder (Adafruit seesaw encoder on the STEMMA QT port)
 
-#define VERSION "1.0.56"
+#define VERSION "1.0.57"
 
 /*****************************************************************************
  * Defines to help with debugging
@@ -178,12 +178,14 @@ static SemaphoreHandle_t bufferFreeSemaphore = NULL;
 #define RIGHT_TAPE_AREA		(SCREEN_SIZE - LEFT_TAPE_AREA)
 
 // The pitch ladder is clipped to this rectangle: marks and labels that reach
-// its edge are cut off there (like a window), not left out. It is
-// PITCH_CLIP_HEIGHT high, split evenly above and below the centre line, and
-// its sides are 2 pixels inside the tape bands' vertical cuts.
-#define PITCH_CLIP_HEIGHT	260
-#define PITCH_CLIP_TOP		(CENTRE_Y - PITCH_CLIP_HEIGHT / 2)			// 110
-#define PITCH_CLIP_BOTTOM	(CENTRE_Y + PITCH_CLIP_HEIGHT / 2 - 1)		// 369
+// its edge are cut off there (like a window), not left out. The top is 130
+// pixels above the centre line. The bottom is PITCH_CLIP_FIELDS_GAP above the
+// bottom edge of the heading bug and QNH boxes, which leaves a strip above
+// the heading tape for more information (OAT, ground speed ...). The sides
+// are 2 pixels inside the tape bands' vertical cuts.
+#define PITCH_CLIP_FIELDS_GAP	10
+#define PITCH_CLIP_TOP		(CENTRE_Y - 130)											// 110
+#define PITCH_CLIP_BOTTOM	(QNH_BOX_TOP + QNH_BOX_HEIGHT - 1 - PITCH_CLIP_FIELDS_GAP)	// 339
 #define PITCH_CLIP_LEFT		(TAPE_BAND_CUT_X + 2)
 #define PITCH_CLIP_RIGHT	(SCREEN_SIZE - 1 - TAPE_BAND_CUT_X - 2)
 
