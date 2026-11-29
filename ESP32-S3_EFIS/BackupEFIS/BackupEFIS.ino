@@ -53,7 +53,7 @@
 #include "FreeSans18pt7b.h"
 #include "FreeSans14pt7b.h"		// heading tape labels (made for this sketch, see the file)
 
-#define VERSION "1.0.27"
+#define VERSION "1.0.28"
 
 /*****************************************************************************
  * Defines to help with debugging
@@ -298,9 +298,9 @@ static SemaphoreHandle_t bufferFreeSemaphore = NULL;
 // pointing up into it.
 //----------------------------------------------------------------------------
 // The band is darkened like the bands behind the other tapes, and comes down
-// a third of the way past the top of the heading box, round it (as the
-// GI 275's ADI page). The labels are lined up with the bottom of the band.
-#define HDG_TAPE_TOP		372		// top of the band
+// round the heading box to the box's bottom edge. The labels are lined up
+// with the bottom of the band, level with the bottom of the box.
+#define HDG_TAPE_TOP		378		// top of the band
 #define HDG_PIXELS_PER_DEGREE	2.5	// about 70 degrees either side of the middle
 #define HDG_MAJOR_TICK		19		// every 10 degrees, down from the top of the band
 #define HDG_MINOR_TICK		10		// every 5 degrees
@@ -311,16 +311,16 @@ static SemaphoreHandle_t bufferFreeSemaphore = NULL;
 #define TRACK_DIAMOND_Y		(HDG_TAPE_TOP + 9)	// centre of the diamond, among the tick marks
 
 #define HDG_BOX_HALF_WIDTH	38		// heading box, half its width
-#define HDG_BOX_TOP			396		// top of the heading box
+#define HDG_BOX_TOP			402		// top of the heading box
 #define HDG_BOX_HEIGHT		32
-#define HDG_TAPE_BOTTOM		(HDG_BOX_TOP + HDG_BOX_HEIGHT / 3)	// bottom of the band (not included)
+#define HDG_TAPE_BOTTOM		(HDG_BOX_TOP + HDG_BOX_HEIGHT + 1)	// bottom of the band (not included): level with the bottom of the box
 #define HDG_BOX_NOTCH		8		// how far the notch points up into the band
 
 //----------------------------------------------------------------------------
 // Slip ball under the heading box (as the Pi EFIS: a ball in a tube that is
 // darker than what is behind it, with two lines marking the centre)
 //----------------------------------------------------------------------------
-#define BALL_CENTRE_Y		452
+#define BALL_CENTRE_Y		456
 #define BALL_DIAMETER		16
 #define BALL_TRAVEL			3		// the tube is this many ball diameters each side (as the Pi EFIS)
 #define BALL_TUBE_HALF		(BALL_TRAVEL * BALL_DIAMETER + BALL_DIAMETER / 2 + 2)	// half the tube length
