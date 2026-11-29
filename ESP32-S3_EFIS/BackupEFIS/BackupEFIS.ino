@@ -30,7 +30,7 @@
 #include <Arduino_GFX_Library.h>	// "GFX Library for Arduino" by moononournation
 #include "FreeSansBold12pt7b.h"	// font for the pitch ladder labels
 
-#define VERSION "1.0.3"
+#define VERSION "1.0.4"
 
 /*****************************************************************************
  * Defines to help with debugging
@@ -129,7 +129,7 @@ Arduino_Canvas *canvas = new Arduino_Canvas(480, 480, display);
 #define SKY_STYLE_GARMIN	2
 #define SKY_STYLE_FLAT		3
 
-#define SKY_STYLE			SKY_STYLE_GARMIN
+#define SKY_STYLE			SKY_STYLE_FLAT
 
 // The sky and ground are graded over this many degrees of pitch from the
 // horizon, beyond that they are the far colour
