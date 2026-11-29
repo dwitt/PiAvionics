@@ -6,7 +6,9 @@
  * the bottom). The data will come from the CAN bus, the same messages the Pi
  * EFIS uses (see CAN Reference/Can Docs.md). For now the data is simulated.
  *
- * Step 1 (this version): the attitude indicator only
+ * Step 2 (this version): the airspeed tape (see drawAirspeedTape())
+ *
+ * Step 1: the attitude indicator
  *    - sky and ground, graded as on the Pi EFIS (lighter at the horizon)
  *    - white horizon line and pitch ladder with labels
  *    - bank arc that turns with the horizon, fixed yellow roll pointer
@@ -32,9 +34,10 @@
 #include <esp_lcd_panel_rgb.h>		// Espressif RGB display driver (part of the ESP32 core)
 #include <esp_lcd_panel_ops.h>
 #include <esp_cache.h>				// to write the drawing out of the CPU cache to PSRAM
-#include "FreeSansBold12pt7b.h"	// font for the pitch ladder labels
+#include "FreeSansBold12pt7b.h"	// font for the pitch ladder and tape labels
+#include "FreeSansBold18pt7b.h"	// font for the airspeed in the pointer box
 
-#define VERSION "1.0.6"
+#define VERSION "1.0.7"
 
 /*****************************************************************************
  * Defines to help with debugging
@@ -161,6 +164,31 @@ static SemaphoreHandle_t bufferFreeSemaphore = NULL;
 #define SLIP_PIXELS_PER_G	120		// sideways movement of the trapezoid per g
 #define SLIP_MAX_PIXELS		40		// limit of the sideways movement
 
+//----------------------------------------------------------------------------
+// Airspeed tape, on the left. From the edge of the display inwards: the
+// colour strip, the tick marks, the labels. The pointer box with the
+// indicated airspeed is across the middle, pointing at the strip.
+// The tape shows 60 knots from top to bottom (as the GI 275 with the
+// +/- 2000 fpm vertical speed range).
+//----------------------------------------------------------------------------
+#define SPEED_TAPE_TOP		140		// top of the tape window
+#define SPEED_TAPE_BOTTOM	340		// bottom of the tape window
+#define SPEED_TAPE_KNOTS	60		// knots shown from top to bottom
+#define SPEED_PIXELS_PER_KNOT	((float)(SPEED_TAPE_BOTTOM - SPEED_TAPE_TOP) / SPEED_TAPE_KNOTS)
+#define SPEED_TAPE_MIN		20		// the tape starts at 20 knots (as the GI 275)
+
+#define SPEED_STRIP_X		42		// left edge of the colour strip
+#define SPEED_STRIP_WIDTH	8
+#define SPEED_TICK_X		(SPEED_STRIP_X + SPEED_STRIP_WIDTH)	// tick marks start at the strip
+#define SPEED_MAJOR_TICK	14		// every 10 knots, with a label
+#define SPEED_MINOR_TICK	8		// every 5 knots in between
+#define SPEED_LABEL_X		70		// left edge of the labels
+
+#define SPEED_BOX_LEFT		58		// pointer box, left edge (the notch points left from here)
+#define SPEED_BOX_RIGHT		140		// pointer box, right edge
+#define SPEED_BOX_HALF		20		// pointer box, half height
+#define SPEED_BOX_NOTCH		10		// how far the notch sticks out to the left
+
 /*****************************************************************************
  * Colours
  * Written as 0xRRGGBB (as on the Pi EFIS) and converted to the display's
@@ -173,6 +201,39 @@ static SemaphoreHandle_t bufferFreeSemaphore = NULL;
 #define LINE_COLOUR				0xFFFFFF	// white: horizon, ladder, bank arc
 #define POINTER_COLOUR			0xFFFF00	// yellow: roll pointer and aircraft symbol
 #define OUTLINE_COLOUR			0x000000	// black outlines
+
+// Airspeed tape colour strip (the usual airspeed indicator colours)
+#define SPEED_RED_COLOUR		0xFF0000	// below Vso and above Vne
+#define SPEED_WHITE_COLOUR		0xFFFFFF	// flap operating range, Vso to Vfe
+#define SPEED_GREEN_COLOUR		0x00C000	// normal operating range, Vs1 to Vno
+#define SPEED_YELLOW_COLOUR		0xFFFF00	// caution range, Vno to Vne
+#define POINTER_BOX_COLOUR		0x000000	// black inside of the airspeed pointer box
+
+/*****************************************************************************
+ * Aircraft settings
+ * The values that belong to the aircraft rather than to the display. They
+ * are kept together here so they can later be loaded at start up (from the
+ * board's flash, or sent by the Pi over CAN) instead of being built in.
+ * The names match the Pi's aircraft_settings.py (EFIS folder).
+ *****************************************************************************/
+struct AircraftSettings {
+	// Airspeed limits in knots (indicated): the colours of the speed tape
+	int vso;		// stall, landing configuration: bottom of the white strip, top of the low speed red
+	int vs1;		// stall, clean: bottom of the green strip
+	int vfe;		// maximum flap extended: top of the white strip
+	int vno;		// maximum structural cruising: green to yellow
+	int vne;		// never exceed: red above it
+};
+
+// The defaults: David's Sonex flight manual (197 / 125 / 100 / 46 / 40 mph
+// CAS) converted to knots, the same as DEFAULT_AIRSPEED on the Pi
+static AircraftSettings settings = {
+	35,		// vso
+	40,		// vs1
+	87,		// vfe
+	108,	// vno
+	171		// vne
+};
 
 /*****************************************************************************
  * Define locally global variables
@@ -189,6 +250,8 @@ static SemaphoreHandle_t bufferFreeSemaphore = NULL;
 static float pitch = 0.0;
 static float roll = 0.0;
 static float slip = 0.0;
+//    airspeed: indicated airspeed in knots
+static float airspeed = 0.0;
 
 //----------------------------------------------------------------------------
 // Colour tables for the sky and ground gradients, one entry per pixel of
@@ -235,6 +298,7 @@ static uint32_t frameCount = 0;
 static uint32_t frameTimeStamp = 0;
 static uint32_t skyMicros = 0;			// time spent drawing the sky and ground
 static uint32_t waitMicros = 0;			// time spent waiting for the other buffer to be free
+static uint32_t speedTapeMicros = 0;	// time spent drawing the airspeed tape
 
 /*****************************************************************************
  * Setup Code
@@ -290,6 +354,10 @@ void loop() {
 	drawSlipSkid();
 	drawAircraftSymbol();
 
+	startMicros = micros();
+	drawAirspeedTape();
+	speedTapeMicros += micros() - startMicros;
+
 	// Show the finished picture, and wait until the other buffer is free
 	// to draw the next frame into
 	startMicros = micros();
@@ -302,9 +370,11 @@ void loop() {
 	if (millis() - frameTimeStamp >= 5000) {
 		// frames per second, and the average time per frame for the sky and
 		// ground and for the swap (mostly waiting for the display), in ms
-		Serial.printf("%.1f frames per second, sky and ground %.1f ms, swap and wait %.1f ms\n",
+		Serial.printf("%.1f frames per second, sky and ground %.1f ms, airspeed tape %.1f ms, swap and wait %.1f ms\n",
 			frameCount * 1000.0 / (millis() - frameTimeStamp),
-			skyMicros / 1000.0 / frameCount, waitMicros / 1000.0 / frameCount);
+			skyMicros / 1000.0 / frameCount, speedTapeMicros / 1000.0 / frameCount,
+			waitMicros / 1000.0 / frameCount);
+		speedTapeMicros = 0;
 		frameCount = 0;
 		skyMicros = 0;
 		waitMicros = 0;
@@ -447,6 +517,7 @@ void simulateData() {
 	roll = 25.0 * sinf(2 * PI * seconds / 14.0);	// +/- 25 degrees, every 14 s
 	pitch = 6.0 * sinf(2 * PI * seconds / 9.0);		// +/- 6 degrees, every 9 s
 	slip = 0.15 * sinf(2 * PI * seconds / 5.0);		// +/- 0.15 g, every 5 s
+	airspeed = 95.0 + 70.0 * sinf(2 * PI * seconds / 30.0);	// 25 to 165 knots, every 30 s (passes through all the colours)
 }
 
 /*****************************************************************************
@@ -862,4 +933,120 @@ void drawAircraftSymbol() {
 		canvas->drawLine(bx, by, cx, cy, black);
 		canvas->drawLine(cx, cy, dx, dy, black);
 	}
+}
+
+/*****************************************************************************
+ * Draw the airspeed tape
+ *
+ * A moving tape: the tape slides up as the airspeed rises, so the current
+ * airspeed is always level with the pointer box in the middle. Only the part
+ * of the tape inside the tape window (SPEED_TAPE_TOP to SPEED_TAPE_BOTTOM) is
+ * drawn. The tape has no background: the sky and ground show through.
+ *
+ * Draws only inside its own area on the left of the display (x from
+ * SPEED_STRIP_X - SPEED_BOX_NOTCH to SPEED_BOX_RIGHT).
+ *****************************************************************************/
+void drawAirspeedTape() {
+	// Screen y of a speed on the tape: the current airspeed is at the centre,
+	// higher speeds are further up
+	auto speedToY = [](float knots) -> float {
+		return CENTRE_Y - (knots - airspeed) * SPEED_PIXELS_PER_KNOT;
+	};
+
+	//------------------------------------------------------------------------
+	// The colour strip, one coloured band per speed range. Each band is cut
+	// to the tape window and to the bottom of the tape (SPEED_TAPE_MIN).
+	//------------------------------------------------------------------------
+	auto drawBand = [&](float fromKnots, float toKnots, uint32_t colour, int x, int width) {
+		fromKnots = max(fromKnots, (float)SPEED_TAPE_MIN);
+		int yTop = (int)lroundf(speedToY(toKnots));		// higher speed is higher up
+		int yBottom = (int)lroundf(speedToY(fromKnots));
+		yTop = max(yTop, SPEED_TAPE_TOP);
+		yBottom = min(yBottom, SPEED_TAPE_BOTTOM);
+		if (yBottom > yTop) {
+			canvas->fillRect(x, yTop, width, yBottom - yTop, rgb565(colour));
+		}
+	};
+	const float topOfTape = 999;		// "all the way up" for the red above Vne
+
+	// Red below Vso and above Vne, green and yellow across the full width
+	drawBand(SPEED_TAPE_MIN, settings.vso, SPEED_RED_COLOUR, SPEED_STRIP_X, SPEED_STRIP_WIDTH);
+	drawBand(settings.vs1, settings.vno, SPEED_GREEN_COLOUR, SPEED_STRIP_X, SPEED_STRIP_WIDTH);
+	drawBand(settings.vno, settings.vne, SPEED_YELLOW_COLOUR, SPEED_STRIP_X, SPEED_STRIP_WIDTH);
+	drawBand(settings.vne, topOfTape, SPEED_RED_COLOUR, SPEED_STRIP_X, SPEED_STRIP_WIDTH);
+	// The white flap range is half the width, on the outer side, so the green
+	// still shows beside it where the two overlap (Vs1 to Vfe)
+	drawBand(settings.vso, settings.vfe, SPEED_WHITE_COLOUR, SPEED_STRIP_X, SPEED_STRIP_WIDTH / 2);
+
+	//------------------------------------------------------------------------
+	// Tick marks every 5 knots and labels every 10 knots. Only the speeds
+	// that are in the tape window are drawn.
+	//------------------------------------------------------------------------
+	uint16_t white = rgb565(LINE_COLOUR);
+	canvas->setFont(&FreeSansBold12pt7b);
+	canvas->setTextColor(white);
+
+	float lowestShown = airspeed - SPEED_TAPE_KNOTS / 2.0;
+	int firstTick = max(SPEED_TAPE_MIN, ((int)floorf(lowestShown / 5) + 1) * 5);
+	for (int knots = firstTick; knots <= airspeed + SPEED_TAPE_KNOTS / 2.0; knots += 5) {
+		int y = (int)lroundf(speedToY(knots));
+		if (y < SPEED_TAPE_TOP || y > SPEED_TAPE_BOTTOM) {
+			continue;
+		}
+		bool major = (knots % 10 == 0);
+		int length = major ? SPEED_MAJOR_TICK : SPEED_MINOR_TICK;
+		canvas->fillRect(SPEED_TICK_X, y - 1, length, 2, white);	// 2 pixel tick
+
+		if (major) {
+			// Label, centred on the tick vertically, if all of it fits in
+			// the tape window
+			char label[5];
+			snprintf(label, sizeof(label), "%d", knots);
+			int16_t boxX, boxY;
+			uint16_t boxW, boxH;
+			canvas->getTextBounds(label, 0, 0, &boxX, &boxY, &boxW, &boxH);
+			int top = y - boxH / 2;
+			if (top >= SPEED_TAPE_TOP && top + boxH <= SPEED_TAPE_BOTTOM) {
+				canvas->setCursor(SPEED_LABEL_X - boxX, top - boxY);
+				canvas->print(label);
+			}
+		}
+	}
+
+	//------------------------------------------------------------------------
+	// The pointer box across the middle, black with a white outline and a
+	// notch pointing at the strip. It shows the airspeed in whole knots.
+	//------------------------------------------------------------------------
+	uint16_t black = rgb565(POINTER_BOX_COLOUR);
+	int top = CENTRE_Y - SPEED_BOX_HALF;
+	int bottom = CENTRE_Y + SPEED_BOX_HALF;
+	int notchTip = SPEED_BOX_LEFT - SPEED_BOX_NOTCH;
+
+	canvas->fillRect(SPEED_BOX_LEFT, top, SPEED_BOX_RIGHT - SPEED_BOX_LEFT, bottom - top, black);
+	canvas->fillTriangle(notchTip, CENTRE_Y, SPEED_BOX_LEFT, CENTRE_Y - SPEED_BOX_NOTCH,
+		SPEED_BOX_LEFT, CENTRE_Y + SPEED_BOX_NOTCH, black);
+
+	// White outline: top, right, bottom, and the two sides of the notch
+	canvas->drawLine(SPEED_BOX_LEFT, top, SPEED_BOX_RIGHT, top, white);
+	canvas->drawLine(SPEED_BOX_RIGHT, top, SPEED_BOX_RIGHT, bottom, white);
+	canvas->drawLine(SPEED_BOX_RIGHT, bottom, SPEED_BOX_LEFT, bottom, white);
+	canvas->drawLine(SPEED_BOX_LEFT, bottom, SPEED_BOX_LEFT, CENTRE_Y + SPEED_BOX_NOTCH, white);
+	canvas->drawLine(SPEED_BOX_LEFT, CENTRE_Y + SPEED_BOX_NOTCH, notchTip, CENTRE_Y, white);
+	canvas->drawLine(notchTip, CENTRE_Y, SPEED_BOX_LEFT, CENTRE_Y - SPEED_BOX_NOTCH, white);
+	canvas->drawLine(SPEED_BOX_LEFT, CENTRE_Y - SPEED_BOX_NOTCH, SPEED_BOX_LEFT, top, white);
+
+	// The airspeed, right aligned in the box. Below the bottom of the tape
+	// it shows dashes (as the GI 275, which starts at 20 knots).
+	char text[5];
+	if (airspeed < SPEED_TAPE_MIN) {
+		snprintf(text, sizeof(text), "---");
+	} else {
+		snprintf(text, sizeof(text), "%d", (int)lroundf(airspeed));
+	}
+	canvas->setFont(&FreeSansBold18pt7b);
+	int16_t boxX, boxY;
+	uint16_t boxW, boxH;
+	canvas->getTextBounds(text, 0, 0, &boxX, &boxY, &boxW, &boxH);
+	canvas->setCursor(SPEED_BOX_RIGHT - 6 - boxW - boxX, CENTRE_Y - boxH / 2 - boxY);
+	canvas->print(text);
 }
