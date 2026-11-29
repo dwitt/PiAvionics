@@ -52,7 +52,7 @@
 #include "FreeSans12pt7b.h"		// regular (not bold) fonts for the tape labels
 #include "FreeSans18pt7b.h"
 
-#define VERSION "1.0.22"
+#define VERSION "1.0.23"
 
 /*****************************************************************************
  * Defines to help with debugging
@@ -293,6 +293,9 @@ static SemaphoreHandle_t bufferFreeSemaphore = NULL;
 #define HDG_MAJOR_TICK		14		// every 10 degrees, down from the top of the band
 #define HDG_MINOR_TICK		8		// every 5 degrees
 #define HDG_LABEL_GAP		3		// gap between the bottom of a label and the bottom of the band
+#define TRACK_DIAMOND_HALF_WIDTH	6	// GPS track diamond on the heading tape
+#define TRACK_DIAMOND_HALF_HEIGHT	8
+#define TRACK_DIAMOND_Y		(HDG_TAPE_TOP + 9)	// centre of the diamond, among the tick marks
 
 #define HDG_BOX_HALF_WIDTH	38		// heading box, half its width
 #define HDG_BOX_TOP			396		// top of the heading box
@@ -410,6 +413,8 @@ static float verticalSpeed = 0.0;
 static float qnh = 29.92;
 //    heading: degrees magnetic, 0 to 359.9
 static float heading = 0.0;
+//    track: GPS ground track, degrees magnetic (from the GPS module)
+static float track = 0.0;
 
 //----------------------------------------------------------------------------
 // Rates worked out on the display (see updateTrends())
@@ -797,6 +802,10 @@ void simulateData() {
 
 	// Heading turns slowly all the way round, 3 degrees a second
 	heading = fmodf(300.0 + seconds * 3.0, 360.0);
+
+	// The GPS track drifts a few degrees either side of the heading, as it
+	// does with a crosswind
+	track = fmodf(heading + 6.0 * sinf(2 * PI * seconds / 45.0) + 360.0, 360.0);
 }
 
 /*****************************************************************************
@@ -1921,6 +1930,26 @@ void drawHeadingTape() {
 			int length = (compass % 10 == 0) ? HDG_MAJOR_TICK : HDG_MINOR_TICK;
 			canvas->fillRect(x - 1, bandTop, 2, length, grey);
 		}
+	}
+
+	//------------------------------------------------------------------------
+	// The GPS track: a magenta diamond with a thin black edge on the tape (as
+	// the GI 275 and the Pi EFIS), where the track is relative to the heading
+	//------------------------------------------------------------------------
+	float trackOffset = fmodf(track - heading + 540.0, 360.0) - 180.0;	// -180 to 180 degrees
+	int trackX = (int)lroundf(CENTRE_X + trackOffset * HDG_PIXELS_PER_DEGREE);
+	if (trackX - TRACK_DIAMOND_HALF_WIDTH >= visibleLeft && trackX + TRACK_DIAMOND_HALF_WIDTH <= visibleRight) {
+		int16_t topY = TRACK_DIAMOND_Y - TRACK_DIAMOND_HALF_HEIGHT;
+		int16_t bottomY = TRACK_DIAMOND_Y + TRACK_DIAMOND_HALF_HEIGHT;
+		int16_t leftX = trackX - TRACK_DIAMOND_HALF_WIDTH;
+		int16_t rightX = trackX + TRACK_DIAMOND_HALF_WIDTH;
+		uint16_t magenta = rgb565(TREND_COLOUR);
+		canvas->fillTriangle(trackX, topY, rightX, TRACK_DIAMOND_Y, leftX, TRACK_DIAMOND_Y, magenta);
+		canvas->fillTriangle(trackX, bottomY, rightX, TRACK_DIAMOND_Y, leftX, TRACK_DIAMOND_Y, magenta);
+		canvas->drawLine(trackX, topY, rightX, TRACK_DIAMOND_Y, black);
+		canvas->drawLine(rightX, TRACK_DIAMOND_Y, trackX, bottomY, black);
+		canvas->drawLine(trackX, bottomY, leftX, TRACK_DIAMOND_Y, black);
+		canvas->drawLine(leftX, TRACK_DIAMOND_Y, trackX, topY, black);
 	}
 
 	//------------------------------------------------------------------------
