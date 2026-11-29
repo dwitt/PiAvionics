@@ -54,14 +54,14 @@
 #include "FreeSans14pt7b.h"		// heading tape labels (made for this sketch, see the file)
 #include <Adafruit_seesaw.h>		// the rotary encoder (Adafruit seesaw encoder on the STEMMA QT port)
 
-#define VERSION "1.0.46"
+#define VERSION "1.0.47"
 
 /*****************************************************************************
  * Defines to help with debugging
  *****************************************************************************/
 #define DEBUG					// Comment out for production code
 #define SIMULATE				// Comment out when the data comes from CAN
-#define STATIC_TEST				// With SIMULATE: hold everything still at round values (to check the bugs)
+//#define STATIC_TEST			// With SIMULATE: hold everything still at round values (to check the bugs)
 
 /*****************************************************************************
  * Create the display objects
@@ -2724,9 +2724,11 @@ void drawBugBoxes() {
 	};
 
 	char text[8];
-	const int symbolHalf = 6;					// the small side bug symbols are 13 pixels high
-	const int symbolNotch = 4;
-	const int symbolWidth = 10;
+	// The small side bug symbols: 5 pixels wide and 13 high with a 3 pixel
+	// notch (about the size of the Pi EFIS's selected altitude symbol)
+	const int symbolHalf = 6;
+	const int symbolNotch = 3;
+	const int symbolWidth = 5;
 
 	// Selected airspeed, top left, with a small speed bug (notch on the right)
 	snprintf(text, sizeof(text), "%d", (int)lroundf(speedBug));
@@ -2756,9 +2758,11 @@ void drawBugBoxes() {
 		whole = 360;
 	}
 	snprintf(text, sizeof(text), "%03d", whole);
-	const int headingSymbolHalf = 6;			// a small heading bug: 13 pixels wide, 10 high
-	const int headingSymbolHeight = 10;
-	const int headingSymbolNotch = 4;
+	// A small heading bug: the side bug symbols turned on their side, 13 pixels
+	// wide and 5 high with a 3 pixel notch
+	const int headingSymbolHalf = 6;
+	const int headingSymbolHeight = 5;
+	const int headingSymbolNotch = 3;
 	int y = QNH_BOX_TOP + QNH_BOX_HEIGHT / 2;
 	symbolLeft = valueAndSymbol(text, left, right, 2 * headingSymbolHalf + 1, y);
 	drawDownBug(symbolLeft + headingSymbolHalf, y - headingSymbolHeight / 2, y + headingSymbolHeight / 2,
