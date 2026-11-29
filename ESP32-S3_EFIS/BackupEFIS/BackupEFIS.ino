@@ -55,7 +55,7 @@
 #include "FreeSans7pt7b.h"			// small labels in the information strip (made for this sketch, see the file)
 #include <Adafruit_seesaw.h>		// the rotary encoder (Adafruit seesaw encoder on the STEMMA QT port)
 
-#define VERSION "1.0.73"
+#define VERSION "1.0.74"
 
 /*****************************************************************************
  * Defines to help with debugging
@@ -372,7 +372,9 @@ static SemaphoreHandle_t bufferFreeSemaphore = NULL;
 // Slip ball under the heading box (as the Pi EFIS: a ball in a tube that is
 // darker than what is behind it, with two lines marking the centre)
 //----------------------------------------------------------------------------
-#define BALL_CENTRE_Y		450
+// Centred in the space between the bottom of the heading box and the bottom
+// of the circle
+#define BALL_CENTRE_Y		((HDG_BOX_TOP + HDG_BOX_HEIGHT + SCREEN_SIZE) / 2)	// 457
 #define BALL_DIAMETER		20
 #define BALL_TUBE_HALF		58		// half the tube length (the circle is narrow down here)
 #define BALL_TUBE_HALF_HEIGHT	(BALL_DIAMETER / 2 + 2)		// the tube is 24 pixels high
