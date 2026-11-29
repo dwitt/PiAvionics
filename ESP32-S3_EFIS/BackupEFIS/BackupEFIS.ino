@@ -55,7 +55,7 @@
 #include "FreeSans7pt7b.h"			// small labels in the information strip (made for this sketch, see the file)
 #include <Adafruit_seesaw.h>		// the rotary encoder (Adafruit seesaw encoder on the STEMMA QT port)
 
-#define VERSION "1.0.75"
+#define VERSION "1.0.76"
 
 /*****************************************************************************
  * Defines to help with debugging
@@ -481,6 +481,13 @@ static SemaphoreHandle_t bufferFreeSemaphore = NULL;
 #define AIRSPEED_TREND_MIN		1.0		// knots: shorter trends are not drawn
 #define ALTITUDE_TREND_MIN		20.0	// feet: shorter trends are not drawn
 #define ALT_TREND_INSET			4		// the altitude trend line ends this far in from the edge of the circle
+// Failures (as the Pi EFIS's failureLook.mjs): a red X over a failed
+// instrument, its name in a small black box with a red edge, and the
+// failed tapes covered in dark grey
+#define FAILURE_X_COLOUR		0xCC2219	// the Pi's 0xFF2A1F at 80% over black
+#define FAILURE_LABEL_COLOUR	0xFF4A3F
+#define FAILURE_X_WIDTH			6
+#define TAPE_COVER_COLOUR		0x1A1C20
 #define TAPE_TEXT_COLOUR		0xBBBBBB	// grey tape labels (as the Pi EFIS ribbons)
 #define TAPE_TICK_COLOUR		0xBBBBBB	// grey tape tick marks (as the Pi EFIS ribbons)
 #define BALL_COLOUR				0xE0E0E0	// light grey slip ball, at its brightest (it is shaded as a sphere)
@@ -551,6 +558,27 @@ static int utcMinute = 0;
 static float heading = 0.0;
 //    track: GPS ground track, degrees magnetic (from the GPS module)
 static float track = 0.0;
+//----------------------------------------------------------------------------
+// Which values can be trusted, worked out once a frame by updateValidity()
+// (CanInput.ino). A value that cannot be trusted is never drawn as a number:
+// the big instruments get a red X, the small boxes dashes (see the drawing
+// functions). Everything is untrusted until its data first arrives.
+//----------------------------------------------------------------------------
+struct Validity {
+	bool attitude;			// pitch and roll (0x48)
+	bool heading;			// heading (0x48)
+	bool slip;				// sideways acceleration (0x49)
+	bool airspeed;			// 0x28
+	bool altitude;			// 0x28
+	bool verticalSpeed;		// 0x28
+	bool oat;				// 0x2A
+	bool staticPressure;	// 0x2B
+	bool gps;				// ground speed, GPS altitude, track (0x64)
+	bool utc;				// the time (0x66)
+	bool qnh;				// a QNH has arrived (0x2C to 0x2F)
+};
+static Validity valid = {};
+
 //    canFrameCount: CAN frames decoded (CanInput.ino), for the debug print
 static uint32_t canFrameCount = 0;
 
@@ -760,27 +788,43 @@ void loop() {
 #elif defined(SERIAL_CAN_BRIDGE)
 	readBridgeFrames();
 #endif
+	updateValidity();
 	updateTrends();
 	readEncoder();
 
 	// Draw the whole picture into the canvas, back to front
 	uint32_t startMicros = micros();
+	if (valid.attitude) {
 #if SKY_STYLE == SKY_STYLE_FLAT
-	drawFlatSkyAndGround();
+		drawFlatSkyAndGround();
+		darkenTapeBands();			// the shaded styles draw the bands darker as they go
 #else
-	drawSkyAndGround();
+		drawSkyAndGround();
 #endif
-#if SKY_STYLE == SKY_STYLE_FLAT
-	darkenTapeBands();			// the shaded styles draw the bands darker as they go
-#endif
+	} else {
+		// Attitude failed: no sky or ground (never a frozen horizon, as the
+		// Pi EFIS and the GI 275), just black
+		canvas->fillScreen(rgb565(OUTLINE_COLOUR));
+	}
 	skyMicros += micros() - startMicros;
 	startMicros = micros();
-	drawPitchLadder();
+	if (valid.attitude) {
+		drawPitchLadder();
+	}
 	ladderMicros += micros() - startMicros;
-	drawBankArc();
-	drawRollPointer();
-	drawSlipSkid();
-	drawAircraftSymbol();
+	if (valid.attitude) {
+		drawBankArc();
+		drawRollPointer();
+		if (valid.slip) {
+			drawSlipSkid();
+		}
+		drawAircraftSymbol();
+	} else {
+		// A red X over the attitude area, between the tapes (drawn before the
+		// tapes and boxes, which go over its ends)
+		drawFailureFlag(PITCH_CLIP_LEFT, PITCH_CLIP_TOP, PITCH_CLIP_RIGHT - PITCH_CLIP_LEFT + 1,
+			PITCH_CLIP_BOTTOM - PITCH_CLIP_TOP + 1, "ATT");
+	}
 
 	startMicros = micros();
 	drawAirspeedTape();
@@ -796,7 +840,9 @@ void loop() {
 
 	startMicros = micros();
 	drawHeadingTape();
-	drawSlipBall();
+	if (valid.slip) {
+		drawSlipBall();
+	}
 	headingMicros += micros() - startMicros;
 
 	// Show the finished picture, and wait until the other buffer is free
@@ -1467,7 +1513,7 @@ void drawBankArc() {
 
 	// The standard rate turn marks (see STANDARD_RATE_HEIGHT)
 	float tas = trueAirspeed();
-	if (tas >= STANDARD_RATE_MIN_TAS) {
+	if (trueAirspeedValid() && tas >= STANDARD_RATE_MIN_TAS) {
 		const float knotsToMetresPerSecond = 0.514444;
 		const float gravity = 9.80665;
 		float bank = atanf(tas * knotsToMetresPerSecond * 3.0 * DEG_TO_RAD / gravity);	// radians
@@ -1629,6 +1675,12 @@ void drawAirspeedTape() {
 	};
 
 	uint16_t white = rgb565(LINE_COLOUR);
+
+	// Failed: the tape covered, a red X over it, and no pointer box
+	if (!valid.airspeed) {
+		drawFailedTape(true, "IAS");
+		return;
+	}
 
 	//------------------------------------------------------------------------
 	// The colour strip, drawn a row at a time: each row is coloured by the
@@ -1891,6 +1943,12 @@ void drawAltitudeTape() {
 	uint16_t white = rgb565(LINE_COLOUR);
 	uint16_t black = rgb565(OUTLINE_COLOUR);
 
+	// Failed: the tape covered, a red X over it, and no pointer box or bug
+	if (!valid.altitude) {
+		drawFailedTape(false, "ALT");
+		return;
+	}
+
 	//------------------------------------------------------------------------
 	// Tick marks every 50 feet, labels every 200 feet. Each tick is a white
 	// line 2 pixels high with a black edge (as the airspeed tape).
@@ -1924,7 +1982,7 @@ void drawAltitudeTape() {
 	// the ends of the tape window
 	//------------------------------------------------------------------------
 	float trendFeet = verticalSpeed / 60.0 * TREND_SECONDS;
-	if (fabsf(trendFeet) >= ALTITUDE_TREND_MIN) {
+	if (valid.verticalSpeed && fabsf(trendFeet) >= ALTITUDE_TREND_MIN) {
 		int endY = (int)lroundf(altitudeToY(altitude + trendFeet));
 		int fromY = constrain(min(endY, (int)CENTRE_Y), ALT_TAPE_TOP, ALT_TAPE_BOTTOM);
 		int toY = constrain(max(endY, (int)CENTRE_Y), ALT_TAPE_TOP, ALT_TAPE_BOTTOM);
@@ -2114,7 +2172,7 @@ void drawVerticalSpeedBox() {
 	// On the left: an arrow (climbing or descending) or the letters V S
 	//------------------------------------------------------------------------
 	const int arrowX = VS_BOX_LEFT + 9;		// centre of the arrow
-	if (fabsf(verticalSpeed) < VS_ZERO_BAND) {
+	if (!valid.verticalSpeed || fabsf(verticalSpeed) < VS_ZERO_BAND) {
 		// V above S in the small built in font
 		canvas->setFont(NULL);
 		canvas->setTextSize(1);
@@ -2146,6 +2204,9 @@ void drawVerticalSpeedBox() {
 	}
 	char text[8];
 	snprintf(text, sizeof(text), "%.2f", thousands);
+	if (!valid.verticalSpeed) {
+		snprintf(text, sizeof(text), "---");	// failed
+	}
 	canvas->setFont(&FreeSans12pt7b);			// regular (not bold), as the tape labels
 	canvas->setTextColor(white);
 	int16_t boxX, boxY;
@@ -2184,6 +2245,9 @@ void drawQnhBox() {
 
 	char text[8];
 	snprintf(text, sizeof(text), "%.2f", qnh);
+	if (!valid.qnh) {
+		snprintf(text, sizeof(text), "--.--");	// until the first QNH arrives
+	}
 	canvas->setFont(&FreeSans12pt7b);			// regular (not bold), as the tape labels
 	int16_t boxX, boxY;
 	uint16_t boxW, boxH;
@@ -2227,6 +2291,22 @@ void drawHeadingTape() {
 	// of this function).
 	const int visibleLeft = 0;
 	const int visibleRight = SCREEN_SIZE - 1;
+
+	//------------------------------------------------------------------------
+	// Failed: the band covered (inside the circle) with a red X across it, and
+	// no ticks, bug, track or heading box
+	//------------------------------------------------------------------------
+	if (!valid.heading) {
+		uint16_t cover = rgb565(TAPE_COVER_COLOUR);
+		for (int y = bandTop; y < bandBottom; y++) {
+			canvas->drawFastHLine(rowLeft(y), y, rowRight(y) - rowLeft(y) + 1, cover);
+		}
+		// the X between the band's bottom corners, where the circle is narrowest
+		int left = rowLeft(bandBottom - 1) + 2;
+		int right = rowRight(bandBottom - 1) - 2;
+		drawFailureFlag(left, bandTop, right - left + 1, bandBottom - bandTop, "HDG");
+		return;
+	}
 
 	//------------------------------------------------------------------------
 	// Ticks every 5 degrees and labels every 30 degrees
@@ -2286,7 +2366,7 @@ void drawHeadingTape() {
 	//------------------------------------------------------------------------
 	float trackOffset = fmodf(track - heading + 540.0, 360.0) - 180.0;	// -180 to 180 degrees
 	int trackX = (int)lroundf(CENTRE_X + trackOffset * HDG_PIXELS_PER_DEGREE);
-	if (trackX - TRACK_DIAMOND_HALF_WIDTH >= visibleLeft && trackX + TRACK_DIAMOND_HALF_WIDTH <= visibleRight) {
+	if (valid.gps && trackX - TRACK_DIAMOND_HALF_WIDTH >= visibleLeft && trackX + TRACK_DIAMOND_HALF_WIDTH <= visibleRight) {
 		int16_t topY = TRACK_DIAMOND_Y - TRACK_DIAMOND_HALF_HEIGHT;
 		int16_t bottomY = TRACK_DIAMOND_Y + TRACK_DIAMOND_HALF_HEIGHT;
 		int16_t leftX = trackX - TRACK_DIAMOND_HALF_WIDTH;
@@ -2902,7 +2982,7 @@ void drawBugBoxes() {
 		const int digitHeight = 17;
 		const int baseline = BUG_BOX2_TOP + (BUG_BOX_HEIGHT + digitHeight) / 2;
 		float tas = trueAirspeed();
-		if (tas < 0) {
+		if (!trueAirspeedValid() || tas < 0) {
 			snprintf(text, sizeof(text), "---");
 		} else {
 			snprintf(text, sizeof(text), "%d", (int)lroundf(tas));
@@ -3043,6 +3123,9 @@ void drawFields() {
 	unitAt("C", unitLeft);
 	canvas->drawCircle(unitLeft - 4, digitTop + 2, 2, white);
 	snprintf(text, sizeof(text), "%d", (int)lroundf(oat));
+	if (!valid.oat) {
+		snprintf(text, sizeof(text), "---");
+	}
 	canvas->setFont(valueFont);
 	canvas->setCursor(unitLeft - 7 - textAdvance(valueFont, text), baseline);
 	canvas->print(text);
@@ -3055,6 +3138,9 @@ void drawFields() {
 	unitLeft = right - 5 - textAdvance(unitFont, "Z") + 1;
 	unitAt("Z", unitLeft);
 	snprintf(text, sizeof(text), "%02d:%02d", utcHour, utcMinute);
+	if (!valid.utc) {
+		snprintf(text, sizeof(text), "--:--");
+	}
 	canvas->setFont(valueFont);
 	canvas->setCursor(unitLeft - INFO_UNIT_GAP - textAdvance(valueFont, text), baseline);
 	canvas->print(text);
@@ -3103,12 +3189,18 @@ void drawGpsBoxes() {
 	// Ground speed: the label just inside the edge of the circle, the value at
 	// the box's inner side
 	snprintf(text, sizeof(text), "%d", (int)lroundf(groundSpeed));
+	if (!valid.gps) {
+		snprintf(text, sizeof(text), "---");
+	}
 	labelledValue("GS", CENTRE_X - rowHalfWidth[midY] + 5, text, GS_BOX_INNER - 5);
 
 	// GSL: the label at the box's inner side, the value just inside the edge
 	// of the circle. Above 9999 feet the label is just G: a fifth digit would
 	// run into GSL.
 	snprintf(text, sizeof(text), "%d", (int)lroundf(gpsAltitude));
+	if (!valid.gps) {
+		snprintf(text, sizeof(text), "---");
+	}
 	labelledValue(gpsAltitude < 9999.5 ? "GSL" : "G", GSL_BOX_INNER + 5, text, CENTRE_X + rowHalfWidth[midY] - 1 - 5);
 }
 
@@ -3194,4 +3286,100 @@ void drawShadedBall(int cx, int cy, int radius) {
 			}
 		}
 	}
+}
+
+/*****************************************************************************
+ * The true airspeed can be trusted only if all three things it is worked out
+ * from can (as the Pi EFIS)
+ *****************************************************************************/
+bool trueAirspeedValid() {
+	return valid.airspeed && valid.staticPressure && valid.oat;
+}
+
+/*****************************************************************************
+ * A red X over a failed instrument, with its name in the middle (as the Pi
+ * EFIS's FailureFlag): two thick red strokes with round ends from corner to
+ * corner of the area, kept just inside it, and the name in bold red in a
+ * small black box with a 2 pixel red edge.
+ *****************************************************************************/
+void drawFailureFlag(int x, int y, int width, int height, const char *label) {
+	uint16_t red = rgb565(FAILURE_X_COLOUR);
+	const int inset = FAILURE_X_WIDTH / 2 + 1;
+	drawThickLine(x + inset, y + inset, x + width - 1 - inset, y + height - 1 - inset, FAILURE_X_WIDTH, red);
+	drawThickLine(x + width - 1 - inset, y + inset, x + inset, y + height - 1 - inset, FAILURE_X_WIDTH, red);
+
+	// The name, centred in the area
+	canvas->setFont(&FreeSansBold12pt7b);
+	int16_t bx, by;
+	uint16_t bw, bh;
+	canvas->getTextBounds(label, 0, 0, &bx, &by, &bw, &bh);
+	const int boxWidth = bw + 14;
+	const int boxHeight = bh + 10;
+	int boxLeft = x + (width - boxWidth) / 2;
+	int boxTop = y + (height - boxHeight) / 2;
+	uint16_t edge = rgb565(FAILURE_LABEL_COLOUR);
+	canvas->fillRoundRect(boxLeft, boxTop, boxWidth, boxHeight, 4, rgb565(OUTLINE_COLOUR));
+	canvas->drawRoundRect(boxLeft, boxTop, boxWidth, boxHeight, 4, edge);
+	canvas->drawRoundRect(boxLeft + 1, boxTop + 1, boxWidth - 2, boxHeight - 2, 3, edge);
+	canvas->setTextColor(edge);
+	canvas->setCursor(boxLeft + (boxWidth - bw) / 2 - bx, boxTop + (boxHeight - bh) / 2 - by);
+	canvas->print(label);
+}
+
+/*****************************************************************************
+ * A straight line "width" pixels thick with round ends: a long thin
+ * rectangle (two triangles) along the line, and a circle at each end
+ *****************************************************************************/
+void drawThickLine(int x0, int y0, int x1, int y1, int width, uint16_t colour) {
+	float dx = x1 - x0, dy = y1 - y0;
+	float length = sqrtf(dx * dx + dy * dy);
+	if (length < 1) {
+		return;
+	}
+	// half the width, across the line
+	float half = width / 2.0;
+	int ox = (int)lroundf(-dy / length * half);
+	int oy = (int)lroundf(dx / length * half);
+	canvas->fillTriangle(x0 + ox, y0 + oy, x1 + ox, y1 + oy, x1 - ox, y1 - oy, colour);
+	canvas->fillTriangle(x0 + ox, y0 + oy, x1 - ox, y1 - oy, x0 - ox, y0 - oy, colour);
+	canvas->fillCircle(x0, y0, width / 2, colour);
+	canvas->fillCircle(x1, y1, width / 2, colour);
+}
+
+/*****************************************************************************
+ * A failed tape (airspeed on the left, altitude on the right): its band
+ * covered in dark grey (as the Pi EFIS), and a red X with the name over the
+ * tape window, from the edge of the circle to the band's inner cut
+ *****************************************************************************/
+void drawFailedTape(bool leftSide, const char *label) {
+	uint16_t cover = rgb565(TAPE_COVER_COLOUR);
+	const int top = SPEED_TAPE_TOP;			// the two tape windows are the same height
+	const int bottom = SPEED_TAPE_BOTTOM;
+	for (int y = top; y <= bottom; y++) {
+		// the band's inner side on this row (as drawSkyAndGround)
+		float dy = y - CENTRE_Y;
+		int inner = 0;
+		if (fabsf(dy) < TAPE_BAND_INNER_RADIUS) {
+			inner = (int)sqrtf(TAPE_BAND_INNER_RADIUS * TAPE_BAND_INNER_RADIUS - dy * dy);
+		}
+		inner = max(inner, CENTRE_X - TAPE_BAND_CUT_X);
+		int edge = rowHalfWidth[y];
+		if (leftSide) {
+			canvas->drawFastHLine(CENTRE_X - edge, y, edge - inner, cover);
+		} else {
+			canvas->drawFastHLine(CENTRE_X + inner, y, edge - inner, cover);
+		}
+	}
+	// The X: from the edge of the circle (where it is furthest in, at the top
+	// and bottom of the window) to the cut
+	int outer = min(rowHalfWidth[top], rowHalfWidth[bottom]) - 2;
+	int left, right;
+	if (leftSide) {
+		left = CENTRE_X - outer;
+		right = TAPE_BAND_CUT_X;
+	} else {
+		left = SCREEN_SIZE - 1 - TAPE_BAND_CUT_X;
+		right = CENTRE_X + outer - 1;
+	}
+	drawFailureFlag(left, top, right - left + 1, bottom - top + 1, label);
 }

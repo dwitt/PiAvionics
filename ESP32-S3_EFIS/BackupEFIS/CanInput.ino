@@ -15,8 +15,16 @@
  * fitted, the ESP32's own CAN controller (TWAI) will call handleCanFrame()
  * with the same frames, and the bridge goes away.
  *
- * Values sent as 0x7FFF (the "no value" marker) are not used for now: the
- * last good value stays on the display. The red X's will use them later.
+ * Each value also has a time it last arrived good. updateValidity() (once a
+ * frame) uses those times to fill in "valid" (see BackupEFIS.ino), following
+ * the Pi EFIS's rules (EFIS/docs/MODULE_STATUS_PLAN.md):
+ *    - a value sent as 0x7FFF (the "no value" marker) fails at once
+ *    - a value whose message stops arriving fails after the message's
+ *      timeout (David's decision 8): 0.5 s for attitude, slip and air data,
+ *      1.5 s for OAT and static pressure, 3.5 s for the GPS
+ *    - every value is failed from start up until it first arrives
+ * The value itself is left at its last good number (it is not drawn while
+ * failed).
  *****************************************************************************/
 
 //----------------------------------------------------------------------------
@@ -37,6 +45,54 @@ const int32_t NO_VALUE_32 = 0x7FFFFFFF;
 
 // Turn rate from the AHRS, degrees a second (not shown yet)
 static float turnRate = 0.0;
+
+//----------------------------------------------------------------------------
+// How long each message may be missing before its values fail (milliseconds)
+//----------------------------------------------------------------------------
+#define AHRS_TIMEOUT_MS			500		// 0x48, 0x49
+#define AIR_DATA_TIMEOUT_MS		500		// 0x28
+#define OAT_TIMEOUT_MS			1500	// 0x2A
+#define STATIC_TIMEOUT_MS		1500	// 0x2B
+#define GPS_TIMEOUT_MS			3500	// 0x64 (the GPS stops sending it without a fix), 0x66
+
+// When each value last arrived good (millis()), 0 for never or a marker
+static uint32_t timeAttitude = 0, timeHeading = 0, timeSlip = 0;
+static uint32_t timeAirspeed = 0, timeAltitude = 0, timeVerticalSpeed = 0;
+static uint32_t timeOat = 0, timeStaticPressure = 0, timeGps = 0, timeUtc = 0;
+static bool qnhKnown = false;			// a QNH frame has arrived (the QNH is a setting: it never fails once known)
+
+// The time to store for a value: the frame's value if it is good, 0 if it is
+// the marker (so it fails at once). millis() is never stored as 0.
+uint32_t stampFor(bool good) {
+	return good ? max(millis(), (unsigned long)1) : 0;
+}
+
+// True if a value arrived good within the last timeout milliseconds
+bool fresh(uint32_t time, uint32_t timeout) {
+	return time != 0 && millis() - time <= timeout;
+}
+
+/*****************************************************************************
+ * Work out which values can be trusted (fills in "valid"). Called once a
+ * frame, before drawing. Simulated data is always valid.
+ *****************************************************************************/
+void updateValidity() {
+#ifdef SIMULATE
+	valid = { true, true, true, true, true, true, true, true, true, true, true };
+#else
+	valid.attitude = fresh(timeAttitude, AHRS_TIMEOUT_MS);
+	valid.heading = fresh(timeHeading, AHRS_TIMEOUT_MS);
+	valid.slip = fresh(timeSlip, AHRS_TIMEOUT_MS);
+	valid.airspeed = fresh(timeAirspeed, AIR_DATA_TIMEOUT_MS);
+	valid.altitude = fresh(timeAltitude, AIR_DATA_TIMEOUT_MS);
+	valid.verticalSpeed = fresh(timeVerticalSpeed, AIR_DATA_TIMEOUT_MS);
+	valid.oat = fresh(timeOat, OAT_TIMEOUT_MS);
+	valid.staticPressure = fresh(timeStaticPressure, STATIC_TIMEOUT_MS);
+	valid.gps = fresh(timeGps, GPS_TIMEOUT_MS);
+	valid.utc = fresh(timeUtc, GPS_TIMEOUT_MS);
+	valid.qnh = qnhKnown;
+#endif
+}
 
 // Little endian numbers in a frame's data bytes
 int16_t int16At(const uint8_t *b, int i) {
@@ -63,19 +119,27 @@ void handleCanFrame(uint16_t id, const uint8_t *b) {
 		if (speed != NO_VALUE) airspeed = speed;
 		if (feet != NO_VALUE_32) altitude = feet;
 		if (climb != NO_VALUE) verticalSpeed = climb;
+		timeAirspeed = stampFor(speed != NO_VALUE);
+		timeAltitude = stampFor(feet != NO_VALUE_32);
+		timeVerticalSpeed = stampFor(climb != NO_VALUE);
 
 	} else if (id == ID_OAT) {
 		int16_t tenths = int16At(b, 0);
 		if (tenths != NO_VALUE) oat = tenths / 10.0;
+		timeOat = stampFor(tenths != NO_VALUE);
 
 	} else if (id == ID_STATIC_PRESSURE) {
 		int16_t tenths = int16At(b, 0);
 		if (tenths != NO_VALUE) staticPressure = tenths / 10.0;
+		timeStaticPressure = stampFor(tenths != NO_VALUE);
 
 	} else if (id >= ID_QNH_FIRST && id <= ID_QNH_LAST) {
 		// Bytes 0-1: hPa; bytes 2-3: inches of mercury x 400 (x 100, x 4)
 		int16_t x400 = int16At(b, 2);
-		if (x400 > 0 && x400 != NO_VALUE) qnh = x400 / 400.0;
+		if (x400 > 0 && x400 != NO_VALUE) {
+			qnh = x400 / 400.0;
+			qnhKnown = true;
+		}
 
 	} else if (id == ID_AHRS_ORIENT) {
 		// Already in the aircraft's directions (as the Pi EFIS uses them)
@@ -84,24 +148,31 @@ void handleCanFrame(uint16_t id, const uint8_t *b) {
 		if (p != NO_VALUE) pitch = p / 10.0;
 		if (r != NO_VALUE) roll = r / 10.0;
 		if (t != NO_VALUE) turnRate = t / 10.0;
+		timeAttitude = stampFor(p != NO_VALUE && r != NO_VALUE);
+		timeHeading = stampFor(h != NO_VALUE);
 
 	} else if (id == ID_AHRS_ACCEL) {
 		// The slip: sideways acceleration over the vertical one (in g, as the
 		// Pi EFIS's slip ball works it out). The vertical is about +981 when
 		// sitting level.
 		int16_t y = int16At(b, 2), z = int16At(b, 4);
-		if (y != NO_VALUE && z != NO_VALUE && z != 0) slip = (float)y / z;
+		bool good = (y != NO_VALUE && z != NO_VALUE && z != 0);
+		if (good) slip = (float)y / z;
+		timeSlip = stampFor(good);
 
 	} else if (id == ID_GPS_SPEED_TRACK) {
 		int16_t speed = int16At(b, 0), feet = int16At(b, 2), magTrack = int16At(b, 6);
 		if (speed != NO_VALUE) groundSpeed = speed;
 		if (feet != NO_VALUE) gpsAltitude = feet;
 		if (magTrack != NO_VALUE) track = magTrack;
+		// (the GPS has no markers: without a fix it stops sending this frame)
+		timeGps = stampFor(speed != NO_VALUE && feet != NO_VALUE);
 
 	} else if (id == ID_TIME_SYNC) {
 		// Bytes: year, month, day, hour, minute, second
 		utcHour = b[3];
 		utcMinute = b[4];
+		timeUtc = stampFor(true);
 	}
 }
 
