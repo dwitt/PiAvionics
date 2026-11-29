@@ -52,7 +52,7 @@
 #include "FreeSans12pt7b.h"		// regular (not bold) fonts for the tape labels
 #include "FreeSans18pt7b.h"
 
-#define VERSION "1.0.21"
+#define VERSION "1.0.22"
 
 /*****************************************************************************
  * Defines to help with debugging
@@ -338,6 +338,22 @@ static SemaphoreHandle_t bufferFreeSemaphore = NULL;
 #define VS_BOX_COLOUR			0x202020	// dark grey inside of the vertical speed box
 #define VS_OUTLINE_COLOUR		0xA0A0A0	// grey outline of the vertical speed box
 #define SETTING_COLOUR			0x20E0D0	// cyan: values the pilot sets (QNH), as the GI 275
+#define TREND_COLOUR			0xFF00FF	// magenta trend vectors (as the GI 275)
+#define VNE_EXCEEDED_COLOUR		0xFF0000	// red inside of the airspeed box above Vne
+#define VNE_CAUTION_COLOUR		0xFFFF00	// yellow airspeed digits when the trend reaches Vne
+
+//----------------------------------------------------------------------------
+// Trend vectors (as the GI 275): a magenta line along a tape from the
+// pointer to where the value will be in TREND_SECONDS at its current rate of
+// change. The airspeed line is just inside the colour strip, the altitude
+// line along the edge of the circle (beside the pointer box's notch).
+//----------------------------------------------------------------------------
+#define TREND_SECONDS			6.0
+#define TREND_WIDTH				3		// pixels
+#define AIRSPEED_RATE_SMOOTHING	1.0		// seconds: the airspeed rate is smoothed over about this long
+#define AIRSPEED_TREND_MIN		1.0		// knots: shorter trends are not drawn
+#define ALTITUDE_TREND_MIN		20.0	// feet: shorter trends are not drawn
+#define ALT_TREND_INSET			4		// the altitude trend line ends this far in from the edge of the circle
 #define TAPE_TEXT_COLOUR		0xBBBBBB	// grey tape labels (as the Pi EFIS ribbons)
 #define TAPE_TICK_COLOUR		0xBBBBBB	// grey tape tick marks (as the Pi EFIS ribbons)
 #define BALL_COLOUR				0xD0D0D0	// light grey slip ball (as the Pi EFIS)
@@ -394,6 +410,13 @@ static float verticalSpeed = 0.0;
 static float qnh = 29.92;
 //    heading: degrees magnetic, 0 to 359.9
 static float heading = 0.0;
+
+//----------------------------------------------------------------------------
+// Rates worked out on the display (see updateTrends())
+//----------------------------------------------------------------------------
+static float airspeedRate = 0.0;			// knots per second, smoothed
+static float lastAirspeed = 0.0;			// airspeed at the last frame
+static uint32_t lastTrendMicros = 0;		// time of the last frame
 
 //----------------------------------------------------------------------------
 // Colour tables for the sky and ground gradients, one entry per pixel of
@@ -535,6 +558,7 @@ void loop() {
 #ifdef SIMULATE
 	simulateData();
 #endif
+	updateTrends();
 
 	// Draw the whole picture into the canvas, back to front
 	uint32_t startMicros = micros();
@@ -724,6 +748,31 @@ void swapBuffers() {
 }
 
 /*****************************************************************************
+ * Work out the rates the trend vectors need, once a frame
+ *
+ * The airspeed rate (acceleration) is not sent on the CAN bus, so it is
+ * worked out here from how much the airspeed changed since the last frame,
+ * smoothed over about AIRSPEED_RATE_SMOOTHING seconds (the airspeed only
+ * changes 10 times a second, so frame to frame it jumps). The altitude trend
+ * uses the vertical speed directly.
+ *****************************************************************************/
+void updateTrends() {
+	uint32_t now = micros();
+	if (lastTrendMicros != 0) {
+		float seconds = (now - lastTrendMicros) / 1000000.0;
+		if (seconds > 0) {
+			float rate = (airspeed - lastAirspeed) / seconds;
+			// a low pass filter: each frame moves the smoothed rate part of
+			// the way towards the latest rate
+			float weight = min(1.0f, seconds / (float)AIRSPEED_RATE_SMOOTHING);
+			airspeedRate += (rate - airspeedRate) * weight;
+		}
+	}
+	lastAirspeed = airspeed;
+	lastTrendMicros = now;
+}
+
+/*****************************************************************************
  * Simulated flight data
  * Slow, smooth movements so the display can be checked without the CAN bus.
  * The periods are different so the combinations keep changing.
@@ -734,7 +783,9 @@ void simulateData() {
 	roll = 25.0 * sinf(2 * PI * seconds / 14.0);	// +/- 25 degrees, every 14 s
 	pitch = 6.0 * sinf(2 * PI * seconds / 9.0);		// +/- 6 degrees, every 9 s
 	slip = 0.15 * sinf(2 * PI * seconds / 5.0);		// +/- 0.15 g, every 5 s
-	airspeed = 95.0 + 70.0 * sinf(2 * PI * seconds / 30.0);	// 25 to 165 knots, every 30 s (passes through all the colours)
+	// 25 to 175 knots every 2 minutes: passes through all the colours and above
+	// Vne, accelerating at up to about 4 knots a second
+	airspeed = 100.0 + 75.0 * sinf(2 * PI * seconds / 120.0);
 
 	// Altitude 3050 to 3850 feet every 150 s: up to about 1000 feet per
 	// minute. The vertical speed is the rate of change of that altitude.
@@ -1340,6 +1391,21 @@ void drawAirspeedTape() {
 	//------------------------------------------------------------------------
 	// The pointer box with the rolling digits, over the middle of the tape
 	//------------------------------------------------------------------------
+	//------------------------------------------------------------------------
+	// The trend vector, just inside the colour strip, from the pointer to the
+	// airspeed TREND_SECONDS ahead, cut off at the ends of the tape window
+	//------------------------------------------------------------------------
+	float trendKnots = airspeedRate * TREND_SECONDS;
+	if (fabsf(trendKnots) >= AIRSPEED_TREND_MIN && airspeed >= SPEED_TAPE_MIN) {
+		int endY = (int)lroundf(speedToY(airspeed + trendKnots));
+		int fromY = constrain(min(endY, (int)CENTRE_Y), SPEED_TAPE_TOP, SPEED_TAPE_BOTTOM);
+		int toY = constrain(max(endY, (int)CENTRE_Y), SPEED_TAPE_TOP, SPEED_TAPE_BOTTOM);
+		uint16_t magenta = rgb565(TREND_COLOUR);
+		for (int y = fromY; y <= toY; y++) {
+			canvas->drawFastHLine(circleLeft(y) + SPEED_STRIP_WIDTH + 1, y, TREND_WIDTH, magenta);
+		}
+	}
+
 	drawSpeedPointerBox();
 }
 
@@ -1361,7 +1427,14 @@ void drawAirspeedTape() {
 void drawSpeedPointerBox() {
 	Arduino_Canvas *box = speedBoxCanvas;
 	uint16_t white = rgb565(LINE_COLOUR);
-	uint16_t black = rgb565(POINTER_BOX_COLOUR);
+
+	// Never exceed speed warnings (as the GI 275): above Vne the inside of the
+	// box is red (the digits stay white); if the trend vector reaches Vne the
+	// digits are yellow
+	bool vneExceeded = (airspeed > settings.vne);
+	bool vneAhead = !vneExceeded && (airspeed + airspeedRate * TREND_SECONDS > settings.vne);
+	uint16_t black = rgb565(vneExceeded ? VNE_EXCEEDED_COLOUR : POINTER_BOX_COLOUR);	// the inside of the box
+	uint16_t digitColour = rgb565(vneAhead ? VNE_CAUTION_COLOUR : LINE_COLOUR);
 
 	// Positions inside the small canvas
 	const int midY = SPEED_ROLL_HALF;								// centre line
@@ -1386,7 +1459,7 @@ void drawSpeedPointerBox() {
 	// The digits
 	//------------------------------------------------------------------------
 	box->setFont(&FreeSansBold18pt7b);
-	box->setTextColor(white);
+	box->setTextColor(digitColour);
 
 	// Draw one digit (0 to 9) centred in a column, with its middle at y
 	auto drawDigit = [&](int digit, int columnLeft, float y) {
@@ -1526,6 +1599,22 @@ void drawAltitudeTape() {
 	//------------------------------------------------------------------------
 	// The pointer box with the rolling digits, over the middle of the tape
 	//------------------------------------------------------------------------
+	//------------------------------------------------------------------------
+	// The trend vector along the edge of the circle, from the pointer to the
+	// altitude TREND_SECONDS ahead at the current vertical speed, cut off at
+	// the ends of the tape window
+	//------------------------------------------------------------------------
+	float trendFeet = verticalSpeed / 60.0 * TREND_SECONDS;
+	if (fabsf(trendFeet) >= ALTITUDE_TREND_MIN) {
+		int endY = (int)lroundf(altitudeToY(altitude + trendFeet));
+		int fromY = constrain(min(endY, (int)CENTRE_Y), ALT_TAPE_TOP, ALT_TAPE_BOTTOM);
+		int toY = constrain(max(endY, (int)CENTRE_Y), ALT_TAPE_TOP, ALT_TAPE_BOTTOM);
+		uint16_t magenta = rgb565(TREND_COLOUR);
+		for (int y = fromY; y <= toY; y++) {
+			canvas->drawFastHLine(circleRight(y) - ALT_TREND_INSET - TREND_WIDTH + 1, y, TREND_WIDTH, magenta);
+		}
+	}
+
 	drawAltitudePointerBox();
 }
 
