@@ -55,7 +55,7 @@
 #include "FreeSans7pt7b.h"			// small labels in the information strip (made for this sketch, see the file)
 #include <Adafruit_seesaw.h>		// the rotary encoder (Adafruit seesaw encoder on the STEMMA QT port)
 
-#define VERSION "1.0.77"
+#define VERSION "1.0.78"
 
 /*****************************************************************************
  * Defines to help with debugging
@@ -66,6 +66,7 @@
 								// port (can_bridge.sh), until the CAN transceiver is fitted (see CanInput.ino)
 //#define STATIC_TEST			// With SIMULATE: hold everything still at round values (to check the bugs)
 //#define STRIP_WIDEST_TEST		// Show the information strip's fields at their widest (to check the spacing)
+//#define MEMORY_SPEED_TEST		// One-off timing of memory writes and the sky at start up (to plan the frame rate work)
 //#define GSL_5_DIGIT_TEST		// Hold the GPS altitude at 12500 feet (to see the GSL box with 5 digits)
 
 /*****************************************************************************
@@ -779,6 +780,10 @@ void setup() {
 	} else {
 		Serial.println("Encoder not found");
 	}
+
+#ifdef MEMORY_SPEED_TEST
+	memorySpeedTest();
+#endif
 
 	frameTimeStamp = millis();
 }
@@ -3437,3 +3442,73 @@ void drawFailedTape(bool leftSide, const char *label) {
 	}
 	drawFailureFlag(left, top, right - left + 1, bottom - top + 1, label);
 }
+
+#ifdef MEMORY_SPEED_TEST
+/*****************************************************************************
+ * One-off timings to plan the frame rate work: how fast the frame buffers
+ * (in PSRAM) can be written, compared with the chip's own memory, by one core
+ * and by both cores at once, and how long the sky and ground take. Printed
+ * over USB a few seconds after start up, so the Mac can catch it.
+ *****************************************************************************/
+static volatile uint32_t testCore0Micros = 0;
+static uint16_t *testTarget = nullptr;
+static int testPixels = 0;
+static SemaphoreHandle_t testStart, testDone;
+
+void testWriter(void *) {
+	for (;;) {
+		xSemaphoreTake(testStart, portMAX_DELAY);
+		uint32_t t = micros();
+		for (int i = 0; i < testPixels; i++) testTarget[i] = (uint16_t)i;
+		testCore0Micros = micros() - t;
+		xSemaphoreGive(testDone);
+	}
+}
+
+void memorySpeedTest() {
+	delay(4000);
+	const int pixels = SCREEN_SIZE * SCREEN_SIZE;
+	uint16_t *frame = frameBuffers[1];
+	uint16_t *strip = (uint16_t *)heap_caps_malloc(SCREEN_SIZE * 20 * 2, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+	uint32_t t;
+
+	// 1. memset of a whole frame buffer
+	t = micros();
+	for (int n = 0; n < 10; n++) memset(frame, n, pixels * 2);
+	Serial.printf("TEST memset whole frame (PSRAM): %.1f ms\n", (micros() - t) / 10000.0);
+
+	// 2. one core writing each pixel
+	t = micros();
+	for (int n = 0; n < 10; n++) for (int i = 0; i < pixels; i++) frame[i] = (uint16_t)(i + n);
+	Serial.printf("TEST pixel loop whole frame, 1 core (PSRAM): %.1f ms\n", (micros() - t) / 10000.0);
+
+	// 3. the same into the chip's own memory (a 20 row strip, 24 times)
+	t = micros();
+	for (int n = 0; n < 10; n++) for (int k = 0; k < 24; k++) for (int i = 0; i < SCREEN_SIZE * 20; i++) strip[i] = (uint16_t)(i + k);
+	Serial.printf("TEST pixel loop whole frame, 1 core (internal RAM): %.1f ms\n", (micros() - t) / 10000.0);
+
+	// 4. both cores, each writing half the frame
+	testStart = xSemaphoreCreateBinary();
+	testDone = xSemaphoreCreateBinary();
+	xTaskCreatePinnedToCore(testWriter, "testWriter", 4096, nullptr, 5, nullptr, 0);
+	uint32_t total = 0;
+	for (int n = 0; n < 10; n++) {
+		testTarget = frame + pixels / 2;
+		testPixels = pixels / 2;
+		t = micros();
+		xSemaphoreGive(testStart);
+		for (int i = 0; i < pixels / 2; i++) frame[i] = (uint16_t)(i + n);
+		xSemaphoreTake(testDone, portMAX_DELAY);
+		total += micros() - t;
+	}
+	Serial.printf("TEST pixel loop whole frame, 2 cores (PSRAM): %.1f ms (core 0 half alone took %.1f ms)\n", total / 10000.0, testCore0Micros / 1000.0);
+
+	// 5. the sky and ground as drawn each frame
+	pitch = 5; roll = 20;
+	t = micros();
+	for (int n = 0; n < 10; n++) drawSkyAndGround();
+	Serial.printf("TEST drawSkyAndGround: %.1f ms\n", (micros() - t) / 10000.0);
+
+	heap_caps_free(strip);
+}
+#endif
