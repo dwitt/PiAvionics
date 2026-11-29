@@ -39,6 +39,8 @@ const uint16_t ID_AHRS_ORIENT = 0x48;		// heading, pitch, roll, turn rate (degre
 const uint16_t ID_AHRS_ACCEL = 0x49;		// acceleration X, Y, Z (m/s^2 x 100)
 const uint16_t ID_GPS_SPEED_TRACK = 0x64;	// ground speed (kt), GPS altitude (ft), true and magnetic track (degrees)
 const uint16_t ID_TIME_SYNC = 0x66;			// year, month, day, hour, minute, second (UTC)
+const uint16_t ID_HEARTBEAT_IMU = 0x701;	// module heartbeats 0x701 IMU, 0x702 AIR, 0x703 GPS
+const uint16_t ID_HEARTBEAT_GPS = 0x703;
 
 const int16_t NO_VALUE = 0x7FFF;			// the "no value" marker
 const int32_t NO_VALUE_32 = 0x7FFFFFFF;
@@ -59,7 +61,11 @@ static float turnRate = 0.0;
 static uint32_t timeAttitude = 0, timeHeading = 0, timeSlip = 0;
 static uint32_t timeAirspeed = 0, timeAltitude = 0, timeVerticalSpeed = 0;
 static uint32_t timeOat = 0, timeStaticPressure = 0, timeGps = 0, timeUtc = 0;
-static bool qnhKnown = false;			// a QNH frame has arrived (the QNH is a setting: it never fails once known)
+static bool qnhKnown = false;
+// When a frame of each kind last arrived at all (with or without markers),
+// for the annunciations (InstrumentStatus.ino), and any frame at all
+static uint32_t frameTimeAirData = 0, frameTimeAttitude = 0, frameTimeOat = 0;
+static uint32_t lastFrameTime = 0;			// a QNH frame has arrived (the QNH is a setting: it never fails once known)
 
 // The time to store for a value: the frame's value if it is good, 0 if it is
 // the marker (so it fails at once). millis() is never stored as 0.
@@ -108,6 +114,7 @@ int32_t int32At(const uint8_t *b, int i) {
  *****************************************************************************/
 void handleCanFrame(uint16_t id, const uint8_t *b) {
 	canFrameCount++;
+	lastFrameTime = stampFor(true);
 
 	if (id == ID_AIR_DATA) {
 		// The altitude is already corrected with the QNH by the AIR module.
@@ -116,6 +123,7 @@ void handleCanFrame(uint16_t id, const uint8_t *b) {
 		int16_t speed = int16At(b, 0);
 		int32_t feet = int32At(b, 2);
 		int16_t climb = int16At(b, 6);
+		frameTimeAirData = stampFor(true);
 		if (speed != NO_VALUE) airspeed = speed;
 		if (feet != NO_VALUE_32) altitude = feet;
 		if (climb != NO_VALUE) verticalSpeed = climb;
@@ -125,6 +133,7 @@ void handleCanFrame(uint16_t id, const uint8_t *b) {
 
 	} else if (id == ID_OAT) {
 		int16_t tenths = int16At(b, 0);
+		frameTimeOat = stampFor(true);
 		if (tenths != NO_VALUE) oat = tenths / 10.0;
 		timeOat = stampFor(tenths != NO_VALUE);
 
@@ -144,6 +153,7 @@ void handleCanFrame(uint16_t id, const uint8_t *b) {
 	} else if (id == ID_AHRS_ORIENT) {
 		// Already in the aircraft's directions (as the Pi EFIS uses them)
 		int16_t h = int16At(b, 0), p = int16At(b, 2), r = int16At(b, 4), t = int16At(b, 6);
+		frameTimeAttitude = stampFor(true);
 		if (h != NO_VALUE) heading = h / 10.0;
 		if (p != NO_VALUE) pitch = p / 10.0;
 		if (r != NO_VALUE) roll = r / 10.0;
@@ -173,6 +183,9 @@ void handleCanFrame(uint16_t id, const uint8_t *b) {
 		utcHour = b[3];
 		utcMinute = b[4];
 		timeUtc = stampFor(true);
+
+	} else if (id >= ID_HEARTBEAT_IMU && id <= ID_HEARTBEAT_GPS) {
+		heartbeatHeard(id - 0x700, b);			// see InstrumentStatus.ino
 	}
 }
 

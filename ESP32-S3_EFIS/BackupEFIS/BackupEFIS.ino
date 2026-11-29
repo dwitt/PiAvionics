@@ -55,7 +55,7 @@
 #include "FreeSans7pt7b.h"			// small labels in the information strip (made for this sketch, see the file)
 #include <Adafruit_seesaw.h>		// the rotary encoder (Adafruit seesaw encoder on the STEMMA QT port)
 
-#define VERSION "1.0.76"
+#define VERSION "1.0.77"
 
 /*****************************************************************************
  * Defines to help with debugging
@@ -488,6 +488,8 @@ static SemaphoreHandle_t bufferFreeSemaphore = NULL;
 #define FAILURE_LABEL_COLOUR	0xFF4A3F
 #define FAILURE_X_WIDTH			6
 #define TAPE_COVER_COLOUR		0x1A1C20
+#define WARNING_COLOUR			0xFF3B30	// red annunciations (as the Pi EFIS)
+#define CAUTION_COLOUR			0xFFB000	// amber annunciations and ALIGNING
 #define TAPE_TEXT_COLOUR		0xBBBBBB	// grey tape labels (as the Pi EFIS ribbons)
 #define TAPE_TICK_COLOUR		0xBBBBBB	// grey tape tick marks (as the Pi EFIS ribbons)
 #define BALL_COLOUR				0xE0E0E0	// light grey slip ball, at its brightest (it is shaded as a sphere)
@@ -578,6 +580,19 @@ struct Validity {
 	bool qnh;				// a QNH has arrived (0x2C to 0x2F)
 };
 static Validity valid = {};
+
+// From the module heartbeats (InstrumentStatus.ino):
+//    aligning: the IMU is starting; the attitude, heading and slip are not
+//              shown, and ALIGNING is shown instead of red X's
+//    headingStatus: show the heading, dim it (gyro only, under a red X),
+//              flag it (red X)
+static bool aligning = false;
+struct HeadingStatus {
+	bool show;
+	bool dim;
+	bool flag;
+};
+static HeadingStatus headingStatus = { true, false, false };
 
 //    canFrameCount: CAN frames decoded (CanInput.ino), for the debug print
 static uint32_t canFrameCount = 0;
@@ -789,6 +804,7 @@ void loop() {
 	readBridgeFrames();
 #endif
 	updateValidity();
+	updateStatus();
 	updateTrends();
 	readEncoder();
 
@@ -819,6 +835,10 @@ void loop() {
 			drawSlipSkid();
 		}
 		drawAircraftSymbol();
+	} else if (aligning) {
+		// The IMU is starting: ALIGNING in amber, without an X (not a failure)
+		drawFlagLabel(PITCH_CLIP_LEFT, PITCH_CLIP_TOP, PITCH_CLIP_RIGHT - PITCH_CLIP_LEFT + 1,
+			PITCH_CLIP_BOTTOM - PITCH_CLIP_TOP + 1, "ALIGNING", CAUTION_COLOUR);
 	} else {
 		// A red X over the attitude area, between the tapes (drawn before the
 		// tapes and boxes, which go over its ends)
@@ -843,6 +863,7 @@ void loop() {
 	if (valid.slip) {
 		drawSlipBall();
 	}
+	drawAnnunciations();		// on top of everything
 	headingMicros += micros() - startMicros;
 
 	// Show the finished picture, and wait until the other buffer is free
@@ -2292,19 +2313,24 @@ void drawHeadingTape() {
 	const int visibleLeft = 0;
 	const int visibleRight = SCREEN_SIZE - 1;
 
+	// The red X goes between the band's bottom corners, where the circle is
+	// narrowest
+	const int flagLeft = rowLeft(bandBottom - 1) + 2;
+	const int flagRight = rowRight(bandBottom - 1) - 2;
+
 	//------------------------------------------------------------------------
-	// Failed: the band covered (inside the circle) with a red X across it, and
-	// no ticks, bug, track or heading box
+	// Not shown (failed, blanked, or the IMU aligning): the band covered
+	// (inside the circle), with a red X across it unless the IMU is aligning,
+	// and no ticks, bug, track or heading box
 	//------------------------------------------------------------------------
-	if (!valid.heading) {
+	if (!headingStatus.show) {
 		uint16_t cover = rgb565(TAPE_COVER_COLOUR);
 		for (int y = bandTop; y < bandBottom; y++) {
 			canvas->drawFastHLine(rowLeft(y), y, rowRight(y) - rowLeft(y) + 1, cover);
 		}
-		// the X between the band's bottom corners, where the circle is narrowest
-		int left = rowLeft(bandBottom - 1) + 2;
-		int right = rowRight(bandBottom - 1) - 2;
-		drawFailureFlag(left, bandTop, right - left + 1, bandBottom - bandTop, "HDG");
+		if (headingStatus.flag) {
+			drawFailureFlag(flagLeft, bandTop, flagRight - flagLeft + 1, bandBottom - bandTop, "HDG");
+		}
 		return;
 	}
 
@@ -2442,6 +2468,27 @@ void drawHeadingTape() {
 	int signX = textLeft + digitsWidth + degreeSignSpace / 2;
 	canvas->drawCircle(signX, textTop + 3, 3, white);
 	canvas->drawCircle(signX, textTop + 3, 2, white);
+
+	//------------------------------------------------------------------------
+	// The gyro only heading (magnetometer lost): the whole band dimmed to
+	// about 40% (75% three times, as the Pi EFIS's 38%) but still readable,
+	// under a red X
+	//------------------------------------------------------------------------
+	if (headingStatus.dim) {
+		for (int y = bandTop; y < bandBottom; y++) {
+			for (int i = 0; i < 3; i++) {
+				darkenRow(y, rowLeft(y), rowRight(y));
+			}
+		}
+		// the X, with its label moved to the left so it does not cover the
+		// dimmed number in the heading box
+		uint16_t red = rgb565(FAILURE_X_COLOUR);
+		const int inset = FAILURE_X_WIDTH / 2 + 1;
+		drawThickLine(flagLeft + inset, bandTop + inset, flagRight - inset, bandBottom - 1 - inset, FAILURE_X_WIDTH, red);
+		drawThickLine(flagRight - inset, bandTop + inset, flagLeft + inset, bandBottom - 1 - inset, FAILURE_X_WIDTH, red);
+		const int labelRight = CENTRE_X - HDG_BOX_HALF_WIDTH - 4;	// clear of the heading box
+		drawFlagLabel(flagLeft, bandTop, labelRight - flagLeft, bandBottom - bandTop, "HDG", FAILURE_LABEL_COLOUR);
+	}
 }
 
 /*****************************************************************************
@@ -3307,8 +3354,15 @@ void drawFailureFlag(int x, int y, int width, int height, const char *label) {
 	const int inset = FAILURE_X_WIDTH / 2 + 1;
 	drawThickLine(x + inset, y + inset, x + width - 1 - inset, y + height - 1 - inset, FAILURE_X_WIDTH, red);
 	drawThickLine(x + width - 1 - inset, y + inset, x + inset, y + height - 1 - inset, FAILURE_X_WIDTH, red);
+	drawFlagLabel(x, y, width, height, label, FAILURE_LABEL_COLOUR);
+}
 
-	// The name, centred in the area
+/*****************************************************************************
+ * The name in a failure flag, centred in the area: bold text in a small black
+ * box with a 2 pixel edge of the same colour (red for a failure, amber for
+ * ALIGNING, which has no X)
+ *****************************************************************************/
+void drawFlagLabel(int x, int y, int width, int height, const char *label, uint32_t colour) {
 	canvas->setFont(&FreeSansBold12pt7b);
 	int16_t bx, by;
 	uint16_t bw, bh;
@@ -3317,7 +3371,7 @@ void drawFailureFlag(int x, int y, int width, int height, const char *label) {
 	const int boxHeight = bh + 10;
 	int boxLeft = x + (width - boxWidth) / 2;
 	int boxTop = y + (height - boxHeight) / 2;
-	uint16_t edge = rgb565(FAILURE_LABEL_COLOUR);
+	uint16_t edge = rgb565(colour);
 	canvas->fillRoundRect(boxLeft, boxTop, boxWidth, boxHeight, 4, rgb565(OUTLINE_COLOUR));
 	canvas->drawRoundRect(boxLeft, boxTop, boxWidth, boxHeight, 4, edge);
 	canvas->drawRoundRect(boxLeft + 1, boxTop + 1, boxWidth - 2, boxHeight - 2, 3, edge);
