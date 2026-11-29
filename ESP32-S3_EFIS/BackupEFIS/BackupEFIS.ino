@@ -53,7 +53,7 @@
 #include "FreeSans18pt7b.h"
 #include "FreeSans14pt7b.h"		// heading tape labels (made for this sketch, see the file)
 
-#define VERSION "1.0.37"
+#define VERSION "1.0.38"
 
 /*****************************************************************************
  * Defines to help with debugging
@@ -351,6 +351,37 @@ static SemaphoreHandle_t bufferFreeSemaphore = NULL;
 #define QNH_BOX_TOP			322
 #define QNH_BOX_HEIGHT		28
 
+//----------------------------------------------------------------------------
+// Bugs: the pilot's target airspeed, altitude and heading, in cyan (a value
+// the pilot sets), as the Pi EFIS and the GI 275.
+//
+// The airspeed and altitude bugs are rectangles that move straight up and
+// down at the edge of the circle, running off the screen on the outside,
+// with a V notch cut into the inner side. The tip of the notch is always
+// EDGE_BUG_TIP_INSET in from the edge of the circle, so it follows the circle
+// while the bug stays rectangular. When the target is off the tape the bug
+// parks at that end of the tape.
+//----------------------------------------------------------------------------
+#define EDGE_BUG_HALF_HEIGHT	10		// the bug is 21 pixels high
+#define EDGE_BUG_TIP_INSET		16		// tip of the V notch, in from the edge of the circle
+#define EDGE_BUG_NOTCH			6		// depth of the notch, and half its opening
+
+// The heading bug: a bar along the top of the heading band with a V notch cut
+// down from its top edge (as the Pi EFIS's heading bug)
+#define HDG_BUG_HALF_WIDTH		12
+#define HDG_BUG_HEIGHT			8
+#define HDG_BUG_NOTCH_HALF		6		// half the width of the notch at the top edge
+
+// The boxes with the bug values, in the corners (as the GI 275): selected
+// airspeed top left, selected altitude top right, heading bug bottom left.
+// The top boxes run off the edge of the circle on the outside (their inner
+// corners are rounded); the heading bug box is the mirror of the QNH box.
+#define BUG_BOX_TOP				80
+#define BUG_BOX_HEIGHT			26
+#define BUG_BOX_INNER			128		// inner edge of the top left box (the top right box mirrors it)
+#define BUG_BOX_RADIUS			6		// rounded inner corners
+#define BUG_SYMBOL_GAP			4		// between the value and the small bug symbol
+
 /*****************************************************************************
  * Colours
  * Written as 0xRRGGBB (as on the Pi EFIS) and converted to the display's
@@ -371,7 +402,7 @@ static SemaphoreHandle_t bufferFreeSemaphore = NULL;
 #define SPEED_YELLOW_COLOUR		0xE0C820	// caution range, Vno to Vne (a little deeper, so white shows on it)
 #define POINTER_BOX_COLOUR		0x000000	// black inside of the pointer boxes
 #define VS_BOX_COLOUR			0x202020	// dark grey inside of the vertical speed box
-#define VS_OUTLINE_COLOUR		0xA0A0A0	// grey outline of the vertical speed box
+#define VS_OUTLINE_COLOUR		0xA0A0A0	// grey outline of the vertical speed box and the bug boxes
 #define SETTING_COLOUR			0x20E0D0	// cyan: values the pilot sets (QNH), as the GI 275
 #define TREND_COLOUR			0xFF00FF	// magenta trend vectors (as the GI 275)
 #define VNE_EXCEEDED_COLOUR		0xFF0000	// red inside of the airspeed box above Vne
@@ -447,6 +478,14 @@ static float qnh = 29.92;
 static float heading = 0.0;
 //    track: GPS ground track, degrees magnetic (from the GPS module)
 static float track = 0.0;
+
+//----------------------------------------------------------------------------
+// The bugs (the pilot's targets). Fixed test values for now; they will be
+// set with the knob, and later shared with the Pi EFIS over CAN.
+//----------------------------------------------------------------------------
+static float speedBug = 90.0;			// knots
+static float altitudeBug = 3500.0;		// feet
+static float headingBug = 330.0;		// degrees magnetic
 
 //----------------------------------------------------------------------------
 // Rates worked out on the display (see updateTrends())
@@ -629,6 +668,7 @@ void loop() {
 	drawAltitudeTape();
 	drawVerticalSpeedBox();
 	drawQnhBox();
+	drawBugBoxes();
 	altTapeMicros += micros() - startMicros;
 
 	startMicros = micros();
@@ -1425,6 +1465,12 @@ void drawAirspeedTape() {
 		}
 	}
 
+	//------------------------------------------------------------------------
+	// The speed bug, parked at the end of the tape if it is off it
+	//------------------------------------------------------------------------
+	int bugY = constrain((int)lroundf(speedToY(speedBug)), SPEED_TAPE_TOP + EDGE_BUG_HALF_HEIGHT, SPEED_TAPE_BOTTOM - EDGE_BUG_HALF_HEIGHT);
+	drawEdgeBug(bugY, true);
+
 	drawSpeedPointerBox();
 }
 
@@ -1633,6 +1679,12 @@ void drawAltitudeTape() {
 			canvas->drawFastHLine(circleRight(y) - ALT_TREND_INSET - TREND_WIDTH + 1, y, TREND_WIDTH, magenta);
 		}
 	}
+
+	//------------------------------------------------------------------------
+	// The altitude bug, parked at the end of the tape if it is off it
+	//------------------------------------------------------------------------
+	int bugY = constrain((int)lroundf(altitudeToY(altitudeBug)), ALT_TAPE_TOP + EDGE_BUG_HALF_HEIGHT, ALT_TAPE_BOTTOM - EDGE_BUG_HALF_HEIGHT);
+	drawEdgeBug(bugY, false);
 
 	drawAltitudePointerBox();
 }
@@ -1965,6 +2017,15 @@ void drawHeadingTape() {
 		canvas->drawLine(trackX, bottomY, leftX, TRACK_DIAMOND_Y, black);
 		canvas->drawLine(leftX, TRACK_DIAMOND_Y, trackX, topY, black);
 	}
+
+	//------------------------------------------------------------------------
+	// The heading bug along the top of the band, parked at the edge of the
+	// band if it is off it
+	//------------------------------------------------------------------------
+	float bugOffset = fmodf(headingBug - heading + 540.0, 360.0) - 180.0;	// -180 to 180 degrees
+	int bugEdge = rowHalfWidth[bandTop] - HDG_BUG_HALF_WIDTH;				// furthest the bug can be from the middle
+	int bugX = CENTRE_X + constrain((int)lroundf(bugOffset * HDG_PIXELS_PER_DEGREE), -bugEdge, bugEdge);
+	drawHeadingBug(bugX, bandTop, rgb565(SETTING_COLOUR));
 
 	//------------------------------------------------------------------------
 	// Clear what ran off the edge of the circle on the band's rows. The sky
@@ -2387,4 +2448,173 @@ void drawPitchLabel(int degrees, int x, int y, int align) {
 			}
 		}
 	}
+}
+
+/*****************************************************************************
+ * Bugs
+ *****************************************************************************/
+//----------------------------------------------------------------------------
+// Draw a side bug: a cyan rectangle with a V notch cut into one side.
+// tipX, y: where the tip of the notch is; the notch opens away from tipX by
+// EDGE_BUG_NOTCH pixels. leftSide: true for a bug on the left of the display
+// (notch on its right, the rectangle running left), false for the right.
+// halfHeight, notch: its size. outerEdge(row): where the rectangle ends on
+// the outside on each row (the edge of the circle for the bugs on the
+// tapes, a fixed x for the small symbols in the boxes).
+//----------------------------------------------------------------------------
+template <typename OuterEdge>
+void drawSideBug(int tipX, int y, bool leftSide, int halfHeight, int notch, OuterEdge outerEdge, uint16_t colour) {
+	int innerSide = leftSide ? tipX + notch : tipX - notch;		// the side the notch is cut into
+	for (int row = y - halfHeight; row <= y + halfHeight; row++) {
+		int d = abs(row - y);
+		int cut = (d < notch) ? notch - d : 0;					// how deep the notch is on this row
+		int outer = outerEdge(row);
+		if (leftSide) {
+			int right = innerSide - cut;
+			if (right >= outer) {
+				canvas->drawFastHLine(outer, row, right - outer + 1, colour);
+			}
+		} else {
+			int left = innerSide + cut;
+			if (outer >= left) {
+				canvas->drawFastHLine(left, row, outer - left + 1, colour);
+			}
+		}
+	}
+}
+
+//----------------------------------------------------------------------------
+// The airspeed (leftSide true) or altitude (false) bug at row y: the tip of
+// its notch EDGE_BUG_TIP_INSET in from the edge of the circle on that row,
+// the rectangle running out to the edge of the circle on every row (so
+// nothing is drawn outside the circle)
+//----------------------------------------------------------------------------
+void drawEdgeBug(int y, bool leftSide) {
+	int edge = leftSide ? CENTRE_X - rowHalfWidth[y] : CENTRE_X + rowHalfWidth[y] - 1;
+	int tipX = leftSide ? edge + EDGE_BUG_TIP_INSET : edge - EDGE_BUG_TIP_INSET;
+	auto circleEdge = [leftSide](int row) -> int {
+		return leftSide ? CENTRE_X - rowHalfWidth[row] : CENTRE_X + rowHalfWidth[row] - 1;
+	};
+	drawSideBug(tipX, y, leftSide, EDGE_BUG_HALF_HEIGHT, EDGE_BUG_NOTCH, circleEdge, rgb565(SETTING_COLOUR));
+}
+
+//----------------------------------------------------------------------------
+// The heading bug, or its small symbol: a bar with a V notch cut down from
+// its top edge. x: the middle of the bar (the bottom of the notch points at
+// the heading); top: its top edge. Sizes scale with "size" (1 is the bug).
+//----------------------------------------------------------------------------
+void drawHeadingBug(int x, int top, uint16_t colour, float size) {
+	int halfWidth = (int)lroundf(HDG_BUG_HALF_WIDTH * size);
+	int height = (int)lroundf(HDG_BUG_HEIGHT * size);
+	float notchHalf = HDG_BUG_NOTCH_HALF * size;
+	for (int row = 0; row < height; row++) {
+		// the notch is widest at the top and closes to a point at the bottom
+		int cut = (int)lroundf(notchHalf * (height - row) / height);
+		int y = top + row;
+		canvas->drawFastHLine(x - halfWidth, y, halfWidth - cut, colour);	// left of the notch
+		canvas->drawFastHLine(x + cut + 1, y, halfWidth - cut, colour);		// right of the notch
+	}
+}
+void drawHeadingBug(int x, int top, uint16_t colour) {
+	drawHeadingBug(x, top, colour, 1.0);
+}
+
+/*****************************************************************************
+ * Draw the bug boxes (as the GI 275)
+ *
+ * Selected airspeed top left, selected altitude top right, heading bug
+ * bottom left: black boxes with a grey outline, the value in cyan and a small
+ * copy of its bug beside it (as the Pi EFIS's boxes). The top boxes run off
+ * the edge of the circle on the outside: each row is cut at the circle, and
+ * only the inner corners are rounded.
+ *****************************************************************************/
+void drawBugBoxes() {
+	uint16_t black = rgb565(POINTER_BOX_COLOUR);
+	uint16_t grey = rgb565(VS_OUTLINE_COLOUR);
+	uint16_t cyan = rgb565(SETTING_COLOUR);
+	canvas->setFont(&FreeSans12pt7b);
+	canvas->setTextColor(cyan);
+
+	//------------------------------------------------------------------------
+	// A top box: from the edge of the circle to "inner" (the edge towards the
+	// middle of the display). leftSide: true for the top left box.
+	//------------------------------------------------------------------------
+	auto topBox = [&](bool leftSide) {
+		const int top = BUG_BOX_TOP;
+		const int bottom = BUG_BOX_TOP + BUG_BOX_HEIGHT - 1;
+		const int inner = leftSide ? BUG_BOX_INNER : SCREEN_SIZE - 1 - BUG_BOX_INNER;
+		const int r = BUG_BOX_RADIUS;
+		for (int row = top; row <= bottom; row++) {
+			// the rounded inner corners: rows near the top and bottom stop short
+			int fromCorner = min(row - top, bottom - row);
+			int inset = (fromCorner < r) ? r - (int)sqrtf(r * r - (r - fromCorner) * (r - fromCorner)) : 0;
+			int edge = leftSide ? CENTRE_X - rowHalfWidth[row] : CENTRE_X + rowHalfWidth[row] - 1;
+			if (leftSide) {
+				int end = inner - inset;
+				canvas->drawFastHLine(edge, row, end - edge + 1, (row == top || row == bottom) ? grey : black);
+				canvas->drawPixel(end, row, grey);					// the inner side and its corners
+			} else {
+				int start = inner + inset;
+				canvas->drawFastHLine(start, row, edge - start + 1, (row == top || row == bottom) ? grey : black);
+				canvas->drawPixel(start, row, grey);
+			}
+		}
+	};
+	topBox(true);
+	topBox(false);
+
+	// The visible middle of each top box, to centre its contents in
+	int midY = BUG_BOX_TOP + BUG_BOX_HEIGHT / 2;
+	int leftVisible = CENTRE_X - rowHalfWidth[midY];
+	int rightVisible = CENTRE_X + rowHalfWidth[midY] - 1;
+
+	// Put a value and a symbol of symbolWidth side by side, centred between
+	// left and right; returns where the symbol starts
+	auto valueAndSymbol = [&](const char *text, int left, int right, int symbolWidth, int y) -> int {
+		int16_t boxX, boxY;
+		uint16_t boxW, boxH;
+		canvas->getTextBounds(text, 0, 0, &boxX, &boxY, &boxW, &boxH);
+		int groupLeft = left + (right - left - (boxW + BUG_SYMBOL_GAP + symbolWidth)) / 2;
+		canvas->setCursor(groupLeft - boxX, y - boxH / 2 - boxY);
+		canvas->print(text);
+		return groupLeft + boxW + BUG_SYMBOL_GAP;
+	};
+
+	char text[8];
+	const int symbolHalf = 6;					// the small side bug symbols are 13 pixels high
+	const int symbolNotch = 4;
+	const int symbolWidth = 10;
+
+	// Selected airspeed, top left, with a small speed bug (notch on the right)
+	snprintf(text, sizeof(text), "%d", (int)lroundf(speedBug));
+	int symbolLeft = valueAndSymbol(text, leftVisible + 4, BUG_BOX_INNER - 2, symbolWidth, midY);
+	int symbolOuter = symbolLeft;
+	drawSideBug(symbolLeft + symbolWidth - symbolNotch, midY, true, symbolHalf, symbolNotch,
+		[symbolOuter](int) { return symbolOuter; }, cyan);
+
+	// Selected altitude, top right, with a small altitude bug (notch on the left)
+	snprintf(text, sizeof(text), "%d", (int)lroundf(altitudeBug));
+	symbolLeft = valueAndSymbol(text, SCREEN_SIZE - 1 - BUG_BOX_INNER + 2, rightVisible - 4, symbolWidth, midY);
+	int symbolRight = symbolLeft + symbolWidth - 1;
+	drawSideBug(symbolLeft + symbolNotch, midY, false, symbolHalf, symbolNotch,
+		[symbolRight](int) { return symbolRight; }, cyan);
+
+	//------------------------------------------------------------------------
+	// Heading bug, bottom left: the mirror of the QNH box, with a small
+	// heading bug
+	//------------------------------------------------------------------------
+	const int left = SCREEN_SIZE - QNH_BOX_RIGHT;
+	const int right = SCREEN_SIZE - QNH_BOX_LEFT;
+	const int width = right - left;
+	canvas->fillRoundRect(left, QNH_BOX_TOP, width, QNH_BOX_HEIGHT, 6, black);
+	canvas->drawRoundRect(left, QNH_BOX_TOP, width, QNH_BOX_HEIGHT, 6, grey);
+	int whole = (int)lroundf(headingBug) % 360;
+	if (whole == 0) {
+		whole = 360;
+	}
+	snprintf(text, sizeof(text), "%03d", whole);
+	const int headingSymbolWidth = 16;			// the heading bug at two thirds size
+	int y = QNH_BOX_TOP + QNH_BOX_HEIGHT / 2;
+	symbolLeft = valueAndSymbol(text, left, right, headingSymbolWidth, y);
+	drawHeadingBug(symbolLeft + headingSymbolWidth / 2, y - 3, cyan, 2.0 / 3.0);
 }
