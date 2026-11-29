@@ -50,7 +50,7 @@
 #include "FreeSansBold12pt7b.h"	// font for the pitch ladder and tape labels
 #include "FreeSansBold18pt7b.h"	// font for the airspeed in the pointer box
 
-#define VERSION "1.0.17"
+#define VERSION "1.0.18"
 
 /*****************************************************************************
  * Defines to help with debugging
@@ -155,6 +155,12 @@ static SemaphoreHandle_t bufferFreeSemaphore = NULL;
 #define TAPE_BAND_TOP			108
 #define TAPE_BAND_BOTTOM		336
 #define TAPE_BAND_INNER_RADIUS	165
+// The bands are also cut off by a vertical line, so they do not end in a
+// sharp point where the arc meets the top and bottom. The same distance in
+// from the edge on both sides: the left band stops at this x, the right band
+// starts at SCREEN_SIZE - TAPE_BAND_CUT_X. To start with it is the right
+// edge of the airspeed pointer box (x = 113).
+#define TAPE_BAND_CUT_X			113
 #define LEFT_TAPE_AREA		125
 #define RIGHT_TAPE_AREA		(SCREEN_SIZE - LEFT_TAPE_AREA)
 
@@ -935,6 +941,7 @@ void drawSkyAndGround() {
 			if (fabsf(dy) < TAPE_BAND_INNER_RADIUS) {
 				inner = (int)sqrtf(TAPE_BAND_INNER_RADIUS * TAPE_BAND_INNER_RADIUS - dy * dy);
 			}
+			inner = max(inner, CENTRE_X - TAPE_BAND_CUT_X);		// the vertical cut
 			fillSkySpan<true>(pixel, distance, stepPerPixel, xStart, CENTRE_X - inner, ditherRow, darkLineColour);
 			fillSkySpan<false>(pixel, distance, stepPerPixel, CENTRE_X - inner, CENTRE_X + inner, ditherRow, lineColour);
 			fillSkySpan<true>(pixel, distance, stepPerPixel, CENTRE_X + inner, xEnd, ditherRow, darkLineColour);
@@ -1948,7 +1955,8 @@ void drawAltitudeLabel(int feet, int right, int y) {
  *
  * Called just after the sky and ground are drawn, so everything on the tapes
  * is drawn on top of the darkened background. Each row of a band goes from
- * the edge of the circle in to the inner arc (TAPE_BAND_INNER_RADIUS).
+ * the edge of the circle in to the inner arc (TAPE_BAND_INNER_RADIUS), but
+ * no further in than the vertical cut (TAPE_BAND_CUT_X).
  *****************************************************************************/
 void darkenTapeBands() {
 	for (int y = TAPE_BAND_TOP; y <= TAPE_BAND_BOTTOM; y++) {
@@ -1958,6 +1966,7 @@ void darkenTapeBands() {
 		if (abs(dy) < TAPE_BAND_INNER_RADIUS) {
 			inner = (int)sqrtf(TAPE_BAND_INNER_RADIUS * TAPE_BAND_INNER_RADIUS - dy * dy);
 		}
+		inner = max(inner, CENTRE_X - TAPE_BAND_CUT_X);		// the vertical cut
 		darkenRow(y, CENTRE_X - outer, CENTRE_X - inner - 1);	// left band
 		darkenRow(y, CENTRE_X + inner, CENTRE_X + outer - 1);	// right band
 	}
