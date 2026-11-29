@@ -38,7 +38,7 @@
 #include "FreeSansBold12pt7b.h"	// font for the pitch ladder and tape labels
 #include "FreeSansBold18pt7b.h"	// font for the airspeed in the pointer box
 
-#define VERSION "1.0.9"
+#define VERSION "1.0.10"
 
 /*****************************************************************************
  * Defines to help with debugging
@@ -123,16 +123,24 @@ static SemaphoreHandle_t bufferFreeSemaphore = NULL;
 #define PITCH_RATIO			(SCREEN_SIZE / PITCH_DEGREES)	// about 8.7 pixels per degree
 
 // The bank arc, its tick marks and the roll pointer
-#define BANK_ARC_RADIUS		180		// radius of the bank arc
-#define MAJOR_TICK_LENGTH	30		// 30 and 60 degree marks (radius / 6 on the Pi EFIS)
-#define MINOR_TICK_LENGTH	15		// 10, 20 and 45 degree marks (radius / 12)
-#define ZERO_TRIANGLE_SIZE	20		// white triangle at zero bank, outside the arc
-#define ROLL_POINTER_SIZE	25		// fixed yellow triangle, inside the arc
+// The arc is close to the top of the display (as the GI 275), with short
+// tick marks so they stay on the display
+#define BANK_ARC_RADIUS		208		// radius of the bank arc
+#define MAJOR_TICK_LENGTH	16		// 30 and 60 degree marks
+#define MINOR_TICK_LENGTH	9		// 10, 20 and 45 degree marks
+#define ZERO_TRIANGLE_SIZE	14		// white triangle at zero bank, outside the arc
+#define ROLL_POINTER_SIZE	20		// fixed yellow triangle, inside the arc
+
+// Where the bank arc swings down beside the tapes it is not drawn, so it
+// never runs through the tape labels. The areas are the full height below
+// TAPE_AREA_TOP, left of LEFT_TAPE_AREA and right of RIGHT_TAPE_AREA.
+#define TAPE_AREA_TOP		108
+#define LEFT_TAPE_AREA		125
+#define RIGHT_TAPE_AREA		(SCREEN_SIZE - LEFT_TAPE_AREA)
 
 // The pitch ladder is only drawn inside this circle so that it clears the
-// bank arc and the roll pointer (as PITCH_MASK_INSET on the Pi EFIS)
-#define PITCH_MASK_INSET	30
-#define PITCH_MASK_RADIUS	(BANK_ARC_RADIUS - PITCH_MASK_INSET)
+// roll pointer and stays between the tapes
+#define PITCH_MASK_RADIUS	150
 
 // Half lengths of the pitch ladder marks
 #define PITCH_10_HALF		45		// every 10 degrees, labelled
@@ -179,7 +187,7 @@ static SemaphoreHandle_t bufferFreeSemaphore = NULL;
 #define SPEED_PIXELS_PER_KNOT	3.8		// about 60 knots from top to bottom
 #define SPEED_TAPE_MIN		20		// the tape starts at 20 knots (as the GI 275)
 
-#define SPEED_STRIP_WIDTH	12		// colour strip, inwards from the edge of the circle
+#define SPEED_STRIP_WIDTH	20		// colour strip, inwards from the edge of the circle (reaches the pointer box)
 #define SPEED_MINOR_PAST	5		// a 5 knot tick sticks out this far past the strip
 #define SPEED_MAJOR_PAST	16		// a 10 knot tick sticks out this far past the strip
 #define SPEED_LABEL_PAST	22		// labels (every 20 knots) start this far past the strip
@@ -194,8 +202,11 @@ static SemaphoreHandle_t bufferFreeSemaphore = NULL;
 // the pointer box, so the digits above and below it show as it rolls (as the
 // GI 275). The other digits roll only when the last digit goes from 9 to 0.
 #define SPEED_ROLL_LEFT		83		// left edge of the taller window
-#define SPEED_ROLL_HALF		41		// half height of the taller window
-#define SPEED_DIGIT_PITCH	30		// distance between digits on the roll
+// The digits are 25 pixels high. With 3 pixels between them and the window
+// 28 pixels each side of the centre, exactly two whole digits show when the
+// wheel is half way between two digits.
+#define SPEED_ROLL_HALF		28		// half height of the taller window
+#define SPEED_DIGIT_PITCH	28		// distance between digits on the roll
 #define SPEED_DIGIT_WIDTH	21		// width of one digit (FreeSansBold18pt)
 
 /*****************************************************************************
@@ -854,13 +865,20 @@ void drawBankArc() {
 	uint16_t lineColour = rgb565(LINE_COLOUR);
 	int16_t x0, y0, x1, y1;
 
+	// True for a screen point beside one of the tapes (see TAPE_AREA_TOP)
+	auto inTapeArea = [](int16_t x, int16_t y) -> bool {
+		return y > TAPE_AREA_TOP && (x < LEFT_TAPE_AREA || x > RIGHT_TAPE_AREA);
+	};
+
 	// The arc, as short lines every 2 degrees
 	for (int degrees = -60; degrees < 60; degrees += 2) {
 		float a0 = degrees * DEG_TO_RAD;
 		float a1 = (degrees + 2) * DEG_TO_RAD;
 		rollToScreen(BANK_ARC_RADIUS * sinf(a0), -BANK_ARC_RADIUS * cosf(a0), x0, y0);
 		rollToScreen(BANK_ARC_RADIUS * sinf(a1), -BANK_ARC_RADIUS * cosf(a1), x1, y1);
-		drawWideLine(x0, y0, x1, y1, lineColour);
+		if (!inTapeArea(x0, y0) && !inTapeArea(x1, y1)) {
+			drawWideLine(x0, y0, x1, y1, lineColour);
+		}
 	}
 
 	// The tick marks, outwards from the arc
@@ -872,6 +890,9 @@ void drawBankArc() {
 		float a = degrees * DEG_TO_RAD;
 		rollToScreen(BANK_ARC_RADIUS * sinf(a), -BANK_ARC_RADIUS * cosf(a), x0, y0);
 		rollToScreen((BANK_ARC_RADIUS + length) * sinf(a), -(BANK_ARC_RADIUS + length) * cosf(a), x1, y1);
+		if (inTapeArea(x0, y0) || inTapeArea(x1, y1)) {
+			continue;
+		}
 		drawWideLine(x0, y0, x1, y1, lineColour);
 		if (major) {
 			// major marks are 3 pixels wide on the Pi EFIS
@@ -884,7 +905,9 @@ void drawBankArc() {
 	rollToScreen(0, -BANK_ARC_RADIUS, tipX, tipY);
 	rollToScreen(-ZERO_TRIANGLE_SIZE / 2, -BANK_ARC_RADIUS - ZERO_TRIANGLE_SIZE, leftX, leftY);
 	rollToScreen(ZERO_TRIANGLE_SIZE / 2, -BANK_ARC_RADIUS - ZERO_TRIANGLE_SIZE, rightX, rightY);
-	canvas->fillTriangle(tipX, tipY, leftX, leftY, rightX, rightY, lineColour);
+	if (!inTapeArea(tipX, tipY)) {
+		canvas->fillTriangle(tipX, tipY, leftX, leftY, rightX, rightY, lineColour);
+	}
 }
 
 /*****************************************************************************
