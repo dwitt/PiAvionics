@@ -54,7 +54,7 @@
 #include "FreeSans14pt7b.h"		// heading tape labels (made for this sketch, see the file)
 #include <Adafruit_seesaw.h>		// the rotary encoder (Adafruit seesaw encoder on the STEMMA QT port)
 
-#define VERSION "1.0.47"
+#define VERSION "1.0.48"
 
 /*****************************************************************************
  * Defines to help with debugging
@@ -1587,7 +1587,10 @@ void drawAirspeedTape() {
 	//------------------------------------------------------------------------
 	// The speed bug, parked at the end of the tape if it is off it
 	//------------------------------------------------------------------------
-	int bugY = constrain((int)lroundf(speedToY(speedBug)), SPEED_TAPE_TOP + EDGE_BUG_HALF_HEIGHT, SPEED_TAPE_BOTTOM - EDGE_BUG_HALF_HEIGHT);
+	// (at the bottom it parks 2 pixels above the heading bug box, which covers
+	// the bottom of the tape)
+	const int lowestBugY = min(SPEED_TAPE_BOTTOM, QNH_BOX_TOP - 2) - EDGE_BUG_HALF_HEIGHT;
+	int bugY = constrain((int)lroundf(speedToY(speedBug)), SPEED_TAPE_TOP + EDGE_BUG_HALF_HEIGHT, lowestBugY);
 	drawEdgeBug(bugY, true);
 
 	drawSpeedPointerBox();
@@ -2018,16 +2021,17 @@ void drawVerticalSpeedBox() {
  * Draw the QNH box (bottom right)
  *
  * The altimeter setting in inches of mercury, in cyan (a value the pilot
- * sets), with a small IN after it, in a black box with rounded corners and
- * a cyan outline (as the GI 275).
+ * sets), with a small IN after it, in a black box with a cyan outline (as the
+ * GI 275) that runs off the edge of the circle on the right.
  *****************************************************************************/
 void drawQnhBox() {
 	uint16_t cyan = rgb565(SETTING_COLOUR);
-	int width = QNH_BOX_RIGHT - QNH_BOX_LEFT;
 	int midY = QNH_BOX_TOP + QNH_BOX_HEIGHT / 2;
 
-	canvas->fillRoundRect(QNH_BOX_LEFT, QNH_BOX_TOP, width, QNH_BOX_HEIGHT, 6, rgb565(POINTER_BOX_COLOUR));
-	canvas->drawRoundRect(QNH_BOX_LEFT, QNH_BOX_TOP, width, QNH_BOX_HEIGHT, 6, cyan);
+	// The box runs off the edge of the circle like the bug boxes; its
+	// contents are centred in the part that shows
+	drawEdgeBox(false, QNH_BOX_TOP, QNH_BOX_HEIGHT, QNH_BOX_LEFT, cyan);
+	int width = (CENTRE_X + rowHalfWidth[midY] - 1 - 4) - QNH_BOX_LEFT;
 
 	// The value, then IN in the small built in font, the two together centred
 	char text[8];
@@ -2678,33 +2682,10 @@ void drawBugBoxes() {
 	canvas->setTextColor(cyan);
 
 	//------------------------------------------------------------------------
-	// A top box: from the edge of the circle to "inner" (the edge towards the
-	// middle of the display). leftSide: true for the top left box.
+	// The top boxes, running off the edge of the circle (see drawEdgeBox())
 	//------------------------------------------------------------------------
-	auto topBox = [&](bool leftSide) {
-		uint16_t grey = outlineFor(leftSide ? SELECT_SPEED : SELECT_ALTITUDE);
-		const int top = BUG_BOX_TOP;
-		const int bottom = BUG_BOX_TOP + BUG_BOX_HEIGHT - 1;
-		const int inner = leftSide ? BUG_BOX_INNER : SCREEN_SIZE - 1 - BUG_BOX_INNER;
-		const int r = BUG_BOX_RADIUS;
-		for (int row = top; row <= bottom; row++) {
-			// the rounded inner corners: rows near the top and bottom stop short
-			int fromCorner = min(row - top, bottom - row);
-			int inset = (fromCorner < r) ? r - (int)sqrtf(r * r - (r - fromCorner) * (r - fromCorner)) : 0;
-			int edge = leftSide ? CENTRE_X - rowHalfWidth[row] : CENTRE_X + rowHalfWidth[row] - 1;
-			if (leftSide) {
-				int end = inner - inset;
-				canvas->drawFastHLine(edge, row, end - edge + 1, (row == top || row == bottom) ? grey : black);
-				canvas->drawPixel(end, row, grey);					// the inner side and its corners
-			} else {
-				int start = inner + inset;
-				canvas->drawFastHLine(start, row, edge - start + 1, (row == top || row == bottom) ? grey : black);
-				canvas->drawPixel(start, row, grey);
-			}
-		}
-	};
-	topBox(true);
-	topBox(false);
+	drawEdgeBox(true, BUG_BOX_TOP, BUG_BOX_HEIGHT, BUG_BOX_INNER, outlineFor(SELECT_SPEED));
+	drawEdgeBox(false, BUG_BOX_TOP, BUG_BOX_HEIGHT, SCREEN_SIZE - 1 - BUG_BOX_INNER, outlineFor(SELECT_ALTITUDE));
 
 	// The visible middle of each top box, to centre its contents in
 	int midY = BUG_BOX_TOP + BUG_BOX_HEIGHT / 2;
@@ -2745,14 +2726,12 @@ void drawBugBoxes() {
 		[symbolRight](int) { return symbolRight; }, cyan);
 
 	//------------------------------------------------------------------------
-	// Heading bug, bottom left: the mirror of the QNH box, with a small
-	// heading bug
+	// Heading bug, bottom left: the mirror of the QNH box, running off the
+	// edge of the circle like the top boxes, with a small heading bug
 	//------------------------------------------------------------------------
-	const int left = SCREEN_SIZE - QNH_BOX_RIGHT;
-	const int right = SCREEN_SIZE - QNH_BOX_LEFT;
-	const int width = right - left;
-	canvas->fillRoundRect(left, QNH_BOX_TOP, width, QNH_BOX_HEIGHT, 6, black);
-	canvas->drawRoundRect(left, QNH_BOX_TOP, width, QNH_BOX_HEIGHT, 6, outlineFor(SELECT_HEADING));
+	const int right = SCREEN_SIZE - 1 - QNH_BOX_LEFT;		// the inner side
+	drawEdgeBox(true, QNH_BOX_TOP, QNH_BOX_HEIGHT, right, outlineFor(SELECT_HEADING));
+	const int left = CENTRE_X - rowHalfWidth[QNH_BOX_TOP + QNH_BOX_HEIGHT / 2] + 4;	// the visible part
 	int whole = (int)lroundf(headingBug) % 360;
 	if (whole == 0) {
 		whole = 360;
@@ -2767,4 +2746,35 @@ void drawBugBoxes() {
 	symbolLeft = valueAndSymbol(text, left, right, 2 * headingSymbolHalf + 1, y);
 	drawDownBug(symbolLeft + headingSymbolHalf, y - headingSymbolHeight / 2, y + headingSymbolHeight / 2,
 		headingSymbolHalf, headingSymbolNotch, cyan);
+}
+
+/*****************************************************************************
+ * Draw a box that runs off the edge of the circle (as the GI 275's boxes)
+ *
+ * Black with an outline, from the edge of the circle on each row in to
+ * "inner", the side towards the middle of the display, whose corners are
+ * rounded. Each row stops at the circle, so nothing is drawn outside it.
+ * leftSide: true for a box on the left of the display.
+ *****************************************************************************/
+void drawEdgeBox(bool leftSide, int top, int height, int inner, uint16_t outline) {
+	uint16_t black = rgb565(POINTER_BOX_COLOUR);
+	const int bottom = top + height - 1;
+	const int r = BUG_BOX_RADIUS;
+	for (int row = top; row <= bottom; row++) {
+		// the rounded inner corners: rows near the top and bottom stop short
+		int fromCorner = min(row - top, bottom - row);
+		int inset = (fromCorner < r) ? r - (int)sqrtf(r * r - (r - fromCorner) * (r - fromCorner)) : 0;
+		bool edgeRow = (row == top || row == bottom);			// the outline along the top and bottom
+		if (leftSide) {
+			int edge = CENTRE_X - rowHalfWidth[row];
+			int end = inner - inset;
+			canvas->drawFastHLine(edge, row, end - edge + 1, edgeRow ? outline : black);
+			canvas->drawPixel(end, row, outline);				// the inner side and its corners
+		} else {
+			int edge = CENTRE_X + rowHalfWidth[row] - 1;
+			int start = inner + inset;
+			canvas->drawFastHLine(start, row, edge - start + 1, edgeRow ? outline : black);
+			canvas->drawPixel(start, row, outline);
+		}
+	}
 }
