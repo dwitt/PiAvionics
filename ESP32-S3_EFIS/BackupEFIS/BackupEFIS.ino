@@ -50,7 +50,7 @@
 #include "FreeSansBold12pt7b.h"	// font for the pitch ladder and tape labels
 #include "FreeSansBold18pt7b.h"	// font for the airspeed in the pointer box
 
-#define VERSION "1.0.18"
+#define VERSION "1.0.19"
 
 /*****************************************************************************
  * Defines to help with debugging
@@ -1299,10 +1299,9 @@ void drawAirspeedTape() {
 		int stripEnd = left + SPEED_STRIP_WIDTH;
 		bool major = (knots % 10 == 0);
 		int right = stripEnd + (major ? SPEED_MAJOR_PAST : SPEED_MINOR_PAST);
-		// A black edge one pixel round the tick (as the GI 275), so it
-		// shows up on the yellow and white parts of the strip and on the sky
-		canvas->fillRect(left, y - 2, right - left + 1, 4, rgb565(OUTLINE_COLOUR));
-		canvas->fillRect(left, y - 1, right - left, 2, white);
+		// White with a black edge (as the GI 275), so it shows up on the
+		// yellow and white parts of the strip and on the sky
+		drawEdgeTick(y, right - 1, true);
 
 		if (knots % SPEED_LABEL_EVERY == 0) {
 			// Label, centred on the tick vertically, if all of it fits in
@@ -1500,8 +1499,7 @@ void drawAltitudeTape() {
 		bool major = (feet % 100 == 0);
 		int right = circleRight(y);
 		int left = right - (major ? ALT_MAJOR_TICK : ALT_MINOR_TICK);
-		canvas->fillRect(left - 1, y - 2, right - left + 2, 4, black);
-		canvas->fillRect(left, y - 1, right - left + 1, 2, white);
+		drawEdgeTick(y, left, false);
 
 		if (feet % ALT_LABEL_EVERY == 0 && feet >= 0) {
 			drawAltitudeLabel(feet, circleRight(y) - ALT_MAJOR_TICK - ALT_LABEL_GAP, y);
@@ -1995,5 +1993,44 @@ void darkenRow(int y, int x0, int x1) {
 		uint16_t g = (c >> 5) & 0x3F;
 		uint16_t b = c & 0x1F;
 		*pixel++ = ((r * 3 / 4) << 11) | ((g * 3 / 4) << 5) | (b * 3 / 4);
+	}
+}
+
+/*****************************************************************************
+ * Draw a tape tick mark that starts at the edge of the circle
+ *
+ * A white line 2 pixels high (rows y - 1 and y) with a black edge one pixel
+ * round it (rows y - 2 and y + 1, and one pixel past the inner end), as the
+ * GI 275. Each of the 4 rows starts at that row's own edge of the circle:
+ * the edge curves, so using the middle row's edge for all of them left
+ * pixels outside the circle, where nothing ever clears them (they built up
+ * into a dotted line beside the altitude tape).
+ * y: the row of the tick; innerEnd: the x of the last white pixel towards
+ * the middle of the display; leftSide: true for the airspeed tape (ticks
+ * from the left edge), false for the altitude tape (from the right edge).
+ *****************************************************************************/
+void drawEdgeTick(int y, int innerEnd, bool leftSide) {
+	uint16_t white = rgb565(LINE_COLOUR);
+	uint16_t black = rgb565(OUTLINE_COLOUR);
+
+	for (int row = y - 2; row <= y + 1; row++) {
+		bool edgeRow = (row == y - 2 || row == y + 1);		// the black rows above and below
+		if (leftSide) {
+			int edge = CENTRE_X - rowHalfWidth[row];				// first pixel inside the circle
+			if (edgeRow) {
+				canvas->drawFastHLine(edge, row, innerEnd + 1 - edge + 1, black);
+			} else {
+				canvas->drawFastHLine(edge, row, innerEnd - edge + 1, white);
+				canvas->drawPixel(innerEnd + 1, row, black);
+			}
+		} else {
+			int edge = CENTRE_X + rowHalfWidth[row] - 1;			// last pixel inside the circle
+			if (edgeRow) {
+				canvas->drawFastHLine(innerEnd - 1, row, edge - (innerEnd - 1) + 1, black);
+			} else {
+				canvas->drawFastHLine(innerEnd, row, edge - innerEnd + 1, white);
+				canvas->drawPixel(innerEnd - 1, row, black);
+			}
+		}
 	}
 }
