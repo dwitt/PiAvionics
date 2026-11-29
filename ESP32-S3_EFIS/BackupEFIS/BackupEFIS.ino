@@ -55,7 +55,7 @@
 #include "FreeSans9pt7b.h"			// small units (the C of the OAT)
 #include <Adafruit_seesaw.h>		// the rotary encoder (Adafruit seesaw encoder on the STEMMA QT port)
 
-#define VERSION "1.0.60"
+#define VERSION "1.0.61"
 
 /*****************************************************************************
  * Defines to help with debugging
@@ -1214,8 +1214,9 @@ void drawSkyAndGround() {
 			fillSkySpan<true>(pixel, distance, stepPerPixel, xStart, CENTRE_X - inner, ditherRow, darkLineColour);
 			fillSkySpan<false>(pixel, distance, stepPerPixel, CENTRE_X - inner, CENTRE_X + inner, ditherRow, lineColour);
 			fillSkySpan<true>(pixel, distance, stepPerPixel, CENTRE_X + inner, xEnd, ditherRow, darkLineColour);
-		} else if (y >= HDG_TAPE_TOP && y < HDG_TAPE_BOTTOM) {
-			// The band behind the heading tape: the whole row darker
+		} else if (y >= STRIP_TOP && y < HDG_TAPE_BOTTOM) {
+			// The information strip and the band behind the heading tape: the
+			// whole row darker (the strip's box is drawn over it later)
 			fillSkySpan<true>(pixel, distance, stepPerPixel, xStart, xEnd, ditherRow, darkLineColour);
 		} else {
 			fillSkySpan<false>(pixel, distance, stepPerPixel, xStart, xEnd, ditherRow, lineColour);
@@ -2385,7 +2386,7 @@ void darkenTapeBands() {
 		darkenRow(y, CENTRE_X - outer, CENTRE_X - inner - 1);	// left band
 		darkenRow(y, CENTRE_X + inner, CENTRE_X + outer - 1);	// right band
 	}
-	for (int y = HDG_TAPE_TOP; y < HDG_TAPE_BOTTOM; y++) {			// the heading band
+	for (int y = STRIP_TOP; y < HDG_TAPE_BOTTOM; y++) {			// the information strip and the heading band
 		darkenRow(y, CENTRE_X - rowHalfWidth[y], CENTRE_X + rowHalfWidth[y] - 1);
 	}
 }
@@ -2892,11 +2893,12 @@ int textAdvance(const GFXfont *font, const char *text) {
 /*****************************************************************************
  * Draw the information strip above the heading tape
  *
- * The strip's rows are black (each cut at the edge of the circle). On it is
- * one long box, black with a grey outline and rounded corners as the other
- * boxes, as wide as it can be with its corners inside the circle: the circle
- * is narrowest at the box's bottom row, so that row sets the width. The
- * black corners of the strip either side of the box are left as they are.
+ * The strip's rows are darkened like the tape bands (drawn with the sky and
+ * ground, see drawSkyAndGround), so the attitude shows through the corners
+ * either side of the box. On it is one long box, black with a grey outline
+ * and rounded corners as the other boxes, as wide as it can be with its
+ * corners inside the circle: the circle is narrowest at the box's bottom
+ * row, so that row sets the width.
  *
  * The box will hold several pieces of information. For now it has the
  * outside air temperature at its left end.
@@ -2905,15 +2907,11 @@ void drawFields() {
 	uint16_t black = rgb565(POINTER_BOX_COLOUR);
 	uint16_t white = rgb565(LINE_COLOUR);
 
-	// The black strip
-	for (int y = STRIP_TOP; y <= STRIP_BOTTOM; y++) {
-		canvas->drawFastHLine(CENTRE_X - rowHalfWidth[y], y, 2 * rowHalfWidth[y], black);
-	}
-
 	// The long box
 	const int boxBottom = INFO_BOX_TOP + INFO_BOX_HEIGHT - 1;
 	const int boxLeft = CENTRE_X - rowHalfWidth[boxBottom] + INFO_BOX_MARGIN;
 	const int boxRight = CENTRE_X + rowHalfWidth[boxBottom] - 1 - INFO_BOX_MARGIN;
+	canvas->fillRoundRect(boxLeft, INFO_BOX_TOP, boxRight - boxLeft + 1, INFO_BOX_HEIGHT, BUG_BOX_RADIUS, black);
 	canvas->drawRoundRect(boxLeft, INFO_BOX_TOP, boxRight - boxLeft + 1, INFO_BOX_HEIGHT, BUG_BOX_RADIUS, rgb565(VS_OUTLINE_COLOUR));
 
 	//------------------------------------------------------------------------
@@ -2930,8 +2928,13 @@ void drawFields() {
 	canvas->setCursor(x, baseline);
 	canvas->print(text);
 	x += textAdvance(&FreeSans12pt7b, text) + 3;
-	canvas->drawCircle(x, baseline - digitHeight + 2, 2, white);
+	int digitTop = baseline - digitHeight;
+	canvas->drawCircle(x, digitTop + 2, 2, white);
+	// The C is lined up with the top of the digits (and the degree sign)
+	int16_t boxX, boxY;
+	uint16_t boxW, boxH;
 	canvas->setFont(&FreeSans9pt7b);
-	canvas->setCursor(x + 4, baseline);
+	canvas->getTextBounds("C", 0, 0, &boxX, &boxY, &boxW, &boxH);
+	canvas->setCursor(x + 4, digitTop - boxY);
 	canvas->print("C");
 }
