@@ -55,7 +55,7 @@
 #include "FreeSans7pt7b.h"			// small labels in the information strip (made for this sketch, see the file)
 #include <Adafruit_seesaw.h>		// the rotary encoder (Adafruit seesaw encoder on the STEMMA QT port)
 
-#define VERSION "1.0.70"
+#define VERSION "1.0.71"
 
 /*****************************************************************************
  * Defines to help with debugging
@@ -64,7 +64,7 @@
 #define SIMULATE				// Comment out when the data comes from CAN
 //#define STATIC_TEST			// With SIMULATE: hold everything still at round values (to check the bugs)
 //#define STRIP_WIDEST_TEST		// Show the information strip's fields at their widest (to check the spacing)
-#define GSL_5_DIGIT_TEST		// Hold the GPS altitude at 12500 feet (to see the GSL box with 5 digits)
+//#define GSL_5_DIGIT_TEST		// Hold the GPS altitude at 12500 feet (to see the GSL box with 5 digits)
 
 /*****************************************************************************
  * Create the display objects
@@ -415,7 +415,7 @@ static SemaphoreHandle_t bufferFreeSemaphore = NULL;
 // the top do not line up on their inner sides)
 #define GS_BOX_INNER			124		// inner edge of the GPS ground speed box (top left)
 #define GSL_BOX_INNER			338		// inner edge of the GSL box (top right)
-#define SPEED_BUG_BOX_INNER		100		// inner edge of the selected airspeed box (under the GS box): room for 3 digits
+#define TAS_BOX_INNER			112		// inner edge of the true airspeed box (under the GS box)
 #define ALT_BUG_BOX_INNER		360		// inner edge of the selected altitude box (under the GSL box): room for 5 digits
 #define HDG_BUG_BOX_INNER		112		// inner edge of the heading bug box (bottom left): room for 3 digits and a degree sign
 #define BUG_BOX_RADIUS			6		// rounded inner corners
@@ -523,6 +523,8 @@ static float verticalSpeed = 0.0;
 static float qnh = 29.92;
 //    oat: outside air temperature, degrees C (from the AIR module)
 static float oat = 12.0;
+//    staticPressure: hPa (from the AIR module), for the true airspeed
+static float staticPressure = 1013.25;
 //    groundSpeed: GPS ground speed, knots; gpsAltitude: GPS altitude above
 //    sea level (GSL), feet (both from the GPS module)
 static float groundSpeed = 0.0;
@@ -539,7 +541,6 @@ static float track = 0.0;
 // The bugs (the pilot's targets). Fixed test values for now; they will be
 // set with the knob, and later shared with the Pi EFIS over CAN.
 //----------------------------------------------------------------------------
-static float speedBug = 90.0;			// knots
 static float altitudeBug = 3500.0;		// feet
 static float headingBug = 330.0;		// degrees magnetic
 
@@ -547,7 +548,7 @@ static float headingBug = 330.0;		// degrees magnetic
 // The rotary encoder (an Adafruit seesaw encoder with a push button, I2C
 // address 0x36, on the Qualia's STEMMA QT port, the same I2C bus as the
 // display's I/O expander). For now it sets the bugs:
-//    push: selects the next bug (speed, altitude, heading, then none); the
+//    push: selects the next bug (altitude, heading, then none); the
 //          selected bug's box has a cyan outline
 //    turn: changes the selected bug (faster when turned quickly)
 // The settings are the same as on the Backup_Display, which uses the same
@@ -565,7 +566,7 @@ static bool encoderFound = false;
 static bool encoderWasPressed = false;
 
 // Which bug the encoder changes
-enum SelectedBug { SELECT_NONE, SELECT_SPEED, SELECT_ALTITUDE, SELECT_HEADING };
+enum SelectedBug { SELECT_NONE, SELECT_ALTITUDE, SELECT_HEADING };
 static SelectedBug selectedBug = SELECT_NONE;
 
 //----------------------------------------------------------------------------
@@ -961,10 +962,11 @@ void updateTrends() {
  * Read the encoder, once a frame
  *
  * A push (acted on when the button is let go, as the Pi EFIS) selects the
- * next bug: speed, altitude, heading, then none. A turn changes the selected
- * bug: speed 1 knot a click, altitude 100 feet (as the GI 275), heading 1
- * degree; turned quickly (ENCODER_FAST_CLICKS or more clicks since the last
- * frame) the steps are 5 times bigger.
+ * next bug: altitude, heading, then none. A turn changes the selected bug:
+ * altitude 100 feet a click (as the GI 275), heading 1 degree; turned quickly
+ * (ENCODER_FAST_CLICKS or more clicks since the last frame) the steps are 5
+ * times bigger. (There is no speed bug: flying VFR at a set RPM without an
+ * autopilot, it would rarely be used, and the Pi EFIS has none.)
  *****************************************************************************/
 void readEncoder() {
 	if (!encoderFound) {
@@ -975,8 +977,7 @@ void readEncoder() {
 	bool pressed = !encoder.digitalRead(SEESAW_SWITCH_PIN);
 	if (encoderWasPressed && !pressed) {
 		switch (selectedBug) {
-			case SELECT_NONE:     selectedBug = SELECT_SPEED; break;
-			case SELECT_SPEED:    selectedBug = SELECT_ALTITUDE; break;
+			case SELECT_NONE:     selectedBug = SELECT_ALTITUDE; break;
 			case SELECT_ALTITUDE: selectedBug = SELECT_HEADING; break;
 			case SELECT_HEADING:  selectedBug = SELECT_NONE; break;
 		}
@@ -990,9 +991,6 @@ void readEncoder() {
 	}
 	int step = (abs(clicks) >= ENCODER_FAST_CLICKS) ? 5 : 1;
 	switch (selectedBug) {
-		case SELECT_SPEED:
-			speedBug = constrain(speedBug + clicks * step, (float)SPEED_TAPE_MIN, 250.0f);
-			break;
 		case SELECT_ALTITUDE:
 			altitudeBug = constrain(altitudeBug + clicks * step * 100, -1000.0f, 20000.0f);
 			break;
@@ -1037,6 +1035,7 @@ void simulateMotion() {
 	oat = 12.0;
 	groundSpeed = 90.0;
 	gpsAltitude = 3500.0;
+	staticPressure = standardPressure(altitude);
 	utcHour = 14;
 	utcMinute = 32;
 	heading = 330.0;
@@ -1063,6 +1062,7 @@ void simulateMotion() {
 	oat = 12.0 + 3.0 * sinf(2 * PI * seconds / 200.0);		// 9 to 15 degrees C, slowly
 	groundSpeed = airspeed + 6.0;							// a little tailwind
 	gpsAltitude = altitude + 60.0;							// GPS altitude a little above the altimeter
+	staticPressure = standardPressure(altitude);			// as the AIR module would measure it
 #ifdef GSL_5_DIGIT_TEST
 	gpsAltitude = 12500.0;
 #endif
@@ -1677,13 +1677,6 @@ void drawAirspeedTape() {
 			canvas->drawFastHLine(circleLeft(y) + SPEED_STRIP_WIDTH + 1, y, TREND_WIDTH, magenta);
 		}
 	}
-
-	//------------------------------------------------------------------------
-	// The speed bug, half parked under the box at the end of the tape if it is
-	// off it (see BUG_PARK_TOP)
-	//------------------------------------------------------------------------
-	int bugY = constrain((int)lroundf(speedToY(speedBug)), BUG_PARK_TOP, BUG_PARK_BOTTOM);
-	drawEdgeBug(bugY, true);
 
 	drawSpeedPointerBox();
 }
@@ -2805,7 +2798,7 @@ void drawBugBoxes() {
 
 	// The selected airspeed and altitude boxes under them, sharing the GPS
 	// boxes' bottom outline (drawn after, so a selected box's cyan shows)
-	drawEdgeBox(true, BUG_BOX2_TOP, BUG_BOX_HEIGHT, SPEED_BUG_BOX_INNER, outlineFor(SELECT_SPEED));
+	drawEdgeBox(true, BUG_BOX2_TOP, BUG_BOX_HEIGHT, TAS_BOX_INNER, grey);		// the true airspeed box (not selectable)
 	drawEdgeBox(false, BUG_BOX2_TOP, BUG_BOX_HEIGHT, ALT_BUG_BOX_INNER, outlineFor(SELECT_ALTITUDE));
 	canvas->setFont(&FreeSans12pt7b);
 	canvas->setTextColor(cyan);
@@ -2851,12 +2844,36 @@ void drawBugBoxes() {
 	const int symbolNotch = 3;
 	const int symbolWidth = 5;
 
-	// Selected airspeed, top left, with a small speed bug (notch on the right)
-	snprintf(text, sizeof(text), "%d", (int)lroundf(speedBug));
-	int symbolLeft = valueAndSymbolRight(text, SPEED_BUG_BOX_INNER - 5, symbolWidth, midY, 0);
-	int symbolOuter = symbolLeft;
-	drawSideBug(symbolLeft + symbolWidth - symbolNotch, midY, true, symbolHalf, symbolNotch,
-		[symbolOuter](int) { return symbolOuter; }, cyan);
+	//------------------------------------------------------------------------
+	// True airspeed, top left under the GS box, in white (air data, as the Pi
+	// EFIS's TAS box): the label TAS at the left (it never moves), the value
+	// right justified at the box's inner side. Dashes when the airspeed is
+	// below the bottom of the tape.
+	//------------------------------------------------------------------------
+	{
+		uint16_t white = rgb565(LINE_COLOUR);
+		const int digitHeight = 17;
+		const int baseline = BUG_BOX2_TOP + (BUG_BOX_HEIGHT + digitHeight) / 2;
+		float tas = trueAirspeed();
+		if (tas < 0) {
+			snprintf(text, sizeof(text), "---");
+		} else {
+			snprintf(text, sizeof(text), "%d", (int)lroundf(tas));
+		}
+		canvas->setFont(&FreeSans12pt7b);
+		canvas->setTextColor(white);
+		canvas->setCursor(TAS_BOX_INNER - 5 - textAdvance(&FreeSans12pt7b, text), baseline);
+		canvas->print(text);
+		int16_t bx, by;
+		uint16_t bw, bh;
+		canvas->setFont(&FreeSans7pt7b);
+		canvas->getTextBounds("TAS", 0, 0, &bx, &by, &bw, &bh);
+		canvas->setCursor(leftVisible + 5, baseline - digitHeight + (digitHeight - bh) / 2 - by);
+		canvas->print("TAS");
+		canvas->setFont(&FreeSans12pt7b);
+		canvas->setTextColor(cyan);
+	}
+	int symbolLeft;
 
 	// Selected altitude, top right, with a small altitude bug (notch on the left)
 	snprintf(text, sizeof(text), "%d", (int)lroundf(altitudeBug));
@@ -3046,4 +3063,31 @@ void drawGpsBoxes() {
 	// run into GSL.
 	snprintf(text, sizeof(text), "%d", (int)lroundf(gpsAltitude));
 	labelledValue(gpsAltitude < 9999.5 ? "GSL" : "G", GSL_BOX_INNER + 5, text, CENTRE_X + rowHalfWidth[midY] - 1 - 5);
+}
+
+/*****************************************************************************
+ * True airspeed, knots, worked out from the indicated airspeed, the static
+ * pressure and the outside air temperature (as the Pi EFIS):
+ *    TAS = IAS / sqrt(density / sea level density)
+ * where the air density is in proportion to pressure / absolute temperature.
+ * The IAS is taken as the calibrated airspeed (no airspeed correction table
+ * yet). Returns -1 when the airspeed is below the bottom of the tape.
+ *****************************************************************************/
+float trueAirspeed() {
+	if (airspeed < SPEED_TAPE_MIN) {
+		return -1;
+	}
+	const float seaLevelPressure = 1013.25;		// hPa, standard atmosphere
+	const float seaLevelTemperature = 288.15;	// K, standard atmosphere (15 C)
+	float densityRatio = (staticPressure / seaLevelPressure) * (seaLevelTemperature / (oat + 273.15));
+	return airspeed / sqrtf(densityRatio);
+}
+
+/*****************************************************************************
+ * The standard atmosphere's pressure (hPa) at an altitude (feet), for the
+ * simulation (the real static pressure comes from the AIR module). The QNH
+ * is taken as standard.
+ *****************************************************************************/
+float standardPressure(float feet) {
+	return 1013.25 * powf(1 - 6.8756e-6 * feet, 5.2559);
 }
