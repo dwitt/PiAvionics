@@ -54,7 +54,7 @@
 #include "FreeSans14pt7b.h"		// heading tape labels (made for this sketch, see the file)
 #include <Adafruit_seesaw.h>		// the rotary encoder (Adafruit seesaw encoder on the STEMMA QT port)
 
-#define VERSION "1.0.44"
+#define VERSION "1.0.46"
 
 /*****************************************************************************
  * Defines to help with debugging
@@ -376,11 +376,15 @@ static SemaphoreHandle_t bufferFreeSemaphore = NULL;
 #define EDGE_BUG_TIP_INSET		(SIDE_POINTER_EDGE_GAP - EDGE_BUG_GAP)	// tip of the V notch, in from the edge of the circle
 #define EDGE_BUG_NOTCH			SPEED_BOX_NOTCH		// depth of the notch, and half its opening (the same as ALT_BOX_NOTCH)
 
-// The heading bug: a bar along the top of the heading band with a V notch cut
-// down from its top edge (as the Pi EFIS's heading bug)
-#define HDG_BUG_HALF_WIDTH		12
-#define HDG_BUG_HEIGHT			8
-#define HDG_BUG_NOTCH_HALF		6		// half the width of the notch at the top edge
+// The heading bug works like the side bugs, turned on its side: a rectangle
+// hanging from the top of the heading band, as wide as the side bugs are
+// high, with a V notch the size of the heading box's notch cut up into its
+// bottom edge. The tip of the V is EDGE_BUG_GAP above the tip of the heading
+// box's notch, so at the set heading the box's point sits in the V. (On the
+// Pi EFIS the heading box is above the tape, so its bug's V opens upwards.)
+#define HDG_BUG_HALF_WIDTH		EDGE_BUG_HALF_HEIGHT	// 37 pixels wide
+#define HDG_BUG_NOTCH			HDG_BOX_NOTCH			// depth of the V, and half its opening
+#define HDG_BUG_TIP_Y			(HDG_BOX_TOP - HDG_BOX_NOTCH - EDGE_BUG_GAP)	// the tip of the V
 
 // The boxes with the bug values, in the corners (as the GI 275): selected
 // airspeed top left, selected altitude top right, heading bug bottom left.
@@ -2114,6 +2118,16 @@ void drawHeadingTape() {
 	}
 
 	//------------------------------------------------------------------------
+	// The heading bug hanging from the top of the band, parked at the edge of
+	// the band if it is off it (drawn before the track diamond, which goes on
+	// top of it, as the Pi EFIS)
+	//------------------------------------------------------------------------
+	float bugOffset = fmodf(headingBug - heading + 540.0, 360.0) - 180.0;	// -180 to 180 degrees
+	int bugEdge = rowHalfWidth[bandTop] - HDG_BUG_HALF_WIDTH - 1;			// furthest the bug can be from the middle
+	int bugX = CENTRE_X + constrain((int)lroundf(bugOffset * HDG_PIXELS_PER_DEGREE), -bugEdge, bugEdge);
+	drawHeadingTapeBug(bugX);
+
+	//------------------------------------------------------------------------
 	// The GPS track: a magenta diamond with a thin black edge on the tape (as
 	// the GI 275 and the Pi EFIS), where the track is relative to the heading
 	//------------------------------------------------------------------------
@@ -2133,14 +2147,6 @@ void drawHeadingTape() {
 		canvas->drawLine(leftX, TRACK_DIAMOND_Y, trackX, topY, black);
 	}
 
-	//------------------------------------------------------------------------
-	// The heading bug along the top of the band, parked at the edge of the
-	// band if it is off it
-	//------------------------------------------------------------------------
-	float bugOffset = fmodf(headingBug - heading + 540.0, 360.0) - 180.0;	// -180 to 180 degrees
-	int bugEdge = rowHalfWidth[bandTop] - HDG_BUG_HALF_WIDTH;				// furthest the bug can be from the middle
-	int bugX = CENTRE_X + constrain((int)lroundf(bugOffset * HDG_PIXELS_PER_DEGREE), -bugEdge, bugEdge);
-	drawHeadingBugWithBorder(bugX, bandTop);
 
 	//------------------------------------------------------------------------
 	// Clear what ran off the edge of the circle on the band's rows. The sky
@@ -2623,44 +2629,32 @@ void drawEdgeBug(int y, bool leftSide) {
 }
 
 //----------------------------------------------------------------------------
-// The heading bug, or its small symbol: a bar with a V notch cut down from
-// its top edge. x: the middle of the bar (the bottom of the notch points at
-// the heading); top: its top edge. Sizes scale with "size" (1 is the bug).
+// Draw a downward pointing heading bug shape in one colour: a rectangle from
+// top down to bottomEdge (not included), halfWidth either side of x, with a
+// V notch cut up into its bottom edge, notch deep and notch either side of x
+// wide. Drawn a column at a time.
 //----------------------------------------------------------------------------
-void drawHeadingBug(int x, int top, uint16_t colour, float size) {
-	int halfWidth = (int)lroundf(HDG_BUG_HALF_WIDTH * size);
-	int height = (int)lroundf(HDG_BUG_HEIGHT * size);
-	float notchHalf = HDG_BUG_NOTCH_HALF * size;
-	for (int row = 0; row < height; row++) {
-		// the notch is widest at the top and closes to a point at the bottom
-		int cut = (int)lroundf(notchHalf * (height - row) / height);
-		int y = top + row;
-		canvas->drawFastHLine(x - halfWidth, y, halfWidth - cut, colour);	// left of the notch
-		canvas->drawFastHLine(x + cut + 1, y, halfWidth - cut, colour);		// right of the notch
-	}
-}
-//----------------------------------------------------------------------------
-// The heading bug on the tape, with a black border: the bug in black, then
-// the cyan 1 pixel smaller all round, the V included (the border is inside
-// the bug's outline)
-//----------------------------------------------------------------------------
-void drawHeadingBugWithBorder(int x, int top) {
-	const int halfWidth = HDG_BUG_HALF_WIDTH;
-	const int height = HDG_BUG_HEIGHT;
-	uint16_t black = rgb565(OUTLINE_COLOUR);
-	uint16_t cyan = rgb565(SETTING_COLOUR);
-	for (int row = 0; row < height; row++) {
-		// the notch is widest at the top and closes to a point at the bottom
-		int cut = (int)lroundf((float)HDG_BUG_NOTCH_HALF * (height - row) / height);
-		int y = top + row;
-		canvas->drawFastHLine(x - halfWidth, y, halfWidth - cut, black);
-		canvas->drawFastHLine(x + cut + 1, y, halfWidth - cut, black);
-		if (row > 0 && row < height - 1) {
-			// the cyan: 1 pixel in from the ends and from the notch
-			canvas->drawFastHLine(x - halfWidth + 1, y, halfWidth - cut - 2, cyan);
-			canvas->drawFastHLine(x + cut + 2, y, halfWidth - cut - 2, cyan);
+void drawDownBug(int x, int top, int bottomEdge, int halfWidth, int notch, uint16_t colour) {
+	for (int column = -halfWidth; column <= halfWidth; column++) {
+		int d = abs(column);
+		int cut = (d < notch) ? notch - d : 0;		// how far up the notch reaches in this column
+		int bottom = bottomEdge - cut - 1;
+		if (bottom >= top) {
+			canvas->drawFastVLine(x + column, top, bottom - top + 1, colour);
 		}
 	}
+}
+
+//----------------------------------------------------------------------------
+// The heading bug on the tape at x, with a black border: the bug in black,
+// then the cyan 1 pixel smaller all round, the V included (the border is
+// inside the bug's outline, so the gap to the heading box stays EDGE_BUG_GAP)
+//----------------------------------------------------------------------------
+void drawHeadingTapeBug(int x) {
+	const int top = HDG_TAPE_TOP;
+	const int bottomEdge = HDG_BUG_TIP_Y + HDG_BUG_NOTCH;		// the edge the V is cut into
+	drawDownBug(x, top, bottomEdge, HDG_BUG_HALF_WIDTH, HDG_BUG_NOTCH, rgb565(OUTLINE_COLOUR));
+	drawDownBug(x, top + 1, bottomEdge - 1, HDG_BUG_HALF_WIDTH - 1, HDG_BUG_NOTCH, rgb565(SETTING_COLOUR));
 }
 
 /*****************************************************************************
@@ -2762,8 +2756,11 @@ void drawBugBoxes() {
 		whole = 360;
 	}
 	snprintf(text, sizeof(text), "%03d", whole);
-	const int headingSymbolWidth = 16;			// the heading bug at two thirds size
+	const int headingSymbolHalf = 6;			// a small heading bug: 13 pixels wide, 10 high
+	const int headingSymbolHeight = 10;
+	const int headingSymbolNotch = 4;
 	int y = QNH_BOX_TOP + QNH_BOX_HEIGHT / 2;
-	symbolLeft = valueAndSymbol(text, left, right, headingSymbolWidth, y);
-	drawHeadingBug(symbolLeft + headingSymbolWidth / 2, y - 3, cyan, 2.0 / 3.0);
+	symbolLeft = valueAndSymbol(text, left, right, 2 * headingSymbolHalf + 1, y);
+	drawDownBug(symbolLeft + headingSymbolHalf, y - headingSymbolHeight / 2, y + headingSymbolHeight / 2,
+		headingSymbolHalf, headingSymbolNotch, cyan);
 }
