@@ -42,7 +42,7 @@
 #include "FreeSansBold12pt7b.h"	// font for the pitch ladder and tape labels
 #include "FreeSansBold18pt7b.h"	// font for the airspeed in the pointer box
 
-#define VERSION "1.0.11"
+#define VERSION "1.0.13"
 
 /*****************************************************************************
  * Defines to help with debugging
@@ -336,12 +336,20 @@ static uint32_t frameTimeStamp = 0;
 static uint32_t skyMicros = 0;			// time spent drawing the sky and ground
 static uint32_t waitMicros = 0;			// time spent waiting for the other buffer to be free
 static uint32_t speedTapeMicros = 0;	// time spent drawing the airspeed tape
+static uint32_t lastFrameMicros = 0;	// when the last frame started
+static uint32_t longestFrameMicros = 0;	// the longest frame since the last print
+static uint32_t lastPrintMicros = 0;	// how long the last print took (to find pauses)
 
 /*****************************************************************************
  * Setup Code
  *****************************************************************************/
 void setup() {
 	Serial.begin(115200);
+	// Never wait to send serial output. With the board's own USB serial
+	// (Hardware CDC mode), a print waits for the Mac to collect the text, and
+	// when no program on the Mac has the port open that froze the display for
+	// 2 seconds at every print. Now the text is just dropped instead.
+	Serial.setTxTimeoutMs(0);
 	delay(500);
 	Serial.println("BackupEFIS " VERSION);
 
@@ -377,6 +385,16 @@ void setup() {
  *****************************************************************************/
 void loop() {
 
+#ifdef DEBUG
+	// Time from the start of the last frame to the start of this one, to
+	// find pauses
+	uint32_t now = micros();
+	if (lastFrameMicros != 0 && now - lastFrameMicros > longestFrameMicros) {
+		longestFrameMicros = now - lastFrameMicros;
+	}
+	lastFrameMicros = now;
+#endif
+
 #ifdef SIMULATE
 	simulateData();
 #endif
@@ -411,10 +429,14 @@ void loop() {
 	if (millis() - frameTimeStamp >= 5000) {
 		// frames per second, and the average time per frame for the sky and
 		// ground and for the swap (mostly waiting for the display), in ms
-		Serial.printf("%.1f frames per second, sky and ground %.1f ms, airspeed tape %.1f ms, swap and wait %.1f ms\n",
+		// Also the longest frame, and how long the previous print took
+		uint32_t printStart = micros();
+		Serial.printf("%.1f frames per second, sky and ground %.1f ms, airspeed tape %.1f ms, swap and wait %.1f ms, longest frame %.1f ms, last print %.1f ms\n",
 			frameCount * 1000.0 / (millis() - frameTimeStamp),
 			skyMicros / 1000.0 / frameCount, speedTapeMicros / 1000.0 / frameCount,
-			waitMicros / 1000.0 / frameCount);
+			waitMicros / 1000.0 / frameCount, longestFrameMicros / 1000.0, lastPrintMicros / 1000.0);
+		lastPrintMicros = micros() - printStart;
+		longestFrameMicros = 0;
 		speedTapeMicros = 0;
 		frameCount = 0;
 		skyMicros = 0;
