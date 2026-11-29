@@ -6,8 +6,13 @@
  * the bottom). The data will come from the CAN bus, the same messages the Pi
  * EFIS uses (see CAN Reference/Can Docs.md). For now the data is simulated.
  *
- * Step 2 (this version): the airspeed tape (see drawAirspeedTape()), with
- * rolling digits in the pointer box (see drawSpeedPointerBox())
+ * Step 3 (this version): the altitude tape on the right (drawAltitudeTape()),
+ * its pointer box with rolling digits (drawAltitudePointerBox()), the
+ * vertical speed box under it (drawVerticalSpeedBox()) and the QNH box
+ * (drawQnhBox())
+ *
+ * Step 2: the airspeed tape (see drawAirspeedTape()), with rolling digits in
+ * the pointer box (see drawSpeedPointerBox())
  *
  * Step 1: the attitude indicator
  *    - sky and ground, graded as on the Pi EFIS (lighter at the horizon)
@@ -42,7 +47,7 @@
 #include "FreeSansBold12pt7b.h"	// font for the pitch ladder and tape labels
 #include "FreeSansBold18pt7b.h"	// font for the airspeed in the pointer box
 
-#define VERSION "1.0.13"
+#define VERSION "1.0.14"
 
 /*****************************************************************************
  * Defines to help with debugging
@@ -213,6 +218,53 @@ static SemaphoreHandle_t bufferFreeSemaphore = NULL;
 #define SPEED_DIGIT_PITCH	28		// distance between digits on the roll
 #define SPEED_DIGIT_WIDTH	21		// width of one digit (FreeSansBold18pt)
 
+//----------------------------------------------------------------------------
+// Altitude tape, on the right, hugging the edge of the display (the mirror
+// of the airspeed tape, without a colour strip). Tick marks are horizontal
+// lines from the edge of the circle inwards: a minor tick every 50 feet, a
+// major tick every 100 feet and a label every 200 feet (as the GI 275).
+// The tape shows about 500 feet from top to bottom.
+//----------------------------------------------------------------------------
+#define ALT_TAPE_TOP		112		// top of the tape window
+#define ALT_TAPE_BOTTOM		318		// bottom of the tape window (the QNH box is below)
+#define ALT_PIXELS_PER_FOOT	0.45
+#define ALT_MINOR_TICK		12		// every 50 feet, inwards from the edge of the circle
+#define ALT_MAJOR_TICK		24		// every 100 feet
+#define ALT_LABEL_GAP		6		// gap between the end of a major tick and its label
+#define ALT_LABEL_EVERY		200		// feet between labels
+
+// The altitude pointer box, across the middle, its notch pointing right at
+// the tick marks. The thousands are in large digits, the hundreds in a
+// smaller digit and the last two digits roll in 20 foot steps (00, 20, 40,
+// 60, 80) in a window on the right (as the GI 275).
+#define ALT_BOX_LEFT		360		// left edge of the box
+#define ALT_BOX_RIGHT		458		// right edge (the notch points right from here)
+#define ALT_BOX_HALF		18		// half height of the box
+#define ALT_BOX_NOTCH		10		// how far the notch sticks out to the right
+#define ALT_ROLL_LEFT		428		// left edge of the window for the last two digits
+// The small digits are 17 pixels high: 22 pixels apart and the window 21
+// pixels each side of the centre shows exactly two whole steps half way.
+#define ALT_ROLL_HALF		21
+#define ALT_STEP_PITCH		22		// distance between the steps on the roll
+#define ALT_BIG_PITCH		28		// distance between the large digits on their wheels
+#define ALT_BIG_WIDTH		19		// width of a large digit (FreeSansBold18pt)
+#define ALT_SMALL_WIDTH		13		// width of a small digit (FreeSansBold12pt)
+
+// The vertical speed box, under the altitude pointer box: thousands of feet
+// per minute with an up or down arrow, e.g. an up arrow and 0.6 for a climb
+// of 600 feet per minute (as the GI 275)
+#define VS_BOX_LEFT			360
+#define VS_BOX_RIGHT		424
+#define VS_BOX_TOP			(CENTRE_Y + ALT_BOX_HALF + 3)
+#define VS_BOX_HEIGHT		26
+#define VS_ZERO_BAND		50		// within this many feet per minute it shows 0.0 and no arrow
+
+// The QNH box at the bottom right, in cyan (as the GI 275)
+#define QNH_BOX_LEFT		362
+#define QNH_BOX_RIGHT		446
+#define QNH_BOX_TOP			322
+#define QNH_BOX_HEIGHT		28
+
 /*****************************************************************************
  * Colours
  * Written as 0xRRGGBB (as on the Pi EFIS) and converted to the display's
@@ -231,7 +283,10 @@ static SemaphoreHandle_t bufferFreeSemaphore = NULL;
 #define SPEED_WHITE_COLOUR		0xFFFFFF	// flap operating range, Vso to Vfe
 #define SPEED_GREEN_COLOUR		0x08A040	// normal operating range, Vs1 to Vno (the GI 275's green)
 #define SPEED_YELLOW_COLOUR		0xE0C820	// caution range, Vno to Vne (a little deeper, so white shows on it)
-#define POINTER_BOX_COLOUR		0x000000	// black inside of the airspeed pointer box
+#define POINTER_BOX_COLOUR		0x000000	// black inside of the pointer boxes
+#define VS_BOX_COLOUR			0x202020	// dark grey inside of the vertical speed box
+#define VS_OUTLINE_COLOUR		0xA0A0A0	// grey outline of the vertical speed box
+#define SETTING_COLOUR			0x20E0D0	// cyan: values the pilot sets (QNH), as the GI 275
 
 /*****************************************************************************
  * Aircraft settings
@@ -276,6 +331,12 @@ static float roll = 0.0;
 static float slip = 0.0;
 //    airspeed: indicated airspeed in knots
 static float airspeed = 0.0;
+//    altitude: feet (pressure altitude corrected with the QNH)
+//    verticalSpeed: feet per minute, positive is climbing
+//    qnh: altimeter setting in inches of mercury
+static float altitude = 0.0;
+static float verticalSpeed = 0.0;
+static float qnh = 29.92;
 
 //----------------------------------------------------------------------------
 // Colour tables for the sky and ground gradients, one entry per pixel of
@@ -322,6 +383,13 @@ static const uint8_t DITHER_PATTERN[4][4] = {
 #define TRANSPARENT			0xF81F		// magenta, never used on the display
 static Arduino_Canvas *speedBoxCanvas = NULL;
 
+// The same for the altitude pointer box
+#define ALT_BOX_CANVAS_X	ALT_BOX_LEFT									// left edge on the screen
+#define ALT_BOX_CANVAS_Y	(CENTRE_Y - ALT_ROLL_HALF)						// top edge on the screen
+#define ALT_BOX_CANVAS_W	(ALT_BOX_RIGHT + ALT_BOX_NOTCH - ALT_BOX_LEFT + 1)
+#define ALT_BOX_CANVAS_H	(2 * ALT_ROLL_HALF + 1)
+static Arduino_Canvas *altBoxCanvas = NULL;
+
 //----------------------------------------------------------------------------
 // Half width of each row of the round display, so the sky and ground are
 // only drawn inside the visible circle. Filled in setup().
@@ -336,6 +404,7 @@ static uint32_t frameTimeStamp = 0;
 static uint32_t skyMicros = 0;			// time spent drawing the sky and ground
 static uint32_t waitMicros = 0;			// time spent waiting for the other buffer to be free
 static uint32_t speedTapeMicros = 0;	// time spent drawing the airspeed tape
+static uint32_t altTapeMicros = 0;		// time spent drawing the altitude tape and its boxes
 static uint32_t lastFrameMicros = 0;	// when the last frame started
 static uint32_t longestFrameMicros = 0;	// the longest frame since the last print
 static uint32_t lastPrintMicros = 0;	// how long the last print took (to find pauses)
@@ -376,6 +445,8 @@ void setup() {
 	// The small canvas for the airspeed pointer box (it makes its own buffer)
 	speedBoxCanvas = new Arduino_Canvas(SPEED_BOX_CANVAS_W, SPEED_BOX_CANVAS_H, nullptr);
 	speedBoxCanvas->begin(GFX_SKIP_OUTPUT_BEGIN);
+	altBoxCanvas = new Arduino_Canvas(ALT_BOX_CANVAS_W, ALT_BOX_CANVAS_H, nullptr);
+	altBoxCanvas->begin(GFX_SKIP_OUTPUT_BEGIN);
 
 	frameTimeStamp = millis();
 }
@@ -417,6 +488,12 @@ void loop() {
 	drawAirspeedTape();
 	speedTapeMicros += micros() - startMicros;
 
+	startMicros = micros();
+	drawAltitudeTape();
+	drawVerticalSpeedBox();
+	drawQnhBox();
+	altTapeMicros += micros() - startMicros;
+
 	// Show the finished picture, and wait until the other buffer is free
 	// to draw the next frame into
 	startMicros = micros();
@@ -431,13 +508,15 @@ void loop() {
 		// ground and for the swap (mostly waiting for the display), in ms
 		// Also the longest frame, and how long the previous print took
 		uint32_t printStart = micros();
-		Serial.printf("%.1f frames per second, sky and ground %.1f ms, airspeed tape %.1f ms, swap and wait %.1f ms, longest frame %.1f ms, last print %.1f ms\n",
+		Serial.printf("%.1f frames per second, sky and ground %.1f ms, airspeed tape %.1f ms, altitude tape %.1f ms, swap and wait %.1f ms, longest frame %.1f ms, last print %.1f ms\n",
 			frameCount * 1000.0 / (millis() - frameTimeStamp),
 			skyMicros / 1000.0 / frameCount, speedTapeMicros / 1000.0 / frameCount,
+			altTapeMicros / 1000.0 / frameCount,
 			waitMicros / 1000.0 / frameCount, longestFrameMicros / 1000.0, lastPrintMicros / 1000.0);
 		lastPrintMicros = micros() - printStart;
 		longestFrameMicros = 0;
 		speedTapeMicros = 0;
+		altTapeMicros = 0;
 		frameCount = 0;
 		skyMicros = 0;
 		waitMicros = 0;
@@ -581,6 +660,14 @@ void simulateData() {
 	pitch = 6.0 * sinf(2 * PI * seconds / 9.0);		// +/- 6 degrees, every 9 s
 	slip = 0.15 * sinf(2 * PI * seconds / 5.0);		// +/- 0.15 g, every 5 s
 	airspeed = 95.0 + 70.0 * sinf(2 * PI * seconds / 30.0);	// 25 to 165 knots, every 30 s (passes through all the colours)
+
+	// Altitude 3050 to 3850 feet every 150 s: up to about 1000 feet per
+	// minute. The vertical speed is the rate of change of that altitude.
+	const float altitudeSwing = 400.0;		// feet either side of the middle
+	const float altitudePeriod = 150.0;		// seconds
+	altitude = 3450.0 + altitudeSwing * sinf(2 * PI * seconds / altitudePeriod);
+	verticalSpeed = altitudeSwing * (2 * PI / altitudePeriod) * cosf(2 * PI * seconds / altitudePeriod) * 60.0;
+	qnh = 29.92;
 }
 
 /*****************************************************************************
@@ -1248,4 +1335,320 @@ void drawSpeedPointerBox() {
 	//------------------------------------------------------------------------
 	canvas->draw16bitRGBBitmapWithTranColor(SPEED_BOX_CANVAS_X, SPEED_BOX_CANVAS_Y,
 		box->getFramebuffer(), TRANSPARENT, SPEED_BOX_CANVAS_W, SPEED_BOX_CANVAS_H);
+}
+
+/*****************************************************************************
+ * Draw the altitude tape
+ *
+ * The mirror of the airspeed tape on the right of the display: a moving
+ * tape with the current altitude level with the pointer box in the middle.
+ * Tick marks start at the right edge of the circle and point inwards; the
+ * labels are to their left. Only the part of the tape inside the tape window
+ * (ALT_TAPE_TOP to ALT_TAPE_BOTTOM) is drawn. No background: the sky and
+ * ground show through.
+ *
+ * Draws only inside its own area on the right of the display (x from
+ * ALT_BOX_LEFT to the edge).
+ *****************************************************************************/
+void drawAltitudeTape() {
+	// Screen y of an altitude on the tape: the current altitude is at the
+	// centre, higher altitudes are further up
+	auto altitudeToY = [](float feet) -> float {
+		return CENTRE_Y - (feet - altitude) * ALT_PIXELS_PER_FOOT;
+	};
+	// The altitude on the tape at screen row y (the reverse)
+	auto yToAltitude = [](int y) -> float {
+		return altitude + (CENTRE_Y - y) / ALT_PIXELS_PER_FOOT;
+	};
+	// The last visible pixel of row y at the right edge of the circle
+	auto circleRight = [](int y) -> int {
+		return CENTRE_X + rowHalfWidth[y] - 1;
+	};
+
+	uint16_t white = rgb565(LINE_COLOUR);
+	uint16_t black = rgb565(OUTLINE_COLOUR);
+
+	//------------------------------------------------------------------------
+	// Tick marks every 50 feet, labels every 200 feet. Each tick is a white
+	// line 2 pixels high with a black edge (as the airspeed tape).
+	//------------------------------------------------------------------------
+	canvas->setFont(&FreeSansBold12pt7b);
+	canvas->setTextColor(white);
+
+	float lowestShown = yToAltitude(ALT_TAPE_BOTTOM);
+	float highestShown = yToAltitude(ALT_TAPE_TOP);
+	int firstTick = ((int)floorf(lowestShown / 50) + 1) * 50;
+	for (int feet = firstTick; feet <= highestShown; feet += 50) {
+		int y = (int)lroundf(altitudeToY(feet));
+		if (y < ALT_TAPE_TOP || y > ALT_TAPE_BOTTOM) {
+			continue;
+		}
+		bool major = (feet % 100 == 0);
+		int right = circleRight(y);
+		int left = right - (major ? ALT_MAJOR_TICK : ALT_MINOR_TICK);
+		canvas->fillRect(left - 1, y - 2, right - left + 2, 4, black);
+		canvas->fillRect(left, y - 1, right - left + 1, 2, white);
+
+		if (feet % ALT_LABEL_EVERY == 0) {
+			// Label, right aligned to the left of the tick, centred on it
+			// vertically, if all of it fits in the tape window
+			char label[8];
+			snprintf(label, sizeof(label), "%d", feet);
+			int16_t boxX, boxY;
+			uint16_t boxW, boxH;
+			canvas->getTextBounds(label, 0, 0, &boxX, &boxY, &boxW, &boxH);
+			int top = y - boxH / 2;
+			if (top >= ALT_TAPE_TOP && top + boxH <= ALT_TAPE_BOTTOM) {
+				int labelRight = circleRight(y) - ALT_MAJOR_TICK - ALT_LABEL_GAP;
+				canvas->setCursor(labelRight - boxW - boxX, top - boxY);
+				canvas->print(label);
+			}
+		}
+	}
+
+	//------------------------------------------------------------------------
+	// The pointer box with the rolling digits, over the middle of the tape
+	//------------------------------------------------------------------------
+	drawAltitudePointerBox();
+}
+
+/*****************************************************************************
+ * Draw the altitude pointer box with rolling digits
+ *
+ * Black with a white outline and a notch pointing right at the tick marks.
+ * From the left: the thousands in large digits, the hundreds in a smaller
+ * digit, then a slightly taller window with the last two digits. The digits
+ * are on wheels like a car's odometer:
+ *    - the last two digits turn all the time, in steps of 20 feet: 00, 20,
+ *      40, 60, 80 (at 3510 feet the 00 has moved half way down and the 20 is
+ *      half way in from the top)
+ *    - the hundreds wheel turns only while the last two go from 80 to 00,
+ *      and each wheel to its left only while all the wheels to its right are
+ *      also going from 9 to 0
+ * Altitudes below zero are shown as zero for now.
+ *
+ * Everything is drawn into altBoxCanvas (coordinates relative to its top
+ * left corner), then copied onto the frame (as the airspeed pointer box).
+ *****************************************************************************/
+void drawAltitudePointerBox() {
+	Arduino_Canvas *box = altBoxCanvas;
+	uint16_t white = rgb565(LINE_COLOUR);
+	uint16_t black = rgb565(POINTER_BOX_COLOUR);
+
+	// Positions inside the small canvas
+	const int midY = ALT_ROLL_HALF;								// centre line
+	const int left = ALT_BOX_LEFT - ALT_BOX_CANVAS_X;			// left edge of the box (0)
+	const int right = ALT_BOX_RIGHT - ALT_BOX_CANVAS_X;			// right edge, where the notch starts
+	const int rollLeft = ALT_ROLL_LEFT - ALT_BOX_CANVAS_X;		// left edge of the taller window
+	const int notchTip = right + ALT_BOX_NOTCH;
+	const int top = midY - ALT_BOX_HALF;						// top of the box
+	const int bottom = midY + ALT_BOX_HALF;						// bottom of the box
+	const int rollTop = 0;										// top of the taller window
+	const int rollBottom = 2 * ALT_ROLL_HALF;					// bottom of the taller window
+
+	//------------------------------------------------------------------------
+	// Start clear (TRANSPARENT), then the black inside: the box, the taller
+	// window and the notch
+	//------------------------------------------------------------------------
+	box->fillScreen(TRANSPARENT);
+	box->fillRect(left, top, rollLeft - left, bottom - top + 1, black);
+	box->fillRect(rollLeft, rollTop, right - rollLeft + 1, rollBottom - rollTop + 1, black);
+	box->fillTriangle(notchTip, midY, right, midY - ALT_BOX_NOTCH, right, midY + ALT_BOX_NOTCH, black);
+
+	box->setTextColor(white);
+
+	// Draw text with its middle at (centreX, y)
+	auto drawCentred = [&](const char *text, int centreX, float y) {
+		int16_t boxX, boxY;
+		uint16_t boxW, boxH;
+		box->getTextBounds(text, 0, 0, &boxX, &boxY, &boxW, &boxH);
+		box->setCursor(centreX - boxW / 2 - boxX, (int)lroundf(y) - boxH / 2 - boxY);
+		box->print(text);
+	};
+
+	float feet = max(altitude, 0.0f);
+
+	//------------------------------------------------------------------------
+	// The last two digits, in 20 foot steps, in the taller window
+	//------------------------------------------------------------------------
+	float lastTwo = fmodf(feet, 100.0);				// 0.0 to 99.99
+	int step = (int)(lastTwo / 20);					// 0 to 4: 00, 20, 40, 60, 80
+	float turned = (lastTwo - step * 20) / 20;		// how far the wheel has turned to the next step
+	int stepCentreX = rollLeft + (right - rollLeft) / 2 + 1;
+
+	box->setFont(&FreeSansBold12pt7b);
+	for (int k = -2; k <= 2; k++) {
+		int value = (((step + k) % 5 + 5) % 5) * 20;
+		char text[3];
+		snprintf(text, sizeof(text), "%02d", value);
+		drawCentred(text, stepCentreX, midY + turned * ALT_STEP_PITCH - k * ALT_STEP_PITCH);
+	}
+
+	//------------------------------------------------------------------------
+	// The hundreds (small) and thousands (large) wheels. A wheel turns
+	// only during the last 20 feet before it changes, and only if every wheel
+	// to its right is also at its last position.
+	//------------------------------------------------------------------------
+	float carry = (lastTwo >= 80.0) ? (lastTwo - 80.0) / 20.0 : 0.0;	// 0.0 to 0.99 while turning
+	long hundredsCount = (long)(feet / 100);		// e.g. 34 at 3450 feet
+
+	// The small digits are lined up with the bottom of the large digits
+	// (as the GI 275): their centre is lower than the box centre
+	const float smallCentreY = midY + 4;
+	const float bigCentreY = midY;
+
+	// Column positions, from the right
+	const int hundredsCentreX = rollLeft - 2 - ALT_SMALL_WIDTH / 2;
+	const int thousandsRight = rollLeft - 2 - ALT_SMALL_WIDTH;
+
+	// Hundreds: one small digit
+	box->setFont(&FreeSansBold12pt7b);
+	int hundreds = hundredsCount % 10;
+	char text[2] = { 0, 0 };
+	text[0] = '0' + hundreds;
+	drawCentred(text, hundredsCentreX, smallCentreY + carry * ALT_STEP_PITCH);
+	if (carry > 0) {							// the next hundred rolling in from the top
+		text[0] = '0' + (hundreds + 1) % 10;
+		drawCentred(text, hundredsCentreX, smallCentreY + carry * ALT_STEP_PITCH - ALT_STEP_PITCH);
+	}
+
+	// Thousands: large digits, one wheel per digit, from the right
+	box->setFont(&FreeSansBold18pt7b);
+	long thousandsCount = hundredsCount / 10;		// e.g. 3 at 3450 feet
+	bool lowerAllNine = (hundreds == 9);			// every wheel to the right is at its last position
+	for (int column = 0; column < 2; column++) {
+		long place = (column == 0) ? 1 : 10;
+		int digit = (thousandsCount / place) % 10;
+		float wheelCarry = lowerAllNine ? carry : 0.0;
+		int centreX = thousandsRight - column * ALT_BIG_WIDTH - ALT_BIG_WIDTH / 2;
+
+		// No leading zeros: a column is blank when it and everything to its
+		// left are zero, except for the next digit rolling in
+		bool showDigit = (thousandsCount / place) > 0;
+		if (showDigit) {
+			text[0] = '0' + digit;
+			drawCentred(text, centreX, bigCentreY + wheelCarry * ALT_BIG_PITCH);
+		}
+		if (wheelCarry > 0) {
+			text[0] = '0' + (digit + 1) % 10;
+			drawCentred(text, centreX, bigCentreY + wheelCarry * ALT_BIG_PITCH - ALT_BIG_PITCH);
+		}
+		lowerAllNine = lowerAllNine && (digit == 9);
+	}
+
+	// The hundreds and thousands may only show inside the box: clear what
+	// rolled out above and below it
+	box->fillRect(left, 0, rollLeft - left, top, TRANSPARENT);
+	box->fillRect(left, bottom + 1, rollLeft - left, rollBottom - bottom, TRANSPARENT);
+
+	//------------------------------------------------------------------------
+	// The white outline, round the box, the taller window and the notch
+	//------------------------------------------------------------------------
+	box->drawLine(left, top, rollLeft, top, white);
+	box->drawLine(rollLeft, top, rollLeft, rollTop, white);
+	box->drawLine(rollLeft, rollTop, right, rollTop, white);
+	box->drawLine(right, rollTop, right, midY - ALT_BOX_NOTCH, white);
+	box->drawLine(right, midY - ALT_BOX_NOTCH, notchTip, midY, white);		// notch, upper side
+	box->drawLine(notchTip, midY, right, midY + ALT_BOX_NOTCH, white);		// notch, lower side
+	box->drawLine(right, midY + ALT_BOX_NOTCH, right, rollBottom, white);
+	box->drawLine(right, rollBottom, rollLeft, rollBottom, white);
+	box->drawLine(rollLeft, rollBottom, rollLeft, bottom, white);
+	box->drawLine(rollLeft, bottom, left, bottom, white);
+	box->drawLine(left, bottom, left, top, white);
+
+	// Copy the box onto the frame, leaving out the TRANSPARENT pixels
+	canvas->draw16bitRGBBitmapWithTranColor(ALT_BOX_CANVAS_X, ALT_BOX_CANVAS_Y,
+		box->getFramebuffer(), TRANSPARENT, ALT_BOX_CANVAS_W, ALT_BOX_CANVAS_H);
+}
+
+/*****************************************************************************
+ * Draw the vertical speed box (under the altitude pointer box)
+ *
+ * As the GI 275: thousands of feet per minute with one decimal, and an
+ * arrow pointing up for a climb or down for a descent, e.g. an up arrow and
+ * 0.6 for 600 feet per minute up. Close to zero it shows the letters V and S
+ * (one above the other) and 0.0.
+ *****************************************************************************/
+void drawVerticalSpeedBox() {
+	uint16_t white = rgb565(LINE_COLOUR);
+	int top = VS_BOX_TOP;
+	int bottom = VS_BOX_TOP + VS_BOX_HEIGHT;
+	int midY = (top + bottom) / 2;
+
+	canvas->fillRect(VS_BOX_LEFT, top, VS_BOX_RIGHT - VS_BOX_LEFT, VS_BOX_HEIGHT, rgb565(VS_BOX_COLOUR));
+	canvas->drawRect(VS_BOX_LEFT, top, VS_BOX_RIGHT - VS_BOX_LEFT, VS_BOX_HEIGHT, rgb565(VS_OUTLINE_COLOUR));
+
+	//------------------------------------------------------------------------
+	// On the left: an arrow (climbing or descending) or the letters V S
+	//------------------------------------------------------------------------
+	const int arrowX = VS_BOX_LEFT + 9;		// centre of the arrow
+	if (fabsf(verticalSpeed) < VS_ZERO_BAND) {
+		// V above S in the small built in font
+		canvas->setFont(NULL);
+		canvas->setTextSize(1);
+		canvas->setTextColor(white);
+		canvas->setCursor(arrowX - 2, midY - 9);
+		canvas->print("V");
+		canvas->setCursor(arrowX - 2, midY + 1);
+		canvas->print("S");
+	} else {
+		int direction = (verticalSpeed > 0) ? -1 : 1;	// -1 is up on the screen
+		int tipY = midY + direction * 9;
+		int tailY = midY - direction * 9;
+		canvas->fillRect(arrowX - 1, min(tipY, tailY), 3, 18, white);					// the shaft
+		canvas->fillTriangle(arrowX, tipY, arrowX - 5, tipY - direction * 6,
+			arrowX + 5, tipY - direction * 6, white);									// the head
+	}
+
+	//------------------------------------------------------------------------
+	// The value: thousands of feet per minute, one decimal, right aligned
+	//------------------------------------------------------------------------
+	float thousands = fabsf(verticalSpeed) / 1000.0;
+	if (fabsf(verticalSpeed) < VS_ZERO_BAND) {
+		thousands = 0.0;
+	}
+	char text[8];
+	snprintf(text, sizeof(text), "%.1f", thousands);
+	canvas->setFont(&FreeSansBold12pt7b);
+	canvas->setTextColor(white);
+	int16_t boxX, boxY;
+	uint16_t boxW, boxH;
+	canvas->getTextBounds(text, 0, 0, &boxX, &boxY, &boxW, &boxH);
+	canvas->setCursor(VS_BOX_RIGHT - 4 - boxW - boxX, midY - boxH / 2 - boxY);
+	canvas->print(text);
+}
+
+/*****************************************************************************
+ * Draw the QNH box (bottom right)
+ *
+ * The altimeter setting in inches of mercury, in cyan (a value the pilot
+ * sets), with a small IN after it, in a black box with rounded corners and
+ * a cyan outline (as the GI 275).
+ *****************************************************************************/
+void drawQnhBox() {
+	uint16_t cyan = rgb565(SETTING_COLOUR);
+	int width = QNH_BOX_RIGHT - QNH_BOX_LEFT;
+	int midY = QNH_BOX_TOP + QNH_BOX_HEIGHT / 2;
+
+	canvas->fillRoundRect(QNH_BOX_LEFT, QNH_BOX_TOP, width, QNH_BOX_HEIGHT, 6, rgb565(POINTER_BOX_COLOUR));
+	canvas->drawRoundRect(QNH_BOX_LEFT, QNH_BOX_TOP, width, QNH_BOX_HEIGHT, 6, cyan);
+
+	// The value, then IN in the small built in font, the two together centred
+	char text[8];
+	snprintf(text, sizeof(text), "%.2f", qnh);
+	canvas->setFont(&FreeSansBold12pt7b);
+	int16_t boxX, boxY;
+	uint16_t boxW, boxH;
+	canvas->getTextBounds(text, 0, 0, &boxX, &boxY, &boxW, &boxH);
+	const int unitsWidth = 12;					// "IN" in the built in font (2 x 6 pixels)
+	int startX = QNH_BOX_LEFT + (width - boxW - 2 - unitsWidth) / 2;
+
+	canvas->setTextColor(cyan);
+	canvas->setCursor(startX - boxX, midY - boxH / 2 - boxY);
+	canvas->print(text);
+
+	canvas->setFont(NULL);
+	canvas->setTextSize(1);
+	canvas->setCursor(startX + boxW + 2, midY - boxH / 2);		// level with the top of the value
+	canvas->print("IN");
 }
