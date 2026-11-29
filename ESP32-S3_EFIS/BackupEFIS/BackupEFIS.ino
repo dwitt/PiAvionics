@@ -53,7 +53,7 @@
 #include "FreeSans18pt7b.h"
 #include "FreeSans14pt7b.h"		// heading tape labels (made for this sketch, see the file)
 
-#define VERSION "1.0.32"
+#define VERSION "1.0.33"
 
 /*****************************************************************************
  * Defines to help with debugging
@@ -307,10 +307,10 @@ static SemaphoreHandle_t bufferFreeSemaphore = NULL;
 // round the heading box to the box's bottom edge. The labels are lined up
 // with the bottom of the band, level with the bottom of the box.
 #define HDG_TAPE_TOP		(HDG_BOX_TOP - HDG_BOX_NOTCH - POINTER_EDGE_GAP)	// top of the band
-#define HDG_PIXELS_PER_DEGREE	2.5	// about 70 degrees either side of the middle
-#define HDG_MAJOR_TICK		19		// every 10 degrees, down from the top of the band
-#define HDG_MINOR_TICK		10		// every 5 degrees
-#define HDG_LABEL_TICK		5		// a short tick above each label (every 30 degrees)
+#define HDG_PIXELS_PER_DEGREE	5.0	// about 45 degrees either side of the middle
+#define HDG_MAJOR_TICK		32		// every 10 degrees, down from the top of the band
+#define HDG_MINOR_TICK		17		// every 5 degrees
+#define HDG_LABEL_TICK		8		// a short tick above each label (every 30 degrees)
 #define HDG_LABEL_GAP		3		// gap between the bottom of a label and the bottom of the band
 #define TRACK_DIAMOND_HALF_WIDTH	6	// GPS track diamond on the heading tape
 #define TRACK_DIAMOND_HALF_HEIGHT	8
@@ -1911,10 +1911,12 @@ void drawHeadingTape() {
 	auto rowRight = [](int y) -> int { return CENTRE_X + rowHalfWidth[y] - 1; };
 
 	// (The darker band itself is drawn with the sky and ground, see
-	// drawSkyAndGround.) The narrowest row is the bottom one: ticks and
-	// labels must fit in it
-	const int visibleLeft = rowLeft(bandBottom - 1);
-	const int visibleRight = rowRight(bandBottom - 1);
+	// drawSkyAndGround.) The ticks and labels are drawn across the whole
+	// width of the screen and run off the edge of the circle like a real
+	// tape; what lands outside the circle is cleared afterwards (see the end
+	// of this function).
+	const int visibleLeft = 0;
+	const int visibleRight = SCREEN_SIZE - 1;
 
 	//------------------------------------------------------------------------
 	// Ticks every 5 degrees and labels every 30 degrees
@@ -1944,8 +1946,8 @@ void drawHeadingTape() {
 			int16_t boxX, boxY;
 			uint16_t boxW, boxH;
 			canvas->getTextBounds(label, 0, 0, &boxX, &boxY, &boxW, &boxH);
-			if (x - boxW / 2 >= visibleLeft && x + boxW / 2 <= visibleRight) {
-				// lined up with the bottom of the band
+			if (x + boxW / 2 >= visibleLeft && x - boxW / 2 <= visibleRight) {
+				// lined up with the bottom of the band (it may run off the edge)
 				canvas->setCursor(x - boxW / 2 - boxX, bandBottom - HDG_LABEL_GAP - boxH - boxY);
 				canvas->print(label);
 			}
@@ -1975,6 +1977,18 @@ void drawHeadingTape() {
 		canvas->drawLine(rightX, TRACK_DIAMOND_Y, trackX, bottomY, black);
 		canvas->drawLine(trackX, bottomY, leftX, TRACK_DIAMOND_Y, black);
 		canvas->drawLine(leftX, TRACK_DIAMOND_Y, trackX, topY, black);
+	}
+
+	//------------------------------------------------------------------------
+	// Clear what ran off the edge of the circle on the band's rows. The sky
+	// is only redrawn inside the circle, and the display shows a pixel or two
+	// beyond it, so anything left there would stay on the screen.
+	//------------------------------------------------------------------------
+	for (int y = bandTop; y < bandBottom; y++) {
+		int left = rowLeft(y);
+		int right = rowRight(y);
+		canvas->drawFastHLine(0, y, left, black);
+		canvas->drawFastHLine(right + 1, y, SCREEN_SIZE - 1 - right, black);
 	}
 
 	//------------------------------------------------------------------------
