@@ -53,7 +53,7 @@
 #include "FreeSans18pt7b.h"
 #include "FreeSans14pt7b.h"		// heading tape labels (made for this sketch, see the file)
 
-#define VERSION "1.0.36"
+#define VERSION "1.0.37"
 
 /*****************************************************************************
  * Defines to help with debugging
@@ -189,6 +189,7 @@ static SemaphoreHandle_t bufferFreeSemaphore = NULL;
 #define PITCH_5_HALF		22		// every 5 degrees in between
 #define PITCH_2_5_HALF		11		// 2.5 and 7.5 degrees, only near the horizon
 #define PITCH_LABEL_GAP		6		// gap between a 10 degree mark and its label
+#define PITCH_LABEL_OUTLINE	2		// width of the black outline round the pitch labels
 
 // How the sky and ground are shaded. Choose one of the three styles:
 //    SKY_STYLE_EFIS:   graded over 40 degrees from the horizon (as on the Pi EFIS)
@@ -528,6 +529,7 @@ static uint32_t waitMicros = 0;			// time spent waiting for the other buffer to 
 static uint32_t speedTapeMicros = 0;	// time spent drawing the airspeed tape
 static uint32_t altTapeMicros = 0;		// time spent drawing the altitude tape and its boxes
 static uint32_t headingMicros = 0;		// time spent drawing the heading tape and the slip ball
+static uint32_t ladderMicros = 0;		// time spent drawing the pitch ladder
 static uint32_t lastFrameMicros = 0;	// when the last frame started
 static uint32_t longestFrameMicros = 0;	// the longest frame since the last print
 static uint32_t lastPrintMicros = 0;	// how long the last print took (to find pauses)
@@ -573,6 +575,10 @@ void setup() {
 	altBoxCanvas = new Arduino_Canvas(ALT_BOX_CANVAS_W, ALT_BOX_CANVAS_H, nullptr);
 	altBoxCanvas->begin(GFX_SKIP_OUTPUT_BEGIN);
 
+	// The pitch ladder labels, drawn once with their outlines (see
+	// preparePitchLabels())
+	preparePitchLabels();
+
 	frameTimeStamp = millis();
 }
 
@@ -607,7 +613,9 @@ void loop() {
 	darkenTapeBands();			// the shaded styles draw the bands darker as they go
 #endif
 	skyMicros += micros() - startMicros;
+	startMicros = micros();
 	drawPitchLadder();
+	ladderMicros += micros() - startMicros;
 	drawBankArc();
 	drawRollPointer();
 	drawSlipSkid();
@@ -642,15 +650,16 @@ void loop() {
 		// ground and for the swap (mostly waiting for the display), in ms
 		// Also the longest frame, and how long the previous print took
 		uint32_t printStart = micros();
-		Serial.printf("%.1f frames per second, sky and ground %.1f ms, airspeed tape %.1f ms, altitude tape %.1f ms, heading %.1f ms, swap and wait %.1f ms, longest frame %.1f ms, last print %.1f ms\n",
+		Serial.printf("%.1f frames per second, sky and ground %.1f ms, pitch ladder %.1f ms, airspeed tape %.1f ms, altitude tape %.1f ms, heading %.1f ms, swap and wait %.1f ms, longest frame %.1f ms, last print %.1f ms\n",
 			frameCount * 1000.0 / (millis() - frameTimeStamp),
-			skyMicros / 1000.0 / frameCount, speedTapeMicros / 1000.0 / frameCount,
+			skyMicros / 1000.0 / frameCount, ladderMicros / 1000.0 / frameCount, speedTapeMicros / 1000.0 / frameCount,
 			altTapeMicros / 1000.0 / frameCount, headingMicros / 1000.0 / frameCount,
 			waitMicros / 1000.0 / frameCount, longestFrameMicros / 1000.0, lastPrintMicros / 1000.0);
 		lastPrintMicros = micros() - printStart;
 		longestFrameMicros = 0;
 		speedTapeMicros = 0;
 		altTapeMicros = 0;
+		ladderMicros = 0;
 		headingMicros = 0;
 		frameCount = 0;
 		skyMicros = 0;
@@ -1145,13 +1154,11 @@ void drawPitchLadder() {
 		// turned with the roll (the GFX library cannot rotate text), it is
 		// moved to the turned position.
 		if (halfLength == PITCH_10_HALF) {
-			char label[5];
-			snprintf(label, sizeof(label), "%d", tenths / 10);
 			int16_t lx, ly;
 			rollToScreen(-(halfLength + PITCH_LABEL_GAP), y, lx, ly);
-			drawClippedOutlinedText(label, lx, ly, -1);
+			drawPitchLabel(tenths / 10, lx, ly, -1);
 			rollToScreen(halfLength + PITCH_LABEL_GAP, y, lx, ly);
-			drawClippedOutlinedText(label, lx, ly, 1);
+			drawPitchLabel(tenths / 10, lx, ly, 1);
 		}
 	}
 }
@@ -2260,29 +2267,45 @@ void drawClippedWideLine(int16_t x0, int16_t y0, int16_t x1, int16_t y1, uint16_
 }
 
 //----------------------------------------------------------------------------
-// Draw text dot by dot from the font, leaving out the dots outside the clip
-// rectangle. (x, y) is where the text starts, on its baseline, as
-// canvas->setCursor. Uses the canvas's current font.
+// The pitch ladder labels, drawn once at start up
+//
+// There are only 18 different labels (-90 to 90 in steps of 10, no 0), so
+// each one is drawn once, with its black outline, into a small picture. Every
+// frame the pictures are just copied into place (drawPitchLabel()), cut to
+// the clip rectangle. Each pixel of a picture is one byte: 0 nothing (the sky
+// shows through), 1 the black outline, 2 the white text.
 //----------------------------------------------------------------------------
-void drawClippedTextAt(const char *text, int x, int y, const GFXfont *font, uint16_t colour) {
-	uint16_t *frame = canvas->getFramebuffer();
+#define PITCH_LABEL_COUNT	18
+struct PitchLabelPicture {
+	int16_t width, height;			// size of the picture, outline included
+	int16_t textWidth, textHeight;	// size of the text alone
+	uint8_t *pixels;				// width x height bytes, row by row
+};
+static PitchLabelPicture pitchLabels[PITCH_LABEL_COUNT];
+
+// Which picture a label uses: -90 to -10 are pictures 0 to 8, 10 to 90 are 9 to 17
+int pitchLabelIndex(int degrees) {
+	return (degrees < 0) ? degrees / 10 + 9 : degrees / 10 + 8;
+}
+
+//----------------------------------------------------------------------------
+// Call fn(x, y) for every dot of text, drawn from the font with its cursor
+// (start of the baseline) at (x, y). The glyph's dots are stored row by row,
+// one bit each, highest bit first, with no gaps between rows.
+//----------------------------------------------------------------------------
+template <typename DotFunction>
+void forEachTextDot(const char *text, int x, int y, const GFXfont *font, DotFunction fn) {
 	for (const char *c = text; *c; c++) {
 		if (*c < font->first || *c > font->last) {
 			continue;
 		}
 		const GFXglyph *glyph = &font->glyph[*c - font->first];
 		const uint8_t *bits = font->bitmap + glyph->bitmapOffset;
-		// The glyph's dots are stored row by row, one bit each, highest bit
-		// first, with no gaps between rows
 		int bit = 0;
 		for (int row = 0; row < glyph->height; row++) {
-			int py = y + glyph->yOffset + row;
 			for (int column = 0; column < glyph->width; column++, bit++) {
 				if (bits[bit >> 3] & (0x80 >> (bit & 7))) {
-					int px = x + glyph->xOffset + column;
-					if (px >= PITCH_CLIP_LEFT && px <= PITCH_CLIP_RIGHT && py >= PITCH_CLIP_TOP && py <= PITCH_CLIP_BOTTOM) {
-						frame[py * SCREEN_SIZE + px] = colour;
-					}
+					fn(x + glyph->xOffset + column, y + glyph->yOffset + row);
 				}
 			}
 		}
@@ -2291,29 +2314,77 @@ void drawClippedTextAt(const char *text, int x, int y, const GFXfont *font, uint
 }
 
 //----------------------------------------------------------------------------
-// Draw a pitch label, white with a black outline, centred vertically on y and
-// cut to the clip rectangle (as drawOutlinedText). align: -1 the text ends at
-// x, 0 it is centred on x, 1 it starts at x.
+// Draw the 18 label pictures (called once from setup())
 //----------------------------------------------------------------------------
-void drawClippedOutlinedText(const char *text, int16_t x, int16_t y, int align) {
+void preparePitchLabels() {
 	const GFXfont *font = &FreeSans12pt7b;
+	const int edge = PITCH_LABEL_OUTLINE;
 	canvas->setFont(font);
-	int16_t boxX, boxY;
-	uint16_t boxW, boxH;
-	canvas->getTextBounds(text, 0, 0, &boxX, &boxY, &boxW, &boxH);
 
-	int16_t left = (align < 0) ? x - boxW : (align == 0) ? x - boxW / 2 : x;
-	int cursorX = left - boxX;
-	int cursorY = y - boxH / 2 - boxY;
+	for (int degrees = -90; degrees <= 90; degrees += 10) {
+		if (degrees == 0) {
+			continue;
+		}
+		char text[5];
+		snprintf(text, sizeof(text), "%d", degrees);
+		int16_t boxX, boxY;
+		uint16_t boxW, boxH;
+		canvas->getTextBounds(text, 0, 0, &boxX, &boxY, &boxW, &boxH);
 
-	// The black outline: the text one pixel round, then the white text
-	uint16_t black = rgb565(OUTLINE_COLOUR);
-	for (int dx = -1; dx <= 1; dx++) {
-		for (int dy = -1; dy <= 1; dy++) {
-			if (dx != 0 || dy != 0) {
-				drawClippedTextAt(text, cursorX + dx, cursorY + dy, font, black);
+		PitchLabelPicture &picture = pitchLabels[pitchLabelIndex(degrees)];
+		picture.textWidth = boxW;
+		picture.textHeight = boxH;
+		picture.width = boxW + 2 * edge;
+		picture.height = boxH + 2 * edge;
+		picture.pixels = (uint8_t *)calloc(picture.width * picture.height, 1);
+
+		// where the text's cursor goes so the text sits inside the outline
+		int cursorX = edge - boxX;
+		int cursorY = edge - boxY;
+
+		// The outline: every dot of the text spread out by up to "edge"
+		// pixels in every direction, rounded (no square corners)
+		forEachTextDot(text, cursorX, cursorY, font, [&](int x, int y) {
+			for (int dy = -edge; dy <= edge; dy++) {
+				for (int dx = -edge; dx <= edge; dx++) {
+					if (dx * dx + dy * dy <= edge * edge + 1) {
+						picture.pixels[(y + dy) * picture.width + (x + dx)] = 1;
+					}
+				}
+			}
+		});
+		// The white text on top
+		forEachTextDot(text, cursorX, cursorY, font, [&](int x, int y) {
+			picture.pixels[y * picture.width + x] = 2;
+		});
+	}
+}
+
+//----------------------------------------------------------------------------
+// Copy a label picture onto the frame, cut to the clip rectangle. The text is
+// centred vertically on y. align: -1 the text ends at x, 0 it is centred on
+// x, 1 it starts at x.
+//----------------------------------------------------------------------------
+void drawPitchLabel(int degrees, int x, int y, int align) {
+	const PitchLabelPicture &picture = pitchLabels[pitchLabelIndex(degrees)];
+	int textLeft = (align < 0) ? x - picture.textWidth : (align == 0) ? x - picture.textWidth / 2 : x;
+	int left = textLeft - PITCH_LABEL_OUTLINE;
+	int top = y - picture.textHeight / 2 - PITCH_LABEL_OUTLINE;
+
+	uint16_t colours[3] = { 0, rgb565(OUTLINE_COLOUR), rgb565(LINE_COLOUR) };
+	uint16_t *frame = canvas->getFramebuffer();
+	for (int row = 0; row < picture.height; row++) {
+		int py = top + row;
+		if (py < PITCH_CLIP_TOP || py > PITCH_CLIP_BOTTOM) {
+			continue;
+		}
+		const uint8_t *source = picture.pixels + row * picture.width;
+		for (int column = 0; column < picture.width; column++) {
+			uint8_t value = source[column];
+			int px = left + column;
+			if (value != 0 && px >= PITCH_CLIP_LEFT && px <= PITCH_CLIP_RIGHT) {
+				frame[py * SCREEN_SIZE + px] = colours[value];
 			}
 		}
 	}
-	drawClippedTextAt(text, cursorX, cursorY, font, rgb565(LINE_COLOUR));
 }
