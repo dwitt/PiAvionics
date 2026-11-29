@@ -53,7 +53,7 @@
 #include "FreeSans18pt7b.h"
 #include "FreeSans14pt7b.h"		// heading tape labels (made for this sketch, see the file)
 
-#define VERSION "1.0.30"
+#define VERSION "1.0.31"
 
 /*****************************************************************************
  * Defines to help with debugging
@@ -1847,7 +1847,7 @@ void drawVerticalSpeedBox() {
 	}
 	char text[8];
 	snprintf(text, sizeof(text), "%.1f", thousands);
-	canvas->setFont(&FreeSansBold12pt7b);
+	canvas->setFont(&FreeSans12pt7b);			// regular (not bold), as the tape labels
 	canvas->setTextColor(white);
 	int16_t boxX, boxY;
 	uint16_t boxW, boxH;
