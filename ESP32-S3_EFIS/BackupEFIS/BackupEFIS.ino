@@ -51,8 +51,9 @@
 #include "FreeSansBold18pt7b.h"	// font for the airspeed in the pointer box
 #include "FreeSans12pt7b.h"		// regular (not bold) fonts for the tape labels
 #include "FreeSans18pt7b.h"
+#include "FreeSans14pt7b.h"		// heading tape labels (made for this sketch, see the file)
 
-#define VERSION "1.0.26"
+#define VERSION "1.0.27"
 
 /*****************************************************************************
  * Defines to help with debugging
@@ -1912,7 +1913,7 @@ void drawHeadingTape() {
 	//------------------------------------------------------------------------
 	// Ticks every 5 degrees and labels every 30 degrees
 	//------------------------------------------------------------------------
-	canvas->setFont(&FreeSans12pt7b);
+	canvas->setFont(&FreeSans14pt7b);		// a little larger than the other tapes' labels
 	canvas->setTextColor(rgb565(TAPE_TEXT_COLOUR));
 
 	float halfSpan = (CENTRE_X - visibleLeft) / HDG_PIXELS_PER_DEGREE;	// degrees either side shown
