@@ -55,7 +55,7 @@
 #include "FreeSans7pt7b.h"			// small labels in the information strip (made for this sketch, see the file)
 #include <Adafruit_seesaw.h>		// the rotary encoder (Adafruit seesaw encoder on the STEMMA QT port)
 
-#define VERSION "1.0.65"
+#define VERSION "1.0.66"
 
 /*****************************************************************************
  * Defines to help with debugging
@@ -63,7 +63,7 @@
 #define DEBUG					// Comment out for production code
 #define SIMULATE				// Comment out when the data comes from CAN
 //#define STATIC_TEST			// With SIMULATE: hold everything still at round values (to check the bugs)
-#define STRIP_WIDEST_TEST		// Show the information strip's fields at their widest (to check the spacing)
+//#define STRIP_WIDEST_TEST		// Show the information strip's fields at their widest (to check the spacing)
 
 /*****************************************************************************
  * Create the display objects
