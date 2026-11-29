@@ -6,7 +6,8 @@
  * the bottom). The data will come from the CAN bus, the same messages the Pi
  * EFIS uses (see CAN Reference/Can Docs.md). For now the data is simulated.
  *
- * Step 2 (this version): the airspeed tape (see drawAirspeedTape())
+ * Step 2 (this version): the airspeed tape (see drawAirspeedTape()), with
+ * rolling digits in the pointer box (see drawSpeedPointerBox())
  *
  * Step 1: the attitude indicator
  *    - sky and ground, graded as on the Pi EFIS (lighter at the horizon)
@@ -37,7 +38,7 @@
 #include "FreeSansBold12pt7b.h"	// font for the pitch ladder and tape labels
 #include "FreeSansBold18pt7b.h"	// font for the airspeed in the pointer box
 
-#define VERSION "1.0.8"
+#define VERSION "1.0.9"
 
 /*****************************************************************************
  * Defines to help with debugging
@@ -189,6 +190,14 @@ static SemaphoreHandle_t bufferFreeSemaphore = NULL;
 #define SPEED_BOX_HALF		18		// pointer box, half height
 #define SPEED_BOX_NOTCH		10		// how far the notch sticks out to the left
 
+// The rolling digits. The last digit is in a taller window on the right of
+// the pointer box, so the digits above and below it show as it rolls (as the
+// GI 275). The other digits roll only when the last digit goes from 9 to 0.
+#define SPEED_ROLL_LEFT		83		// left edge of the taller window
+#define SPEED_ROLL_HALF		41		// half height of the taller window
+#define SPEED_DIGIT_PITCH	30		// distance between digits on the roll
+#define SPEED_DIGIT_WIDTH	21		// width of one digit (FreeSansBold18pt)
+
 /*****************************************************************************
  * Colours
  * Written as 0xRRGGBB (as on the Pi EFIS) and converted to the display's
@@ -286,6 +295,19 @@ static const uint8_t DITHER_PATTERN[4][4] = {
 };
 
 //----------------------------------------------------------------------------
+// A small canvas for the airspeed pointer box. The box and its digits are
+// drawn into it first, so digits that roll past the edge of their window are
+// cut off cleanly, then it is copied onto the frame. Pixels left in the
+// TRANSPARENT colour are not copied, so the sky shows round the box.
+//----------------------------------------------------------------------------
+#define SPEED_BOX_CANVAS_X	(SPEED_BOX_LEFT - SPEED_BOX_NOTCH)		// left edge on the screen
+#define SPEED_BOX_CANVAS_Y	(CENTRE_Y - SPEED_ROLL_HALF)			// top edge on the screen
+#define SPEED_BOX_CANVAS_W	(SPEED_BOX_RIGHT - SPEED_BOX_CANVAS_X + 1)
+#define SPEED_BOX_CANVAS_H	(2 * SPEED_ROLL_HALF + 1)
+#define TRANSPARENT			0xF81F		// magenta, never used on the display
+static Arduino_Canvas *speedBoxCanvas = NULL;
+
+//----------------------------------------------------------------------------
 // Half width of each row of the round display, so the sky and ground are
 // only drawn inside the visible circle. Filled in setup().
 //----------------------------------------------------------------------------
@@ -327,6 +349,10 @@ void setup() {
 		float dy = y + 0.5 - CENTRE_Y;
 		rowHalfWidth[y] = (int16_t)sqrtf(SCREEN_RADIUS * SCREEN_RADIUS - dy * dy);
 	}
+
+	// The small canvas for the airspeed pointer box (it makes its own buffer)
+	speedBoxCanvas = new Arduino_Canvas(SPEED_BOX_CANVAS_W, SPEED_BOX_CANVAS_H, nullptr);
+	speedBoxCanvas->begin(GFX_SKIP_OUTPUT_BEGIN);
 
 	frameTimeStamp = millis();
 }
@@ -1042,39 +1068,132 @@ void drawAirspeedTape() {
 	}
 
 	//------------------------------------------------------------------------
-	// The pointer box across the middle, black with a white outline and a
-	// notch pointing at the strip. It shows the airspeed in whole knots.
+	// The pointer box with the rolling digits, over the middle of the tape
 	//------------------------------------------------------------------------
+	drawSpeedPointerBox();
+}
+
+/*****************************************************************************
+ * Draw the airspeed pointer box with rolling digits
+ *
+ * The box is black with a white outline and a notch pointing at the strip.
+ * Its right hand part is a taller window for the last digit. The digits are
+ * on "wheels", like a car's odometer:
+ *    - the last digit's wheel turns all the time: at 137.5 knots the 7 has
+ *      moved half way down and the 8 is half way in from the top
+ *    - the tens wheel only turns while the last digit goes from 9 to 0, and
+ *      the hundreds wheel only while the tens also goes from 9 to 0
+ * Below the bottom of the tape (20 knots) the box shows dashes instead.
+ *
+ * Everything is drawn into speedBoxCanvas (coordinates relative to its top
+ * left corner), then copied onto the frame.
+ *****************************************************************************/
+void drawSpeedPointerBox() {
+	Arduino_Canvas *box = speedBoxCanvas;
+	uint16_t white = rgb565(LINE_COLOUR);
 	uint16_t black = rgb565(POINTER_BOX_COLOUR);
-	int top = CENTRE_Y - SPEED_BOX_HALF;
-	int bottom = CENTRE_Y + SPEED_BOX_HALF;
-	int notchTip = SPEED_BOX_LEFT - SPEED_BOX_NOTCH;
 
-	canvas->fillRect(SPEED_BOX_LEFT, top, SPEED_BOX_RIGHT - SPEED_BOX_LEFT, bottom - top, black);
-	canvas->fillTriangle(notchTip, CENTRE_Y, SPEED_BOX_LEFT, CENTRE_Y - SPEED_BOX_NOTCH,
-		SPEED_BOX_LEFT, CENTRE_Y + SPEED_BOX_NOTCH, black);
+	// Positions inside the small canvas
+	const int midY = SPEED_ROLL_HALF;								// centre line
+	const int left = SPEED_BOX_LEFT - SPEED_BOX_CANVAS_X;			// left edge of the box
+	const int right = SPEED_BOX_RIGHT - SPEED_BOX_CANVAS_X;		// right edge
+	const int rollLeft = SPEED_ROLL_LEFT - SPEED_BOX_CANVAS_X;		// left edge of the tall window
+	const int top = midY - SPEED_BOX_HALF;							// top of the short part
+	const int bottom = midY + SPEED_BOX_HALF;						// bottom of the short part
+	const int rollTop = 0;											// top of the tall window
+	const int rollBottom = 2 * SPEED_ROLL_HALF;						// bottom of the tall window
 
-	// White outline: top, right, bottom, and the two sides of the notch
-	canvas->drawLine(SPEED_BOX_LEFT, top, SPEED_BOX_RIGHT, top, white);
-	canvas->drawLine(SPEED_BOX_RIGHT, top, SPEED_BOX_RIGHT, bottom, white);
-	canvas->drawLine(SPEED_BOX_RIGHT, bottom, SPEED_BOX_LEFT, bottom, white);
-	canvas->drawLine(SPEED_BOX_LEFT, bottom, SPEED_BOX_LEFT, CENTRE_Y + SPEED_BOX_NOTCH, white);
-	canvas->drawLine(SPEED_BOX_LEFT, CENTRE_Y + SPEED_BOX_NOTCH, notchTip, CENTRE_Y, white);
-	canvas->drawLine(notchTip, CENTRE_Y, SPEED_BOX_LEFT, CENTRE_Y - SPEED_BOX_NOTCH, white);
-	canvas->drawLine(SPEED_BOX_LEFT, CENTRE_Y - SPEED_BOX_NOTCH, SPEED_BOX_LEFT, top, white);
+	//------------------------------------------------------------------------
+	// Start clear (TRANSPARENT), then the black inside of the box: the short
+	// part, the tall window and the notch
+	//------------------------------------------------------------------------
+	box->fillScreen(TRANSPARENT);
+	box->fillRect(left, top, rollLeft - left, bottom - top + 1, black);
+	box->fillRect(rollLeft, rollTop, right - rollLeft + 1, rollBottom - rollTop + 1, black);
+	box->fillTriangle(0, midY, left, midY - SPEED_BOX_NOTCH, left, midY + SPEED_BOX_NOTCH, black);
 
-	// The airspeed, right aligned in the box. Below the bottom of the tape
-	// it shows dashes (as the GI 275, which starts at 20 knots).
-	char text[5];
+	//------------------------------------------------------------------------
+	// The digits
+	//------------------------------------------------------------------------
+	box->setFont(&FreeSansBold18pt7b);
+	box->setTextColor(white);
+
+	// Draw one digit (0 to 9) centred in a column, with its middle at y
+	auto drawDigit = [&](int digit, int columnLeft, float y) {
+		char text[2] = { (char)('0' + digit), 0 };
+		int16_t boxX, boxY;
+		uint16_t boxW, boxH;
+		box->getTextBounds(text, 0, 0, &boxX, &boxY, &boxW, &boxH);
+		box->setCursor(columnLeft + (SPEED_DIGIT_WIDTH - boxW) / 2 - boxX, (int)lroundf(y) - boxH / 2 - boxY);
+		box->print(text);
+	};
+
+	// The columns, from the right: the last digit in the middle of the tall
+	// window, the tens and hundreds to its left
+	const int unitsLeft = rollLeft + (right - rollLeft - SPEED_DIGIT_WIDTH) / 2 + 1;
+	const int tensLeft = rollLeft - 2 - SPEED_DIGIT_WIDTH;
+	const int hundredsLeft = tensLeft - SPEED_DIGIT_WIDTH;
+
 	if (airspeed < SPEED_TAPE_MIN) {
-		snprintf(text, sizeof(text), "---");
+		// Dashes: one in each column
+		for (int column : { hundredsLeft, tensLeft, unitsLeft }) {
+			box->fillRect(column + 4, midY - 2, SPEED_DIGIT_WIDTH - 8, 4, white);
+		}
 	} else {
-		snprintf(text, sizeof(text), "%d", (int)lroundf(airspeed));
+		float units = fmodf(airspeed, 10.0);			// 0.0 to 9.99: the last digit and how far it has turned
+		int wholeTens = (int)(airspeed / 10);			// e.g. 13 at 137 knots
+
+		// The last digit's wheel. The digit at the centre is the one the
+		// wheel has turned to; the wheel moves down as the speed rises, so
+		// the next digit up comes in from the top.
+		int digit = (int)units;
+		float turned = units - digit;					// 0.0 to 0.99
+		for (int k = -2; k <= 2; k++) {
+			int d = ((digit + k) % 10 + 10) % 10;
+			drawDigit(d, unitsLeft, midY + turned * SPEED_DIGIT_PITCH - k * SPEED_DIGIT_PITCH);
+		}
+
+		// The tens and hundreds wheels turn only during the last knot before
+		// they change (while the last digit goes from 9 to 0)
+		float carry = (units >= 9.0) ? units - 9.0 : 0.0;	// 0.0 to 0.99 while turning
+
+		int tens = wholeTens % 10;
+		drawDigit(tens, tensLeft, midY + carry * SPEED_DIGIT_PITCH);
+		drawDigit((tens + 1) % 10, tensLeft, midY + carry * SPEED_DIGIT_PITCH - SPEED_DIGIT_PITCH);
+
+		int hundreds = wholeTens / 10;
+		float hundredsCarry = (tens == 9) ? carry : 0.0;
+		if (hundreds > 0) {							// no leading zero
+			drawDigit(hundreds % 10, hundredsLeft, midY + hundredsCarry * SPEED_DIGIT_PITCH);
+		}
+		if (hundredsCarry > 0) {					// the next hundred rolling in from the top
+			drawDigit((hundreds + 1) % 10, hundredsLeft, midY + hundredsCarry * SPEED_DIGIT_PITCH - SPEED_DIGIT_PITCH);
+		}
+
+		// The tens and hundreds may only show inside the short part of the
+		// box: clear what rolled out above and below it
+		box->fillRect(left, 0, rollLeft - left, top, TRANSPARENT);
+		box->fillRect(left, bottom + 1, rollLeft - left, rollBottom - bottom, TRANSPARENT);
 	}
-	canvas->setFont(&FreeSansBold18pt7b);
-	int16_t boxX, boxY;
-	uint16_t boxW, boxH;
-	canvas->getTextBounds(text, 0, 0, &boxX, &boxY, &boxW, &boxH);
-	canvas->setCursor(SPEED_BOX_RIGHT - 6 - boxW - boxX, CENTRE_Y - boxH / 2 - boxY);
-	canvas->print(text);
+
+	//------------------------------------------------------------------------
+	// The white outline, round the notch, the short part and the tall window
+	//------------------------------------------------------------------------
+	box->drawLine(0, midY, left, midY - SPEED_BOX_NOTCH, white);		// notch, upper side
+	box->drawLine(left, midY - SPEED_BOX_NOTCH, left, top, white);
+	box->drawLine(left, top, rollLeft, top, white);
+	box->drawLine(rollLeft, top, rollLeft, rollTop, white);
+	box->drawLine(rollLeft, rollTop, right, rollTop, white);
+	box->drawLine(right, rollTop, right, rollBottom, white);
+	box->drawLine(right, rollBottom, rollLeft, rollBottom, white);
+	box->drawLine(rollLeft, rollBottom, rollLeft, bottom, white);
+	box->drawLine(rollLeft, bottom, left, bottom, white);
+	box->drawLine(left, bottom, left, midY + SPEED_BOX_NOTCH, white);
+	box->drawLine(left, midY + SPEED_BOX_NOTCH, 0, midY, white);		// notch, lower side
+
+	//------------------------------------------------------------------------
+	// Copy the box onto the frame, leaving out the TRANSPARENT pixels
+	//------------------------------------------------------------------------
+	canvas->draw16bitRGBBitmapWithTranColor(SPEED_BOX_CANVAS_X, SPEED_BOX_CANVAS_Y,
+		box->getFramebuffer(), TRANSPARENT, SPEED_BOX_CANVAS_W, SPEED_BOX_CANVAS_H);
 }
