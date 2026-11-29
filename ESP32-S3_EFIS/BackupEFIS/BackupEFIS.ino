@@ -53,7 +53,7 @@
 #include "FreeSans18pt7b.h"
 #include "FreeSans14pt7b.h"		// heading tape labels (made for this sketch, see the file)
 
-#define VERSION "1.0.34"
+#define VERSION "1.0.35"
 
 /*****************************************************************************
  * Defines to help with debugging
@@ -174,9 +174,14 @@ static SemaphoreHandle_t bufferFreeSemaphore = NULL;
 #define LEFT_TAPE_AREA		125
 #define RIGHT_TAPE_AREA		(SCREEN_SIZE - LEFT_TAPE_AREA)
 
-// The pitch ladder is only drawn inside this circle so that it clears the
-// roll pointer and stays between the tapes
-#define PITCH_MASK_RADIUS	150
+// The pitch ladder is clipped to this rectangle: marks and labels that reach
+// its edge are cut off there (like a window), not left out. The bottom is 2
+// pixels above the heading band, the top the same distance above the centre
+// line, and the sides 2 pixels inside the tape bands' vertical cuts.
+#define PITCH_CLIP_BOTTOM	(HDG_TAPE_TOP - 2)
+#define PITCH_CLIP_TOP		(CENTRE_Y - (PITCH_CLIP_BOTTOM - CENTRE_Y))
+#define PITCH_CLIP_LEFT		(TAPE_BAND_CUT_X + 2)
+#define PITCH_CLIP_RIGHT	(SCREEN_SIZE - 1 - TAPE_BAND_CUT_X - 2)
 
 // Half lengths of the pitch ladder marks
 #define PITCH_10_HALF		45		// every 10 degrees, labelled
@@ -307,7 +312,7 @@ static SemaphoreHandle_t bufferFreeSemaphore = NULL;
 // round the heading box to the box's bottom edge. The labels are lined up
 // with the bottom of the band, level with the bottom of the box.
 #define HDG_TAPE_TOP		(HDG_BOX_TOP - HDG_BOX_NOTCH - POINTER_EDGE_GAP)	// top of the band
-#define HDG_PIXELS_PER_DEGREE	4		// a whole number, so the ticks are evenly spaced (20 pixels every 5 degrees); about 60 degrees either side
+#define HDG_PIXELS_PER_DEGREE	3		// a whole number, so the ticks are evenly spaced (15 pixels every 5 degrees); about 80 degrees either side
 // The long ticks (every 10 degrees, and above each label) all stop just above
 // the tops of the labels: from the top of the band down to HDG_TICK_LABEL_GAP
 // above the labels, which are HDG_LABEL_HEIGHT high (FreeSans 14 point
@@ -917,36 +922,6 @@ void drawWideLine(int16_t x0, int16_t y0, int16_t x1, int16_t y1, uint16_t colou
 	}
 }
 
-//----------------------------------------------------------------------------
-// Draw text white with a black outline (as the Pi EFIS pitch labels),
-// centred vertically on y. The outline is the text drawn in black one pixel
-// around. align: -1 the text ends at x, 0 it is centred on x, 1 it starts
-// at x.
-//----------------------------------------------------------------------------
-void drawOutlinedText(const char *text, int16_t x, int16_t y, int align) {
-	int16_t boxX, boxY;
-	uint16_t boxW, boxH;
-	canvas->getTextBounds(text, 0, 0, &boxX, &boxY, &boxW, &boxH);
-
-	// cursor position that puts the text where it is asked for
-	int16_t left = (align < 0) ? x - boxW : (align == 0) ? x - boxW / 2 : x;
-	int16_t cursorX = left - boxX;
-	int16_t cursorY = y - boxH / 2 - boxY;
-
-	canvas->setTextColor(rgb565(OUTLINE_COLOUR));
-	for (int dx = -1; dx <= 1; dx++) {
-		for (int dy = -1; dy <= 1; dy++) {
-			if (dx != 0 || dy != 0) {
-				canvas->setCursor(cursorX + dx, cursorY + dy);
-				canvas->print(text);
-			}
-		}
-	}
-	canvas->setTextColor(rgb565(LINE_COLOUR));
-	canvas->setCursor(cursorX, cursorY);
-	canvas->print(text);
-}
-
 /*****************************************************************************
  * Draw the sky and ground with the white horizon line
  *
@@ -1152,18 +1127,16 @@ void drawPitchLadder() {
 		// nose up angles are above the horizon)
 		float y = horizonOffset - tenths / 10.0 * PITCH_RATIO;
 
-		// Skip marks that are not fully inside the mask circle
-		// (a 10 degree mark reaches out to the far side of its label: up to
-		// 36 pixels for "-20")
-		float reach = (halfLength == PITCH_10_HALF) ? halfLength + PITCH_LABEL_GAP + 36 : halfLength;
-		if (y * y + reach * reach > PITCH_MASK_RADIUS * PITCH_MASK_RADIUS) {
+		// Skip marks that are so far from the centre that no part of them
+		// (or of their labels) can be inside the clip rectangle
+		if (fabsf(y) > (PITCH_CLIP_BOTTOM - CENTRE_Y) + PITCH_10_HALF + 60) {
 			continue;
 		}
 
 		int16_t x0, y0, x1, y1;
 		rollToScreen(-halfLength, y, x0, y0);
 		rollToScreen(halfLength, y, x1, y1);
-		drawWideLine(x0, y0, x1, y1, lineColour);
+		drawClippedWideLine(x0, y0, x1, y1, lineColour);
 
 		// Labels on both sides of the 10 degree marks: the pitch angle, so
 		// minus below the horizon ("-10"), as the Pi EFIS. The left label
@@ -1175,9 +1148,9 @@ void drawPitchLadder() {
 			snprintf(label, sizeof(label), "%d", tenths / 10);
 			int16_t lx, ly;
 			rollToScreen(-(halfLength + PITCH_LABEL_GAP), y, lx, ly);
-			drawOutlinedText(label, lx, ly, -1);
+			drawClippedOutlinedText(label, lx, ly, -1);
 			rollToScreen(halfLength + PITCH_LABEL_GAP, y, lx, ly);
-			drawOutlinedText(label, lx, ly, 1);
+			drawClippedOutlinedText(label, lx, ly, 1);
 		}
 	}
 }
@@ -2214,4 +2187,132 @@ void drawEdgeTick(int y, int innerEnd, bool leftSide) {
 			}
 		}
 	}
+}
+
+/*****************************************************************************
+ * Clipping for the pitch ladder
+ *
+ * The GFX library can only stop drawing at the edges of the whole screen, so
+ * these functions cut lines and text at the edges of the pitch ladder's clip
+ * rectangle (PITCH_CLIP_LEFT, _TOP, _RIGHT, _BOTTOM) themselves.
+ *****************************************************************************/
+//----------------------------------------------------------------------------
+// Cut the line from (x0, y0) to (x1, y1) to the part inside the clip
+// rectangle. Returns false if no part of it is inside; otherwise the ends
+// are moved in to where the line crosses the edges.
+// How it works (the Liang-Barsky method): every point on the line is
+// start + t * (end - start), with t from 0 (the start) to 1 (the end). For
+// each of the 4 edges, work out the t where the line crosses it. Crossing
+// into the rectangle raises the lowest t that is inside (tIn); crossing out
+// of it lowers the highest t that is inside (tOut). If tIn ends up above
+// tOut, the line misses the rectangle.
+//----------------------------------------------------------------------------
+bool clipLine(float &x0, float &y0, float &x1, float &y1) {
+	float dx = x1 - x0;
+	float dy = y1 - y0;
+	float tIn = 0.0, tOut = 1.0;
+
+	// For each edge: p is how fast the line moves towards the outside of
+	// that edge, q how far the start is inside it
+	const float p[4] = { -dx, dx, -dy, dy };
+	const float q[4] = { x0 - PITCH_CLIP_LEFT, PITCH_CLIP_RIGHT - x0, y0 - PITCH_CLIP_TOP, PITCH_CLIP_BOTTOM - y0 };
+	for (int edge = 0; edge < 4; edge++) {
+		if (p[edge] == 0) {
+			if (q[edge] < 0) {
+				return false;				// parallel to this edge and outside it
+			}
+		} else {
+			float t = q[edge] / p[edge];
+			if (p[edge] < 0) {
+				tIn = max(tIn, t);			// crossing into the rectangle
+			} else {
+				tOut = min(tOut, t);		// crossing out of it
+			}
+		}
+	}
+	if (tIn > tOut) {
+		return false;
+	}
+	float startX = x0, startY = y0;
+	x0 = startX + tIn * dx;
+	y0 = startY + tIn * dy;
+	x1 = startX + tOut * dx;
+	y1 = startY + tOut * dy;
+	return true;
+}
+
+//----------------------------------------------------------------------------
+// A 2 pixel wide line (as drawWideLine), cut to the clip rectangle. Each of
+// the two 1 pixel lines is cut on its own.
+//----------------------------------------------------------------------------
+void drawClippedWideLine(int16_t x0, int16_t y0, int16_t x1, int16_t y1, uint16_t colour) {
+	bool across = abs(x1 - x0) > abs(y1 - y0);
+	for (int second = 0; second <= 1; second++) {
+		float ax = x0, ay = y0, bx = x1, by = y1;
+		if (second) {
+			if (across) { ay++; by++; } else { ax++; bx++; }	// one pixel below, or to the right
+		}
+		if (clipLine(ax, ay, bx, by)) {
+			canvas->drawLine(lroundf(ax), lroundf(ay), lroundf(bx), lroundf(by), colour);
+		}
+	}
+}
+
+//----------------------------------------------------------------------------
+// Draw text dot by dot from the font, leaving out the dots outside the clip
+// rectangle. (x, y) is where the text starts, on its baseline, as
+// canvas->setCursor. Uses the canvas's current font.
+//----------------------------------------------------------------------------
+void drawClippedTextAt(const char *text, int x, int y, const GFXfont *font, uint16_t colour) {
+	uint16_t *frame = canvas->getFramebuffer();
+	for (const char *c = text; *c; c++) {
+		if (*c < font->first || *c > font->last) {
+			continue;
+		}
+		const GFXglyph *glyph = &font->glyph[*c - font->first];
+		const uint8_t *bits = font->bitmap + glyph->bitmapOffset;
+		// The glyph's dots are stored row by row, one bit each, highest bit
+		// first, with no gaps between rows
+		int bit = 0;
+		for (int row = 0; row < glyph->height; row++) {
+			int py = y + glyph->yOffset + row;
+			for (int column = 0; column < glyph->width; column++, bit++) {
+				if (bits[bit >> 3] & (0x80 >> (bit & 7))) {
+					int px = x + glyph->xOffset + column;
+					if (px >= PITCH_CLIP_LEFT && px <= PITCH_CLIP_RIGHT && py >= PITCH_CLIP_TOP && py <= PITCH_CLIP_BOTTOM) {
+						frame[py * SCREEN_SIZE + px] = colour;
+					}
+				}
+			}
+		}
+		x += glyph->xAdvance;
+	}
+}
+
+//----------------------------------------------------------------------------
+// Draw a pitch label, white with a black outline, centred vertically on y and
+// cut to the clip rectangle (as drawOutlinedText). align: -1 the text ends at
+// x, 0 it is centred on x, 1 it starts at x.
+//----------------------------------------------------------------------------
+void drawClippedOutlinedText(const char *text, int16_t x, int16_t y, int align) {
+	const GFXfont *font = &FreeSans12pt7b;
+	canvas->setFont(font);
+	int16_t boxX, boxY;
+	uint16_t boxW, boxH;
+	canvas->getTextBounds(text, 0, 0, &boxX, &boxY, &boxW, &boxH);
+
+	int16_t left = (align < 0) ? x - boxW : (align == 0) ? x - boxW / 2 : x;
+	int cursorX = left - boxX;
+	int cursorY = y - boxH / 2 - boxY;
+
+	// The black outline: the text one pixel round, then the white text
+	uint16_t black = rgb565(OUTLINE_COLOUR);
+	for (int dx = -1; dx <= 1; dx++) {
+		for (int dy = -1; dy <= 1; dy++) {
+			if (dx != 0 || dy != 0) {
+				drawClippedTextAt(text, cursorX + dx, cursorY + dy, font, black);
+			}
+		}
+	}
+	drawClippedTextAt(text, cursorX, cursorY, font, rgb565(LINE_COLOUR));
 }
