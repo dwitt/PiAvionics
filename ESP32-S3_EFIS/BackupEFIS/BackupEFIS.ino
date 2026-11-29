@@ -54,7 +54,7 @@
 #include "FreeSans14pt7b.h"		// heading tape labels (made for this sketch, see the file)
 #include <Adafruit_seesaw.h>		// the rotary encoder (Adafruit seesaw encoder on the STEMMA QT port)
 
-#define VERSION "1.0.43"
+#define VERSION "1.0.44"
 
 /*****************************************************************************
  * Defines to help with debugging
@@ -133,9 +133,10 @@ static SemaphoreHandle_t bufferFreeSemaphore = NULL;
 
 // The gap between the tip of each pointer box's notch and what it points at:
 // the airspeed box's tip and the edge of the display on the left, the
-// altitude box's tip and the edge on the right, and the heading box's tip and
-// the top of the heading band. The same for all three so they look alike.
-#define POINTER_EDGE_GAP	12
+// altitude box's tip and the edge on the right (the same for both), and the
+// heading box's tip and the top of the heading band.
+#define POINTER_EDGE_GAP	12		// the heading box
+#define SIDE_POINTER_EDGE_GAP	10	// the airspeed and altitude boxes (moved 2 pixels out)
 
 //----------------------------------------------------------------------------
 // Attitude indicator
@@ -249,7 +250,7 @@ static SemaphoreHandle_t bufferFreeSemaphore = NULL;
 #define SPEED_LABEL_PAST	22		// labels (every 20 knots) start this far past the strip
 #define SPEED_LABEL_EVERY	20		// knots between labels
 
-#define SPEED_BOX_LEFT		(POINTER_EDGE_GAP + SPEED_BOX_NOTCH)	// pointer box, left edge (the notch points left from here)
+#define SPEED_BOX_LEFT		(SIDE_POINTER_EDGE_GAP + SPEED_BOX_NOTCH)	// pointer box, left edge (the notch points left from here)
 #define SPEED_BOX_RIGHT		113		// pointer box, right edge
 #define SPEED_BOX_HALF		18		// pointer box, half height
 #define SPEED_BOX_NOTCH		10		// how far the notch sticks out to the left
@@ -286,7 +287,7 @@ static SemaphoreHandle_t bufferFreeSemaphore = NULL;
 // smaller digit and the last two digits roll in 20 foot steps (00, 20, 40,
 // 60, 80) in a window on the right (as the GI 275).
 #define ALT_BOX_LEFT		360		// left edge of the box
-#define ALT_BOX_RIGHT		(SCREEN_SIZE - POINTER_EDGE_GAP - ALT_BOX_NOTCH)	// right edge (the notch points right from here)
+#define ALT_BOX_RIGHT		(SCREEN_SIZE - SIDE_POINTER_EDGE_GAP - ALT_BOX_NOTCH)	// right edge (the notch points right from here)
 #define ALT_BOX_HALF		18		// half height of the box
 #define ALT_BOX_NOTCH		10		// how far the notch sticks out to the right
 #define ALT_ROLL_LEFT		428		// left edge of the window for the last two digits
@@ -372,7 +373,7 @@ static SemaphoreHandle_t bufferFreeSemaphore = NULL;
 // pointer the box's point sits in the bug's V with that gap all round.
 #define EDGE_BUG_HALF_HEIGHT	SPEED_BOX_HALF		// the bug is 37 pixels high (the same as ALT_BOX_HALF)
 #define EDGE_BUG_GAP			2					// space between the bug and the pointer box's notch
-#define EDGE_BUG_TIP_INSET		(POINTER_EDGE_GAP - EDGE_BUG_GAP)	// tip of the V notch, in from the edge of the circle
+#define EDGE_BUG_TIP_INSET		(SIDE_POINTER_EDGE_GAP - EDGE_BUG_GAP)	// tip of the V notch, in from the edge of the circle
 #define EDGE_BUG_NOTCH			SPEED_BOX_NOTCH		// depth of the notch, and half its opening (the same as ALT_BOX_NOTCH)
 
 // The heading bug: a bar along the top of the heading band with a V notch cut
