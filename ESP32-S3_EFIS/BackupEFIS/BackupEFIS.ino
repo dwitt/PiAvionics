@@ -54,7 +54,7 @@
 #include "FreeSans14pt7b.h"		// heading tape labels (made for this sketch, see the file)
 #include <Adafruit_seesaw.h>		// the rotary encoder (Adafruit seesaw encoder on the STEMMA QT port)
 
-#define VERSION "1.0.50"
+#define VERSION "1.0.51"
 
 /*****************************************************************************
  * Defines to help with debugging
@@ -397,6 +397,13 @@ static SemaphoreHandle_t bufferFreeSemaphore = NULL;
 #define HDG_BUG_BOX_INNER		100		// inner edge of the heading bug box (bottom left): room for 3 digits
 #define BUG_BOX_RADIUS			6		// rounded inner corners
 #define BUG_SYMBOL_GAP			4		// between the value and the small bug symbol
+
+// Where a side bug parks when its target is off the tape: its centre line on
+// the edge of the box at that end of the tape (the selected airspeed or
+// altitude box at the top, the heading bug or QNH box at the bottom), so half
+// of it shows and the other half is under the box
+#define BUG_PARK_TOP			(BUG_BOX_TOP + BUG_BOX_HEIGHT - 1)	// the bottom edge of the top boxes
+#define BUG_PARK_BOTTOM			QNH_BOX_TOP							// the top edge of the bottom boxes
 
 /*****************************************************************************
  * Colours
@@ -1587,12 +1594,10 @@ void drawAirspeedTape() {
 	}
 
 	//------------------------------------------------------------------------
-	// The speed bug, parked at the end of the tape if it is off it
+	// The speed bug, half parked under the box at the end of the tape if it is
+	// off it (see BUG_PARK_TOP)
 	//------------------------------------------------------------------------
-	// (at the bottom it parks 2 pixels above the heading bug box, which covers
-	// the bottom of the tape)
-	const int lowestBugY = min(SPEED_TAPE_BOTTOM, QNH_BOX_TOP - 2) - EDGE_BUG_HALF_HEIGHT;
-	int bugY = constrain((int)lroundf(speedToY(speedBug)), SPEED_TAPE_TOP + EDGE_BUG_HALF_HEIGHT, lowestBugY);
+	int bugY = constrain((int)lroundf(speedToY(speedBug)), BUG_PARK_TOP, BUG_PARK_BOTTOM);
 	drawEdgeBug(bugY, true);
 
 	drawSpeedPointerBox();
@@ -1805,9 +1810,10 @@ void drawAltitudeTape() {
 	}
 
 	//------------------------------------------------------------------------
-	// The altitude bug, parked at the end of the tape if it is off it
+	// The altitude bug, half parked under the box at the end of the tape if it
+	// is off it (see BUG_PARK_TOP)
 	//------------------------------------------------------------------------
-	int bugY = constrain((int)lroundf(altitudeToY(altitudeBug)), ALT_TAPE_TOP + EDGE_BUG_HALF_HEIGHT, ALT_TAPE_BOTTOM - EDGE_BUG_HALF_HEIGHT);
+	int bugY = constrain((int)lroundf(altitudeToY(altitudeBug)), BUG_PARK_TOP, BUG_PARK_BOTTOM);
 	drawEdgeBug(bugY, false);
 
 	drawAltitudePointerBox();
@@ -2033,12 +2039,15 @@ void drawQnhBox() {
 	// The box runs off the edge of the circle like the bug boxes
 	drawEdgeBox(false, QNH_BOX_TOP, QNH_BOX_HEIGHT, QNH_BOX_LEFT, cyan);
 
-	// The value then INHG in the small built in font, centred vertically on
-	// the value, the two right justified in the part of the box that shows
+	// The value then INHG in the small built in font (IN above HG), centred
+	// vertically on the value, the two right justified in the part of the box
+	// that shows
 	// (so the value stays put when its digits change)
-	const char *units = "INHG";
-	const int unitsWidth = 4 * 6;				// 4 characters of the built in font, 6 pixels each
-	const int unitsHeight = 7;					// its capital letters are 7 pixels high
+	// INHG as IN above HG, in the small built in font: 2 characters wide (12
+	// pixels), two lines of 7 pixel capitals with a 1 pixel gap
+	const int unitsWidth = 2 * 6;
+	const int unitsLineHeight = 7;
+	const int unitsLineGap = 1;
 	const int unitsGap = 3;
 	int right = CENTRE_X + rowHalfWidth[midY] - 1 - 5;	// end of the part that shows, less a margin
 	int unitsLeft = right - unitsWidth + 1;
@@ -2055,8 +2064,11 @@ void drawQnhBox() {
 
 	canvas->setFont(NULL);
 	canvas->setTextSize(1);
-	canvas->setCursor(unitsLeft, midY - unitsHeight / 2);
-	canvas->print(units);
+	int unitsTop = midY - (2 * unitsLineHeight + unitsLineGap) / 2;
+	canvas->setCursor(unitsLeft, unitsTop);
+	canvas->print("IN");
+	canvas->setCursor(unitsLeft, unitsTop + unitsLineHeight + unitsLineGap);
+	canvas->print("HG");
 }
 
 /*****************************************************************************
@@ -2128,12 +2140,13 @@ void drawHeadingTape() {
 	}
 
 	//------------------------------------------------------------------------
-	// The heading bug hanging from the top of the band, parked at the edge of
-	// the band if it is off it (drawn before the track diamond, which goes on
-	// top of it, as the Pi EFIS)
+	// The heading bug hanging from the top of the band. If it is off the band
+	// it parks half off the screen: its centre line meets its top edge at the
+	// edge of the circle. (Drawn before the track diamond, which goes on top of
+	// it, as the Pi EFIS.)
 	//------------------------------------------------------------------------
 	float bugOffset = fmodf(headingBug - heading + 540.0, 360.0) - 180.0;	// -180 to 180 degrees
-	int bugEdge = rowHalfWidth[bandTop] - HDG_BUG_HALF_WIDTH - 1;			// furthest the bug can be from the middle
+	int bugEdge = rowHalfWidth[bandTop];									// furthest the bug's centre can be from the middle
 	int bugX = CENTRE_X + constrain((int)lroundf(bugOffset * HDG_PIXELS_PER_DEGREE), -bugEdge, bugEdge);
 	drawHeadingTapeBug(bugX);
 
