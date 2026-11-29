@@ -50,7 +50,7 @@
 #include "FreeSansBold12pt7b.h"	// font for the pitch ladder and tape labels
 #include "FreeSansBold18pt7b.h"	// font for the airspeed in the pointer box
 
-#define VERSION "1.0.15"
+#define VERSION "1.0.17"
 
 /*****************************************************************************
  * Defines to help with debugging
@@ -147,6 +147,14 @@ static SemaphoreHandle_t bufferFreeSemaphore = NULL;
 // never runs through the tape labels. The areas are the full height below
 // TAPE_AREA_TOP, left of LEFT_TAPE_AREA and right of RIGHT_TAPE_AREA.
 #define TAPE_AREA_TOP		108
+
+// Behind both tapes the sky and ground are darkened to 75% (as the GI 275),
+// so the tape markings stand out. Each band runs from the edge of the
+// display in to an arc of TAPE_BAND_INNER_RADIUS, and is cut off straight
+// at the top and bottom.
+#define TAPE_BAND_TOP			108
+#define TAPE_BAND_BOTTOM		336
+#define TAPE_BAND_INNER_RADIUS	165
 #define LEFT_TAPE_AREA		125
 #define RIGHT_TAPE_AREA		(SCREEN_SIZE - LEFT_TAPE_AREA)
 
@@ -391,6 +399,12 @@ static float heading = 0.0;
 static uint16_t skyColours[GRADIENT_STEPS][DITHER_CELLS];
 static uint16_t groundColours[GRADIENT_STEPS][DITHER_CELLS];
 
+// The same colours darkened to 75%, used inside the bands behind the tapes
+// (see TAPE_BAND_INNER_RADIUS). Drawing the bands with these while the sky is
+// drawn is much faster than darkening the pixels afterwards.
+static uint16_t skyColoursDark[GRADIENT_STEPS][DITHER_CELLS];
+static uint16_t groundColoursDark[GRADIENT_STEPS][DITHER_CELLS];
+
 // Declared here because the Arduino build cannot work out the declaration
 // of a function that takes a two dimensional table
 void fillGradientTable(uint16_t table[][DITHER_CELLS], uint32_t startColour, uint32_t endColour);
@@ -472,6 +486,8 @@ void setup() {
 	//------------------------------------------------------------------------
 	fillGradientTable(skyColours, SKY_HORIZON_COLOUR, SKY_FAR_COLOUR);
 	fillGradientTable(groundColours, GROUND_HORIZON_COLOUR, GROUND_FAR_COLOUR);
+	fillGradientTable(skyColoursDark, darkenColour(SKY_HORIZON_COLOUR), darkenColour(SKY_FAR_COLOUR));
+	fillGradientTable(groundColoursDark, darkenColour(GROUND_HORIZON_COLOUR), darkenColour(GROUND_FAR_COLOUR));
 
 	for (int y = 0; y < SCREEN_SIZE; y++) {
 		float dy = y + 0.5 - CENTRE_Y;
@@ -512,6 +528,9 @@ void loop() {
 	drawFlatSkyAndGround();
 #else
 	drawSkyAndGround();
+#endif
+#if SKY_STYLE == SKY_STYLE_FLAT
+	darkenTapeBands();			// the shaded styles draw the bands darker as they go
 #endif
 	skyMicros += micros() - startMicros;
 	drawPitchLadder();
@@ -834,6 +853,48 @@ void drawOutlinedText(const char *text, int16_t x, int16_t y) {
  * along a row the distance changes by the same amount for every pixel, so it
  * is kept in fixed point (1/256 pixel) and just added to, which is fast.
  *****************************************************************************/
+//----------------------------------------------------------------------------
+// Fill the pixels of one row from x0 up to (not including) x1 with the sky,
+// ground or horizon line colour, carrying on along the row: pixel and
+// distance are left where the next span starts.
+// DARK picks the darkened colour tables (the bands behind the tapes). It is
+// fixed when the program is built (a template), so each version of the loop
+// is as simple as possible. The pointer and the distance are copied into
+// local variables for the loop so the compiler can keep them in registers.
+// This is the busiest loop in the program (it runs for every pixel of the
+// circle every frame), so it is built optimised for speed (O2) rather than
+// for size as the rest of the program.
+//----------------------------------------------------------------------------
+// (The #pragma lines ask for speed for this function only. The Arduino build
+// cannot read the other way of asking, an __attribute__ on the function.)
+#pragma GCC push_options
+#pragma GCC optimize ("O2")
+template <bool DARK>
+inline void fillSkySpan(uint16_t *&pixel, int32_t &distance, int32_t stepPerPixel,
+		int x0, int x1, const uint8_t *ditherRow, uint16_t lineColour) {
+	uint16_t (*sky)[DITHER_CELLS] = DARK ? skyColoursDark : skyColours;
+	uint16_t (*ground)[DITHER_CELLS] = DARK ? groundColoursDark : groundColours;
+	uint16_t *p = pixel;
+	int32_t d = distance;
+	for (int x = x0; x < x1; x++) {
+		int32_t whole = d >> 8;				// whole pixels (rounds down)
+		int cell = ditherRow[x & 3];		// this pixel's cell in the dither pattern
+		if (whole == 0 || whole == -1) {
+			*p = lineColour;				// the 2 pixel horizon line
+		} else if (whole > 0) {
+			*p = ground[whole < GRADIENT_STEPS ? whole : GRADIENT_STEPS - 1][cell];
+		} else {
+			int up = -whole;
+			*p = sky[up < GRADIENT_STEPS ? up : GRADIENT_STEPS - 1][cell];
+		}
+		p++;
+		d += stepPerPixel;
+	}
+	pixel = p;
+	distance = d;
+}
+#pragma GCC pop_options
+
 void drawSkyAndGround() {
 	uint16_t *frame = canvas->getFramebuffer();
 
@@ -846,6 +907,7 @@ void drawSkyAndGround() {
 	float horizonOffset = pitch * PITCH_RATIO;
 
 	uint16_t lineColour = rgb565(LINE_COLOUR);
+	uint16_t darkLineColour = rgb565(darkenColour(LINE_COLOUR));	// the horizon line in the bands
 
 	// step in distance for one pixel to the right, in 1/256 pixel
 	int32_t stepPerPixel = (int32_t)lroundf(-s * 256);
@@ -865,19 +927,19 @@ void drawSkyAndGround() {
 		const uint8_t *ditherRow = DITHER_PATTERN[y & 3];
 
 		uint16_t *pixel = frame + y * SCREEN_SIZE + xStart;
-		for (int x = xStart; x < xEnd; x++) {
-			int32_t whole = distance >> 8;		// whole pixels (rounds down)
-			int cell = ditherRow[x & 3];		// this pixel's cell in the dither pattern
-			if (whole == 0 || whole == -1) {
-				*pixel = lineColour;			// the 2 pixel horizon line
-			} else if (whole > 0) {
-				*pixel = groundColours[whole < GRADIENT_STEPS ? whole : GRADIENT_STEPS - 1][cell];
-			} else {
-				int up = -whole;
-				*pixel = skyColours[up < GRADIENT_STEPS ? up : GRADIENT_STEPS - 1][cell];
+
+		if (y >= TAPE_BAND_TOP && y <= TAPE_BAND_BOTTOM) {
+			// This row crosses the bands behind the tapes: darker colours from
+			// the edge of the circle in to the inner arc, on both sides
+			int inner = 0;
+			if (fabsf(dy) < TAPE_BAND_INNER_RADIUS) {
+				inner = (int)sqrtf(TAPE_BAND_INNER_RADIUS * TAPE_BAND_INNER_RADIUS - dy * dy);
 			}
-			pixel++;
-			distance += stepPerPixel;
+			fillSkySpan<true>(pixel, distance, stepPerPixel, xStart, CENTRE_X - inner, ditherRow, darkLineColour);
+			fillSkySpan<false>(pixel, distance, stepPerPixel, CENTRE_X - inner, CENTRE_X + inner, ditherRow, lineColour);
+			fillSkySpan<true>(pixel, distance, stepPerPixel, CENTRE_X + inner, xEnd, ditherRow, darkLineColour);
+		} else {
+			fillSkySpan<false>(pixel, distance, stepPerPixel, xStart, xEnd, ditherRow, lineColour);
 		}
 	}
 }
@@ -1434,20 +1496,8 @@ void drawAltitudeTape() {
 		canvas->fillRect(left - 1, y - 2, right - left + 2, 4, black);
 		canvas->fillRect(left, y - 1, right - left + 1, 2, white);
 
-		if (feet % ALT_LABEL_EVERY == 0) {
-			// Label, right aligned to the left of the tick, centred on it
-			// vertically, if all of it fits in the tape window
-			char label[8];
-			snprintf(label, sizeof(label), "%d", feet);
-			int16_t boxX, boxY;
-			uint16_t boxW, boxH;
-			canvas->getTextBounds(label, 0, 0, &boxX, &boxY, &boxW, &boxH);
-			int top = y - boxH / 2;
-			if (top >= ALT_TAPE_TOP && top + boxH <= ALT_TAPE_BOTTOM) {
-				int labelRight = circleRight(y) - ALT_MAJOR_TICK - ALT_LABEL_GAP;
-				canvas->setCursor(labelRight - boxW - boxX, top - boxY);
-				canvas->print(label);
-			}
+		if (feet % ALT_LABEL_EVERY == 0 && feet >= 0) {
+			drawAltitudeLabel(feet, circleRight(y) - ALT_MAJOR_TICK - ALT_LABEL_GAP, y);
 		}
 	}
 
@@ -1537,9 +1587,9 @@ void drawAltitudePointerBox() {
 	float carry = (lastTwo >= 80.0) ? (lastTwo - 80.0) / 20.0 : 0.0;	// 0.0 to 0.99 while turning
 	long hundredsCount = (long)(feet / 100);		// e.g. 34 at 3450 feet
 
-	// The small digits are lined up with the bottom of the large digits
-	// (as the GI 275): their centre is lower than the box centre
-	const float smallCentreY = midY + 4;
+	// In the box the small digits are centred on the same line as the large
+	// digits (on the tape they are lined up at the bottom instead)
+	const float smallCentreY = midY;
 	const float bigCentreY = midY;
 
 	// Column positions, from the right
@@ -1818,7 +1868,6 @@ void drawHeadingTape() {
  * value and scale as the trapezoid under the roll pointer.
  *****************************************************************************/
 void drawSlipBall() {
-	uint16_t *frame = canvas->getFramebuffer();
 	const int left = CENTRE_X - BALL_TUBE_HALF;
 	const int right = CENTRE_X + BALL_TUBE_HALF;
 	const int top = BALL_CENTRE_Y - BALL_TUBE_HALF_HEIGHT;
@@ -1833,14 +1882,7 @@ void drawSlipBall() {
 		// how far the round ends cut into this row
 		int dy = y - BALL_CENTRE_Y;
 		int inset = endRadius - (int)sqrtf(max(0, endRadius * endRadius - dy * dy));
-		uint16_t *pixel = frame + y * SCREEN_SIZE + left + inset;
-		for (int x = left + inset; x <= right - inset; x++) {
-			uint16_t c = *pixel;
-			uint16_t r = (c >> 11) & 0x1F;
-			uint16_t g = (c >> 5) & 0x3F;
-			uint16_t b = c & 0x1F;
-			*pixel++ = ((r * 3 / 4) << 11) | ((g * 3 / 4) << 5) | (b * 3 / 4);
-		}
+		darkenRow(y, left + inset, right - inset);
 	}
 	uint16_t edge = rgb565(BALL_OUTLINE_COLOUR);
 	canvas->drawRoundRect(left, top, right - left + 1, bottom - top + 1, endRadius, edge);
@@ -1859,4 +1901,90 @@ void drawSlipBall() {
 	int lineOffset = BALL_DIAMETER / 2 + 2;
 	canvas->fillRect(CENTRE_X - lineOffset - 1, top + 1, 2, bottom - top - 1, rgb565(OUTLINE_COLOUR));
 	canvas->fillRect(CENTRE_X + lineOffset, top + 1, 2, bottom - top - 1, rgb565(OUTLINE_COLOUR));
+}
+
+/*****************************************************************************
+ * Draw an altitude label on the tape (as the GI 275)
+ *
+ * The thousands in large digits and the hundreds in one small digit, with
+ * the last two zeros left off: 4500 feet is a large 4 and a small 5, 10600
+ * feet is a large 10 and a small 6. Below 1000 feet only the small digit is
+ * shown. The two sizes are lined up at the bottom.
+ * right: the right edge of the label; y: the row of the tick it labels (the
+ * large digits are centred on it). Not drawn if it does not fit in the tape
+ * window.
+ *****************************************************************************/
+void drawAltitudeLabel(int feet, int right, int y) {
+	// The large digits are 25 pixels high: put their bottom (the baseline of
+	// both fonts) 12 pixels below the tick so they are centred on it
+	const int baseline = y + 12;
+	if (baseline - 25 < ALT_TAPE_TOP || baseline > ALT_TAPE_BOTTOM) {
+		return;
+	}
+	int16_t boxX, boxY;
+	uint16_t boxW, boxH;
+	char text[6];
+
+	// The hundreds digit, small, at the right
+	snprintf(text, sizeof(text), "%d", (feet / 100) % 10);
+	canvas->setFont(&FreeSansBold12pt7b);
+	canvas->getTextBounds(text, 0, 0, &boxX, &boxY, &boxW, &boxH);
+	int smallLeft = right - boxW;
+	canvas->setCursor(smallLeft - boxX, baseline);
+	canvas->print(text);
+
+	// The thousands, large, to the left of it
+	if (feet >= 1000) {
+		snprintf(text, sizeof(text), "%d", feet / 1000);
+		canvas->setFont(&FreeSansBold18pt7b);
+		canvas->getTextBounds(text, 0, 0, &boxX, &boxY, &boxW, &boxH);
+		canvas->setCursor(smallLeft - 1 - boxW - boxX, baseline);
+		canvas->print(text);
+	}
+}
+
+/*****************************************************************************
+ * Darken the bands behind the two tapes to 75% (as the GI 275)
+ *
+ * Called just after the sky and ground are drawn, so everything on the tapes
+ * is drawn on top of the darkened background. Each row of a band goes from
+ * the edge of the circle in to the inner arc (TAPE_BAND_INNER_RADIUS).
+ *****************************************************************************/
+void darkenTapeBands() {
+	for (int y = TAPE_BAND_TOP; y <= TAPE_BAND_BOTTOM; y++) {
+		int dy = y - CENTRE_Y;
+		int outer = rowHalfWidth[y];			// distance from the centre to the edge of the circle
+		int inner = 0;							// distance from the centre to the inner arc
+		if (abs(dy) < TAPE_BAND_INNER_RADIUS) {
+			inner = (int)sqrtf(TAPE_BAND_INNER_RADIUS * TAPE_BAND_INNER_RADIUS - dy * dy);
+		}
+		darkenRow(y, CENTRE_X - outer, CENTRE_X - inner - 1);	// left band
+		darkenRow(y, CENTRE_X + inner, CENTRE_X + outer - 1);	// right band
+	}
+}
+
+//----------------------------------------------------------------------------
+// A 0xRRGGBB colour darkened to 75% (the darkness of the tape bands)
+//----------------------------------------------------------------------------
+uint32_t darkenColour(uint32_t colour) {
+	uint32_t red = ((colour >> 16) & 0xFF) * 3 / 4;
+	uint32_t green = ((colour >> 8) & 0xFF) * 3 / 4;
+	uint32_t blue = (colour & 0xFF) * 3 / 4;
+	return (red << 16) | (green << 8) | blue;
+}
+
+//----------------------------------------------------------------------------
+// Darken the pixels of row y from x0 to x1 (both included) to 75%: each
+// pixel's red, green and blue are taken down by a quarter (RGB565: 5 bits
+// red, 6 green, 5 blue)
+//----------------------------------------------------------------------------
+void darkenRow(int y, int x0, int x1) {
+	uint16_t *pixel = canvas->getFramebuffer() + y * SCREEN_SIZE + x0;
+	for (int x = x0; x <= x1; x++) {
+		uint16_t c = *pixel;
+		uint16_t r = (c >> 11) & 0x1F;
+		uint16_t g = (c >> 5) & 0x3F;
+		uint16_t b = c & 0x1F;
+		*pixel++ = ((r * 3 / 4) << 11) | ((g * 3 / 4) << 5) | (b * 3 / 4);
+	}
 }
