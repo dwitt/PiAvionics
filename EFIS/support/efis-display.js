@@ -54,7 +54,7 @@ import { FAILURE_LOOK } from './failureLook.mjs';
 
 // ----------------------------------------------------------------------------
 
-const VERSION = "0.8.46";
+const VERSION = "0.8.47";
 
 // Viewer mode: a page that is not the Pi's own display only watches. It sends
 // nothing to the server, ignores the encoder, and shows the QNH and brightness
@@ -846,7 +846,7 @@ function setup() {
     altCover = createCover(app, x - 125, tapeTop, 90, tapeHeight);
     vsiCover = createCover(app, x - 35, 40, 35, y - 80);
 
-    asiFlag = new FailureFlag(app, 0, tapeTop, 90, tapeHeight, 'ASI');
+    asiFlag = new FailureFlag(app, 0, tapeTop, 90, tapeHeight, 'IAS');   // IAS, as the GI 275 (and the round backup EFIS)
     // the V-speeds listed over the failed speed tape, above the OAT box (it covers the tape's last 23 pixels)
     airspeedRibbon.createVSpeedList(app, 0, tapeTop + tapeHeight - 23);
     altFlag = new FailureFlag(app, x - 125, tapeTop, 90, tapeHeight, 'ALT');
