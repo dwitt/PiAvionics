@@ -55,7 +55,7 @@
 #include "FreeSans7pt7b.h"			// small labels in the information strip (made for this sketch, see the file)
 #include <Adafruit_seesaw.h>		// the rotary encoder (Adafruit seesaw encoder on the STEMMA QT port)
 
-#define VERSION "1.0.69"
+#define VERSION "1.0.70"
 
 /*****************************************************************************
  * Defines to help with debugging
@@ -64,6 +64,7 @@
 #define SIMULATE				// Comment out when the data comes from CAN
 //#define STATIC_TEST			// With SIMULATE: hold everything still at round values (to check the bugs)
 //#define STRIP_WIDEST_TEST		// Show the information strip's fields at their widest (to check the spacing)
+#define GSL_5_DIGIT_TEST		// Hold the GPS altitude at 12500 feet (to see the GSL box with 5 digits)
 
 /*****************************************************************************
  * Create the display objects
@@ -1062,6 +1063,9 @@ void simulateMotion() {
 	oat = 12.0 + 3.0 * sinf(2 * PI * seconds / 200.0);		// 9 to 15 degrees C, slowly
 	groundSpeed = airspeed + 6.0;							// a little tailwind
 	gpsAltitude = altitude + 60.0;							// GPS altitude a little above the altimeter
+#ifdef GSL_5_DIGIT_TEST
+	gpsAltitude = 12500.0;
+#endif
 	long clockMinutes = 14 * 60 + 32 + (long)(seconds / 60);	// the time, starting at 14:32
 	utcHour = (clockMinutes / 60) % 24;
 	utcMinute = clockMinutes % 60;
@@ -2998,7 +3002,7 @@ void drawFields() {
  * They run off the edge of the circle like the bug boxes under them. The
  * value and its label are in the Pi EFIS's GPS magenta: the label at the
  * left of the box (it never moves), the value right justified, "GS 166" and
- * "GSL 3781" (the GSL label is left off above 9999 feet).
+ * "GSL 3781" (above 9999 feet the GSL label is just G, "G 12500").
  *****************************************************************************/
 void drawGpsBoxes() {
 	uint16_t magenta = rgb565(GPS_TEXT_COLOUR);
@@ -3038,8 +3042,8 @@ void drawGpsBoxes() {
 	labelledValue("GS", CENTRE_X - rowHalfWidth[midY] + 5, text, GS_BOX_INNER - 5);
 
 	// GSL: the label at the box's inner side, the value just inside the edge
-	// of the circle (the label is left off above 9999 feet, where a fifth
-	// digit could reach it)
+	// of the circle. Above 9999 feet the label is just G: a fifth digit would
+	// run into GSL.
 	snprintf(text, sizeof(text), "%d", (int)lroundf(gpsAltitude));
-	labelledValue(gpsAltitude < 9999.5 ? "GSL" : NULL, GSL_BOX_INNER + 5, text, CENTRE_X + rowHalfWidth[midY] - 1 - 5);
+	labelledValue(gpsAltitude < 9999.5 ? "GSL" : "G", GSL_BOX_INNER + 5, text, CENTRE_X + rowHalfWidth[midY] - 1 - 5);
 }
