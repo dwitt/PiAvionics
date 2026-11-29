@@ -52,9 +52,10 @@
 #include "FreeSans12pt7b.h"		// regular (not bold) fonts for the tape labels
 #include "FreeSans18pt7b.h"
 #include "FreeSans14pt7b.h"		// heading tape labels (made for this sketch, see the file)
+#include "FreeSans9pt7b.h"			// small units (the C of the OAT)
 #include <Adafruit_seesaw.h>		// the rotary encoder (Adafruit seesaw encoder on the STEMMA QT port)
 
-#define VERSION "1.0.58"
+#define VERSION "1.0.59"
 
 /*****************************************************************************
  * Defines to help with debugging
@@ -186,11 +187,12 @@ static SemaphoreHandle_t bufferFreeSemaphore = NULL;
 #define PITCH_CLIP_FIELDS_GAP	10
 
 // The strip of fields between the pitch ladder's clip and the heading tape:
-// each field is a small grey label (the built in font) above its value
-// (FreeSans 12 point, white), as the GI 275's Misc. Field
-#define FIELD_LABEL_TOP		(PITCH_CLIP_BOTTOM + 4)		// top of the labels
-#define FIELD_VALUE_TOP		(FIELD_LABEL_TOP + 10)		// top of the values (17 pixels high)
-#define OAT_FIELD_LEFT		(HDG_BUG_BOX_INNER + 10)	// the OAT field, just right of the heading bug box
+// each field is a black box with rounded corners and a grey outline (as the
+// bug boxes), its value in white FreeSans 12 point, right justified
+#define FIELD_BOX_TOP		(PITCH_CLIP_BOTTOM + 6)		// 345
+#define FIELD_BOX_HEIGHT	26
+#define OAT_BOX_LEFT		(HDG_BUG_BOX_INNER + 8)		// the OAT box, just right of the heading bug box
+#define OAT_BOX_WIDTH		64
 #define PITCH_CLIP_TOP		(CENTRE_Y - 130)											// 110
 #define PITCH_CLIP_BOTTOM	(QNH_BOX_TOP + QNH_BOX_HEIGHT - 1 - PITCH_CLIP_FIELDS_GAP)	// 339
 #define PITCH_CLIP_LEFT		(TAPE_BAND_CUT_X + 2)
@@ -2887,30 +2889,34 @@ int textAdvance(const GFXfont *font, const char *text) {
 /*****************************************************************************
  * Draw the fields in the strip above the heading tape
  *
- * Each field is a small grey label (the built in font) above its value in
- * white (FreeSans 12 point), as the GI 275's Misc. Field but a size larger.
- * For now: the outside air temperature, just right of the heading bug box.
+ * Each field is a black box with rounded corners and a grey outline (as the
+ * bug boxes) with its value in white, right justified so it does not move
+ * when its digits change. For now: the outside air temperature (no label: the
+ * degrees C say what it is), just right of the heading bug box.
  *****************************************************************************/
 void drawFields() {
-	// The label
-	canvas->setFont(NULL);
-	canvas->setTextSize(1);
-	canvas->setTextColor(rgb565(TAPE_TEXT_COLOUR));
-	canvas->setCursor(OAT_FIELD_LEFT, FIELD_LABEL_TOP);
-	canvas->print("OAT");
+	uint16_t white = rgb565(LINE_COLOUR);
+	canvas->fillRoundRect(OAT_BOX_LEFT, FIELD_BOX_TOP, OAT_BOX_WIDTH, FIELD_BOX_HEIGHT, BUG_BOX_RADIUS, rgb565(POINTER_BOX_COLOUR));
+	canvas->drawRoundRect(OAT_BOX_LEFT, FIELD_BOX_TOP, OAT_BOX_WIDTH, FIELD_BOX_HEIGHT, BUG_BOX_RADIUS, rgb565(VS_OUTLINE_COLOUR));
 
-	// The value: whole degrees C with a degree sign (a small circle: the
-	// fonts do not have one) and a C
+	// From the right: a small C (FreeSans 9 point), a degree sign (a small
+	// circle: the fonts do not have one), then the whole degrees
+	const int digitHeight = 17;								// FreeSans 12 point digits
+	int baseline = FIELD_BOX_TOP + (FIELD_BOX_HEIGHT + digitHeight) / 2;
+	int right = OAT_BOX_LEFT + OAT_BOX_WIDTH - 5;
+	canvas->setTextColor(white);
+
+	int cLeft = right - textAdvance(&FreeSans9pt7b, "C");
+	canvas->setFont(&FreeSans9pt7b);
+	canvas->setCursor(cLeft, baseline);
+	canvas->print("C");
+
+	int degreeX = cLeft - 4;
+	canvas->drawCircle(degreeX, baseline - digitHeight + 2, 2, white);
+
 	char text[8];
 	snprintf(text, sizeof(text), "%d", (int)lroundf(oat));
 	canvas->setFont(&FreeSans12pt7b);
-	canvas->setTextColor(rgb565(LINE_COLOUR));
-	const int digitHeight = 17;							// FreeSans 12 point digits
-	int baseline = FIELD_VALUE_TOP + digitHeight;
-	canvas->setCursor(OAT_FIELD_LEFT, baseline);
+	canvas->setCursor(degreeX - 3 - textAdvance(&FreeSans12pt7b, text), baseline);
 	canvas->print(text);
-	int degreeX = OAT_FIELD_LEFT + textAdvance(&FreeSans12pt7b, text) + 3;
-	canvas->drawCircle(degreeX, FIELD_VALUE_TOP + 2, 2, rgb565(LINE_COLOUR));
-	canvas->setCursor(degreeX + 4, baseline);
-	canvas->print("C");
 }
