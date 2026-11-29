@@ -6,7 +6,10 @@
  * the bottom). The data will come from the CAN bus, the same messages the Pi
  * EFIS uses (see CAN Reference/Can Docs.md). For now the data is simulated.
  *
- * Step 3 (this version): the altitude tape on the right (drawAltitudeTape()),
+ * Step 4 (this version): the heading tape along the bottom with the heading
+ * box (drawHeadingTape()) and the slip ball below it (drawSlipBall())
+ *
+ * Step 3: the altitude tape on the right (drawAltitudeTape()),
  * its pointer box with rolling digits (drawAltitudePointerBox()), the
  * vertical speed box under it (drawVerticalSpeedBox()) and the QNH box
  * (drawQnhBox())
@@ -47,7 +50,7 @@
 #include "FreeSansBold12pt7b.h"	// font for the pitch ladder and tape labels
 #include "FreeSansBold18pt7b.h"	// font for the airspeed in the pointer box
 
-#define VERSION "1.0.14"
+#define VERSION "1.0.15"
 
 /*****************************************************************************
  * Defines to help with debugging
@@ -259,6 +262,33 @@ static SemaphoreHandle_t bufferFreeSemaphore = NULL;
 #define VS_BOX_HEIGHT		26
 #define VS_ZERO_BAND		50		// within this many feet per minute it shows 0.0 and no arrow
 
+//----------------------------------------------------------------------------
+// Heading tape along the bottom (as the GI 275): a dark band with a tick
+// every 5 degrees (longer every 10) and labels every 30 degrees (N, 3, 6, E,
+// 12, ...). The heading box sits under the middle of the band with its notch
+// pointing up into it.
+//----------------------------------------------------------------------------
+#define HDG_TAPE_TOP		372		// top of the band
+#define HDG_TAPE_HEIGHT		26		// height of the band
+#define HDG_PIXELS_PER_DEGREE	2.5	// about 70 degrees either side of the middle
+#define HDG_MAJOR_TICK		10		// every 10 degrees, down from the top of the band
+#define HDG_MINOR_TICK		6		// every 5 degrees
+
+#define HDG_BOX_HALF_WIDTH	38		// heading box, half its width
+#define HDG_BOX_TOP			(HDG_TAPE_TOP + HDG_TAPE_HEIGHT - 2)	// overlaps the band a little
+#define HDG_BOX_HEIGHT		32
+#define HDG_BOX_NOTCH		8		// how far the notch points up into the band
+
+//----------------------------------------------------------------------------
+// Slip ball under the heading box (as the Pi EFIS: a ball in a tube that is
+// darker than what is behind it, with two lines marking the centre)
+//----------------------------------------------------------------------------
+#define BALL_CENTRE_Y		452
+#define BALL_DIAMETER		16
+#define BALL_TRAVEL			3		// the tube is this many ball diameters each side (as the Pi EFIS)
+#define BALL_TUBE_HALF		(BALL_TRAVEL * BALL_DIAMETER + BALL_DIAMETER / 2 + 2)	// half the tube length
+#define BALL_TUBE_HALF_HEIGHT	(BALL_DIAMETER / 2 + 2)
+
 // The QNH box at the bottom right, in cyan (as the GI 275)
 #define QNH_BOX_LEFT		362
 #define QNH_BOX_RIGHT		446
@@ -287,6 +317,9 @@ static SemaphoreHandle_t bufferFreeSemaphore = NULL;
 #define VS_BOX_COLOUR			0x202020	// dark grey inside of the vertical speed box
 #define VS_OUTLINE_COLOUR		0xA0A0A0	// grey outline of the vertical speed box
 #define SETTING_COLOUR			0x20E0D0	// cyan: values the pilot sets (QNH), as the GI 275
+#define HDG_TAPE_COLOUR			0x101010	// almost black heading band
+#define BALL_COLOUR				0xD0D0D0	// light grey slip ball (as the Pi EFIS)
+#define BALL_OUTLINE_COLOUR		0x333333	// dark edges of the ball and the tube
 
 /*****************************************************************************
  * Aircraft settings
@@ -337,6 +370,8 @@ static float airspeed = 0.0;
 static float altitude = 0.0;
 static float verticalSpeed = 0.0;
 static float qnh = 29.92;
+//    heading: degrees magnetic, 0 to 359.9
+static float heading = 0.0;
 
 //----------------------------------------------------------------------------
 // Colour tables for the sky and ground gradients, one entry per pixel of
@@ -405,6 +440,7 @@ static uint32_t skyMicros = 0;			// time spent drawing the sky and ground
 static uint32_t waitMicros = 0;			// time spent waiting for the other buffer to be free
 static uint32_t speedTapeMicros = 0;	// time spent drawing the airspeed tape
 static uint32_t altTapeMicros = 0;		// time spent drawing the altitude tape and its boxes
+static uint32_t headingMicros = 0;		// time spent drawing the heading tape and the slip ball
 static uint32_t lastFrameMicros = 0;	// when the last frame started
 static uint32_t longestFrameMicros = 0;	// the longest frame since the last print
 static uint32_t lastPrintMicros = 0;	// how long the last print took (to find pauses)
@@ -494,6 +530,11 @@ void loop() {
 	drawQnhBox();
 	altTapeMicros += micros() - startMicros;
 
+	startMicros = micros();
+	drawHeadingTape();
+	drawSlipBall();
+	headingMicros += micros() - startMicros;
+
 	// Show the finished picture, and wait until the other buffer is free
 	// to draw the next frame into
 	startMicros = micros();
@@ -508,15 +549,16 @@ void loop() {
 		// ground and for the swap (mostly waiting for the display), in ms
 		// Also the longest frame, and how long the previous print took
 		uint32_t printStart = micros();
-		Serial.printf("%.1f frames per second, sky and ground %.1f ms, airspeed tape %.1f ms, altitude tape %.1f ms, swap and wait %.1f ms, longest frame %.1f ms, last print %.1f ms\n",
+		Serial.printf("%.1f frames per second, sky and ground %.1f ms, airspeed tape %.1f ms, altitude tape %.1f ms, heading %.1f ms, swap and wait %.1f ms, longest frame %.1f ms, last print %.1f ms\n",
 			frameCount * 1000.0 / (millis() - frameTimeStamp),
 			skyMicros / 1000.0 / frameCount, speedTapeMicros / 1000.0 / frameCount,
-			altTapeMicros / 1000.0 / frameCount,
+			altTapeMicros / 1000.0 / frameCount, headingMicros / 1000.0 / frameCount,
 			waitMicros / 1000.0 / frameCount, longestFrameMicros / 1000.0, lastPrintMicros / 1000.0);
 		lastPrintMicros = micros() - printStart;
 		longestFrameMicros = 0;
 		speedTapeMicros = 0;
 		altTapeMicros = 0;
+		headingMicros = 0;
 		frameCount = 0;
 		skyMicros = 0;
 		waitMicros = 0;
@@ -668,6 +710,9 @@ void simulateData() {
 	altitude = 3450.0 + altitudeSwing * sinf(2 * PI * seconds / altitudePeriod);
 	verticalSpeed = altitudeSwing * (2 * PI / altitudePeriod) * cosf(2 * PI * seconds / altitudePeriod) * 60.0;
 	qnh = 29.92;
+
+	// Heading turns slowly all the way round, 3 degrees a second
+	heading = fmodf(300.0 + seconds * 3.0, 360.0);
 }
 
 /*****************************************************************************
@@ -1651,4 +1696,167 @@ void drawQnhBox() {
 	canvas->setTextSize(1);
 	canvas->setCursor(startX + boxW + 2, midY - boxH / 2);		// level with the top of the value
 	canvas->print("IN");
+}
+
+/*****************************************************************************
+ * Draw the heading tape and the heading box (along the bottom)
+ *
+ * A moving tape: the current heading is at the middle of the display, and
+ * headings to the right are further right. The band is clipped to the circle
+ * on every row. Labels every 30 degrees are the letters N, E, S and W or the
+ * heading in tens (3 is 030, 33 is 330), as on a compass card.
+ *****************************************************************************/
+void drawHeadingTape() {
+	uint16_t white = rgb565(LINE_COLOUR);
+	uint16_t black = rgb565(POINTER_BOX_COLOUR);
+	const int bandTop = HDG_TAPE_TOP;
+	const int bandBottom = HDG_TAPE_TOP + HDG_TAPE_HEIGHT;
+
+	// The visible part of each row of the band
+	auto rowLeft = [](int y) -> int { return CENTRE_X - rowHalfWidth[y]; };
+	auto rowRight = [](int y) -> int { return CENTRE_X + rowHalfWidth[y] - 1; };
+
+	//------------------------------------------------------------------------
+	// The band, a row at a time inside the circle
+	//------------------------------------------------------------------------
+	for (int y = bandTop; y < bandBottom; y++) {
+		canvas->drawFastHLine(rowLeft(y), y, rowRight(y) - rowLeft(y) + 1, rgb565(HDG_TAPE_COLOUR));
+	}
+	// The narrowest row is the bottom one: ticks and labels must fit in it
+	const int visibleLeft = rowLeft(bandBottom - 1);
+	const int visibleRight = rowRight(bandBottom - 1);
+
+	//------------------------------------------------------------------------
+	// Ticks every 5 degrees and labels every 30 degrees
+	//------------------------------------------------------------------------
+	canvas->setFont(&FreeSansBold12pt7b);
+	canvas->setTextColor(white);
+
+	float halfSpan = (CENTRE_X - visibleLeft) / HDG_PIXELS_PER_DEGREE;	// degrees either side shown
+	int first = ((int)floorf((heading - halfSpan) / 5)) * 5;
+	for (int degrees = first; degrees <= heading + halfSpan; degrees += 5) {
+		int x = (int)lroundf(CENTRE_X + (degrees - heading) * HDG_PIXELS_PER_DEGREE);
+		if (x < visibleLeft + 2 || x > visibleRight - 2) {
+			continue;
+		}
+		int compass = ((degrees % 360) + 360) % 360;		// 0 to 355
+
+		if (compass % 30 == 0) {
+			// Label: a letter for the cardinal points, otherwise tens
+			char label[4];
+			switch (compass) {
+				case 0:   snprintf(label, sizeof(label), "N"); break;
+				case 90:  snprintf(label, sizeof(label), "E"); break;
+				case 180: snprintf(label, sizeof(label), "S"); break;
+				case 270: snprintf(label, sizeof(label), "W"); break;
+				default:  snprintf(label, sizeof(label), "%d", compass / 10); break;
+			}
+			int16_t boxX, boxY;
+			uint16_t boxW, boxH;
+			canvas->getTextBounds(label, 0, 0, &boxX, &boxY, &boxW, &boxH);
+			if (x - boxW / 2 >= visibleLeft && x + boxW / 2 <= visibleRight) {
+				canvas->setCursor(x - boxW / 2 - boxX, bandTop + (HDG_TAPE_HEIGHT - boxH) / 2 - boxY);
+				canvas->print(label);
+			}
+		} else {
+			int length = (compass % 10 == 0) ? HDG_MAJOR_TICK : HDG_MINOR_TICK;
+			canvas->fillRect(x - 1, bandTop, 2, length, white);
+		}
+	}
+
+	//------------------------------------------------------------------------
+	// The heading box: black with a white outline, the notch pointing up into
+	// the band, and the heading in whole degrees with a degree sign
+	//------------------------------------------------------------------------
+	const int boxLeft = CENTRE_X - HDG_BOX_HALF_WIDTH;
+	const int boxRight = CENTRE_X + HDG_BOX_HALF_WIDTH;
+	const int boxTop = HDG_BOX_TOP;
+	const int boxBottom = HDG_BOX_TOP + HDG_BOX_HEIGHT;
+	const int notchTip = boxTop - HDG_BOX_NOTCH;
+
+	canvas->fillRect(boxLeft, boxTop, boxRight - boxLeft + 1, boxBottom - boxTop + 1, black);
+	canvas->fillTriangle(CENTRE_X, notchTip, CENTRE_X - HDG_BOX_NOTCH, boxTop, CENTRE_X + HDG_BOX_NOTCH, boxTop, black);
+
+	canvas->drawLine(boxLeft, boxTop, CENTRE_X - HDG_BOX_NOTCH, boxTop, white);
+	canvas->drawLine(CENTRE_X - HDG_BOX_NOTCH, boxTop, CENTRE_X, notchTip, white);
+	canvas->drawLine(CENTRE_X, notchTip, CENTRE_X + HDG_BOX_NOTCH, boxTop, white);
+	canvas->drawLine(CENTRE_X + HDG_BOX_NOTCH, boxTop, boxRight, boxTop, white);
+	canvas->drawLine(boxRight, boxTop, boxRight, boxBottom, white);
+	canvas->drawLine(boxRight, boxBottom, boxLeft, boxBottom, white);
+	canvas->drawLine(boxLeft, boxBottom, boxLeft, boxTop, white);
+
+	// Whole degrees, 001 to 360 (a heading of north is shown as 360)
+	int whole = (int)lroundf(heading) % 360;
+	if (whole == 0) {
+		whole = 360;
+	}
+	char text[4];
+	snprintf(text, sizeof(text), "%03d", whole);
+	canvas->setFont(&FreeSansBold18pt7b);
+	int16_t boxX, boxY;
+	uint16_t boxW, boxH;
+	canvas->getTextBounds(text, 0, 0, &boxX, &boxY, &boxW, &boxH);
+	const int degreeSignSpace = 8;				// room for the small circle after the digits
+	int textLeft = CENTRE_X - (boxW + degreeSignSpace) / 2;
+	int textTop = boxTop + (HDG_BOX_HEIGHT - boxH) / 2 + 1;
+	canvas->setCursor(textLeft - boxX, textTop - boxY);
+	canvas->print(text);
+
+	// The degree sign (the fonts do not have one): a small circle, 2 pixels
+	// thick, level with the top of the digits
+	int signX = textLeft + boxW + degreeSignSpace / 2 + 1;
+	canvas->drawCircle(signX, textTop + 3, 3, white);
+	canvas->drawCircle(signX, textTop + 3, 2, white);
+}
+
+/*****************************************************************************
+ * Draw the slip ball (under the heading box)
+ *
+ * As the Pi EFIS: a tube with round ends that darkens whatever is behind it
+ * (to 75%), with a dark edge, two dark lines marking the centre, and a light
+ * grey ball that moves sideways with the slip. The ball uses the same slip
+ * value and scale as the trapezoid under the roll pointer.
+ *****************************************************************************/
+void drawSlipBall() {
+	uint16_t *frame = canvas->getFramebuffer();
+	const int left = CENTRE_X - BALL_TUBE_HALF;
+	const int right = CENTRE_X + BALL_TUBE_HALF;
+	const int top = BALL_CENTRE_Y - BALL_TUBE_HALF_HEIGHT;
+	const int bottom = BALL_CENTRE_Y + BALL_TUBE_HALF_HEIGHT;
+	const int endRadius = BALL_TUBE_HALF_HEIGHT;			// the round ends
+
+	//------------------------------------------------------------------------
+	// Darken the inside of the tube to 75%: each pixel's red, green and blue
+	// are taken down by a quarter (RGB565: 5 bits red, 6 green, 5 blue)
+	//------------------------------------------------------------------------
+	for (int y = top; y <= bottom; y++) {
+		// how far the round ends cut into this row
+		int dy = y - BALL_CENTRE_Y;
+		int inset = endRadius - (int)sqrtf(max(0, endRadius * endRadius - dy * dy));
+		uint16_t *pixel = frame + y * SCREEN_SIZE + left + inset;
+		for (int x = left + inset; x <= right - inset; x++) {
+			uint16_t c = *pixel;
+			uint16_t r = (c >> 11) & 0x1F;
+			uint16_t g = (c >> 5) & 0x3F;
+			uint16_t b = c & 0x1F;
+			*pixel++ = ((r * 3 / 4) << 11) | ((g * 3 / 4) << 5) | (b * 3 / 4);
+		}
+	}
+	uint16_t edge = rgb565(BALL_OUTLINE_COLOUR);
+	canvas->drawRoundRect(left, top, right - left + 1, bottom - top + 1, endRadius, edge);
+
+	//------------------------------------------------------------------------
+	// The ball, moved sideways by the slip and kept inside the tube
+	//------------------------------------------------------------------------
+	int travel = BALL_TUBE_HALF - BALL_DIAMETER / 2 - 2;
+	int offset = constrain((int)lroundf(slip * SLIP_PIXELS_PER_G), -travel, travel);
+	canvas->fillCircle(CENTRE_X + offset, BALL_CENTRE_Y, BALL_DIAMETER / 2, rgb565(BALL_COLOUR));
+	canvas->drawCircle(CENTRE_X + offset, BALL_CENTRE_Y, BALL_DIAMETER / 2, edge);
+
+	//------------------------------------------------------------------------
+	// The two centre lines, a ball's width apart, over the ball
+	//------------------------------------------------------------------------
+	int lineOffset = BALL_DIAMETER / 2 + 2;
+	canvas->fillRect(CENTRE_X - lineOffset - 1, top + 1, 2, bottom - top - 1, rgb565(OUTLINE_COLOUR));
+	canvas->fillRect(CENTRE_X + lineOffset, top + 1, 2, bottom - top - 1, rgb565(OUTLINE_COLOUR));
 }
