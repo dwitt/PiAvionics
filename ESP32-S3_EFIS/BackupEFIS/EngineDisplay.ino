@@ -7,7 +7,7 @@
  * these pages (UserInput.ino). Three pages, the knob's turn moving between
  * them (the dots at the bottom show which):
  *
- *    1. Main: MAP and RPM arcs at the top (as the GI 275), the hottest EGT and
+ *    1. Main: a large RPM arc and a small MAP arc at the top (as the GI 275), the hottest EGT and
  *       CHT and a pair of bars for each cylinder (EGT grey, CHT green; the two
  *       scales are set so their red lines are at the same height, one dashed
  *       red line for both), oil pressure and temperature on the right, volts,
@@ -30,14 +30,19 @@
 //----------------------------------------------------------------------------
 // Layout (pixels; the proposal's mock-ups)
 //----------------------------------------------------------------------------
-#define ENGINE_ARC_Y			142		// centre of the MAP and RPM arcs
-#define ENGINE_ARC_RADIUS		80
-#define MAP_ARC_X				148
-#define RPM_ARC_X				332
+// RPM matters more than MAP: a large RPM arc, and a MAP arc half its size
+// on the left
+#define ENGINE_ARC_Y			150		// centre of the MAP and RPM arcs
+#define RPM_ARC_RADIUS			105
+#define RPM_ARC_X				290
+#define MAP_ARC_RADIUS			40
+#define MAP_ARC_X				118
 #define ARC_START_DEGREES		200.0	// clockwise from 3 o'clock: lower left, over the top, to lower right
 #define ARC_END_DEGREES			340.0
-#define ARC_BOX_HALF_WIDTH		52		// the value box under each arc
+#define ARC_BOX_HALF_WIDTH		52		// the value box in the RPM arc
 #define ARC_BOX_HALF_HEIGHT		18
+#define SMALL_BOX_HALF_WIDTH	36		// the value box in the MAP arc (smaller digits)
+#define SMALL_BOX_HALF_HEIGHT	12
 #define ENGINE_RULE_TOP			184		// grey lines across, above and below the middle band
 #define ENGINE_RULE_BOTTOM		362
 #define ENGINE_ROW_TOP			370		// the bottom row of boxes
@@ -167,38 +172,45 @@ float arcAngle(const GaugeScale &scale, float value) {
 	return ARC_START_DEGREES + (ARC_END_DEGREES - ARC_START_DEGREES) * (value - scale.low) / (scale.high - scale.low);
 }
 
-void drawArcGauge(int cx, int cy, const GaugeScale &scale, bool has, float value, const char *label, const char *text,
-		const char *unit, int level, bool flashedOff) {
-	const int r = ENGINE_ARC_RADIUS;
+void drawArcGauge(int cx, int cy, int r, bool small, const GaugeScale &scale, bool has, float value, const char *label,
+		const char *text, const char *unit, int level, bool flashedOff) {
+	// the small gauge (MAP) has everything about half the size
+	const int bandIn = small ? 3 : 6, bandOut = small ? 7 : 13;
+	const int pointerLength = small ? 8 : 14, pointerHalf = small ? 4 : 7;
+	const int boxHalfWidth = small ? SMALL_BOX_HALF_WIDTH : ARC_BOX_HALF_WIDTH;
+	const int boxHalfHeight = small ? SMALL_BOX_HALF_HEIGHT : ARC_BOX_HALF_HEIGHT;
 	canvas->fillArc(cx, cy, r, r - 1, ARC_START_DEGREES, ARC_END_DEGREES, rgb565(LINE_COLOUR));
 	for (int i = 0; i < scale.bandCount; i++) {
-		canvas->fillArc(cx, cy, r + 13, r + 6, arcAngle(scale, scale.bands[i].low), arcAngle(scale, scale.bands[i].high),
+		canvas->fillArc(cx, cy, r + bandOut, r + bandIn, arcAngle(scale, scale.bands[i].low), arcAngle(scale, scale.bands[i].high),
 			rgb565(scale.bands[i].colour));
 	}
 	if (!isnan(scale.redLine)) {
 		float a = arcAngle(scale, scale.redLine) * DEG_TO_RAD;
-		drawThickLine(cx + (r - 2) * cosf(a), cy + (r - 2) * sinf(a), cx + (r + 13) * cosf(a), cy + (r + 13) * sinf(a), 4,
-			rgb565(GAUGE_RED_COLOUR));
+		drawThickLine(cx + (r - 2) * cosf(a), cy + (r - 2) * sinf(a), cx + (r + bandOut) * cosf(a), cy + (r + bandOut) * sinf(a),
+			small ? 2 : 4, rgb565(GAUGE_RED_COLOUR));
 	}
 	if (has) {
 		float a = arcAngle(scale, value) * DEG_TO_RAD;
 		float c = cosf(a), s = sinf(a);
 		int tipX = cx + (r - 3) * c, tipY = cy + (r - 3) * s;
-		float baseX = cx + (r - 17) * c, baseY = cy + (r - 17) * s;
-		int x1 = baseX - s * 7, y1 = baseY + c * 7, x2 = baseX + s * 7, y2 = baseY - c * 7;
+		float baseX = cx + (r - 3 - pointerLength) * c, baseY = cy + (r - 3 - pointerLength) * s;
+		int x1 = baseX - s * pointerHalf, y1 = baseY + c * pointerHalf, x2 = baseX + s * pointerHalf, y2 = baseY - c * pointerHalf;
 		canvas->fillTriangle(tipX, tipY, x1, y1, x2, y2, rgb565(levelPointer(level)));
 		canvas->drawTriangle(tipX, tipY, x1, y1, x2, y2, rgb565(OUTLINE_COLOUR));
 	}
-	textCentreAt(&FreeSans7pt7b, cx, cy - 26, label, rgb565(TAPE_TEXT_COLOUR));
+	// the name above the box (under it on the small gauge: no room inside its arc)
+	textCentreAt(&FreeSans7pt7b, cx, small ? cy + boxHalfHeight + 13 : cy - boxHalfHeight - 8, label, rgb565(TAPE_TEXT_COLOUR));
 
-	roundBox(cx - ARC_BOX_HALF_WIDTH, cy - ARC_BOX_HALF_HEIGHT, cx + ARC_BOX_HALF_WIDTH, cy + ARC_BOX_HALF_HEIGHT, 4,
-		levelFill(level), LINE_COLOUR, 2);
+	roundBox(cx - boxHalfWidth, cy - boxHalfHeight, cx + boxHalfWidth, cy + boxHalfHeight, 4, levelFill(level), LINE_COLOUR,
+		small ? 1 : 2);
 	uint16_t digits = rgb565(levelDigits(level));
+	const GFXfont *font = small ? &FreeSans12pt7b : &FreeSansBold18pt7b;
 	if (!flashedOff) {
-		textMidAt(&FreeSansBold18pt7b, unit[0] ? cx - 8 : cx, cy, text, digits);
+		textMidAt(font, unit[0] ? cx - (small ? 6 : 8) : cx, cy, text, digits);
 	}
 	if (unit[0]) {
-		textRightAt(&FreeSans7pt7b, cx + ARC_BOX_HALF_WIDTH - 4, cy + 13, unit, level ? digits : rgb565(TAPE_TEXT_COLOUR));
+		textRightAt(&FreeSans7pt7b, cx + boxHalfWidth - 3, cy + boxHalfHeight - (small ? 4 : 5), unit,
+			level ? digits : rgb565(TAPE_TEXT_COLOUR));
 	}
 }
 
@@ -359,13 +371,13 @@ void drawEngineTop() {
 	} else {
 		snprintf(text, sizeof(text), "---");
 	}
-	drawArcGauge(MAP_ARC_X, ENGINE_ARC_Y, MAP_SCALE, engine.hasMap, engine.map, "MAP", text, "IN", 0, false);
+	drawArcGauge(MAP_ARC_X, ENGINE_ARC_Y, MAP_ARC_RADIUS, true, MAP_SCALE, engine.hasMap, engine.map, "MAP", text, "IN", 0, false);
 	if (engine.hasRpm) {
 		snprintf(text, sizeof(text), "%d", (int)lroundf(engine.rpm / 10) * 10);
 	} else {
 		snprintf(text, sizeof(text), "----");
 	}
-	drawArcGauge(RPM_ARC_X, ENGINE_ARC_Y, RPM_SCALE, engine.hasRpm, engine.rpm, "RPM", text, "", alarmNow[ALARM_RPM],
+	drawArcGauge(RPM_ARC_X, ENGINE_ARC_Y, RPM_ARC_RADIUS, false, RPM_SCALE, engine.hasRpm, engine.rpm, "RPM", text, "", alarmNow[ALARM_RPM],
 		alarmFlashedOff(ALARM_RPM, 1));
 	engineRule(ENGINE_RULE_TOP);
 }
