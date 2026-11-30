@@ -53,9 +53,10 @@
 #include "FreeSans18pt7b.h"
 #include "FreeSans14pt7b.h"		// heading tape labels (made for this sketch, see the file)
 #include "FreeSans7pt7b.h"			// small labels in the information strip (made for this sketch, see the file)
-#include <Adafruit_seesaw.h>		// the rotary encoder (Adafruit seesaw encoder on the STEMMA QT port)
+#include <Adafruit_seesaw.h>
+#include <Preferences.h>				// settings kept in the ESP32's flash (the pitch offset)		// the rotary encoder (Adafruit seesaw encoder on the STEMMA QT port)
 
-#define VERSION "1.0.84"
+#define VERSION "1.0.85"
 
 /*****************************************************************************
  * Defines to help with debugging
@@ -261,6 +262,15 @@ static SemaphoreHandle_t bufferFreeSemaphore = NULL;
 #define AIRCRAFT_LINE_HALF	2		// yellow lines are 2 x 2 + 1 = 5 pixels wide
 #define AIRCRAFT_EDGE		2		// black edge round the yellow
 #define AIRCRAFT_DOT		4		// radius of the yellow dot
+
+// Pitch attitude offset (as the Pi EFIS's pitchOffset.mjs, G5 2.1.7): the
+// knob moves the aircraft symbol up or down, as on a mechanical attitude
+// indicator. The horizon and the pitch ladder do not move. Kept in the
+// ESP32's flash, written PITCH_OFFSET_SAVE_MS after the last change (the Pi
+// EFIS keeps its own on the Pi; sharing them over CAN is planned).
+#define PITCH_OFFSET_STEP		0.5		// degrees a click
+#define PITCH_OFFSET_MAX		5.0		// degrees either way
+#define PITCH_OFFSET_SAVE_MS	2000
 
 //----------------------------------------------------------------------------
 // Airspeed tape, on the left, hugging the edge of the display (as the GI 275).
@@ -661,6 +671,12 @@ static KnobItem knobItem = ITEM_QNH;	// the selected item
 static bool knobEditing = false;		// true while the knob changes it
 static bool syncPending = false;		// a long press is held: the item's value flashes
 
+// The pitch offset, degrees, + moves the aircraft symbol up (see
+// PITCH_OFFSET_STEP), and when it last changed (0 = saved)
+static float pitchOffset = 0.0;
+static uint32_t pitchOffsetChanged = 0;
+static Preferences preferences;
+
 //----------------------------------------------------------------------------
 // Rates worked out on the display (see updateTrends())
 //----------------------------------------------------------------------------
@@ -791,6 +807,10 @@ void setup() {
 	altBoxCanvas = new Arduino_Canvas(ALT_BOX_CANVAS_W, ALT_BOX_CANVAS_H, nullptr);
 	altBoxCanvas->begin(GFX_SKIP_OUTPUT_BEGIN);
 
+	// The pitch offset, as it was last set
+	preferences.begin("BackupEFIS", false);
+	pitchOffset = constrain(preferences.getFloat("pitchOffset", 0.0), -PITCH_OFFSET_MAX, PITCH_OFFSET_MAX);
+
 	// The pitch ladder labels, drawn once with their outlines (see
 	// preparePitchLabels()), and the shaded slip ball
 	preparePitchLabels();
@@ -846,6 +866,7 @@ void loop() {
 	readKnob();
 	qnhService();
 	updateAltitudeAlert();
+	savePitchOffset();
 
 	// Draw the whole picture into the canvas, back to front
 	uint32_t startMicros = micros();
@@ -1725,19 +1746,97 @@ void drawAircraftSymbol() {
 
 	uint16_t yellow = rgb565(POINTER_COLOUR);
 	uint16_t black = rgb565(OUTLINE_COLOUR);
+	uint16_t cyan = rgb565(SETTING_COLOUR);
 
-	// First the black edge, then the yellow on top
-	for (int pass = 0; pass < 2; pass++) {
-		uint16_t colour = (pass == 0) ? black : yellow;
-		int half = (pass == 0) ? AIRCRAFT_LINE_HALF + AIRCRAFT_EDGE : AIRCRAFT_LINE_HALF;
+	// Moved up or down by the pitch offset
+	const int y = CENTRE_Y - (int)lroundf(pitchOffset * PITCH_RATIO);
+
+	// When the knob has the pitch offset: a cyan line tight round the wings
+	// and the dot (as the Pi EFIS), 2 pixels when selected, 3 when editing
+	int cyanEdge = 0;
+	if (knobItem == ITEM_PITCH_OFFSET) {
+		cyanEdge = knobEditing ? 3 : 2;
+	}
+
+	// First the cyan (if any), then the black edge, then the yellow on top
+	for (int pass = 0; pass < 3; pass++) {
+		if (pass == 0 && cyanEdge == 0) {
+			continue;
+		}
+		uint16_t colour = (pass == 0) ? cyan : (pass == 1) ? black : yellow;
+		int extra = (pass == 0) ? AIRCRAFT_EDGE + cyanEdge : (pass == 1) ? AIRCRAFT_EDGE : 0;
+		int half = AIRCRAFT_LINE_HALF + extra;
 
 		for (int side = -1; side <= 1; side += 2) {
 			int innerX = CENTRE_X + side * AIRCRAFT_WING_INNER;
 			int outerX = CENTRE_X + side * AIRCRAFT_WING_OUTER;
-			roundLine(outerX, CENTRE_Y, innerX, CENTRE_Y, half, colour);				// the wing
-			roundLine(innerX, CENTRE_Y, innerX, CENTRE_Y + AIRCRAFT_LEG, half, colour);	// the leg
+			roundLine(outerX, y, innerX, y, half, colour);					// the wing
+			roundLine(innerX, y, innerX, y + AIRCRAFT_LEG, half, colour);	// the leg
 		}
-		canvas->fillCircle(CENTRE_X, CENTRE_Y, (pass == 0) ? AIRCRAFT_DOT + AIRCRAFT_EDGE : AIRCRAFT_DOT, colour);
+		canvas->fillCircle(CENTRE_X, y, AIRCRAFT_DOT + extra, colour);
+	}
+
+	//------------------------------------------------------------------------
+	// While selected or edited, the offset ("+2.0°") in cyan just below the
+	// right wing, right justified at the wing tip, on a darkened background
+	// (as the Pi EFIS, which has it right of the wing: here the altitude
+	// pointer box is there). Bold while editing.
+	//------------------------------------------------------------------------
+	if (cyanEdge > 0 && !valueFlashedOff(ITEM_PITCH_OFFSET)) {
+		char text[8];
+		if (pitchOffset > 0) {
+			snprintf(text, sizeof(text), "+%.1f", pitchOffset);
+		} else if (pitchOffset < 0) {
+			snprintf(text, sizeof(text), "-%.1f", -pitchOffset);
+		} else {
+			snprintf(text, sizeof(text), "0.0");
+		}
+		canvas->setFont(&FreeSans12pt7b);
+		int16_t bx, by;
+		uint16_t bw, bh;
+		canvas->getTextBounds("+5.0", 0, 0, &bx, &by, &bw, &bh);		// the widest, so the box never changes
+		const int degreeSpace = 6;
+		const int right = CENTRE_X + AIRCRAFT_WING_OUTER + AIRCRAFT_EDGE;
+		const int top = y + AIRCRAFT_LINE_HALF + AIRCRAFT_EDGE + 6;
+		const int boxLeft = right - bw - degreeSpace - 8;
+		for (int row = top; row <= top + bh + 6; row++) {
+			darkenRow(row, boxLeft, right);
+		}
+		int textRight = right - degreeSpace - 3;
+		int baseline = top + 3 - by;
+		canvas->setTextColor(cyan);
+		canvas->setCursor(textRight - textAdvance(&FreeSans12pt7b, text), baseline);
+		canvas->print(text);
+		if (knobEditing) {
+			canvas->setCursor(textRight - textAdvance(&FreeSans12pt7b, text) + 1, baseline);	// bold: twice, a pixel apart
+			canvas->print(text);
+		}
+		canvas->drawCircle(textRight + 4, top + 5, 2, cyan);			// the degree sign
+	}
+}
+
+/*****************************************************************************
+ * Set the pitch offset (rounded to PITCH_OFFSET_STEP, kept within
+ * PITCH_OFFSET_MAX); it is saved a moment later (savePitchOffset)
+ *****************************************************************************/
+void setPitchOffset(float degrees) {
+	degrees = constrain(roundf(degrees / PITCH_OFFSET_STEP) * PITCH_OFFSET_STEP, -PITCH_OFFSET_MAX, PITCH_OFFSET_MAX);
+	if (degrees != pitchOffset) {
+		pitchOffset = degrees;
+		pitchOffsetChanged = max(millis(), 1UL);
+	}
+}
+
+// Called once a frame: write the pitch offset to the flash once it has not
+// changed for PITCH_OFFSET_SAVE_MS (so turning the knob does not write it at
+// every click)
+void savePitchOffset() {
+	if (pitchOffsetChanged != 0 && millis() - pitchOffsetChanged >= PITCH_OFFSET_SAVE_MS) {
+		preferences.putFloat("pitchOffset", pitchOffset);
+		pitchOffsetChanged = 0;
+#ifdef DEBUG
+		Serial.printf("%.1f s: pitch offset %.1f saved\n", millis() / 1000.0, pitchOffset);
+#endif
 	}
 }
 

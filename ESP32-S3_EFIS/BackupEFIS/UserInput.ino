@@ -39,7 +39,7 @@
 
 // The ring of items, in the Pi EFIS's order (it also has the brightness
 // after the QNH)
-const KnobItem KNOB_RING[] = { ITEM_QNH, ITEM_HEADING_BUG, ITEM_ALTITUDE_BUG };
+const KnobItem KNOB_RING[] = { ITEM_QNH, ITEM_HEADING_BUG, ITEM_ALTITUDE_BUG, ITEM_PITCH_OFFSET };
 const int KNOB_RING_SIZE = sizeof(KNOB_RING) / sizeof(KNOB_RING[0]);
 
 // The knob's state
@@ -85,6 +85,9 @@ void adjustItem(KnobItem item, int clicks, bool fast) {
 			altitudeBug = constrain(altitudeBug + clicks * (fast ? 100 : 25), -1000.0f, 12500.0f);
 			resetAltitudeAlert();
 			break;
+		case ITEM_PITCH_OFFSET:
+			setPitchOffset(pitchOffset + clicks * PITCH_OFFSET_STEP);
+			break;
 		default:
 			break;
 	}
@@ -96,6 +99,7 @@ bool canSync(KnobItem item) {
 		case ITEM_QNH:          return groundQnhFromGps() > 0;	// on the ground with a good GPS fix
 		case ITEM_HEADING_BUG:  return valid.heading;
 		case ITEM_ALTITUDE_BUG: return valid.altitude;
+		case ITEM_PITCH_OFFSET: return true;					// centres the symbol
 		default:                return false;
 	}
 }
@@ -114,6 +118,9 @@ void syncItem(KnobItem item) {
 			altitudeBug = constrain(lroundf(altitude / 100) * 100, -1000L, 12500L);
 			altitudeBugSet = true;
 			resetAltitudeAlert();
+			break;
+		case ITEM_PITCH_OFFSET:
+			setPitchOffset(0);
 			break;
 		default:
 			break;
