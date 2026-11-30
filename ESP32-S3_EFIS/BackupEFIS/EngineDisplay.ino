@@ -34,9 +34,9 @@
 // on the left
 #define ENGINE_ARC_Y			150		// centre of the MAP and RPM arcs
 #define RPM_ARC_RADIUS			105
-#define RPM_ARC_X				290
+#define RPM_ARC_X				294		// (MAP and RPM far enough apart that their pointers clear each other with the engine off)
 #define MAP_ARC_RADIUS			54
-#define MAP_ARC_X				118
+#define MAP_ARC_X				112
 #define MAP_ARC_RISE			17		// the MAP arc sits this much higher than its box, its name inside it; its ends are level with the RPM arc's
 #define ARC_START_DEGREES		200.0	// clockwise from 3 o'clock: lower left, over the top, to lower right
 #define ARC_END_DEGREES			340.0
@@ -164,8 +164,8 @@ uint32_t levelPointer(int level) {
 
 /*****************************************************************************
  * An arc gauge (MAP, RPM), as the GI 275's top band in the EFIS colours: the
- * scale line, its coloured bands just outside it, a red line, a pointer
- * inside the line, the name, and the value in a box like the EFIS's airspeed
+ * scale line, its coloured bands just inside it with the ticks over them, a
+ * red line, a pointer outside the line pointing in (as the oil gauges'), the name, and the value in a box like the EFIS's airspeed
  * and altitude boxes. "has" false: dashes and no pointer.
  *****************************************************************************/
 float arcAngle(const GaugeScale &scale, float value) {
@@ -176,25 +176,25 @@ float arcAngle(const GaugeScale &scale, float value) {
 void drawArcGauge(int cx, int boxY, int r, bool small, const GaugeScale &scale, bool has, float value, const char *label,
 		const char *text, const char *unit, int level, bool flashedOff) {
 	// the small gauge (MAP) has everything about half the size
-	const int bandIn = small ? 3 : 6, bandOut = small ? 7 : 13;
+	const int bandOuter = 3, bandInner = small ? 8 : 15;		// the bands, this far inside the scale line
 	const int pointerLength = small ? 12 : 16, pointerHalf = small ? 7 : 9;		// RPM: the size of the oil gauges' pointers
 	const int boxHalfWidth = small ? SMALL_BOX_HALF_WIDTH : ARC_BOX_HALF_WIDTH;
 	const int boxHalfHeight = small ? SMALL_BOX_HALF_HEIGHT : ARC_BOX_HALF_HEIGHT;
 	const int cy = small ? boxY - MAP_ARC_RISE : boxY;		// the arc's centre
 	canvas->fillArc(cx, cy, r, r - 1, ARC_START_DEGREES, ARC_END_DEGREES, rgb565(LINE_COLOUR));
 	for (int i = 0; i < scale.bandCount; i++) {
-		canvas->fillArc(cx, cy, r + bandOut, r + bandIn, arcAngle(scale, scale.bands[i].low), arcAngle(scale, scale.bands[i].high),
+		canvas->fillArc(cx, cy, r - bandOuter, r - bandInner, arcAngle(scale, scale.bands[i].low), arcAngle(scale, scale.bands[i].high),
 			rgb565(scale.bands[i].colour));
 	}
-	// ticks inside the scale line, the numbered ones longer, their numbers
-	// inside them (past the pointer's triangle: only its line crosses them)
+	// ticks inside the scale line, over the bands, the numbered ones longer, their numbers
+	// inside them
 	if (scale.tickEvery > 0) {
 		uint16_t white = rgb565(LINE_COLOUR);
 		for (float v = scale.low; v <= scale.high + 0.5; v += scale.tickEvery) {
 			bool numbered = scale.labelEvery > 0 && fmodf(v - scale.low + 0.5, scale.labelEvery) < 1;
 			float a = arcAngle(scale, v) * DEG_TO_RAD;
 			float c = cosf(a), s = sinf(a);
-			int length = numbered ? 11 : 6;
+			int length = numbered ? 17 : 11;
 			drawThickLine(cx + (r - 1) * c, cy + (r - 1) * s, cx + (r - length) * c, cy + (r - length) * s, 2, white);
 			if (numbered) {
 				char number[6];
@@ -205,7 +205,7 @@ void drawArcGauge(int cx, int boxY, int r, bool small, const GaugeScale &scale, 
 	}
 	if (!isnan(scale.redLine)) {
 		float a = arcAngle(scale, scale.redLine) * DEG_TO_RAD;
-		drawThickLine(cx + (r - 2) * cosf(a), cy + (r - 2) * sinf(a), cx + (r + bandOut) * cosf(a), cy + (r + bandOut) * sinf(a),
+		drawThickLine(cx + (r + 2) * cosf(a), cy + (r + 2) * sinf(a), cx + (r - bandInner - 2) * cosf(a), cy + (r - bandInner - 2) * sinf(a),
 			small ? 2 : 4, rgb565(GAUGE_RED_COLOUR));
 	}
 	if (has) {
@@ -217,16 +217,9 @@ void drawArcGauge(int cx, int boxY, int r, bool small, const GaugeScale &scale, 
 				lroundf(cx + base * c - half * s), lroundf(cy + base * s + half * c),
 				lroundf(cx + base * c + half * s), lroundf(cy + base * s - half * c), colour);
 		};
-		const float tip = r - 3, base = tip - pointerLength;
-		uint16_t colour = rgb565(levelPointer(level));
-		// a black edge outside it, so the ticks do not run into it
-		triangle(tip + 2, base - 2, pointerHalf + 3, rgb565(OUTLINE_COLOUR));
-		if (!small) {
-			// RPM: a line in from the base, so it is easier to see
-			drawThickLine(lroundf(cx + base * c), lroundf(cy + base * s), lroundf(cx + (base - 14) * c),
-				lroundf(cy + (base - 14) * s), 4, colour);
-		}
-		triangle(tip, base, pointerHalf, colour);
+		// outside the scale line, pointing in at it (as the oil gauges')
+		const float tip = r + 2;
+		triangle(tip, tip + pointerLength, pointerHalf, rgb565(levelPointer(level)));
 	}
 	// the name above the box, in the size of the bottom row's digits
 	textCentreAt(&FreeSans12pt7b, cx, boxY - boxHalfHeight - (small ? 4 : 7), label, rgb565(TAPE_TEXT_COLOUR));
