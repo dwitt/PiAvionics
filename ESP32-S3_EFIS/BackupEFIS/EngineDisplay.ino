@@ -37,7 +37,7 @@
 #define RPM_ARC_X				290
 #define MAP_ARC_RADIUS			40
 #define MAP_ARC_X				118
-#define MAP_ARC_RISE			18		// the MAP arc sits this much higher than its box, its name inside it
+#define MAP_ARC_RISE			22		// the MAP arc sits this much higher than its box, its name inside it; its ends are level with the RPM arc's
 #define ARC_START_DEGREES		200.0	// clockwise from 3 o'clock: lower left, over the top, to lower right
 #define ARC_END_DEGREES			340.0
 #define ARC_BOX_HALF_WIDTH		52		// the value box in the RPM arc
