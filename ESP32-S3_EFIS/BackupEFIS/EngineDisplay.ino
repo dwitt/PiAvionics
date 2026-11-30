@@ -32,12 +32,15 @@
 //----------------------------------------------------------------------------
 // RPM matters more than MAP: a large RPM arc, and a MAP arc about half its size
 // on the left
-#define ENGINE_ARC_Y			150		// centre of the MAP and RPM arcs
-#define RPM_ARC_RADIUS			105
-#define RPM_ARC_X				294		// (MAP and RPM far enough apart that their pointers clear each other with the engine off)
+#define RPM_ARC_Y				156		// centre of the RPM arc and its box
+#define RPM_ARC_RADIUS			120
+#define RPM_ARC_X				282
+// MAP is low and to the left, so that with the engine off (MAP at about 30,
+// to the right of its arc) its pointer is below the RPM pointer at 0
+#define MAP_BOX_Y				164		// centre of the MAP box
+#define MAP_ARC_DROP			4		// the MAP arc's centre is this much below its box's: the box and name are inside the arc
 #define MAP_ARC_RADIUS			54
-#define MAP_ARC_X				112
-#define MAP_ARC_RISE			17		// the MAP arc sits this much higher than its box, its name inside it; its ends are level with the RPM arc's
+#define MAP_ARC_X				94
 #define ARC_START_DEGREES		200.0	// clockwise from 3 o'clock: lower left, over the top, to lower right
 #define ARC_END_DEGREES			340.0
 #define ARC_BOX_HALF_WIDTH		52		// the value box in the RPM arc
@@ -180,7 +183,7 @@ void drawArcGauge(int cx, int boxY, int r, bool small, const GaugeScale &scale, 
 	const int pointerLength = small ? 12 : 16, pointerHalf = small ? 7 : 9;		// RPM: the size of the oil gauges' pointers
 	const int boxHalfWidth = small ? SMALL_BOX_HALF_WIDTH : ARC_BOX_HALF_WIDTH;
 	const int boxHalfHeight = small ? SMALL_BOX_HALF_HEIGHT : ARC_BOX_HALF_HEIGHT;
-	const int cy = small ? boxY - MAP_ARC_RISE : boxY;		// the arc's centre
+	const int cy = small ? boxY + MAP_ARC_DROP : boxY;		// the arc's centre
 	canvas->fillArc(cx, cy, r, r - 1, ARC_START_DEGREES, ARC_END_DEGREES, rgb565(LINE_COLOUR));
 	for (int i = 0; i < scale.bandCount; i++) {
 		canvas->fillArc(cx, cy, r - bandOuter, r - bandInner, arcAngle(scale, scale.bands[i].low), arcAngle(scale, scale.bands[i].high),
@@ -402,13 +405,13 @@ void drawEngineTop() {
 	} else {
 		snprintf(text, sizeof(text), "---");
 	}
-	drawArcGauge(MAP_ARC_X, ENGINE_ARC_Y, MAP_ARC_RADIUS, true, MAP_SCALE, engine.hasMap, engine.map, "MAP", text, "IN", 0, false);
+	drawArcGauge(MAP_ARC_X, MAP_BOX_Y, MAP_ARC_RADIUS, true, MAP_SCALE, engine.hasMap, engine.map, "MAP", text, "IN", 0, false);
 	if (engine.hasRpm) {
 		snprintf(text, sizeof(text), "%d", (int)lroundf(engine.rpm / 10) * 10);
 	} else {
 		snprintf(text, sizeof(text), "----");
 	}
-	drawArcGauge(RPM_ARC_X, ENGINE_ARC_Y, RPM_ARC_RADIUS, false, RPM_SCALE, engine.hasRpm, engine.rpm, "RPM", text, "", alarmNow[ALARM_RPM],
+	drawArcGauge(RPM_ARC_X, RPM_ARC_Y, RPM_ARC_RADIUS, false, RPM_SCALE, engine.hasRpm, engine.rpm, "RPM", text, "", alarmNow[ALARM_RPM],
 		alarmFlashedOff(ALARM_RPM, 1));
 	engineRule(ENGINE_RULE_TOP);
 }
