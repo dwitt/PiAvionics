@@ -16,7 +16,8 @@
  *    - Annunciations: short warnings (red) and cautions (amber) in a stack at
  *      the bottom of the attitude area, warnings at the top. A new one flashes
  *      for 5 s, then stays steady. ENGINE (red or amber) for an engine alarm
- *      or caution from the engine pages' data (EngineData.ino).
+ *      or caution from the engine pages' data (EngineData.ino), and amber for
+ *      a failed sender or the RDAC lost.
  *
  * The heartbeat layout (Protocol/can_messages.yaml 0x701): byte 0 module
  * number, 1-3 version, 4 state (0 starting, 1 OK, 2 degraded, 3 failed),
@@ -134,6 +135,7 @@ bool moduleMissing(int number) {
 void updateStatus() {
 	uint32_t now = millis();
 	bool active[ANN_COUNT] = {};
+	bool busQuiet = false;		// nothing on the bus, or the frames have only just come back
 
 #ifdef SIMULATE
 	aligning = false;
@@ -194,10 +196,12 @@ void updateStatus() {
 		// Nothing on the bus at all (or the bridge from the Mac stopped):
 		// everything has failed, and this says why
 		active[ANN_NO_DATA] = true;
+		busQuiet = true;
 		dataBackAt = 0;
 	} else if (dataBackAt == 0 || now - dataBackAt < DATA_BACK_QUIET_MS) {
 		// The frames have only just started arriving: wait for the first of
 		// each before announcing anything missing
+		busQuiet = true;
 		if (dataBackAt == 0) dataBackAt = stampFor(true);
 	} else {
 		// AIR module
@@ -243,10 +247,12 @@ void updateStatus() {
 #endif
 
 	// An engine alarm or caution (EngineData.ino): ENGINE in red or amber, so
-	// the pilot knows to switch to the engine pages (a hold of the knob)
+	// the pilot knows to switch to the engine pages (a hold of the knob). Amber
+	// too for a failed sender or the RDAC lost (but not with NO DATA, which
+	// says it already)
 	int engineLevel = engineAlertLevel();
 	active[ANN_ENGINE] = (engineLevel == 2);
-	active[ANN_ENGINE_CAUTION] = (engineLevel == 1);
+	active[ANN_ENGINE_CAUTION] = (engineLevel == 1) || (engineLevel == 0 && !busQuiet && engineDataFault());
 
 	// Note when each one came on (it flashes for FLASH_SECONDS); one that went
 	// away flashes again if it comes back

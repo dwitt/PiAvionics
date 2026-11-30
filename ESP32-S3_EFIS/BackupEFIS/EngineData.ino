@@ -496,6 +496,17 @@ bool alarmFlashedOff(int first, int count) {
 	return false;
 }
 
+// Something is wrong with the engine data, for the EFIS's amber ENGINE: the
+// RDAC lost, or a failed sender (not in the first 10 s after power-up)
+bool engineDataFault() {
+	if (millis() < ENGINE_INHIBIT_MS) return false;
+	if (!engine.rdac) return true;
+	for (int i = 0; i < SENDER_CHANNELS; i++) {
+		if (senderFailed[i]) return true;
+	}
+	return false;
+}
+
 // The worst engine alert, for the EFIS's ENGINE annunciation: 0 none,
 // 1 caution, 2 alarm
 int engineAlertLevel() {
