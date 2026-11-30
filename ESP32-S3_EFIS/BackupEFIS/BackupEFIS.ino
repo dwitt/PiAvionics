@@ -55,7 +55,7 @@
 #include "FreeSans7pt7b.h"			// small labels in the information strip (made for this sketch, see the file)
 #include <Adafruit_seesaw.h>		// the rotary encoder (Adafruit seesaw encoder on the STEMMA QT port)
 
-#define VERSION "1.0.82"
+#define VERSION "1.0.83"
 
 /*****************************************************************************
  * Defines to help with debugging
@@ -817,16 +817,18 @@ void loop() {
 	lastFrameMicros = now;
 #endif
 
+#ifdef SERIAL_CAN_BRIDGE
+	readBridgeFrames();			// CAN frames (and, with DEBUG, knob commands) from the Mac
+#endif
 #ifdef SIMULATE
-	simulateData();
-#elif defined(SERIAL_CAN_BRIDGE)
-	readBridgeFrames();
+	simulateData();				// (after the frames, so the simulation wins)
 #endif
 	updateValidity();
 	updateStatus();
 	updateTrends();
 	readKnob();
 	qnhService();
+	updateAltitudeAlert();
 
 	// Draw the whole picture into the canvas, back to front
 	uint32_t startMicros = micros();
@@ -1070,8 +1072,82 @@ void updateTrends() {
 
 // (The knob is read by readKnob(), see UserInput.ino)
 
-// Altitude alerting is reset when the altitude bug changes (step 3 fills it in)
+/*****************************************************************************
+ * Altitude alerting (as the Pi EFIS's selectedAltitudeDisplay.mjs, G5
+ * 2.1.3.2, GI 275 2.2): the selected altitude's value flashes for 5 s on
+ * coming within 1000 ft of the altitude bug, and again within 200 ft (it is
+ * captured). After that, leaving the +/-200 ft band turns the value amber and
+ * it flashes for 5 s; it stays amber until back within the band (less 20 ft,
+ * for the altimeter's noise). A new bug resets it: the stages already passed
+ * at the current altitude do not flash.
+ *****************************************************************************/
+#define ALERT_FAR				1000	// feet: coming within this of the bug, the value flashes
+#define ALERT_BAND				200		// feet: within this, flash again (captured); leaving it after, amber
+#define ALERT_HYSTERESIS		20		// feet: back inside the band only within ALERT_BAND less this
+#define ALERT_FLASH_MS			5000
+#define ALERT_FLASH_PERIOD_MS	500		// one on/off cycle of the flash
+
+enum AlertStage { ALERT_UNKNOWN, ALERT_STAGE_FAR, ALERT_STAGE_NEAR, ALERT_CAPTURED, ALERT_DEVIATED };
+static AlertStage alertStage = ALERT_UNKNOWN;
+static uint32_t alertFlashUntil = 0;		// millis()
+
+// A new bug: start the alerter again
 void resetAltitudeAlert() {
+	alertStage = ALERT_UNKNOWN;
+	alertFlashUntil = 0;
+}
+
+// Called once a frame
+void updateAltitudeAlert() {
+	if (!altitudeBugSet || !valid.altitude) {
+		return;
+	}
+	uint32_t now = millis();
+	float away = fabsf(altitude - altitudeBug);
+	AlertStage before = alertStage;
+	switch (alertStage) {
+		case ALERT_UNKNOWN:
+			// work out where we are, without flashing
+			alertStage = (away <= ALERT_BAND) ? ALERT_CAPTURED : (away <= ALERT_FAR) ? ALERT_STAGE_NEAR : ALERT_STAGE_FAR;
+			break;
+		case ALERT_STAGE_FAR:
+			if (away <= ALERT_FAR) {
+				alertStage = (away <= ALERT_BAND) ? ALERT_CAPTURED : ALERT_STAGE_NEAR;
+				alertFlashUntil = now + ALERT_FLASH_MS;
+			}
+			break;
+		case ALERT_STAGE_NEAR:
+			if (away <= ALERT_BAND) {
+				alertStage = ALERT_CAPTURED;
+				alertFlashUntil = now + ALERT_FLASH_MS;
+			} else if (away > ALERT_FAR) {
+				alertStage = ALERT_STAGE_FAR;		// moved away again: the 1000 ft flash comes again
+			}
+			break;
+		case ALERT_CAPTURED:
+			if (away > ALERT_BAND) {
+				alertStage = ALERT_DEVIATED;
+				alertFlashUntil = now + ALERT_FLASH_MS;
+			}
+			break;
+		case ALERT_DEVIATED:
+			if (away <= ALERT_BAND - ALERT_HYSTERESIS) {
+				alertStage = ALERT_CAPTURED;
+				alertFlashUntil = 0;
+			}
+			break;
+	}
+#ifdef DEBUG
+	if (alertStage != before) {
+		Serial.printf("%.1f s: altitude alert stage %d (altitude %.0f, bug %.0f)\n", now / 1000.0, (int)alertStage, altitude, altitudeBug);
+	}
+#endif
+}
+
+// True while the altitude alert has the value in the "off" half of its flash
+bool altitudeAlertFlashedOff() {
+	uint32_t now = millis();
+	return (int32_t)(alertFlashUntil - now) > 0 && (now % ALERT_FLASH_PERIOD_MS) >= ALERT_FLASH_PERIOD_MS / 2;
 }
 
 /*****************************************************************************
@@ -3044,9 +3120,11 @@ void drawBugBoxes() {
 	if (!altitudeBugSet) {
 		snprintf(text, sizeof(text), "----");		// not set yet
 	}
-	if (valueFlashedOff(ITEM_ALTITUDE_BUG)) {
-		text[0] = 0;								// a long press is held: the value flashes
+	if (valueFlashedOff(ITEM_ALTITUDE_BUG) || altitudeAlertFlashedOff()) {
+		text[0] = 0;								// a long press is held, or the altitude alert: the value flashes
 	}
+	// amber when the altitude has left the band round the bug (altitude alerting)
+	canvas->setTextColor(alertStage == ALERT_DEVIATED ? rgb565(CAUTION_COLOUR) : cyan);
 	symbolLeft = valueAndSymbolRight(text, rightVisible - 5, symbolWidth, midY, 0);	// right justified too
 	int symbolRight = symbolLeft + symbolWidth - 1;
 	drawSideBug(symbolLeft + symbolNotch, midY, false, symbolHalf, symbolNotch,
