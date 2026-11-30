@@ -55,7 +55,7 @@
 #include "FreeSans7pt7b.h"			// small labels in the information strip (made for this sketch, see the file)
 #include <Adafruit_seesaw.h>		// the rotary encoder (Adafruit seesaw encoder on the STEMMA QT port)
 
-#define VERSION "1.0.83"
+#define VERSION "1.0.84"
 
 /*****************************************************************************
  * Defines to help with debugging
@@ -280,6 +280,23 @@ static SemaphoreHandle_t bufferFreeSemaphore = NULL;
 #define SPEED_MINOR_PAST	5		// a 5 knot tick sticks out this far past the strip
 #define SPEED_MAJOR_PAST	16		// a 10 knot tick sticks out this far past the strip
 #define SPEED_LABEL_PAST	22		// labels (every 20 knots) start this far past the strip
+
+// V-speed tags (as the Pi EFIS's airspeedRibbon.mjs, G5 2.1.1.3): a cyan
+// letter in a black flag with a cyan edge, its point at the inner side of the
+// tape band, pointing at the speed. 15 pixels high, so the tags for Vx and Vy
+// (4 knots, 15 pixels apart) just touch. The speeds are the Pi EFIS's
+// defaults (aircraft_settings.py, David's Sonex) until they can come over CAN.
+#define VSPEED_TAG_HEIGHT	15
+#define VSPEED_TAG_POINT	5		// length of the point
+#define VSPEED_TAG_WIDTH	19		// from the point to the flag's far side
+struct VSpeed { char letter; int knots; };
+const VSpeed VSPEEDS[] = {
+	{ 'R', 52 },		// rotation
+	{ 'G', 61 },		// best glide
+	{ 'X', 70 },		// best angle of climb
+	{ 'Y', 74 },		// best rate of climb
+};
+const int VSPEED_COUNT = sizeof(VSPEEDS) / sizeof(VSPEEDS[0]);
 #define SPEED_LABEL_EVERY	20		// knots between labels
 
 #define SPEED_BOX_LEFT		(SIDE_POINTER_EDGE_GAP + SPEED_BOX_NOTCH)	// pointer box, left edge (the notch points left from here)
@@ -1758,6 +1775,7 @@ void drawAirspeedTape() {
 	// Failed: the tape covered, a red X over it, and no pointer box
 	if (!valid.airspeed) {
 		drawFailedTape(true, "IAS");
+		drawVSpeedList();				// the V-speeds as a list instead (as the Pi EFIS)
 		return;
 	}
 
@@ -1853,6 +1871,17 @@ void drawAirspeedTape() {
 		uint16_t magenta = rgb565(TREND_COLOUR);
 		for (int y = fromY; y <= toY; y++) {
 			canvas->drawFastHLine(circleLeft(y) + SPEED_STRIP_WIDTH + 1, y, TREND_WIDTH, magenta);
+		}
+	}
+
+	//------------------------------------------------------------------------
+	// The V-speed tags (see VSPEED_TAG_HEIGHT), where all of a tag fits in the
+	// tape window
+	//------------------------------------------------------------------------
+	for (int i = 0; i < VSPEED_COUNT; i++) {
+		int y = (int)lroundf(speedToY(VSPEEDS[i].knots));
+		if (y - VSPEED_TAG_HEIGHT / 2 >= SPEED_TAPE_TOP && y + VSPEED_TAG_HEIGHT / 2 <= SPEED_TAPE_BOTTOM) {
+			drawVSpeedTag(CENTRE_X - tapeBandInner(y), y, VSPEEDS[i].letter);
 		}
 	}
 
@@ -3544,13 +3573,7 @@ void drawFailedTape(bool leftSide, const char *label) {
 	const int top = SPEED_TAPE_TOP;			// the two tape windows are the same height
 	const int bottom = SPEED_TAPE_BOTTOM;
 	for (int y = top; y <= bottom; y++) {
-		// the band's inner side on this row (as drawSkyAndGround)
-		float dy = y - CENTRE_Y;
-		int inner = 0;
-		if (fabsf(dy) < TAPE_BAND_INNER_RADIUS) {
-			inner = (int)sqrtf(TAPE_BAND_INNER_RADIUS * TAPE_BAND_INNER_RADIUS - dy * dy);
-		}
-		inner = max(inner, CENTRE_X - TAPE_BAND_CUT_X);
+		int inner = tapeBandInner(y);			// the band's inner side on this row
 		int edge = rowHalfWidth[y];
 		if (leftSide) {
 			canvas->drawFastHLine(CENTRE_X - edge, y, edge - inner, cover);
@@ -3648,4 +3671,76 @@ void memorySpeedTest() {
  *****************************************************************************/
 bool trackValid() {
 	return valid.gps && groundSpeed >= TRACK_MIN_SPEED;
+}
+
+/*****************************************************************************
+ * How far the inner side of the tape bands is from the middle of the display
+ * on row y: the arc of TAPE_BAND_INNER_RADIUS, or the vertical cut at
+ * TAPE_BAND_CUT_X where that is further out (as drawSkyAndGround)
+ *****************************************************************************/
+int tapeBandInner(int y) {
+	float dy = y - CENTRE_Y;
+	int inner = 0;
+	if (fabsf(dy) < TAPE_BAND_INNER_RADIUS) {
+		inner = (int)sqrtf(TAPE_BAND_INNER_RADIUS * TAPE_BAND_INNER_RADIUS - dy * dy);
+	}
+	return max(inner, CENTRE_X - TAPE_BAND_CUT_X);
+}
+
+/*****************************************************************************
+ * One V-speed tag: a black flag with a cyan edge, its point at (x, y) facing
+ * left (at the tape), and the letter in cyan in it, bold (drawn twice, a
+ * pixel apart: there is no bold small font)
+ *****************************************************************************/
+void drawVSpeedTag(int x, int y, char letter) {
+	uint16_t cyan = rgb565(SETTING_COLOUR);
+	uint16_t black = rgb565(OUTLINE_COLOUR);
+	const int half = VSPEED_TAG_HEIGHT / 2;
+	const int bodyLeft = x + VSPEED_TAG_POINT;
+	const int right = x + VSPEED_TAG_WIDTH;
+	canvas->fillRect(bodyLeft, y - half, right - bodyLeft + 1, 2 * half + 1, black);
+	canvas->fillTriangle(x, y, bodyLeft, y - half, bodyLeft, y + half, black);
+	canvas->drawLine(x, y, bodyLeft, y - half, cyan);
+	canvas->drawLine(x, y, bodyLeft, y + half, cyan);
+	canvas->drawFastHLine(bodyLeft, y - half, right - bodyLeft + 1, cyan);
+	canvas->drawFastHLine(bodyLeft, y + half, right - bodyLeft + 1, cyan);
+	canvas->drawFastVLine(right, y - half, 2 * half + 1, cyan);
+
+	char text[2] = { letter, 0 };
+	canvas->setFont(&FreeSans7pt7b);
+	int16_t bx, by;
+	uint16_t bw, bh;
+	canvas->getTextBounds(text, 0, 0, &bx, &by, &bw, &bh);
+	int textX = bodyLeft + (right - bodyLeft - bw) / 2 - bx;
+	int textY = y - bh / 2 - by;
+	canvas->setTextColor(cyan);
+	canvas->setCursor(textX, textY);
+	canvas->print(text);
+	canvas->setCursor(textX + 1, textY);
+	canvas->print(text);
+}
+
+/*****************************************************************************
+ * With the airspeed failed the tags cannot be placed: the V-speeds are listed
+ * at the foot of the tape instead, highest at the top, in cyan on black (as
+ * the Pi EFIS)
+ *****************************************************************************/
+void drawVSpeedList() {
+	const int lineHeight = 13;
+	const int bottom = SPEED_TAPE_BOTTOM - 4;
+	const int top = bottom - VSPEED_COUNT * lineHeight;
+	const int right = TAPE_BAND_CUT_X - 4;
+	const int left = right - 44;
+	canvas->fillRect(left, top - 3, right - left + 1, bottom - top + 5, rgb565(OUTLINE_COLOUR));
+	canvas->setFont(&FreeSans7pt7b);
+	canvas->setTextColor(rgb565(SETTING_COLOUR));
+	// highest speed first: the table is in rising order
+	for (int line = 0; line < VSPEED_COUNT; line++) {
+		const VSpeed &v = VSPEEDS[VSPEED_COUNT - 1 - line];
+		char text[12];
+		snprintf(text, sizeof(text), "V%c %d", v.letter, v.knots);
+		int baseline = top + (line + 1) * lineHeight - 2;
+		canvas->setCursor(left + 4, baseline);
+		canvas->print(text);
+	}
 }
