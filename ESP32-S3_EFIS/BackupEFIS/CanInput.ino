@@ -188,6 +188,9 @@ void handleCanFrame(uint16_t id, const uint8_t *b) {
 
 	} else if (id >= ID_HEARTBEAT_IMU && id <= ID_HEARTBEAT_GPS) {
 		heartbeatHeard(id - 0x700, b);			// see InstrumentStatus.ino
+
+	} else if (id >= 0x201 && id <= 0x209) {
+		handleRdacFrame(id, b);					// the engine (MGL RDAC XF), see EngineData.ino
 	}
 }
 
@@ -225,7 +228,11 @@ void readBridgeFrames() {
 		}
 #ifdef DEBUG
 		if (line[0] == '!') {
-			knobDebugCommand(line);		// the knob, worked from the Mac (UserInput.ino)
+			if (line[1] == 'e' || line[1] == 'h') {
+				engineDebugCommand(line);	// the engine simulation and hours (EngineData.ino)
+			} else {
+				knobDebugCommand(line);		// the knob, worked from the Mac (UserInput.ino)
+			}
 			continue;
 		}
 #endif

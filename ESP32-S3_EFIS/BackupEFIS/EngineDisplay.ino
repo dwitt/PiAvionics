@@ -1,0 +1,894 @@
+/*****************************************************************************
+ * EngineDisplay.ino - part of BackupEFIS (see VERSION in BackupEFIS.ino)
+ *
+ * The engine pages: a backup for the Blaze EMS-2 on the round display, as in
+ * ESP32-S3_EFIS/EngineDisplayProposal (the mock-ups there were drawn with
+ * these fonts and colours). A hold of the knob switches between the EFIS and
+ * these pages (UserInput.ino). Three pages, the knob's turn moving between
+ * them (the dots at the bottom show which):
+ *
+ *    1. Main: MAP and RPM arcs at the top (as the GI 275), the hottest EGT and
+ *       CHT and a pair of bars for each cylinder (EGT grey, CHT green; the two
+ *       scales are set so their red lines are at the same height, one dashed
+ *       red line for both), oil pressure and temperature on the right, volts,
+ *       flight time and amps in the bottom row, and the engine annunciations.
+ *    2. Cylinders: every EGT and CHT as a number and bigger bars, the spreads,
+ *       and lean mode (push to start: the peak of each EGT and the order they
+ *       peaked in; a long press starts it again, a push ends it).
+ *    3. Timers: flight time, engine hours, hours to the next oil change, UTC,
+ *       and the highest and lowest values of this flight. A push chooses a
+ *       timer to reset (the oil change, or this flight's values), a long
+ *       press resets it.
+ *
+ * Alerts as the EFIS and the Blaze: a caution is black digits on amber, an
+ * alarm white on red, flashing until the knob push acknowledges it. A new
+ * alert goes back to the main page. A failed sender has a red X over its
+ * gauge or bar, and with the RDAC lost everything is crossed out with ENGINE
+ * DATA (and NO ENGINE DATA in the annunciations).
+ *****************************************************************************/
+
+//----------------------------------------------------------------------------
+// Layout (pixels; the proposal's mock-ups)
+//----------------------------------------------------------------------------
+#define ENGINE_ARC_Y			142		// centre of the MAP and RPM arcs
+#define ENGINE_ARC_RADIUS		80
+#define MAP_ARC_X				148
+#define RPM_ARC_X				332
+#define ARC_START_DEGREES		200.0	// clockwise from 3 o'clock: lower left, over the top, to lower right
+#define ARC_END_DEGREES			340.0
+#define ARC_BOX_HALF_WIDTH		52		// the value box under each arc
+#define ARC_BOX_HALF_HEIGHT		18
+#define ENGINE_RULE_TOP			184		// grey lines across, above and below the middle band
+#define ENGINE_RULE_BOTTOM		362
+#define ENGINE_ROW_TOP			370		// the bottom row of boxes
+#define ENGINE_ROW_BOTTOM		402
+#define ENGINE_PILL_Y			420		// centre of the first annunciation (the second is 26 lower)
+#define ENGINE_PILL_GAP			26
+#define ENGINE_PILL_LINES		2		// room for two at the bottom of the circle
+#define ENGINE_DOTS_Y			471		// the page dots
+
+// Cylinder bar scales (degrees F): the bottom of each, and the red line at
+// the same height for both
+#define CHT_SCALE_LOW_F			100
+#define EGT_SCALE_LOW_F			700
+
+#define LONG_PRESS_FLASH_MS		125		// what a long press resets flashes on and off this fast (as the EFIS's sync)
+
+#define ENGINE_RULE_COLOUR		0x46464A
+#define EGT_BAR_COLOUR			0xBBBBBB	// the tape grey
+#define CHT_BAR_COLOUR			SPEED_GREEN_COLOUR
+#define GAUGE_RED_COLOUR		SPEED_RED_COLOUR
+#define GAUGE_YELLOW_COLOUR		SPEED_YELLOW_COLOUR
+
+enum EnginePage { PAGE_MAIN, PAGE_CYLINDERS, PAGE_TIMERS, ENGINE_PAGE_COUNT };
+static int enginePage = PAGE_MAIN;
+static bool timerChoosing = false;		// the timers page: choosing a timer to reset
+static int timerChoice = 0;				// 0 the oil change, 1 this flight's values
+static bool engineLongPending = false;	// a long press is held: what it resets flashes
+
+//----------------------------------------------------------------------------
+// The scales, in the units shown, from the limits in EngineData.ino
+//----------------------------------------------------------------------------
+const GaugeBand RPM_BANDS[] = {
+	{ 800, RPM_HIGH_CAUTION, SPEED_GREEN_COLOUR },
+	{ RPM_HIGH_CAUTION, RPM_HIGH_ALARM, GAUGE_YELLOW_COLOUR },
+};
+const GaugeScale RPM_SCALE = { 0, 4400, RPM_BANDS, 2, RPM_HIGH_ALARM };
+const GaugeScale MAP_SCALE = { 10, 32, nullptr, 0, NAN };
+const GaugeBand OILP_BANDS[] = {
+	{ 0, OILP_LOW_ALARM_BAR * 14.5038f, GAUGE_RED_COLOUR },
+	{ OILP_LOW_ALARM_BAR * 14.5038f, OILP_LOW_CAUTION_BAR * 14.5038f, GAUGE_YELLOW_COLOUR },
+	{ OILP_LOW_CAUTION_BAR * 14.5038f, 80, SPEED_GREEN_COLOUR },
+};
+const GaugeScale OILP_SCALE = { 0, 80, OILP_BANDS, 3, NAN };
+const GaugeBand OILT_BANDS[] = {
+	{ 160, OILT_HIGH_CAUTION_C * 1.8f + 32, SPEED_GREEN_COLOUR },	// 160 F: the manual's lowest for cruise
+	{ OILT_HIGH_CAUTION_C * 1.8f + 32, OILT_HIGH_ALARM_C * 1.8f + 32, GAUGE_YELLOW_COLOUR },
+	{ OILT_HIGH_ALARM_C * 1.8f + 32, 260, GAUGE_RED_COLOUR },
+};
+const GaugeScale OILT_SCALE = { 100, 260, OILT_BANDS, 3, NAN };
+
+/*****************************************************************************
+ * Text helpers (the baseline is the y given, as the library's setCursor)
+ *****************************************************************************/
+void textAt(const GFXfont *font, int x, int baseline, const char *text, uint16_t colour) {
+	canvas->setFont(font);
+	canvas->setTextColor(colour);
+	canvas->setCursor(x, baseline);
+	canvas->print(text);
+}
+
+void textRightAt(const GFXfont *font, int right, int baseline, const char *text, uint16_t colour) {
+	textAt(font, right - textAdvance(font, text), baseline, text, colour);
+}
+
+// Centred across on the ink, on a baseline
+void textCentreAt(const GFXfont *font, int centreX, int baseline, const char *text, uint16_t colour) {
+	int16_t bx, by;
+	uint16_t bw, bh;
+	canvas->setFont(font);
+	canvas->getTextBounds(text, 0, 0, &bx, &by, &bw, &bh);
+	textAt(font, centreX - bw / 2 - bx, baseline, text, colour);
+}
+
+// Centred both ways on the ink
+void textMidAt(const GFXfont *font, int centreX, int centreY, const char *text, uint16_t colour) {
+	int16_t bx, by;
+	uint16_t bw, bh;
+	canvas->setFont(font);
+	canvas->getTextBounds(text, 0, 0, &bx, &by, &bw, &bh);
+	textAt(font, centreX - bw / 2 - bx, centreY - bh / 2 - by, text, colour);
+}
+
+// A degree sign (a small circle: the fonts have none), as the EFIS draws it
+void degreeAt(int x, int y, uint16_t colour) {
+	canvas->drawCircle(x, y, 2, colour);
+}
+
+// A box with rounded corners from (x0, y0) to (x1, y1), filled (unless fill
+// is -1), with an outline "width" pixels wide (none if outline is -1)
+void roundBox(int x0, int y0, int x1, int y1, int radius, int32_t fill, int32_t outline, int width) {
+	if (fill >= 0) {
+		canvas->fillRoundRect(x0, y0, x1 - x0 + 1, y1 - y0 + 1, radius, rgb565(fill));
+	}
+	if (outline >= 0) {
+		for (int i = 0; i < width; i++) {
+			canvas->drawRoundRect(x0 + i, y0 + i, x1 - x0 + 1 - 2 * i, y1 - y0 + 1 - 2 * i, max(radius - i, 0), rgb565(outline));
+		}
+	}
+}
+
+// A line across between the rules' ends, clipped to the circle
+void engineRule(int y) {
+	int half = rowHalfWidth[y] - 16;
+	canvas->drawFastHLine(CENTRE_X - half, y, 2 * half, rgb565(ENGINE_RULE_COLOUR));
+}
+
+// The fill and digit colours for an alert level: normal white on black,
+// caution black on amber, alarm white on red (as the EFIS)
+uint32_t levelFill(int level) {
+	return level == 2 ? VNE_EXCEEDED_COLOUR : level == 1 ? CAUTION_COLOUR : POINTER_BOX_COLOUR;
+}
+uint32_t levelDigits(int level) {
+	return level == 1 ? OUTLINE_COLOUR : LINE_COLOUR;
+}
+uint32_t levelPointer(int level) {
+	return level == 2 ? WARNING_COLOUR : level == 1 ? CAUTION_COLOUR : LINE_COLOUR;
+}
+
+/*****************************************************************************
+ * An arc gauge (MAP, RPM), as the GI 275's top band in the EFIS colours: the
+ * scale line, its coloured bands just outside it, a red line, a pointer
+ * inside the line, the name, and the value in a box like the EFIS's airspeed
+ * and altitude boxes. "has" false: dashes and no pointer.
+ *****************************************************************************/
+float arcAngle(const GaugeScale &scale, float value) {
+	value = constrain(value, scale.low, scale.high);
+	return ARC_START_DEGREES + (ARC_END_DEGREES - ARC_START_DEGREES) * (value - scale.low) / (scale.high - scale.low);
+}
+
+void drawArcGauge(int cx, int cy, const GaugeScale &scale, bool has, float value, const char *label, const char *text,
+		const char *unit, int level, bool flashedOff) {
+	const int r = ENGINE_ARC_RADIUS;
+	canvas->fillArc(cx, cy, r, r - 1, ARC_START_DEGREES, ARC_END_DEGREES, rgb565(LINE_COLOUR));
+	for (int i = 0; i < scale.bandCount; i++) {
+		canvas->fillArc(cx, cy, r + 13, r + 6, arcAngle(scale, scale.bands[i].low), arcAngle(scale, scale.bands[i].high),
+			rgb565(scale.bands[i].colour));
+	}
+	if (!isnan(scale.redLine)) {
+		float a = arcAngle(scale, scale.redLine) * DEG_TO_RAD;
+		drawThickLine(cx + (r - 2) * cosf(a), cy + (r - 2) * sinf(a), cx + (r + 13) * cosf(a), cy + (r + 13) * sinf(a), 4,
+			rgb565(GAUGE_RED_COLOUR));
+	}
+	if (has) {
+		float a = arcAngle(scale, value) * DEG_TO_RAD;
+		float c = cosf(a), s = sinf(a);
+		int tipX = cx + (r - 3) * c, tipY = cy + (r - 3) * s;
+		float baseX = cx + (r - 17) * c, baseY = cy + (r - 17) * s;
+		int x1 = baseX - s * 7, y1 = baseY + c * 7, x2 = baseX + s * 7, y2 = baseY - c * 7;
+		canvas->fillTriangle(tipX, tipY, x1, y1, x2, y2, rgb565(levelPointer(level)));
+		canvas->drawTriangle(tipX, tipY, x1, y1, x2, y2, rgb565(OUTLINE_COLOUR));
+	}
+	textCentreAt(&FreeSans7pt7b, cx, cy - 26, label, rgb565(TAPE_TEXT_COLOUR));
+
+	roundBox(cx - ARC_BOX_HALF_WIDTH, cy - ARC_BOX_HALF_HEIGHT, cx + ARC_BOX_HALF_WIDTH, cy + ARC_BOX_HALF_HEIGHT, 4,
+		levelFill(level), LINE_COLOUR, 2);
+	uint16_t digits = rgb565(levelDigits(level));
+	if (!flashedOff) {
+		textMidAt(&FreeSansBold18pt7b, unit[0] ? cx - 8 : cx, cy, text, digits);
+	}
+	if (unit[0]) {
+		textRightAt(&FreeSans7pt7b, cx + ARC_BOX_HALF_WIDTH - 4, cy + 13, unit, level ? digits : rgb565(TAPE_TEXT_COLOUR));
+	}
+}
+
+/*****************************************************************************
+ * A strip gauge (oil pressure, oil temperature): the name, a scale line with
+ * its bands under it, a pointer above it, and the value to the right in
+ * large digits (in an amber or red box for a caution or alarm). A failed
+ * sender: a red X over the strip and dashes.
+ *****************************************************************************/
+void drawStripGauge(int x0, int x1, int y, const GaugeScale &scale, bool has, bool failed, float value, const char *label,
+		const char *text, const char *unit, bool degree, int level, bool flashedOff) {
+	uint16_t white = rgb565(LINE_COLOUR);
+	uint16_t grey = rgb565(TAPE_TEXT_COLOUR);
+	auto xOf = [&](float v) {
+		v = constrain(v, scale.low, scale.high);
+		return (int)lroundf(x0 + (x1 - x0) * (v - scale.low) / (scale.high - scale.low));
+	};
+	textAt(&FreeSans7pt7b, x0, y - 22, label, grey);
+	canvas->fillRect(x0, y, x1 - x0 + 1, 2, white);
+	for (int i = 0; i < scale.bandCount; i++) {
+		int a = xOf(scale.bands[i].low), b = xOf(scale.bands[i].high);
+		canvas->fillRect(a, y + 3, b - a + 1, 8, rgb565(scale.bands[i].colour));
+	}
+	canvas->fillRect(x0, y - 4, 2, 15, white);			// the end ticks
+	canvas->fillRect(x1 - 1, y - 4, 2, 15, white);
+
+	const int valueLeft = x1 + 10;
+	const int valueRight = valueLeft + 74;
+	// the unit under the value (a degree sign before an F)
+	int unitRight = valueRight;
+	textRightAt(&FreeSans7pt7b, unitRight, y + 25, unit, grey);
+	if (degree) {
+		degreeAt(unitRight - textAdvance(&FreeSans7pt7b, unit) - 4, y + 18, grey);
+	}
+	if (failed || !has) {
+		textRightAt(&FreeSansBold18pt7b, valueRight, y + 7, "---", white);
+		if (failed) {
+			uint16_t red = rgb565(FAILURE_X_COLOUR);
+			drawThickLine(x0, y - 12, x1, y + 14, 3, red);
+			drawThickLine(x0, y + 14, x1, y - 12, 3, red);
+		}
+		return;
+	}
+	int xv = xOf(value);
+	canvas->fillTriangle(xv, y - 1, xv - 7, y - 13, xv + 7, y - 13, rgb565(levelPointer(level)));
+	canvas->drawTriangle(xv, y - 1, xv - 7, y - 13, xv + 7, y - 13, rgb565(OUTLINE_COLOUR));
+	if (level > 0) {
+		roundBox(valueLeft, y - 24, valueRight + 4, y + 12, 4, levelFill(level), -1, 0);
+	}
+	if (!flashedOff) {
+		textRightAt(&FreeSansBold18pt7b, valueRight, y + 7, text, rgb565(levelDigits(level)));
+	}
+}
+
+/*****************************************************************************
+ * The cylinder bars: for each cylinder an EGT bar (grey) and a CHT bar
+ * (green, amber over the caution, red over the alarm), with a white mark at
+ * the highest of this flight. The EGT scale runs from EGT_SCALE_LOW_F to its
+ * red line and the CHT scale from CHT_SCALE_LOW_F to its red line, both red
+ * lines at the same height (one dashed red line), and a dashed yellow line at
+ * the CHT caution. A failed probe: its bar covered, with a red X. In lean
+ * mode a cyan mark above each EGT bar at its peak.
+ *****************************************************************************/
+void drawCylinderBars(int x0, int x1, int top, int bottom, int barWidth, int gap) {
+	const int redY = top + 10;
+	const float chtRed = cToF(CHT_HIGH_ALARM_C), egtRed = cToF(EGT_HIGH_ALARM_C);
+	auto yCht = [&](float f) {
+		float y = bottom - (bottom - redY) * (f - CHT_SCALE_LOW_F) / (chtRed - CHT_SCALE_LOW_F);
+		return (int)constrain(lroundf(y), top, bottom + 1);
+	};
+	auto yEgt = [&](float f) {
+		float y = bottom - (bottom - redY) * (f - EGT_SCALE_LOW_F) / (egtRed - EGT_SCALE_LOW_F);
+		return (int)constrain(lroundf(y), top, bottom + 1);
+	};
+	uint16_t red = rgb565(GAUGE_RED_COLOUR);
+	for (int x = x0; x < x1; x += 8) {
+		canvas->fillRect(x, redY, 5, 2, red);
+	}
+	int cautionY = yCht(cToF(CHT_HIGH_CAUTION_C));
+	for (int x = x0 + 4; x < x1; x += 8) {
+		canvas->drawFastHLine(x, cautionY, 3, rgb565(GAUGE_YELLOW_COLOUR));
+	}
+	const float pair = (x1 - x0) / 4.0;
+	uint16_t white = rgb565(LINE_COLOUR);
+	uint16_t cross = rgb565(FAILURE_X_COLOUR);
+	for (int i = 0; i < 4; i++) {
+		int egtX = x0 + i * pair + (pair - 2 * barWidth - gap) / 2;
+		int chtX = egtX + barWidth + gap;
+		// one bar, or its failure
+		auto bar = [&](int x, bool has, bool failed, int y, int maxY, uint32_t colour) {
+			if (has) {
+				canvas->fillRect(x, y, barWidth, bottom - y + 1, rgb565(colour));
+				canvas->fillRect(x, maxY - 3, barWidth, 2, white);		// the highest this flight
+			} else if (failed) {
+				canvas->fillRect(x, redY + 2, barWidth, bottom - redY - 1, rgb565(TAPE_COVER_COLOUR));
+				drawThickLine(x + 1, redY + 4, x + barWidth - 2, bottom - 1, 3, cross);
+				drawThickLine(x + 1, bottom - 1, x + barWidth - 2, redY + 4, 3, cross);
+			}
+		};
+		int egtLevel = alarmNow[ALARM_EGT + i], chtLevel = alarmNow[ALARM_CHT + i];
+		bar(egtX, engine.hasEgt[i], engine.failEgt[i], yEgt(cToF(engine.egt[i])), yEgt(cToF(extremes.maxEgt[i])),
+			egtLevel == 2 ? GAUGE_RED_COLOUR : EGT_BAR_COLOUR);
+		bar(chtX, engine.hasCht[i], engine.failCht[i], yCht(cToF(engine.cht[i])), yCht(cToF(extremes.maxCht[i])),
+			chtLevel == 2 ? GAUGE_RED_COLOUR : chtLevel == 1 ? GAUGE_YELLOW_COLOUR : CHT_BAR_COLOUR);
+		if (lean.active && engine.hasEgt[i]) {
+			int y = yEgt(cToF(lean.peak[i]));
+			canvas->fillRect(egtX - 3, y - 6, barWidth + 6, 2, rgb565(SETTING_COLOUR));
+		}
+	}
+	canvas->drawFastHLine(x0, bottom + 1, x1 - x0 + 1, white);
+}
+
+// The middle of cylinder i's pair of bars
+int cylinderCentre(int x0, int x1, int i) {
+	return x0 + (x1 - x0) / 4.0 * (i + 0.5);
+}
+
+// The hottest cylinder (0 to 3) of EGT (cht false) or CHT, -1 if none has a value
+int hottest(bool cht) {
+	int best = -1;
+	for (int i = 0; i < 4; i++) {
+		bool has = cht ? engine.hasCht[i] : engine.hasEgt[i];
+		float v = cht ? engine.cht[i] : engine.egt[i];
+		if (has && (best < 0 || v > (cht ? engine.cht[best] : engine.egt[best]))) best = i;
+	}
+	return best;
+}
+
+/*****************************************************************************
+ * A small box with a label (and the cylinder number in a little box after
+ * it) and a value, as the EFIS's bottom row boxes. Filled amber or red for a
+ * caution or alarm.
+ *****************************************************************************/
+void drawSmallBox(int x0, int y0, int x1, int y1, const char *label, int cylinder, const char *value, int level, bool flashedOff) {
+	uint32_t fill = levelFill(level);
+	roundBox(x0, y0, x1, y1, BUG_BOX_RADIUS, fill, level ? fill : VS_OUTLINE_COLOUR, 1);
+	uint16_t labelColour = level ? rgb565(levelDigits(level)) : rgb565(TAPE_TEXT_COLOUR);
+	int midY = (y0 + y1) / 2;
+	textAt(&FreeSans7pt7b, x0 + 5, midY + 4, label, labelColour);
+	if (cylinder > 0) {
+		int lx = x0 + 7 + textAdvance(&FreeSans7pt7b, label);
+		char number[2] = { (char)('0' + cylinder), 0 };
+		canvas->drawRoundRect(lx, y0 + 8, 12, y1 - y0 - 15, 2, labelColour);
+		textMidAt(&FreeSans7pt7b, lx + 6, midY, number, labelColour);
+	}
+	if (!flashedOff) {
+		textRightAt(&FreeSans12pt7b, x1 - 5, midY + 8, value, rgb565(levelDigits(level)));
+	}
+}
+
+/*****************************************************************************
+ * The top band, the same on every page: MAP and RPM
+ *****************************************************************************/
+void drawEngineTop() {
+	char text[8];
+	if (engine.hasMap) {
+		snprintf(text, sizeof(text), "%.1f", engine.map);
+	} else {
+		snprintf(text, sizeof(text), "---");
+	}
+	drawArcGauge(MAP_ARC_X, ENGINE_ARC_Y, MAP_SCALE, engine.hasMap, engine.map, "MAP", text, "IN", 0, false);
+	if (engine.hasRpm) {
+		snprintf(text, sizeof(text), "%d", (int)lroundf(engine.rpm / 10) * 10);
+	} else {
+		snprintf(text, sizeof(text), "----");
+	}
+	drawArcGauge(RPM_ARC_X, ENGINE_ARC_Y, RPM_SCALE, engine.hasRpm, engine.rpm, "RPM", text, "", alarmNow[ALARM_RPM],
+		alarmFlashedOff(ALARM_RPM, 1));
+	engineRule(ENGINE_RULE_TOP);
+}
+
+/*****************************************************************************
+ * The bottom row: volts (a box off the left edge), flight time, amps (off the
+ * right edge), as the EFIS's bottom row
+ *****************************************************************************/
+void drawEngineBottomRow() {
+	const int top = ENGINE_ROW_TOP, bottom = ENGINE_ROW_BOTTOM, height = bottom - top + 1;
+	const int baseline = bottom - 8;
+	char text[12];
+	uint16_t grey = rgb565(TAPE_TEXT_COLOUR);
+
+	int level = alarmNow[ALARM_VOLTS];
+	drawEdgeBoxFilled(true, top, height, 150, rgb565(levelFill(level)), rgb565(level ? levelFill(level) : VS_OUTLINE_COLOUR), 1);
+	if (engine.hasVolts) {
+		snprintf(text, sizeof(text), "%.1f", engine.volts);
+	} else {
+		snprintf(text, sizeof(text), "--.-");
+	}
+	if (!alarmFlashedOff(ALARM_VOLTS, 1)) {
+		textRightAt(&FreeSans12pt7b, 130, baseline, text, rgb565(levelDigits(level)));
+	}
+	textAt(&FreeSans7pt7b, 133, bottom - 12, "V", level ? rgb565(levelDigits(level)) : grey);
+
+	roundBox(158, top, 322, bottom, BUG_BOX_RADIUS, POINTER_BOX_COLOUR, VS_OUTLINE_COLOUR, 1);
+	textAt(&FreeSans7pt7b, 164, bottom - 12, "FLT", grey);
+	int minutes = (int)(flightSeconds / 60);
+	snprintf(text, sizeof(text), "%d:%02d", minutes / 60, minutes % 60);
+	textRightAt(&FreeSans12pt7b, 316, baseline, text, rgb565(LINE_COLOUR));
+
+	drawEdgeBoxFilled(false, top, height, 330, rgb565(POINTER_BOX_COLOUR), rgb565(VS_OUTLINE_COLOUR), 1);
+	if (engine.hasAmps) {
+		snprintf(text, sizeof(text), "%+.0f", engine.amps);
+	} else {
+		snprintf(text, sizeof(text), "---");
+	}
+	textRightAt(&FreeSans12pt7b, 400, baseline, text, rgb565(LINE_COLOUR));
+	textAt(&FreeSans7pt7b, 403, bottom - 12, "A", grey);
+}
+
+/*****************************************************************************
+ * The engine annunciations, in a stack under the bottom row: the RDAC lost,
+ * alarms, failed senders, cautions. An alarm not yet acknowledged flashes
+ * (filled red, then outlined); the rest are steady. Returns how many were
+ * drawn (the pages' hints go in the space when there are none).
+ *****************************************************************************/
+int drawEngineAnnunciations() {
+	char texts[ENGINE_PILL_LINES][24];
+	uint32_t colours[ENGINE_PILL_LINES];
+	bool flashing[ENGINE_PILL_LINES];
+	int count = 0;
+	auto add = [&](const char *text, uint32_t colour, bool flash) {
+		if (count < ENGINE_PILL_LINES) {
+			strncpy(texts[count], text, sizeof(texts[0]) - 1);
+			texts[count][sizeof(texts[0]) - 1] = 0;
+			colours[count] = colour;
+			flashing[count] = flash;
+			count++;
+		}
+	};
+	// A group (EGT or CHT): the name and the cylinders at this level, "CHT 2 3"
+	auto addGroup = [&](const char *name, int first, int level, uint32_t colour) {
+		char text[24];
+		int length = snprintf(text, sizeof(text), "%s", name);
+		bool any = false, flash = false;
+		for (int i = 0; i < 4; i++) {
+			if (alarmNow[first + i] == level) {
+				length += snprintf(text + length, sizeof(text) - length, " %d", i + 1);
+				any = true;
+				flash = flash || (level == 2 && !alarmAcked[first + i]);
+			}
+		}
+		if (any) add(text, colour, flash);
+	};
+	auto single = [&](int channel, const char *name, int level, uint32_t colour) {
+		if (alarmNow[channel] == level) add(name, colour, level == 2 && !alarmAcked[channel]);
+	};
+
+	if (!engine.rdac) {
+		add("NO ENGINE DATA", WARNING_COLOUR, false);
+	} else {
+		single(ALARM_OILP, "OIL PRESS", 2, WARNING_COLOUR);
+		single(ALARM_OILT, "OIL TEMP", 2, WARNING_COLOUR);
+		addGroup("CHT", ALARM_CHT, 2, WARNING_COLOUR);
+		addGroup("EGT", ALARM_EGT, 2, WARNING_COLOUR);
+		single(ALARM_RPM, "RPM", 2, WARNING_COLOUR);
+		single(ALARM_VOLTS, "VOLTS", 2, WARNING_COLOUR);
+		if (engine.failOilP) add("OIL P SENDER", CAUTION_COLOUR, false);
+		if (engine.failOilT) add("OIL T SENDER", CAUTION_COLOUR, false);
+		for (int i = 0; i < 4; i++) {
+			char text[16];
+			if (engine.failEgt[i]) { snprintf(text, sizeof(text), "EGT %d PROBE", i + 1); add(text, CAUTION_COLOUR, false); }
+			if (engine.failCht[i]) { snprintf(text, sizeof(text), "CHT %d PROBE", i + 1); add(text, CAUTION_COLOUR, false); }
+		}
+		single(ALARM_OILP, "OIL PRESS", 1, CAUTION_COLOUR);
+		single(ALARM_OILT, "OIL TEMP", 1, CAUTION_COLOUR);
+		addGroup("CHT", ALARM_CHT, 1, CAUTION_COLOUR);
+		single(ALARM_RPM, "RPM", 1, CAUTION_COLOUR);
+		single(ALARM_VOLTS, "VOLTS", 1, CAUTION_COLOUR);
+	}
+
+	bool flashOn = (millis() / ENGINE_FLASH_MS) % 2 == 0;
+	for (int line = 0; line < count; line++) {
+		int cy = ENGINE_PILL_Y + line * ENGINE_PILL_GAP;
+		int width = textAdvance(&FreeSansBold12pt7b, texts[line]) + 18;
+		bool filled = flashing[line] && flashOn;
+		roundBox(CENTRE_X - width / 2, cy - 12, CENTRE_X + width / 2, cy + 12, 6, filled ? colours[line] : POINTER_BOX_COLOUR,
+			colours[line], 2);
+		textMidAt(&FreeSansBold12pt7b, CENTRE_X, cy, texts[line], rgb565(filled ? LINE_COLOUR : colours[line]));
+	}
+	return count;
+}
+
+// The page dots at the bottom: the page shown filled
+void drawPageDots() {
+	for (int i = 0; i < ENGINE_PAGE_COUNT; i++) {
+		int x = CENTRE_X + (i - (ENGINE_PAGE_COUNT - 1) / 2.0) * 14;
+		if (i == enginePage) {
+			canvas->fillCircle(x, ENGINE_DOTS_Y, 4, rgb565(LINE_COLOUR));
+		} else {
+			canvas->drawCircle(x, ENGINE_DOTS_Y, 4, rgb565(TAPE_TEXT_COLOUR));
+		}
+	}
+}
+
+// A hint in small grey letters where the annunciations go
+void drawHint(const char *text, uint32_t colour) {
+	textCentreAt(&FreeSans7pt7b, CENTRE_X, ENGINE_PILL_Y + 4, text, rgb565(colour));
+}
+
+/*****************************************************************************
+ * Page 1: the main page
+ *****************************************************************************/
+void drawEngineMain() {
+	char text[12];
+	// the hottest EGT and CHT
+	int e = hottest(false), c = hottest(true);
+	if (e >= 0) snprintf(text, sizeof(text), "%d", (int)lroundf(cToF(engine.egt[e])));
+	else snprintf(text, sizeof(text), "---");
+	drawSmallBox(16, 192, 123, 222, "EGT", e + 1, text, e >= 0 ? alarmNow[ALARM_EGT + e] : 0, alarmFlashedOff(ALARM_EGT, 4));
+	if (c >= 0) snprintf(text, sizeof(text), "%d", (int)lroundf(cToF(engine.cht[c])));
+	else snprintf(text, sizeof(text), "---");
+	drawSmallBox(129, 192, 234, 222, "CHT", c + 1, text, c >= 0 ? alarmNow[ALARM_CHT + c] : 0, alarmFlashedOff(ALARM_CHT, 4));
+
+	const int x0 = 30, x1 = 230;
+	drawCylinderBars(x0, x1, 232, 326, 15, 3);
+	for (int i = 0; i < 4; i++) {
+		int mid = cylinderCentre(x0, x1, i);
+		char number[2] = { (char)('1' + i), 0 };
+		if (i == c) {
+			// the hottest CHT: its number black on its bar's colour
+			int level = alarmNow[ALARM_CHT + i];
+			canvas->fillRoundRect(mid - 9, 335, 19, 19, 3,
+				rgb565(level == 2 ? GAUGE_RED_COLOUR : level == 1 ? GAUGE_YELLOW_COLOUR : CHT_BAR_COLOUR));
+			textCentreAt(&FreeSansBold12pt7b, mid, 350, number, rgb565(OUTLINE_COLOUR));
+		} else {
+			textCentreAt(&FreeSans12pt7b, mid, 350, number, rgb565(TAPE_TEXT_COLOUR));
+		}
+	}
+	canvas->drawFastVLine(CENTRE_X, 192, 163, rgb565(ENGINE_RULE_COLOUR));
+
+	// oil pressure and oil temperature
+	snprintf(text, sizeof(text), "%d", (int)lroundf(barToPsi(engine.oilP)));
+	drawStripGauge(252, 362, 230, OILP_SCALE, engine.hasOilP, engine.failOilP, barToPsi(engine.oilP), "OIL P", text, "PSI", false,
+		alarmNow[ALARM_OILP], alarmFlashedOff(ALARM_OILP, 1));
+	snprintf(text, sizeof(text), "%d", (int)lroundf(cToF(engine.oilT)));
+	drawStripGauge(252, 362, 316, OILT_SCALE, engine.hasOilT, engine.failOilT, cToF(engine.oilT), "OIL T", text, "F", true,
+		alarmNow[ALARM_OILT], alarmFlashedOff(ALARM_OILT, 1));
+	engineRule(ENGINE_RULE_BOTTOM);
+
+	drawEngineBottomRow();
+	if (drawEngineAnnunciations() == 0 && valid.oat) {
+		// the OAT (degrees C, as the EFIS), with a degree sign before the C
+		uint16_t grey = rgb565(TAPE_TEXT_COLOUR);
+		snprintf(text, sizeof(text), "OAT %d", (int)lroundf(oat));
+		int width = textAdvance(&FreeSans7pt7b, text) + 7 + textAdvance(&FreeSans7pt7b, "C");
+		int left = CENTRE_X - width / 2;
+		textAt(&FreeSans7pt7b, left, ENGINE_PILL_Y + 4, text, grey);
+		left += textAdvance(&FreeSans7pt7b, text);
+		degreeAt(left + 3, ENGINE_PILL_Y - 5, grey);
+		textAt(&FreeSans7pt7b, left + 7, ENGINE_PILL_Y + 4, "C", grey);
+	}
+}
+
+/*****************************************************************************
+ * Page 2: the cylinders (every EGT and CHT, the spreads, lean mode)
+ *****************************************************************************/
+void drawEngineCylinders() {
+	const int x0 = 74, x1 = 414;
+	const int barTop = 226, barBottom = 302, numberY = 321, chtY = 344;
+	char text[24];
+	uint16_t white = rgb565(LINE_COLOUR), grey = rgb565(TAPE_TEXT_COLOUR), black = rgb565(OUTLINE_COLOUR);
+	int e = hottest(false), c = hottest(true);
+	bool flashOff = engineLongPending && (millis() / LONG_PRESS_FLASH_MS) % 2 == 1;
+
+	// the EGTs above the bars: the hottest black on the EGT grey; in lean mode
+	// the difference from its peak once a cylinder has peaked, the first to
+	// peak black on white and (once all have peaked) the last outlined
+	textAt(&FreeSans7pt7b, 28, 210, "EGT", grey);
+	for (int i = 0; i < 4; i++) {
+		int mid = cylinderCentre(x0, x1, i);
+		if (!engine.hasEgt[i]) {
+			textMidAt(&FreeSans12pt7b, mid, 205, "---", white);
+			continue;
+		}
+		if (lean.active && lean.peaked[i]) {
+			snprintf(text, sizeof(text), "%+d", (int)lroundf(cDeltaToF(engine.egt[i] - lean.peak[i])));
+			if (flashOff) continue;
+			if (lean.order[i] == 1) {
+				roundBox(mid - 30, 192, mid + 30, 218, 4, LINE_COLOUR, -1, 0);
+				textMidAt(&FreeSansBold12pt7b, mid, 205, text, black);
+			} else if (lean.peakedCount == 4 && lean.order[i] == 4) {
+				roundBox(mid - 30, 192, mid + 30, 218, 4, -1, LINE_COLOUR, 1);
+				textMidAt(&FreeSansBold12pt7b, mid, 205, text, white);
+			} else {
+				textMidAt(&FreeSans12pt7b, mid, 205, text, white);
+			}
+			continue;
+		}
+		snprintf(text, sizeof(text), "%d", (int)lroundf(cToF(engine.egt[i])));
+		int level = alarmNow[ALARM_EGT + i];
+		if (level > 0) {
+			roundBox(mid - 30, 192, mid + 30, 218, 4, levelFill(level), -1, 0);
+			if (!alarmFlashedOff(ALARM_EGT + i, 1)) textMidAt(&FreeSansBold12pt7b, mid, 205, text, rgb565(levelDigits(level)));
+		} else if (i == e && !lean.active) {
+			roundBox(mid - 30, 192, mid + 30, 218, 4, EGT_BAR_COLOUR, -1, 0);
+			textMidAt(&FreeSansBold12pt7b, mid, 205, text, black);
+		} else {
+			textMidAt(&FreeSans12pt7b, mid, 205, text, white);
+		}
+	}
+
+	drawCylinderBars(x0, x1, barTop, barBottom, 26, 6);
+	for (int i = 0; i < 4; i++) {
+		char number[2] = { (char)('1' + i), 0 };
+		textCentreAt(&FreeSans12pt7b, cylinderCentre(x0, x1, i), numberY, number, grey);
+	}
+
+	// the CHTs below: the hottest black on the CHT green (amber or red for a
+	// caution or alarm)
+	textAt(&FreeSans7pt7b, 34, chtY + 4, "CHT", grey);
+	for (int i = 0; i < 4; i++) {
+		int mid = cylinderCentre(x0, x1, i);
+		if (!engine.hasCht[i]) {
+			textMidAt(&FreeSans12pt7b, mid, chtY, "---", white);
+			continue;
+		}
+		snprintf(text, sizeof(text), "%d", (int)lroundf(cToF(engine.cht[i])));
+		int level = alarmNow[ALARM_CHT + i];
+		if (level > 0) {
+			roundBox(mid - 26, chtY - 12, mid + 26, chtY + 12, 4, levelFill(level), -1, 0);
+			if (!alarmFlashedOff(ALARM_CHT + i, 1)) textMidAt(&FreeSansBold12pt7b, mid, chtY, text, rgb565(levelDigits(level)));
+		} else if (i == c) {
+			roundBox(mid - 26, chtY - 12, mid + 26, chtY + 12, 4, CHT_BAR_COLOUR, -1, 0);
+			textMidAt(&FreeSansBold12pt7b, mid, chtY, text, black);
+		} else {
+			textMidAt(&FreeSans12pt7b, mid, chtY, text, white);
+		}
+	}
+
+	// the bottom row: the spreads, or the lean status
+	const int top = ENGINE_ROW_TOP, bottom = ENGINE_ROW_BOTTOM;
+	if (lean.active) {
+		uint16_t cyan = rgb565(SETTING_COLOUR);
+		roundBox(118, top, 362, bottom, BUG_BOX_RADIUS, POINTER_BOX_COLOUR, SETTING_COLOUR, 2);
+		if (lean.peakedCount == 4) {
+			int last = 0;
+			for (int i = 0; i < 4; i++) if (lean.order[i] == 4) last = i;
+			snprintf(text, sizeof(text), "%+d", (int)lroundf(cDeltaToF(engine.egt[last] - lean.peak[last])));
+			textAt(&FreeSans7pt7b, 128, bottom - 12, "LAST PEAK", cyan);
+			if (!flashOff) textRightAt(&FreeSansBold12pt7b, 352, bottom - 8, text, cyan);
+		} else {
+			snprintf(text, sizeof(text), "PEAKED %d OF 4", lean.peakedCount);
+			if (!flashOff) textMidAt(&FreeSansBold12pt7b, CENTRE_X, (top + bottom) / 2, text, cyan);
+		}
+	} else {
+		roundBox(104, top, 376, bottom, BUG_BOX_RADIUS, POINTER_BOX_COLOUR, VS_OUTLINE_COLOUR, 1);
+		int y = bottom - 9;
+		textAt(&FreeSans7pt7b, 112, y - 4, "SPREAD", grey);
+		// hottest minus coolest of the ones with a value
+		auto spread = [&](bool cht) {
+			float lo = 1e6, hi = -1e6;
+			int n = 0;
+			for (int i = 0; i < 4; i++) {
+				bool has = cht ? engine.hasCht[i] : engine.hasEgt[i];
+				float v = cht ? engine.cht[i] : engine.egt[i];
+				if (has) { lo = min(lo, v); hi = max(hi, v); n++; }
+			}
+			if (n < 2) snprintf(text, sizeof(text), "--");
+			else snprintf(text, sizeof(text), "%d", (int)lroundf(cDeltaToF(hi - lo)));
+		};
+		textAt(&FreeSans7pt7b, 198, y - 4, "EGT", grey);
+		spread(false);
+		textRightAt(&FreeSans12pt7b, 262, y, text, white);
+		textAt(&FreeSans7pt7b, 290, y - 4, "CHT", grey);
+		spread(true);
+		textRightAt(&FreeSans12pt7b, 366, y, text, white);
+	}
+	if (drawEngineAnnunciations() == 0) {
+		if (lean.active) drawHint("PUSH: END   HOLD 1 S: START AGAIN", SETTING_COLOUR);
+		else drawHint("PUSH: LEAN MODE", TAPE_TEXT_COLOUR);
+	}
+}
+
+/*****************************************************************************
+ * Page 3: the timers, and this flight's highest and lowest values
+ *****************************************************************************/
+void drawEngineTimers() {
+	char text[16];
+	uint16_t white = rgb565(LINE_COLOUR), grey = rgb565(TAPE_TEXT_COLOUR), cyan = rgb565(SETTING_COLOUR);
+	bool flashOff = engineLongPending && (millis() / LONG_PRESS_FLASH_MS) % 2 == 1;
+
+	// the timers on the left
+	int y = 198;
+	for (int row = 0; row < 4; row++) {
+		const char *name = "";
+		uint16_t colour = white;
+		switch (row) {
+			case 0: {
+				int minutes = (int)(flightSeconds / 60);
+				name = "FLIGHT";
+				snprintf(text, sizeof(text), "%d:%02d", minutes / 60, minutes % 60);
+				break;
+			}
+			case 1:
+				name = "ENGINE";
+				snprintf(text, sizeof(text), "%.1f", engineHours);
+				break;
+			case 2: {
+				// hours to the next oil change (a setting the pilot resets: cyan;
+				// amber once due)
+				float left = oilChangeDueHours - engineHours;
+				name = "OIL CHG";
+				snprintf(text, sizeof(text), "%.1f", left);
+				colour = left <= 0 ? rgb565(CAUTION_COLOUR) : cyan;
+				break;
+			}
+			case 3:
+				name = "UTC";
+				if (valid.utc) snprintf(text, sizeof(text), "%02d:%02dZ", utcHour, utcMinute);
+				else snprintf(text, sizeof(text), "--:--Z");
+				break;
+		}
+		bool chosen = timerChoosing && timerChoice == 0 && row == 2;
+		roundBox(38, y, 230, y + 28, BUG_BOX_RADIUS, POINTER_BOX_COLOUR, chosen ? SETTING_COLOUR : VS_OUTLINE_COLOUR, chosen ? 3 : 1);
+		textAt(&FreeSans7pt7b, 44, y + 18, name, grey);
+		if (!(chosen && flashOff)) textRightAt(&FreeSans12pt7b, 224, y + 22, text, colour);
+		y += 33;
+	}
+
+	// this flight's highest and lowest on the right
+	bool chosen = timerChoosing && timerChoice == 1;
+	if (chosen) {
+		roundBox(244, 196, 446, 366, BUG_BOX_RADIUS, -1, SETTING_COLOUR, 3);
+	}
+	textAt(&FreeSans7pt7b, 252, 212, "THIS FLIGHT", chosen ? cyan : grey);
+	int e = -1, c = -1;
+	for (int i = 0; i < 4; i++) {
+		if (extremes.maxEgt[i] > -99 && (e < 0 || extremes.maxEgt[i] > extremes.maxEgt[e])) e = i;
+		if (extremes.maxCht[i] > -99 && (c < 0 || extremes.maxCht[i] > extremes.maxCht[c])) c = i;
+	}
+	y = 216;
+	for (int row = 0; row < 6; row++) {
+		char name[8];
+		const char *kind = "MAX";
+		bool has = true;
+		switch (row) {
+			case 0:
+				snprintf(name, sizeof(name), "RPM");
+				has = extremes.maxRpm > 0;
+				snprintf(text, sizeof(text), "%d", (int)lroundf(extremes.maxRpm / 10) * 10);
+				break;
+			case 1:
+				snprintf(name, sizeof(name), "OIL P");
+				kind = "MIN";
+				has = extremes.minOilP < 99;
+				snprintf(text, sizeof(text), "%d", (int)lroundf(barToPsi(extremes.minOilP)));
+				break;
+			case 2:
+				snprintf(name, sizeof(name), "OIL T");
+				has = extremes.maxOilT > -99;
+				snprintf(text, sizeof(text), "%d", (int)lroundf(cToF(extremes.maxOilT)));
+				break;
+			case 3:
+				snprintf(name, sizeof(name), c >= 0 ? "CHT %d" : "CHT", c + 1);
+				has = c >= 0;
+				if (has) snprintf(text, sizeof(text), "%d", (int)lroundf(cToF(extremes.maxCht[c])));
+				break;
+			case 4:
+				snprintf(name, sizeof(name), e >= 0 ? "EGT %d" : "EGT", e + 1);
+				has = e >= 0;
+				if (has) snprintf(text, sizeof(text), "%d", (int)lroundf(cToF(extremes.maxEgt[e])));
+				break;
+			case 5:
+				snprintf(name, sizeof(name), "VOLTS");
+				kind = "MIN";
+				has = extremes.minVolts < 99;
+				snprintf(text, sizeof(text), "%.1f", extremes.minVolts);
+				break;
+		}
+		if (!has) snprintf(text, sizeof(text), "---");
+		textAt(&FreeSans7pt7b, 252, y + 18, name, grey);
+		textAt(&FreeSans7pt7b, 312, y + 18, kind, grey);
+		if (!(chosen && flashOff)) textRightAt(&FreeSans12pt7b, 436, y + 21, text, white);
+		canvas->drawFastHLine(252, y + 25, 184, rgb565(ENGINE_RULE_COLOUR));
+		y += 24;
+	}
+
+	if (drawEngineAnnunciations() == 0) {
+		if (timerChoosing) drawHint("TURN: CHOOSE   HOLD 1 S: RESET", SETTING_COLOUR);
+		else drawHint("PUSH: RESET A TIMER", TAPE_TEXT_COLOUR);
+	}
+}
+
+/*****************************************************************************
+ * The RDAC lost: everything crossed out (as the Blaze and the EFIS)
+ *****************************************************************************/
+void drawEngineDataLost() {
+	engineRule(ENGINE_RULE_BOTTOM);
+	uint16_t cover = rgb565(TAPE_COVER_COLOUR);
+	for (int y = ENGINE_RULE_TOP + 4; y <= ENGINE_RULE_BOTTOM - 4; y++) {
+		int half = rowHalfWidth[y] - 14;
+		canvas->drawFastHLine(CENTRE_X - half, y, 2 * half, cover);
+	}
+	drawFailureFlag(40, ENGINE_RULE_TOP + 6, 401, ENGINE_RULE_BOTTOM - ENGINE_RULE_TOP - 11, "ENGINE DATA");
+	drawEngineBottomRow();
+	drawEngineAnnunciations();
+}
+
+/*****************************************************************************
+ * Draw the engine page shown (the whole frame)
+ *****************************************************************************/
+void drawEnginePage() {
+	// clear the circle (the corners outside it are always black)
+	uint16_t black = rgb565(OUTLINE_COLOUR);
+	for (int y = 0; y < SCREEN_SIZE; y++) {
+		canvas->drawFastHLine(CENTRE_X - rowHalfWidth[y], y, 2 * rowHalfWidth[y], black);
+	}
+	drawEngineTop();
+	if (!engine.rdac) {
+		drawEngineDataLost();
+	} else if (enginePage == PAGE_CYLINDERS) {
+		drawEngineCylinders();
+	} else if (enginePage == PAGE_TIMERS) {
+		drawEngineTimers();
+	} else {
+		drawEngineMain();
+	}
+	drawPageDots();
+}
+
+/*****************************************************************************
+ * A new caution or alarm: back to the main page (in either display mode, so
+ * the main page is there when the pilot switches to the engine)
+ *****************************************************************************/
+void engineAlertArrived() {
+	enginePage = PAGE_MAIN;
+	timerChoosing = false;
+	engineLongPending = false;
+}
+
+/*****************************************************************************
+ * The knob on the engine pages (from readKnob(), UserInput.ino):
+ *    turn: the next or previous page (on the timers page while choosing, the
+ *          next timer)
+ *    push: acknowledge the alarms, if one is flashing; otherwise the page's
+ *          action: start or end lean mode (cylinders), choose a timer to reset
+ *          or stop choosing (timers)
+ *    long press, let go: start lean mode again, or reset the chosen timer
+ *    (the hold, 3 s, switches back to the EFIS: done in readKnob())
+ *****************************************************************************/
+void engineKnob(int event, int clicks) {
+	if (clicks != 0) {
+		if (enginePage == PAGE_TIMERS && timerChoosing) {
+			timerChoice = ((timerChoice + clicks) % 2 + 2) % 2;
+		} else {
+			enginePage = ((enginePage + clicks) % ENGINE_PAGE_COUNT + ENGINE_PAGE_COUNT) % ENGINE_PAGE_COUNT;
+			timerChoosing = false;
+		}
+	}
+	switch (event) {
+		case BUTTON_LONG_START:
+			engineLongPending = (enginePage == PAGE_TIMERS && timerChoosing) || (enginePage == PAGE_CYLINDERS && lean.active);
+			break;
+		case BUTTON_LONG_RELEASE:
+			if (engineLongPending) {
+				engineLongPending = false;
+				if (enginePage == PAGE_CYLINDERS) {
+					startLean();
+				} else if (timerChoice == 0) {
+					resetOilChange();
+				} else {
+					resetExtremes();
+				}
+#ifdef DEBUG
+				Serial.printf("%.1f s: engine reset on page %d\n", millis() / 1000.0, enginePage + 1);
+#endif
+				break;
+			}
+			// (a long press with nothing to reset counts as a push)
+		case BUTTON_PUSH:
+			if (alarmUnacknowledged()) {
+				acknowledgeAlarms();
+			} else if (enginePage == PAGE_CYLINDERS) {
+				if (lean.active) stopLean();
+				else startLean();
+			} else if (enginePage == PAGE_TIMERS) {
+				timerChoosing = !timerChoosing;
+				timerChoice = 0;
+			}
+			break;
+		case BUTTON_HOLD:
+			engineLongPending = false;
+			break;
+		default:
+			break;
+	}
+}
+
+// Left alone for the home timeout: stop choosing a timer
+void engineKnobTimeout() {
+	timerChoosing = false;
+	engineLongPending = false;
+}

@@ -24,6 +24,12 @@
  *    - slip/skid trapezoid under the roll pointer
  *    - yellow aircraft symbol (two L shaped wings and a dot, as the Pi EFIS)
  *
+ * Engine pages (1.0.90): a hold of the knob (3 s) switches between the EFIS
+ * and a backup for the Blaze EMS-2 engine monitor, from the RDAC frames on
+ * the same CAN bus (EngineData.ino, EngineDisplay.ino; the design is in
+ * ESP32-S3_EFIS/EngineDisplayProposal). The EFIS alone is kept at the git tag
+ * backupefis-efis-only.
+ *
  * How it draws (double buffering): there are two picture buffers in PSRAM.
  * The display shows one while the next frame is drawn into the other, then
  * the two are swapped. The display never shows a half drawn frame and
@@ -54,9 +60,10 @@
 #include "FreeSans14pt7b.h"		// heading tape labels (made for this sketch, see the file)
 #include "FreeSans7pt7b.h"			// small labels in the information strip (made for this sketch, see the file)
 #include <Adafruit_seesaw.h>
-#include <Preferences.h>				// settings kept in the ESP32's flash (the pitch offset)		// the rotary encoder (Adafruit seesaw encoder on the STEMMA QT port)
+#include <Preferences.h>				// settings kept in the ESP32's flash (the pitch offset)
+#include "EngineTypes.h"			// types for the engine pages (EngineData.ino, EngineDisplay.ino)		// the rotary encoder (Adafruit seesaw encoder on the STEMMA QT port)
 
-#define VERSION "1.0.89"
+#define VERSION "1.0.90"
 
 /*****************************************************************************
  * Defines to help with debugging
@@ -686,6 +693,10 @@ static AltitudeSource altitudeSource = SOURCE_GPS;
 static uint32_t pitchOffsetChanged = 0;
 static Preferences preferences;
 
+// What the display shows: the EFIS or the engine pages (switched by a hold
+// of the knob, kept in flash for the next power-up)
+static DisplayMode displayMode = MODE_EFIS;
+
 //----------------------------------------------------------------------------
 // Rates worked out on the display (see updateTrends())
 //----------------------------------------------------------------------------
@@ -819,6 +830,9 @@ void setup() {
 	// The pitch offset, as it was last set
 	preferences.begin("BackupEFIS", false);
 	pitchOffset = constrain(preferences.getFloat("pitchOffset", 0.0), -PITCH_OFFSET_MAX, PITCH_OFFSET_MAX);
+	// The display mode shown last, and the engine hours (EngineData.ino)
+	displayMode = preferences.getUChar("displayMode", MODE_EFIS) == MODE_ENGINE ? MODE_ENGINE : MODE_EFIS;
+	loadEngineTimers();
 
 	// The pitch ladder labels, drawn once with their outlines (see
 	// preparePitchLabels()), and the shaded slip ball
@@ -876,8 +890,29 @@ void loop() {
 	qnhService();
 	updateAltitudeAlert();
 	savePitchOffset();
+	updateEngine();				// in both modes: the EFIS shows ENGINE for an engine alert
 
-	// Draw the whole picture into the canvas, back to front
+	if (displayMode == MODE_ENGINE) {
+		drawEnginePage();			// the engine pages instead (EngineDisplay.ino)
+	} else {
+		drawEfis();
+	}
+
+	// Show the finished picture, and wait until the other buffer is free
+	// to draw the next frame into
+	uint32_t startMicros = micros();
+	swapBuffers();
+	waitMicros += micros() - startMicros;
+
+#ifdef DEBUG
+	printFrameRate();
+#endif
+}
+
+/*****************************************************************************
+ * Draw the EFIS into the canvas, back to front
+ *****************************************************************************/
+void drawEfis() {
 	uint32_t startMicros = micros();
 	if (valid.attitude) {
 #if SKY_STYLE == SKY_STYLE_FLAT
@@ -934,15 +969,13 @@ void loop() {
 	}
 	drawAnnunciations();		// on top of everything
 	headingMicros += micros() - startMicros;
-
-	// Show the finished picture, and wait until the other buffer is free
-	// to draw the next frame into
-	startMicros = micros();
-	swapBuffers();
-	waitMicros += micros() - startMicros;
+}
 
 #ifdef DEBUG
-	// Print the frame rate once every 5 seconds
+/*****************************************************************************
+ * Print the frame rate once every 5 seconds
+ *****************************************************************************/
+void printFrameRate() {
 	frameCount++;
 	if (millis() - frameTimeStamp >= 5000) {
 		// frames per second, and the average time per frame for the sky and
@@ -966,8 +999,8 @@ void loop() {
 		waitMicros = 0;
 		frameTimeStamp = millis();
 	}
-#endif
 }
+#endif
 
 /*****************************************************************************
  * Display set up and double buffering
@@ -3321,7 +3354,12 @@ void drawBugBoxes() {
  * width (1, or 2 selected and 3 being edited, see drawEdgeBoxOutline).
  *****************************************************************************/
 void drawEdgeBox(bool leftSide, int top, int height, int inner, uint16_t outline, int width) {
-	uint16_t black = rgb565(POINTER_BOX_COLOUR);
+	drawEdgeBoxFilled(leftSide, top, height, inner, rgb565(POINTER_BOX_COLOUR), outline, width);
+}
+
+// The same box filled with another colour (the engine pages' volts box, amber
+// or red for a caution or alarm)
+void drawEdgeBoxFilled(bool leftSide, int top, int height, int inner, uint16_t black, uint16_t outline, int width) {
 	const int bottom = top + height - 1;
 	for (int row = top; row <= bottom; row++) {
 		int end = edgeBoxInnerSide(leftSide, row, top, bottom, inner, BUG_BOX_RADIUS);

@@ -1,0 +1,37 @@
+/*****************************************************************************
+ * EngineTypes.h - part of BackupEFIS (see VERSION in BackupEFIS.ino)
+ *
+ * Types used in function declarations by the engine pages and the knob. They
+ * are in a header, included at the top of BackupEFIS.ino, because the Arduino
+ * build writes the functions' declarations near the top of the sketch, before
+ * anything declared in the other .ino files.
+ *****************************************************************************/
+#pragma once
+#include <stdint.h>
+
+// What the display shows: the EFIS, or the engine pages (a hold of the knob
+// switches between them, see UserInput.ino)
+enum DisplayMode { MODE_EFIS = 0, MODE_ENGINE = 1 };
+
+// What the knob's button did this frame (see buttonEvent() in UserInput.ino)
+enum ButtonEvent {
+	BUTTON_NONE,
+	BUTTON_PUSH,			// let go before LONG_PRESS_MS
+	BUTTON_LONG_START,		// held LONG_PRESS_MS (still held)
+	BUTTON_LONG_RELEASE,	// let go between LONG_PRESS_MS and LONG_HOLD_MS
+	BUTTON_HOLD				// held LONG_HOLD_MS: switch between the EFIS and the engine pages
+};
+
+// A coloured band on a gauge, in the units shown (psi, degrees F, rpm)
+struct GaugeBand {
+	float low, high;
+	uint32_t colour;		// 0xRRGGBB
+};
+
+// A gauge's scale: its ends, its bands and its red line (NAN for none)
+struct GaugeScale {
+	float low, high;
+	const GaugeBand *bands;
+	int bandCount;
+	float redLine;
+};

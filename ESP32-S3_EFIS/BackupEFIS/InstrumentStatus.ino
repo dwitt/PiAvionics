@@ -15,7 +15,8 @@
  *      then it is blanked (David's decision 1).
  *    - Annunciations: short warnings (red) and cautions (amber) in a stack at
  *      the bottom of the attitude area, warnings at the top. A new one flashes
- *      for 5 s, then stays steady.
+ *      for 5 s, then stays steady. ENGINE (red or amber) for an engine alarm
+ *      or caution from the engine pages' data (EngineData.ino).
  *
  * The heartbeat layout (Protocol/can_messages.yaml 0x701): byte 0 module
  * number, 1-3 version, 4 state (0 starting, 1 OK, 2 degraded, 3 failed),
@@ -75,15 +76,15 @@ static bool alignGaveUp = false;
 // The annunciations, warnings first, in the order they are stacked
 //----------------------------------------------------------------------------
 enum AnnunciationId {
-	ANN_NO_DATA, ANN_NO_AIR_DATA, ANN_PITOT, ANN_STATIC, ANN_NO_IMU, ANN_ATT_FAIL,	// warnings
-	ANN_OAT, ANN_AOA, ANN_HDG_GYRO, ANN_IMU_NO_CAL, ANN_GPS_NO_DATA, ANN_MODULE_RESTARTED,	// cautions
+	ANN_NO_DATA, ANN_NO_AIR_DATA, ANN_PITOT, ANN_STATIC, ANN_NO_IMU, ANN_ATT_FAIL, ANN_ENGINE,	// warnings
+	ANN_ENGINE_CAUTION, ANN_OAT, ANN_AOA, ANN_HDG_GYRO, ANN_IMU_NO_CAL, ANN_GPS_NO_DATA, ANN_MODULE_RESTARTED,	// cautions
 	ANN_COUNT
 };
 const char *const ANNUNCIATION_TEXT[ANN_COUNT] = {
-	"NO DATA", "NO AIR DATA", "PITOT", "STATIC", "NO IMU", "ATT FAIL",
-	"OAT", "AOA", "HDG GYRO", "IMU NO CAL", "GPS NO DATA", "MODULE RESTARTED"
+	"NO DATA", "NO AIR DATA", "PITOT", "STATIC", "NO IMU", "ATT FAIL", "ENGINE",
+	"ENGINE", "OAT", "AOA", "HDG GYRO", "IMU NO CAL", "GPS NO DATA", "MODULE RESTARTED"
 };
-#define FIRST_CAUTION	ANN_OAT
+#define FIRST_CAUTION	ANN_ENGINE_CAUTION
 static bool annunciationOn[ANN_COUNT] = {};
 static uint32_t annunciationSince[ANN_COUNT] = {};	// when it came on, for the flashing
 
@@ -240,6 +241,12 @@ void updateStatus() {
 		memset(active, 0, sizeof(active));
 	}
 #endif
+
+	// An engine alarm or caution (EngineData.ino): ENGINE in red or amber, so
+	// the pilot knows to switch to the engine pages (a hold of the knob)
+	int engineLevel = engineAlertLevel();
+	active[ANN_ENGINE] = (engineLevel == 2);
+	active[ANN_ENGINE_CAUTION] = (engineLevel == 1);
 
 	// Note when each one came on (it flashes for FLASH_SECONDS); one that went
 	// away flashes again if it comes back

@@ -18,16 +18,18 @@
  *      its value flashes; let go before LONG_HOLD_MS and it syncs (the
  *      altitude bug to the current altitude, the heading bug to the current
  *      heading, ...) and editing carries on.
- *    - Long hold: held LONG_HOLD_MS, nothing is synced. (On the Pi EFIS it
- *      goes to the brightness; this display's backlight can only be switched
- *      on or off, so there is no brightness item and the hold just cancels.)
+ *    - Long hold: held LONG_HOLD_MS, nothing is synced, and the display
+ *      switches between the EFIS and the engine pages (EngineDisplay.ino),
+ *      which have their own use of the turn and push. (On the Pi EFIS the
+ *      hold goes to the brightness; this display's backlight can only be
+ *      switched on or off, so it has no brightness item.)
  *    - A turn of more than MAX_CLICKS_PER_FRAME clicks between two frames
  *      cannot be a hand on the knob: it is a bad read and is ignored.
  *
  * With DEBUG, the knob can also be worked from the Mac over the USB serial
  * port (to test it), by lines mixed in with the CAN frames:
  *    !k3   turn 3 clicks clockwise (!k-3 anticlockwise)
- *    !p    press        !r    let go
+ *    !p    press        !r    let go        !m    switch EFIS / engine
  *****************************************************************************/
 
 #define HOME_TIMEOUT_MS			10000	// back to the QNH, selected, after this long untouched
@@ -132,6 +134,57 @@ void syncItem(KnobItem item) {
 }
 
 /*****************************************************************************
+ * What the button did this frame, from whether it is down now: a push (let
+ * go before LONG_PRESS_MS), the start of a long press (held LONG_PRESS_MS),
+ * a long press let go (before LONG_HOLD_MS), or a hold (LONG_HOLD_MS; letting
+ * go after it does nothing).
+ *****************************************************************************/
+int buttonEvent(bool pressed, uint32_t now) {
+	int event = BUTTON_NONE;
+	if (pressed != buttonDown) {
+		buttonDown = pressed;
+		lastActivity = now;
+		if (pressed) {
+			// pressed: time it for a long press
+			pressStart = now;
+			holdStage = 0;
+			ignoreRelease = false;
+		} else if (ignoreRelease) {
+			ignoreRelease = false;			// let go after a hold
+		} else {
+			event = (holdStage >= 1) ? BUTTON_LONG_RELEASE : BUTTON_PUSH;
+		}
+	}
+	if (pressed && holdStage == 0 && now - pressStart >= LONG_PRESS_MS) {
+		holdStage = 1;
+		event = BUTTON_LONG_START;
+	}
+	if (pressed && holdStage == 1 && now - pressStart >= LONG_HOLD_MS) {
+		holdStage = 2;
+		ignoreRelease = true;
+		event = BUTTON_HOLD;
+	}
+	return event;
+}
+
+/*****************************************************************************
+ * Switch between the EFIS and the engine pages (the hold), and remember which
+ * for the next power-up
+ *****************************************************************************/
+void switchDisplayMode() {
+	displayMode = (displayMode == MODE_EFIS) ? MODE_ENGINE : MODE_EFIS;
+	preferences.putUChar("displayMode", (uint8_t)displayMode);
+	// the EFIS starts again at home, the engine at its main page
+	ringIndex = 0;
+	knobEditing = false;
+	syncPending = false;
+	engineAlertArrived();
+#ifdef DEBUG
+	Serial.printf("%.1f s: display mode %s\n", millis() / 1000.0, displayMode == MODE_ENGINE ? "engine" : "EFIS");
+#endif
+}
+
+/*****************************************************************************
  * Read the knob and act on it. Called once a frame.
  *****************************************************************************/
 void readKnob() {
@@ -152,52 +205,56 @@ void readKnob() {
 	if (abs(clicks) > MAX_CLICKS_PER_FRAME) {
 		clicks = 0;			// a bad read, not a hand on the knob
 	}
+	if (clicks != 0) {
+		lastActivity = now;
+	}
+	int event = buttonEvent(pressed, now);
+
+	// The hold switches between the EFIS and the engine pages, in either
+	if (event == BUTTON_HOLD) {
+		if (displayMode == MODE_ENGINE) {
+			engineKnob(event, 0);
+		}
+		switchDisplayMode();
+		knobItem = KNOB_RING[ringIndex];
+		return;
+	}
+
+	// The engine pages have their own use of the knob (EngineDisplay.ino)
+	if (displayMode == MODE_ENGINE) {
+		engineKnob(event, clicks);
+		if (!pressed && now - lastActivity >= HOME_TIMEOUT_MS) {
+			engineKnobTimeout();
+		}
+		return;
+	}
 	KnobItem item = KNOB_RING[ringIndex];
 
 	//------------------------------------------------------------------------
 	// The button
 	//------------------------------------------------------------------------
-	if (pressed != buttonDown) {
-		buttonDown = pressed;
-		lastActivity = now;
-		if (pressed) {
-			// pressed: time it for a long press
-			pressStart = now;
-			holdStage = 0;
-			ignoreRelease = false;
-		} else if (ignoreRelease) {
-			ignoreRelease = false;			// let go after a long hold
-		} else if (syncPending) {
-			// let go after a long press: sync, and carry on editing
-			syncPending = false;
-			syncItem(item);
-#ifdef DEBUG
-			Serial.printf("%.1f s: synced: altitude bug %.0f, heading bug %.0f\n", now / 1000.0, altitudeBug, headingBug);
-#endif
-		} else {
-			knobEditing = !knobEditing;
-		}
-	}
-	if (pressed && holdStage == 0 && now - pressStart >= LONG_PRESS_MS) {
-		holdStage = 1;
+	if (event == BUTTON_LONG_START) {
 		if (knobEditing && canSync(item)) {
 			syncPending = true;				// the value flashes until it is let go
 		}
 #ifdef DEBUG
 		Serial.printf("%.1f s: long press, %s\n", now / 1000.0, syncPending ? "sync on release" : "nothing to sync");
 #endif
-	}
-	if (pressed && holdStage == 1 && now - pressStart >= LONG_HOLD_MS) {
-		holdStage = 2;
-		syncPending = false;				// held too long: nothing is synced
-		ignoreRelease = true;
+	} else if (event == BUTTON_LONG_RELEASE && syncPending) {
+		// let go after a long press: sync, and carry on editing
+		syncPending = false;
+		syncItem(item);
+#ifdef DEBUG
+		Serial.printf("%.1f s: synced: altitude bug %.0f, heading bug %.0f\n", now / 1000.0, altitudeBug, headingBug);
+#endif
+	} else if (event == BUTTON_PUSH || event == BUTTON_LONG_RELEASE) {
+		knobEditing = !knobEditing;
 	}
 
 	//------------------------------------------------------------------------
 	// Turns: move the selection, or change the item being edited
 	//------------------------------------------------------------------------
 	if (clicks != 0) {
-		lastActivity = now;
 		if (knobEditing) {
 			adjustItem(item, clicks, abs(clicks) >= FAST_CLICKS);
 		} else {
@@ -254,6 +311,8 @@ void knobDebugCommand(const char *line) {
 		debugButton = true;
 	} else if (line[1] == 'r') {
 		debugButton = false;
+	} else if (line[1] == 'm') {
+		switchDisplayMode();
 	}
 }
 #endif

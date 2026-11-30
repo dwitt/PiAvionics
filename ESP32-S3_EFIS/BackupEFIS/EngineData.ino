@@ -1,0 +1,523 @@
+/*****************************************************************************
+ * EngineData.ino - part of BackupEFIS (see VERSION in BackupEFIS.ino)
+ *
+ * The engine data for the engine pages (EngineDisplay.ino): a backup for the
+ * MGL Blaze EMS-2, from the same MGL RDAC XF frames on the CAN bus (address
+ * 32, IDs 0x201 to 0x209, Protocol/mgl_can_messages.yaml).
+ *
+ *    - handleRdacFrame() keeps the raw values of each frame (called from
+ *      handleCanFrame() in CanInput.ino), and updateEngine() (once a frame,
+ *      in both display modes) turns them into numbers, with the same
+ *      conversions, timeouts and limits as the Backup_Display
+ *      (Sensors/Backup_Display, which follows Protocol/engine_conversions.yaml).
+ *      The numbers are kept in degrees C, bar and volts as in that table; the
+ *      pages show degrees F and psi.
+ *    - A value is missing when its frame is late (1.5 s, 1 s for 0x208), and
+ *      everything is missing when 0x208 is late (the RDAC is lost: it has no
+ *      heartbeat). An open or shorted oil sender, or a thermocouple reading
+ *      that cannot be real, is a failed sender.
+ *    - RPM, MAP and amps are not calibrated yet (the RPM pickup, the MAP
+ *      sensor's scale and the current sensor's zero and gain are still to be
+ *      chosen or measured, see RPM_PULSES_PER_REV, MAP_... and AMPS_...): until
+ *      they are, they show dashes, which is not a failure.
+ *    - Alarms and cautions as the Backup_Display and the Blaze: none in the
+ *      first 10 s after power-up, an alarm flashes until the knob push
+ *      acknowledges it, a value that leaves the alarm and comes back is a new
+ *      alarm.
+ *    - Timers: flight time (the engine running since power-up), engine hours
+ *      and the hours to the next oil change (both kept in flash), and the
+ *      highest and lowest values of this flight.
+ *    - Lean mode (the cylinders page): the peak of each EGT as the mixture is
+ *      leaned, and the order they peaked in.
+ *
+ * With SIMULATE the values are simulated (simulateEngine()), and with DEBUG
+ * lines from the Mac choose what is simulated (see engineDebugCommand()).
+ *****************************************************************************/
+
+//----------------------------------------------------------------------------
+// The RDAC XF frames used (address 32: ID = 0x200 + message type)
+//----------------------------------------------------------------------------
+const uint16_t ID_RDAC_TC_1_4 = 0x202;		// thermocouples 1 to 4 (EGT 1 to 4), deg C before the cold junction
+const uint16_t ID_RDAC_TC_5_8 = 0x203;		// thermocouples 5 to 8 (CHT 1 to 4)
+const uint16_t ID_RDAC_ANALOG = 0x205;		// oil temperature, oil pressure (raw)
+const uint16_t ID_RDAC_SUPPLY = 0x207;		// cold junction (deg C), supply volts (raw)
+const uint16_t ID_RDAC_RPM_MAP = 0x208;		// rpm, MAP (raw), current (raw); every 200 ms
+
+#define RDAC_LOST_MS			1000	// 0x208 older than this: the RDAC is lost, every engine value is missing
+#define RDAC_FRAME_TIMEOUT_MS	1500	// the other frames (every 500 ms)
+
+//----------------------------------------------------------------------------
+// Conversions: keep in step with Protocol/engine_conversions.yaml (and the
+// Backup_Display, which has the same code)
+//----------------------------------------------------------------------------
+#define RDAC_ADC_FULL_SCALE		3908	// an open input reads this
+#define OILP_PULLUP_OHM			1000
+#define OILT_PULLUP_OHM			1500
+#define RDAC_SUPPLY_COUNTS_PER_VOLT	57.3758
+#define RPM_PULSES_PER_REV		0		// 0: the RPM pickup is not chosen yet, so RPM shows dashes
+#define MAP_ZERO_RAW			-1		// -1: the MAP sensor is not calibrated yet, so MAP shows dashes
+#define MAP_INHG_PER_COUNT		0.0
+#define AMPS_ZERO_RAW			-1		// -1: the current sensor is not calibrated yet, so amps shows dashes
+#define AMPS_PER_COUNT			0.0
+#define TC_LOWEST_C				-50		// a thermocouple outside these is a failed probe
+#define TC_HIGHEST_C			1100
+
+//----------------------------------------------------------------------------
+// Limits, in bar and degrees C as in Protocol/engine_conversions.yaml
+// (thresholds), the same as the Backup_Display. NAN is a limit that is off.
+//----------------------------------------------------------------------------
+#define ENGINE_INHIBIT_MS		10000	// no caution or alarm for 10 s after power-up (the Blaze rule)
+#define ENGINE_FLASH_MS			250		// an alarm not yet acknowledged blanks its digits this long, then shows them this long
+const float RPM_HIGH_CAUTION = 3800, RPM_HIGH_ALARM = 4000;
+const float OILP_LOW_ALARM_BAR = 0.7, OILP_LOW_CAUTION_BAR = 1.4;
+const float OILT_HIGH_CAUTION_C = 110, OILT_HIGH_ALARM_C = 116;
+const float CHT_HIGH_CAUTION_C = 216, CHT_HIGH_ALARM_C = 232;
+const float EGT_HIGH_ALARM_C = 760;
+const float VOLTS_LOW_ALARM = 11.0, VOLTS_LOW_CAUTION = 12.0, VOLTS_HIGH_CAUTION = 14.8, VOLTS_HIGH_ALARM = 15.5;
+
+// The engine is running (for the timers, and for the low oil pressure alarm
+// once the RPM is known): RPM at or above this, or until the RPM is
+// calibrated, oil pressure at or above ENGINE_RUNNING_OILP_BAR
+#define ENGINE_RUNNING_RPM		500
+#define ENGINE_RUNNING_OILP_BAR	0.35	// 5 psi
+#define OIL_CHANGE_HOURS		25.0	// AeroVee 2.1 manual (Maintenance): every 25 hours (or 3 months)
+#define ENGINE_HOURS_SAVE_S		360		// engine hours written to flash every 0.1 hour of running, and when it stops
+
+// Lean mode: an EGT has peaked when it has risen at least LEAN_RISE_C since
+// lean mode started and then fallen LEAN_DROP_C below its highest
+#define LEAN_RISE_C				5
+#define LEAN_DROP_C				8		// about 15 F
+
+//----------------------------------------------------------------------------
+// The raw values from the frames, and when each frame last arrived
+//----------------------------------------------------------------------------
+static int16_t rdacTc[8];
+static int16_t rdacColdJunction = 0;
+static uint16_t rdacSupplyRaw = 0, rdacOilTRaw = 0, rdacOilPRaw = 0;
+static uint16_t rdacRpmRaw = 0, rdacMapRaw = 0, rdacCurrentRaw = 0;
+static uint32_t timeTc14 = 0, timeTc58 = 0, timeAnalog = 0, timeSupply = 0, timeRpmMap = 0;
+
+//----------------------------------------------------------------------------
+// The engine values the pages show
+//----------------------------------------------------------------------------
+struct Engine {
+	bool rdac;					// the RDAC is heard (0x208 on time)
+	bool hasRpm, hasMap, hasOilP, hasOilT, hasVolts, hasAmps;	// a number to show
+	bool hasEgt[4], hasCht[4];
+	bool failOilP, failOilT;	// the sender is open or shorted (a red X)
+	bool failEgt[4], failCht[4];	// the probe is missing or reads nonsense (a red X)
+	float rpm;					// revolutions a minute
+	float map;					// inches of mercury
+	float oilP;					// bar
+	float oilT;					// degrees C
+	float volts, amps;
+	float egt[4], cht[4];		// degrees C
+	bool running;				// for the timers
+};
+static Engine engine = {};
+
+// The alarm channels (as the Backup_Display): one each, and one for each
+// cylinder's EGT and CHT
+enum AlarmChannel { ALARM_RPM, ALARM_OILP, ALARM_OILT, ALARM_VOLTS, ALARM_EGT, ALARM_CHT = ALARM_EGT + 4, ALARM_CHANNELS = ALARM_CHT + 4 };
+static int alarmNow[ALARM_CHANNELS];		// 0 normal, 1 caution, 2 alarm
+static bool alarmAcked[ALARM_CHANNELS];
+
+// The highest and lowest values this flight (since power-up or the last reset)
+struct Extremes {
+	float maxRpm, minOilP, maxOilT, minVolts;
+	float maxEgt[4], maxCht[4];
+	bool any;					// something has been recorded
+};
+static Extremes extremes;
+
+// The timers
+static float flightSeconds = 0;			// the engine running since power-up
+static float engineHours = 0;			// kept in flash
+static float oilChangeDueHours = OIL_CHANGE_HOURS;	// engine hours at the next oil change, kept in flash
+static float unsavedSeconds = 0;			// running time not yet written to flash
+
+// Lean mode
+struct Lean {
+	bool active;
+	uint32_t started;
+	float start[4], peak[4];	// degrees C
+	bool peaked[4];
+	int order[4];				// 1 = the first to peak
+	int peakedCount;
+};
+static Lean lean = {};
+
+#ifdef SIMULATE
+// What is simulated (engineDebugCommand(), "!e0" to "!e3")
+enum EngineScenario { SIM_CRUISE, SIM_ALERTS, SIM_FAILED_PROBE, SIM_DATA_LOST };
+static EngineScenario engineScenario = SIM_CRUISE;
+#endif
+
+// The engine hours and oil change, as last saved
+void loadEngineTimers() {
+	engineHours = preferences.getFloat("engineHours", 0.0);
+	oilChangeDueHours = preferences.getFloat("oilChangeDue", OIL_CHANGE_HOURS);
+	resetExtremes();
+}
+
+void saveEngineHours() {
+	preferences.putFloat("engineHours", engineHours);
+	unsavedSeconds = 0;
+}
+
+// Oil changed: the next one is due OIL_CHANGE_HOURS from now
+void resetOilChange() {
+	oilChangeDueHours = engineHours + OIL_CHANGE_HOURS;
+	preferences.putFloat("oilChangeDue", oilChangeDueHours);
+}
+
+void resetExtremes() {
+	extremes.any = false;
+	extremes.maxRpm = 0;
+	extremes.minOilP = 99;
+	extremes.maxOilT = -99;
+	extremes.minVolts = 99;
+	for (int i = 0; i < 4; i++) {
+		extremes.maxEgt[i] = -99;
+		extremes.maxCht[i] = -99;
+	}
+}
+
+/*****************************************************************************
+ * Keep the raw values of an RDAC frame (called by handleCanFrame()). Frames
+ * this display does not use are ignored.
+ *****************************************************************************/
+void handleRdacFrame(uint16_t id, const uint8_t *b) {
+	uint32_t now = stampFor(true);
+	if (id == ID_RDAC_TC_1_4 || id == ID_RDAC_TC_5_8) {
+		int first = (id == ID_RDAC_TC_1_4) ? 0 : 4;
+		for (int i = 0; i < 4; i++) {
+			rdacTc[first + i] = int16At(b, 2 * i);
+		}
+		(id == ID_RDAC_TC_1_4 ? timeTc14 : timeTc58) = now;
+	} else if (id == ID_RDAC_ANALOG) {
+		rdacOilTRaw = (uint16_t)int16At(b, 0);
+		rdacOilPRaw = (uint16_t)int16At(b, 2);
+		timeAnalog = now;
+	} else if (id == ID_RDAC_SUPPLY) {
+		rdacColdJunction = int16At(b, 0);
+		rdacSupplyRaw = (uint16_t)int16At(b, 2);
+		timeSupply = now;
+	} else if (id == ID_RDAC_RPM_MAP) {
+		rdacRpmRaw = (uint16_t)int16At(b, 0);
+		rdacMapRaw = (uint16_t)int16At(b, 4);
+		rdacCurrentRaw = (uint16_t)int16At(b, 6);
+		timeRpmMap = now;
+	}
+}
+
+//----------------------------------------------------------------------------
+// The sender conversions (Protocol/engine_conversions.yaml)
+//----------------------------------------------------------------------------
+// Sender resistance from the raw divider reading, -1 when the input is open
+// or shorted
+float senderOhms(int raw, float pullupOhm) {
+	if (raw <= 0 || raw >= RDAC_ADC_FULL_SCALE - 20) return -1;
+	return pullupOhm * raw / (RDAC_ADC_FULL_SCALE - raw);
+}
+
+// VDO 5 bar (80 psi) sender: R = a p^2 + b p + c. NAN when open, shorted or
+// beyond the sender's range.
+float oilPressureBar(float ohms) {
+	if (ohms < 0) return NAN;
+	const float a = -0.3682, b = 36.465, c = 10.648;
+	if (ohms <= c) return 0;
+	const float disc = b * b - 4 * a * (c - ohms);
+	if (disc < 0) return NAN;
+	const float p = (-b + sqrtf(disc)) / (2 * a);
+	return (p > 5.3) ? NAN : p;
+}
+
+// VDO 150 C (300 F) sender: Steinhart-Hart through 322.8 ohm at 50 C, 36.5
+// at 120 and 18.6 at 150. NAN outside 40 to 160 C.
+float oilTempC(float ohms) {
+	if (ohms < 0) return NAN;
+	const double ln = log((double)ohms);
+	const double t = 1.0 / (0.0015525513345798962 + 0.00028091203795547765 * ln - 4.1934592032947954e-07 * ln * ln * ln) - 273.15;
+	return (t < 40 || t > 160) ? NAN : (float)t;
+}
+
+// The units the pages show
+float barToPsi(float bar) { return bar * 14.5038; }
+float cToF(float c) { return c * 1.8 + 32.0; }
+float cDeltaToF(float c) { return c * 1.8; }
+
+/*****************************************************************************
+ * The engine values from the raw ones (or simulated)
+ *****************************************************************************/
+void engineFromFrames() {
+	Engine e = {};
+	e.rdac = fresh(timeRpmMap, RDAC_LOST_MS);
+	if (e.rdac) {
+		bool coldJunction = fresh(timeSupply, RDAC_FRAME_TIMEOUT_MS);
+		for (int i = 0; i < 8; i++) {
+			bool frameOk = coldJunction && fresh(i < 4 ? timeTc14 : timeTc58, RDAC_FRAME_TIMEOUT_MS);
+			float c = rdacTc[i] + rdacColdJunction;
+			bool plausible = (c >= TC_LOWEST_C && c <= TC_HIGHEST_C);
+			if (i < 4) {
+				e.egt[i] = c;
+				e.hasEgt[i] = frameOk && plausible;
+				e.failEgt[i] = !e.hasEgt[i];
+			} else {
+				e.cht[i - 4] = c;
+				e.hasCht[i - 4] = frameOk && plausible;
+				e.failCht[i - 4] = !e.hasCht[i - 4];
+			}
+		}
+		bool analog = fresh(timeAnalog, RDAC_FRAME_TIMEOUT_MS);
+		e.oilT = oilTempC(senderOhms(rdacOilTRaw, OILT_PULLUP_OHM));
+		e.hasOilT = analog && !isnan(e.oilT);
+		e.failOilT = !e.hasOilT;
+		e.oilP = oilPressureBar(senderOhms(rdacOilPRaw, OILP_PULLUP_OHM));
+		e.hasOilP = analog && !isnan(e.oilP);
+		e.failOilP = !e.hasOilP;
+		e.hasVolts = fresh(timeSupply, RDAC_FRAME_TIMEOUT_MS);
+		e.volts = rdacSupplyRaw / RDAC_SUPPLY_COUNTS_PER_VOLT;
+		e.hasRpm = RPM_PULSES_PER_REV > 0;
+		e.rpm = RPM_PULSES_PER_REV > 0 ? rdacRpmRaw / (float)RPM_PULSES_PER_REV : 0;
+		e.hasMap = MAP_ZERO_RAW >= 0;
+		e.map = (rdacMapRaw - MAP_ZERO_RAW) * MAP_INHG_PER_COUNT;
+		e.hasAmps = AMPS_ZERO_RAW >= 0;
+		e.amps = (rdacCurrentRaw - AMPS_ZERO_RAW) * AMPS_PER_COUNT;
+	}
+	engine = e;
+}
+
+#ifdef SIMULATE
+/*****************************************************************************
+ * Simulated engine data: a cruise with slow changes, and (from the Mac, see
+ * engineDebugCommand()) alerts, a failed probe or the RDAC lost. In lean
+ * mode the EGTs rise to a peak and fall, one cylinder after another.
+ *****************************************************************************/
+void simulateEngine() {
+	float s = millis() / 1000.0;
+	Engine e = {};
+	if (engineScenario == SIM_DATA_LOST) {
+		engine = e;				// nothing heard from the RDAC
+		return;
+	}
+	e.rdac = true;
+	e.hasRpm = e.hasMap = e.hasOilP = e.hasOilT = e.hasVolts = e.hasAmps = true;
+	e.rpm = 3200 + 150 * sinf(2 * PI * s / 40);
+	e.map = 24.6 + 1.0 * sinf(2 * PI * s / 40);
+	float oilPsi = 42 + 3 * sinf(2 * PI * s / 55);
+	float oilTF = 195 + 5 * sinf(2 * PI * s / 70);
+	const float egtF[4] = { 1290, 1325, 1310, 1270 };
+	const float chtF[4] = { 355, 372, 348, 364 };
+	float chtSwing[4] = { 8, 8, 8, 8 };
+	float chtAdd[4] = { 0, 0, 0, 0 };
+	if (engineScenario == SIM_ALERTS) {
+		oilPsi = 8;				// below the alarm (10 psi)
+		oilTF = 233;			// over the caution (230 F)
+		chtAdd[1] = 59;			// cylinder 2 over the caution (421 F)
+		chtSwing[1] = 0;
+	}
+	e.oilP = oilPsi / 14.5038;
+	e.oilT = (oilTF - 32) / 1.8;
+	for (int i = 0; i < 4; i++) {
+		float f = egtF[i] + 15 * sinf(2 * PI * s / (30 + 7 * i));
+		if (lean.active) {
+			// leaning: each EGT rises 60 F to its peak, then falls 4 F a second
+			const float peakAt[4] = { 12, 9, 15, 18 };
+			float t = (millis() - lean.started) / 1000.0;
+			f = egtF[i] + (t < peakAt[i] ? 60 * t / peakAt[i] : max(60 - 4 * (t - peakAt[i]), -40.0f));
+		}
+		e.egt[i] = (f - 32) / 1.8;
+		e.cht[i] = (chtF[i] + chtAdd[i] + chtSwing[i] * sinf(2 * PI * s / (45 + 11 * i)) - 32) / 1.8;
+		e.hasEgt[i] = e.hasCht[i] = true;
+	}
+	if (engineScenario == SIM_FAILED_PROBE) {
+		e.hasCht[2] = false;		// CHT 3
+		e.failCht[2] = true;
+	}
+	e.volts = 14.1 + 0.1 * sinf(2 * PI * s / 33);
+	e.amps = 6 + 1.0 * sinf(2 * PI * s / 27);
+	engine = e;
+}
+#endif
+
+/*****************************************************************************
+ * The engine data, alarms, timers and lean mode, once a frame (in both
+ * display modes, so the EFIS can show ENGINE when something is wrong)
+ *****************************************************************************/
+void updateEngine() {
+	static uint32_t lastMillis = 0;
+	uint32_t now = millis();
+	float dt = lastMillis == 0 ? 0 : (now - lastMillis) / 1000.0;
+	lastMillis = now;
+
+#ifdef SIMULATE
+	simulateEngine();
+#else
+	engineFromFrames();
+#endif
+
+	// Running: by RPM once it is known, until then by oil pressure
+	if (engine.hasRpm) {
+		engine.running = engine.rpm >= ENGINE_RUNNING_RPM;
+	} else {
+		engine.running = engine.hasOilP && engine.oilP >= ENGINE_RUNNING_OILP_BAR;
+	}
+
+	updateEngineAlarms(now);
+
+	// Timers
+	static bool wasRunning = false;
+	if (engine.running) {
+		flightSeconds += dt;
+		engineHours += dt / 3600.0;
+		unsavedSeconds += dt;
+		if (unsavedSeconds >= ENGINE_HOURS_SAVE_S) {
+			saveEngineHours();
+		}
+	} else if (wasRunning && unsavedSeconds > 0) {
+		saveEngineHours();						// it has just stopped
+	}
+	wasRunning = engine.running;
+
+	// This flight's highest and lowest values (oil pressure and volts only
+	// with the engine running, or they would be the values before the start)
+	if (engine.hasRpm) extremes.maxRpm = max(extremes.maxRpm, engine.rpm);
+	if (engine.hasOilT) extremes.maxOilT = max(extremes.maxOilT, engine.oilT);
+	if (engine.running && engine.hasOilP) extremes.minOilP = min(extremes.minOilP, engine.oilP);
+	if (engine.running && engine.hasVolts) extremes.minVolts = min(extremes.minVolts, engine.volts);
+	for (int i = 0; i < 4; i++) {
+		if (engine.hasEgt[i]) extremes.maxEgt[i] = max(extremes.maxEgt[i], engine.egt[i]);
+		if (engine.hasCht[i]) extremes.maxCht[i] = max(extremes.maxCht[i], engine.cht[i]);
+	}
+	extremes.any = extremes.any || engine.rdac;
+
+	updateLean();
+}
+
+//----------------------------------------------------------------------------
+// Alarms (as the Backup_Display)
+//----------------------------------------------------------------------------
+// 0 normal, 1 caution, 2 alarm. A missing value never alarms, nor does
+// anything in the first 10 s after power-up.
+int alarmLevel(bool has, float value, float lowAlarm, float lowCaution, float highCaution, float highAlarm, uint32_t now) {
+	if (!has || now < ENGINE_INHIBIT_MS) return 0;
+	if (value < lowAlarm || value > highAlarm) return 2;		// a comparison with NAN is false, so a limit that is off never trips
+	if (value < lowCaution || value > highCaution) return 1;
+	return 0;
+}
+
+void updateEngineAlarms(uint32_t now) {
+	int before[ALARM_CHANNELS];
+	memcpy(before, alarmNow, sizeof(before));
+	// Low oil pressure only counts with the engine running, once the RPM is
+	// known (until then it counts all the time, as on the Backup_Display)
+	bool oilPCounts = !engine.hasRpm || engine.running;
+	alarmNow[ALARM_RPM] = alarmLevel(engine.hasRpm, engine.rpm, NAN, NAN, RPM_HIGH_CAUTION, RPM_HIGH_ALARM, now);
+	alarmNow[ALARM_OILP] = alarmLevel(engine.hasOilP && oilPCounts, engine.oilP, OILP_LOW_ALARM_BAR, OILP_LOW_CAUTION_BAR, NAN, NAN, now);
+	alarmNow[ALARM_OILT] = alarmLevel(engine.hasOilT, engine.oilT, NAN, NAN, OILT_HIGH_CAUTION_C, OILT_HIGH_ALARM_C, now);
+	alarmNow[ALARM_VOLTS] = alarmLevel(engine.hasVolts, engine.volts, VOLTS_LOW_ALARM, VOLTS_LOW_CAUTION, VOLTS_HIGH_CAUTION, VOLTS_HIGH_ALARM, now);
+	for (int i = 0; i < 4; i++) {
+		alarmNow[ALARM_EGT + i] = alarmLevel(engine.hasEgt[i], engine.egt[i], NAN, NAN, NAN, EGT_HIGH_ALARM_C, now);
+		alarmNow[ALARM_CHT + i] = alarmLevel(engine.hasCht[i], engine.cht[i], NAN, NAN, CHT_HIGH_CAUTION_C, CHT_HIGH_ALARM_C, now);
+	}
+	bool worse = false;
+	for (int i = 0; i < ALARM_CHANNELS; i++) {
+		if (alarmNow[i] < 2) alarmAcked[i] = false;		// gone: if it comes back it is a new alarm
+		if (alarmNow[i] > before[i]) worse = true;
+	}
+	if (worse) {
+		engineAlertArrived();					// back to the main page (EngineDisplay.ino)
+	}
+}
+
+bool alarmUnacknowledged() {
+	for (int i = 0; i < ALARM_CHANNELS; i++) {
+		if (alarmNow[i] == 2 && !alarmAcked[i]) return true;
+	}
+	return false;
+}
+
+void acknowledgeAlarms() {
+	for (int i = 0; i < ALARM_CHANNELS; i++) {
+		if (alarmNow[i] == 2) alarmAcked[i] = true;
+	}
+}
+
+// The worst level of a group of channels (the four EGTs or CHTs)
+int groupLevel(int first, int count) {
+	int level = 0;
+	for (int i = first; i < first + count; i++) level = max(level, alarmNow[i]);
+	return level;
+}
+
+// True while an alarm not yet acknowledged has its digits blanked (in a
+// group, when any of its channels is flashing)
+bool alarmFlashedOff(int first, int count) {
+	if ((millis() / ENGINE_FLASH_MS) % 2 == 0) return false;
+	for (int i = first; i < first + count; i++) {
+		if (alarmNow[i] == 2 && !alarmAcked[i]) return true;
+	}
+	return false;
+}
+
+// The worst engine alert, for the EFIS's ENGINE annunciation: 0 none,
+// 1 caution, 2 alarm
+int engineAlertLevel() {
+	return groupLevel(0, ALARM_CHANNELS);
+}
+
+//----------------------------------------------------------------------------
+// Lean mode
+//----------------------------------------------------------------------------
+void startLean() {
+	lean.active = true;
+	lean.started = millis();
+	lean.peakedCount = 0;
+	for (int i = 0; i < 4; i++) {
+		lean.start[i] = lean.peak[i] = engine.egt[i];
+		lean.peaked[i] = false;
+		lean.order[i] = 0;
+	}
+}
+
+void stopLean() {
+	lean.active = false;
+}
+
+void updateLean() {
+	if (!lean.active) return;
+	for (int i = 0; i < 4; i++) {
+		if (!engine.hasEgt[i]) continue;
+		if (engine.egt[i] > lean.peak[i]) {
+			lean.peak[i] = engine.egt[i];
+		}
+		if (!lean.peaked[i] && lean.peak[i] - lean.start[i] >= LEAN_RISE_C && lean.peak[i] - engine.egt[i] >= LEAN_DROP_C) {
+			lean.peaked[i] = true;
+			lean.order[i] = ++lean.peakedCount;
+		}
+	}
+}
+
+#ifdef DEBUG
+/*****************************************************************************
+ * Engine lines from the Mac (mixed in with the CAN frames, as the knob's):
+ *    !e0   simulate a cruise       !e1   alerts (low oil pressure, ...)
+ *    !e2   a failed CHT 3 probe    !e3   the RDAC lost
+ *    !h86.4   set the engine hours (to match the Blaze's); the next oil
+ *             change is then due OIL_CHANGE_HOURS later
+ *****************************************************************************/
+void engineDebugCommand(const char *line) {
+	Serial.printf("%.1f s: engine command %s\n", millis() / 1000.0, line);
+	if (line[1] == 'h') {
+		engineHours = atof(line + 2);
+		saveEngineHours();
+		resetOilChange();
+	}
+#ifdef SIMULATE
+	if (line[1] == 'e') {
+		engineScenario = (EngineScenario)constrain(atoi(line + 2), 0, 3);
+	}
+#endif
+}
+#endif
