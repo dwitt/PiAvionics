@@ -56,7 +56,7 @@
 #include <Adafruit_seesaw.h>
 #include <Preferences.h>				// settings kept in the ESP32's flash (the pitch offset)		// the rotary encoder (Adafruit seesaw encoder on the STEMMA QT port)
 
-#define VERSION "1.0.86"
+#define VERSION "1.0.87"
 
 /*****************************************************************************
  * Defines to help with debugging
@@ -3314,56 +3314,100 @@ void drawBugBoxes() {
  * Black with an outline, from the edge of the circle on each row in to
  * "inner", the side towards the middle of the display, whose corners are
  * rounded. Each row stops at the circle, so nothing is drawn outside it.
- * leftSide: true for a box on the left of the display.
+ * leftSide: true for a box on the left of the display. width: the outline
+ * width (1, or 2 selected and 3 being edited, see drawEdgeBoxOutline).
  *****************************************************************************/
 void drawEdgeBox(bool leftSide, int top, int height, int inner, uint16_t outline, int width) {
 	uint16_t black = rgb565(POINTER_BOX_COLOUR);
-	drawEdgeBoxShape(leftSide, top, height, inner, outline, true);
-	drawEdgeBoxOutline(leftSide, top, height, inner, outline, width);
-	(void)black;
-}
-
-/*****************************************************************************
- * The extra lines of a thicker edge box outline (as the Pi EFIS): selected
- * (width 2), a second line just inside; being edited (width 3), a third just
- * outside as well. With width 1 it draws just the outline itself.
- *****************************************************************************/
-void drawEdgeBoxOutline(bool leftSide, int top, int height, int inner, uint16_t outline, int width) {
-	drawEdgeBoxShape(leftSide, top, height, inner, outline, false);
-	if (width >= 2) {
-		drawEdgeBoxShape(leftSide, top + 1, height - 2, leftSide ? inner - 1 : inner + 1, outline, false);
-	}
-	if (width >= 3) {
-		drawEdgeBoxShape(leftSide, top - 1, height + 2, leftSide ? inner + 1 : inner - 1, outline, false);
-	}
-}
-
-/*****************************************************************************
- * One outline of an edge box (see drawEdgeBox), filled black inside if fill
- *****************************************************************************/
-void drawEdgeBoxShape(bool leftSide, int top, int height, int inner, uint16_t outline, bool fill) {
-	uint16_t black = rgb565(POINTER_BOX_COLOUR);
 	const int bottom = top + height - 1;
-	const int r = BUG_BOX_RADIUS;
 	for (int row = top; row <= bottom; row++) {
-		// the rounded inner corners: rows near the top and bottom stop short
-		int fromCorner = min(row - top, bottom - row);
-		int inset = (fromCorner < r) ? r - (int)sqrtf(r * r - (r - fromCorner) * (r - fromCorner)) : 0;
-		bool edgeRow = (row == top || row == bottom);			// the outline along the top and bottom
+		int end = edgeBoxInnerSide(leftSide, row, top, bottom, inner, BUG_BOX_RADIUS);
 		if (leftSide) {
 			int edge = CENTRE_X - rowHalfWidth[row];
-			int end = inner - inset;
-			if (fill || edgeRow) {
-				canvas->drawFastHLine(edge, row, end - edge + 1, edgeRow ? outline : black);
-			}
-			canvas->drawPixel(end, row, outline);				// the inner side and its corners
+			canvas->drawFastHLine(edge, row, end - edge + 1, black);
 		} else {
 			int edge = CENTRE_X + rowHalfWidth[row] - 1;
-			int start = inner + inset;
-			if (fill || edgeRow) {
-				canvas->drawFastHLine(start, row, edge - start + 1, edgeRow ? outline : black);
-			}
-			canvas->drawPixel(start, row, outline);
+			canvas->drawFastHLine(end, row, edge - end + 1, black);
+		}
+	}
+	drawEdgeBoxOutline(leftSide, top, height, inner, outline, width);
+}
+
+/*****************************************************************************
+ * How far a rounded corner of the given radius cuts into a row "fromCorner"
+ * rows from the top (or bottom) of a box, in pixels. The same corner as the
+ * library's drawRoundRect() (the boxes in the bottom row): the same midpoint
+ * circle steps, so each row of the corner touches the next and an outline
+ * drawn with it has no gaps. (A few steps, cheap enough to work out each
+ * time.)
+ *****************************************************************************/
+int cornerInset(int fromCorner, int r) {
+	if (fromCorner < 0 || fromCorner >= r) {
+		return 0;
+	}
+	// The midpoint circle of radius r round the corner's centre: each point
+	// (x, y) and its mirror (y, x). A point y above the centre is on row
+	// r - y, cutting r - x in; the furthest out point on the row counts.
+	int inset = r;
+	int f = 1 - r, ddFx = 1, ddFy = -2 * r, x = 0, y = r;
+	auto mark = [&](int px, int py) {
+		if (r - py == fromCorner) inset = min(inset, r - px);
+	};
+	mark(0, r);
+	mark(r, 0);
+	while (x < y) {
+		if (f >= 0) {
+			y--;
+			ddFy += 2;
+			f += ddFy;
+		}
+		x++;
+		ddFx += 2;
+		f += ddFx;
+		mark(x, y);
+		mark(y, x);
+	}
+	return inset;
+}
+
+// The x of an edge box's inner side on a row, with corners of radius r
+int edgeBoxInnerSide(bool leftSide, int row, int top, int bottom, int inner, int r) {
+	int inset = cornerInset(min(row - top, bottom - row), r);
+	return leftSide ? inner - inset : inner + inset;
+}
+
+/*****************************************************************************
+ * The outline of an edge box (as the Pi EFIS): width 1 normally; selected
+ * (width 2), a second line just inside; being edited (width 3), a third just
+ * outside as well.
+ *
+ * Drawn as the band between two boxes: the outside of the outline, and the
+ * box "width" pixels inside it with corners "width" pixels less round (so
+ * the two curves are concentric, like a line drawn round the corner). Every
+ * pixel in the one and not the other is drawn, so the corners are solid,
+ * with no black showing through.
+ *****************************************************************************/
+void drawEdgeBoxOutline(bool leftSide, int top, int height, int inner, uint16_t outline, int width) {
+	const int out = (width >= 3) ? 1 : 0;				// the third line is outside the box
+	const int outerTop = top - out;
+	const int outerBottom = top + height - 1 + out;
+	const int outerInner = leftSide ? inner + out : inner - out;
+	const int innerTop = outerTop + width;				// the box inside the outline
+	const int innerBottom = outerBottom - width;
+	const int innerInner = leftSide ? outerInner - width : outerInner + width;
+	const int outerRadius = BUG_BOX_RADIUS + out;
+	const int innerRadius = max(outerRadius - width, 0);
+	for (int row = outerTop; row <= outerBottom; row++) {
+		int outerSide = edgeBoxInnerSide(leftSide, row, outerTop, outerBottom, outerInner, outerRadius);
+		bool inside = (row >= innerTop && row <= innerBottom);
+		if (leftSide) {
+			int from = inside ? edgeBoxInnerSide(leftSide, row, innerTop, innerBottom, innerInner, innerRadius) + 1
+				: CENTRE_X - rowHalfWidth[row];			// the top and bottom lines run to the circle
+			canvas->drawFastHLine(from, row, outerSide - from + 1, outline);
+		} else {
+			int to = inside ? edgeBoxInnerSide(leftSide, row, innerTop, innerBottom, innerInner, innerRadius) - 1
+				: CENTRE_X + rowHalfWidth[row] - 1;
+			canvas->drawFastHLine(outerSide, row, to - outerSide + 1, outline);
 		}
 	}
 }
