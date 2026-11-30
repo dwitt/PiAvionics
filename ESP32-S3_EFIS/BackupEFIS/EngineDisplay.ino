@@ -30,14 +30,14 @@
 //----------------------------------------------------------------------------
 // Layout (pixels; the proposal's mock-ups)
 //----------------------------------------------------------------------------
-// RPM matters more than MAP: a large RPM arc, and a MAP arc half its size
+// RPM matters more than MAP: a large RPM arc, and a MAP arc about half its size
 // on the left
 #define ENGINE_ARC_Y			150		// centre of the MAP and RPM arcs
 #define RPM_ARC_RADIUS			105
 #define RPM_ARC_X				290
-#define MAP_ARC_RADIUS			40
+#define MAP_ARC_RADIUS			54
 #define MAP_ARC_X				118
-#define MAP_ARC_RISE			22		// the MAP arc sits this much higher than its box, its name inside it; its ends are level with the RPM arc's
+#define MAP_ARC_RISE			17		// the MAP arc sits this much higher than its box, its name inside it; its ends are level with the RPM arc's
 #define ARC_START_DEGREES		200.0	// clockwise from 3 o'clock: lower left, over the top, to lower right
 #define ARC_END_DEGREES			340.0
 #define ARC_BOX_HALF_WIDTH		52		// the value box in the RPM arc
