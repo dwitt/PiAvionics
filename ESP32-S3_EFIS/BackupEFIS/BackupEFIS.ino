@@ -56,7 +56,7 @@
 #include <Adafruit_seesaw.h>
 #include <Preferences.h>				// settings kept in the ESP32's flash (the pitch offset)		// the rotary encoder (Adafruit seesaw encoder on the STEMMA QT port)
 
-#define VERSION "1.0.87"
+#define VERSION "1.0.88"
 
 /*****************************************************************************
  * Defines to help with debugging
@@ -291,14 +291,17 @@ static SemaphoreHandle_t bufferFreeSemaphore = NULL;
 #define SPEED_MAJOR_PAST	16		// a 10 knot tick sticks out this far past the strip
 #define SPEED_LABEL_PAST	22		// labels (every 20 knots) start this far past the strip
 
-// V-speed tags (as the Pi EFIS's airspeedRibbon.mjs, G5 2.1.1.3): a cyan
-// letter in a black flag with a cyan edge, its point at the inner side of the
-// tape band, pointing at the speed. 15 pixels high, so the tags for Vx and Vy
-// (4 knots, 15 pixels apart) just touch. The speeds are the Pi EFIS's
+// V-speed tags (as the GI 275): a cyan letter in a flag with a cyan edge,
+// its back against the edge of the circle over the colour strip and its
+// point facing in, at the speed. The inside of the flag is see through (the
+// tape is darkened to half behind it), so a tick or number under a tag can
+// still be read, and the tags are drawn last, over the pointer box, so a
+// V-speed is never hidden behind it. 15 pixels high, so the tags for Vx and
+// Vy (4 knots, 15 pixels apart) just touch. The speeds are the Pi EFIS's
 // defaults (aircraft_settings.py, David's Sonex) until they can come over CAN.
 #define VSPEED_TAG_HEIGHT	15
 #define VSPEED_TAG_POINT	5		// length of the point
-#define VSPEED_TAG_WIDTH	19		// from the point to the flag's far side
+#define VSPEED_TAG_WIDTH	19		// from the edge of the circle to the point
 struct VSpeed { char letter; int knots; };
 const VSpeed VSPEEDS[] = {
 	{ 'R', 52 },		// rotation
@@ -1979,18 +1982,18 @@ void drawAirspeedTape() {
 		}
 	}
 
+	drawSpeedPointerBox();
+
 	//------------------------------------------------------------------------
-	// The V-speed tags (see VSPEED_TAG_HEIGHT), where all of a tag fits in the
-	// tape window
+	// The V-speed tags (see VSPEED_TAG_HEIGHT), last so they are over the
+	// pointer box, where all of a tag fits in the tape window
 	//------------------------------------------------------------------------
 	for (int i = 0; i < VSPEED_COUNT; i++) {
 		int y = (int)lroundf(speedToY(VSPEEDS[i].knots));
 		if (y - VSPEED_TAG_HEIGHT / 2 >= SPEED_TAPE_TOP && y + VSPEED_TAG_HEIGHT / 2 <= SPEED_TAPE_BOTTOM) {
-			drawVSpeedTag(CENTRE_X - tapeBandInner(y), y, VSPEEDS[i].letter);
+			drawVSpeedTag(y, VSPEEDS[i].letter);
 		}
 	}
-
-	drawSpeedPointerBox();
 }
 
 /*****************************************************************************
@@ -3871,36 +3874,65 @@ int tapeBandInner(int y) {
 }
 
 /*****************************************************************************
- * One V-speed tag: a black flag with a cyan edge, its point at (x, y) facing
- * left (at the tape), and the letter in cyan in it, bold (drawn twice, a
- * pixel apart: there is no bold small font)
+ * One V-speed tag at row y: a flag from the edge of the circle, over the
+ * colour strip, with its point facing right (at the speed on the tape). The
+ * inside is see through: whatever is under it is darkened to half
+ * (halfDarkenRow), so it can still be made out. A cyan edge (none along the
+ * edge of the circle, as the edge boxes) and the letter in cyan, bold (drawn
+ * twice, a pixel apart: there is no bold small font).
  *****************************************************************************/
-void drawVSpeedTag(int x, int y, char letter) {
+void drawVSpeedTag(int y, char letter) {
 	uint16_t cyan = rgb565(SETTING_COLOUR);
-	uint16_t black = rgb565(OUTLINE_COLOUR);
 	const int half = VSPEED_TAG_HEIGHT / 2;
-	const int bodyLeft = x + VSPEED_TAG_POINT;
-	const int right = x + VSPEED_TAG_WIDTH;
-	canvas->fillRect(bodyLeft, y - half, right - bodyLeft + 1, 2 * half + 1, black);
-	canvas->fillTriangle(x, y, bodyLeft, y - half, bodyLeft, y + half, black);
-	canvas->drawLine(x, y, bodyLeft, y - half, cyan);
-	canvas->drawLine(x, y, bodyLeft, y + half, cyan);
-	canvas->drawFastHLine(bodyLeft, y - half, right - bodyLeft + 1, cyan);
-	canvas->drawFastHLine(bodyLeft, y + half, right - bodyLeft + 1, cyan);
-	canvas->drawFastVLine(right, y - half, 2 * half + 1, cyan);
+	const int edge = CENTRE_X - rowHalfWidth[y];			// the edge of the circle on the middle row
+	const int pointX = edge + VSPEED_TAG_WIDTH;
+	const int bodyRight = pointX - VSPEED_TAG_POINT;		// where the point starts
 
+	// The see through inside, a row at a time from that row's own edge of
+	// the circle (it curves) to the flag's right side, which slopes in to
+	// the point
+	for (int row = -half; row <= half; row++) {
+		int rowLeft = CENTRE_X - rowHalfWidth[y + row];
+		int rowRight = bodyRight + (half - abs(row)) * VSPEED_TAG_POINT / half;
+		halfDarkenRow(y + row, rowLeft, rowRight);
+	}
+
+	// The cyan edge: top and bottom from the circle, and the two sides of
+	// the point
+	int topLeft = CENTRE_X - rowHalfWidth[y - half];
+	int bottomLeft = CENTRE_X - rowHalfWidth[y + half];
+	canvas->drawFastHLine(topLeft, y - half, bodyRight - topLeft + 1, cyan);
+	canvas->drawFastHLine(bottomLeft, y + half, bodyRight - bottomLeft + 1, cyan);
+	canvas->drawLine(bodyRight, y - half, pointX, y, cyan);
+	canvas->drawLine(bodyRight, y + half, pointX, y, cyan);
+
+	// The letter, centred in the body
 	char text[2] = { letter, 0 };
 	canvas->setFont(&FreeSans7pt7b);
 	int16_t bx, by;
 	uint16_t bw, bh;
 	canvas->getTextBounds(text, 0, 0, &bx, &by, &bw, &bh);
-	int textX = bodyLeft + (right - bodyLeft - bw) / 2 - bx;
+	int textX = edge + (bodyRight - edge - bw) / 2 - bx;
 	int textY = y - bh / 2 - by;
 	canvas->setTextColor(cyan);
 	canvas->setCursor(textX, textY);
 	canvas->print(text);
 	canvas->setCursor(textX + 1, textY);
 	canvas->print(text);
+}
+
+//----------------------------------------------------------------------------
+// Darken the pixels of row y from x0 to x1 (both included) to half: each of
+// red, green and blue halved, in one shift (the mask stops a bit of one
+// colour falling into the next)
+//----------------------------------------------------------------------------
+void halfDarkenRow(int y, int x0, int x1) {
+	x0 = max(x0, 0);
+	uint16_t *pixel = canvas->getFramebuffer() + y * SCREEN_SIZE + x0;
+	for (int x = x0; x <= x1; x++) {
+		*pixel = (*pixel >> 1) & 0x7BEF;
+		pixel++;
+	}
 }
 
 /*****************************************************************************
