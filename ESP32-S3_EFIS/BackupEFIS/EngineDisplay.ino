@@ -37,6 +37,7 @@
 #define RPM_ARC_X				290
 #define MAP_ARC_RADIUS			40
 #define MAP_ARC_X				118
+#define MAP_ARC_RISE			18		// the MAP arc sits this much higher than its box, its name inside it
 #define ARC_START_DEGREES		200.0	// clockwise from 3 o'clock: lower left, over the top, to lower right
 #define ARC_END_DEGREES			340.0
 #define ARC_BOX_HALF_WIDTH		52		// the value box in the RPM arc
@@ -172,13 +173,14 @@ float arcAngle(const GaugeScale &scale, float value) {
 	return ARC_START_DEGREES + (ARC_END_DEGREES - ARC_START_DEGREES) * (value - scale.low) / (scale.high - scale.low);
 }
 
-void drawArcGauge(int cx, int cy, int r, bool small, const GaugeScale &scale, bool has, float value, const char *label,
+void drawArcGauge(int cx, int boxY, int r, bool small, const GaugeScale &scale, bool has, float value, const char *label,
 		const char *text, const char *unit, int level, bool flashedOff) {
 	// the small gauge (MAP) has everything about half the size
 	const int bandIn = small ? 3 : 6, bandOut = small ? 7 : 13;
 	const int pointerLength = small ? 8 : 14, pointerHalf = small ? 4 : 7;
 	const int boxHalfWidth = small ? SMALL_BOX_HALF_WIDTH : ARC_BOX_HALF_WIDTH;
 	const int boxHalfHeight = small ? SMALL_BOX_HALF_HEIGHT : ARC_BOX_HALF_HEIGHT;
+	const int cy = small ? boxY - MAP_ARC_RISE : boxY;		// the arc's centre
 	canvas->fillArc(cx, cy, r, r - 1, ARC_START_DEGREES, ARC_END_DEGREES, rgb565(LINE_COLOUR));
 	for (int i = 0; i < scale.bandCount; i++) {
 		canvas->fillArc(cx, cy, r + bandOut, r + bandIn, arcAngle(scale, scale.bands[i].low), arcAngle(scale, scale.bands[i].high),
@@ -215,18 +217,18 @@ void drawArcGauge(int cx, int cy, int r, bool small, const GaugeScale &scale, bo
 		canvas->fillTriangle(tipX, tipY, x1, y1, x2, y2, rgb565(levelPointer(level)));
 		canvas->drawTriangle(tipX, tipY, x1, y1, x2, y2, rgb565(OUTLINE_COLOUR));
 	}
-	// the name above the box (under it on the small gauge: no room inside its arc)
-	textCentreAt(&FreeSans7pt7b, cx, small ? cy + boxHalfHeight + 13 : cy - boxHalfHeight - 8, label, rgb565(TAPE_TEXT_COLOUR));
+	// the name above the box, in the size of the bottom row's digits
+	textCentreAt(&FreeSans12pt7b, cx, boxY - boxHalfHeight - (small ? 4 : 7), label, rgb565(TAPE_TEXT_COLOUR));
 
-	roundBox(cx - boxHalfWidth, cy - boxHalfHeight, cx + boxHalfWidth, cy + boxHalfHeight, 4, levelFill(level), LINE_COLOUR,
+	roundBox(cx - boxHalfWidth, boxY - boxHalfHeight, cx + boxHalfWidth, boxY + boxHalfHeight, 4, levelFill(level), LINE_COLOUR,
 		small ? 1 : 2);
 	uint16_t digits = rgb565(levelDigits(level));
 	const GFXfont *font = small ? &FreeSans12pt7b : &FreeSansBold18pt7b;
 	if (!flashedOff) {
-		textMidAt(font, unit[0] ? cx - (small ? 6 : 8) : cx, cy, text, digits);
+		textMidAt(font, unit[0] ? cx - (small ? 6 : 8) : cx, boxY, text, digits);
 	}
 	if (unit[0]) {
-		textRightAt(&FreeSans7pt7b, cx + boxHalfWidth - 3, cy + boxHalfHeight - (small ? 4 : 5), unit,
+		textRightAt(&FreeSans7pt7b, cx + boxHalfWidth - 3, boxY + boxHalfHeight - (small ? 4 : 5), unit,
 			level ? digits : rgb565(TAPE_TEXT_COLOUR));
 	}
 }
@@ -246,7 +248,7 @@ void drawStripGauge(int x0, int x1, int y, const GaugeScale &scale, bool has, bo
 		return (int)lroundf(x0 + (x1 - x0) * (v - scale.low) / (scale.high - scale.low));
 	};
 	// (1.0.93: thicker than the mock-up: a 3 pixel line, 14 pixel bands)
-	textAt(&FreeSans7pt7b, x0, y - 24, label, grey);
+	textAt(&FreeSans12pt7b, x0, y - 24, label, grey);		// the name in the size of the bottom row's digits
 	canvas->fillRect(x0, y, x1 - x0 + 1, 3, white);
 	for (int i = 0; i < scale.bandCount; i++) {
 		int a = xOf(scale.bands[i].low), b = xOf(scale.bands[i].high);
