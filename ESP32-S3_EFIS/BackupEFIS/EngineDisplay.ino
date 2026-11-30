@@ -69,6 +69,9 @@
 #define GAUGE_RED_COLOUR		SPEED_RED_COLOUR
 #define GAUGE_YELLOW_COLOUR		SPEED_YELLOW_COLOUR
 
+#define TIMER_CHOOSE_TIMEOUT_MS	10000	// choosing a timer stops after this long untouched (the EFIS's home timeout)
+#define ENGINE_PAGE_TIMEOUT_MS	30000	// the other pages go back to the main page after this long untouched (not in lean mode)
+
 enum EnginePage { PAGE_MAIN, PAGE_CYLINDERS, PAGE_TIMERS, ENGINE_PAGE_COUNT };
 static int enginePage = PAGE_MAIN;
 static bool timerChoosing = false;		// the timers page: choosing a timer to reset
@@ -880,6 +883,9 @@ void engineAlertArrived() {
 	enginePage = PAGE_MAIN;
 	timerChoosing = false;
 	engineLongPending = false;
+#ifdef DEBUG
+	Serial.printf("%.1f s: engine main page (alert or mode switch)\n", millis() / 1000.0);
+#endif
 }
 
 /*****************************************************************************
@@ -951,8 +957,17 @@ void engineKnob(int event, int clicks) {
 	}
 }
 
-// Left alone for the home timeout: stop choosing a timer
-void engineKnobTimeout() {
-	timerChoosing = false;
-	engineLongPending = false;
+// The knob left alone for this long: after the home timeout (as the EFIS) stop
+// choosing a timer; after ENGINE_PAGE_TIMEOUT_MS go back to the main page. The
+// cylinders page stays while lean mode is on (leaning takes longer than that).
+void engineKnobIdle(uint32_t idle) {
+	if (idle >= TIMER_CHOOSE_TIMEOUT_MS) {
+		timerChoosing = false;
+	}
+	if (idle >= ENGINE_PAGE_TIMEOUT_MS && enginePage != PAGE_MAIN && !(enginePage == PAGE_CYLINDERS && lean.active)) {
+		enginePage = PAGE_MAIN;
+#ifdef DEBUG
+		Serial.printf("%.1f s: engine page timeout, main page\n", millis() / 1000.0);
+#endif
+	}
 }
