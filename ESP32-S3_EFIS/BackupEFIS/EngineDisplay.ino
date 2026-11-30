@@ -379,14 +379,16 @@ void drawSmallBox(int x0, int y0, int x1, int y1, const char *label, int cylinde
 	uint16_t labelColour = level ? rgb565(levelDigits(level)) : rgb565(TAPE_TEXT_COLOUR);
 	int midY = (y0 + y1) / 2;
 	// the name in the size of the digits, on their baseline, and the cylinder
-	// number small and raised after it ("EGT" with a small 2: cylinder 2)
-	textAt(&FreeSans12pt7b, x0 + 5, midY + 8, label, labelColour);
+	// number in a little box after it
+	textAt(&FreeSans12pt7b, x0 + 4, midY + 8, label, labelColour);
 	if (cylinder > 0) {
 		char number[2] = { (char)('0' + cylinder), 0 };
-		textAt(&FreeSans7pt7b, x0 + 7 + textAdvance(&FreeSans12pt7b, label), midY - 1, number, labelColour);
+		int left = x0 + 5 + textAdvance(&FreeSans12pt7b, label);
+		canvas->drawRoundRect(left, midY - 8, 12, 17, 2, labelColour);
+		textMidAt(&FreeSans7pt7b, left + 6, midY, number, labelColour);
 	}
 	if (!flashedOff) {
-		textRightAt(&FreeSans12pt7b, x1 - 5, midY + 8, value, rgb565(levelDigits(level)));
+		textRightAt(&FreeSans12pt7b, x1 - 4, midY + 8, value, rgb565(levelDigits(level)));
 	}
 }
 
@@ -562,11 +564,11 @@ void drawEngineMain() {
 		if (i == c) {
 			// the hottest CHT: its number black on its bar's colour
 			int level = alarmNow[ALARM_CHT + i];
-			canvas->fillRoundRect(mid - 9, 335, 19, 19, 3,
+			canvas->fillRoundRect(mid - 10, 334, 21, 23, 3,
 				rgb565(level == 2 ? GAUGE_RED_COLOUR : level == 1 ? GAUGE_YELLOW_COLOUR : CHT_BAR_COLOUR));
-			textCentreAt(&FreeSansBold12pt7b, mid, 350, number, rgb565(OUTLINE_COLOUR));
+			textCentreAt(&FreeSansBold12pt7b, mid, 353, number, rgb565(OUTLINE_COLOUR));
 		} else {
-			textCentreAt(&FreeSans12pt7b, mid, 350, number, rgb565(TAPE_TEXT_COLOUR));
+			textCentreAt(&FreeSans12pt7b, mid, 353, number, rgb565(TAPE_TEXT_COLOUR));
 		}
 	}
 	canvas->drawFastVLine(274, 192, 163, rgb565(ENGINE_RULE_COLOUR));
