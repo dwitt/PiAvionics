@@ -17,8 +17,8 @@
  *       peaked in; a long press starts it again, a push ends it).
  *    3. Timers: flight time, engine hours, hours to the next oil change, UTC,
  *       and the highest and lowest values of this flight. A push chooses a
- *       timer to reset (the oil change, or this flight's values), a long
- *       press resets it.
+ *       timer to reset (the flight time, the oil change, or this flight's
+ *       values), a long press resets it and says so.
  *
  * Alerts as the EFIS and the Blaze: a caution is black digits on amber, an
  * alarm white on red, flashing until the knob push acknowledges it. A new
@@ -72,7 +72,11 @@
 enum EnginePage { PAGE_MAIN, PAGE_CYLINDERS, PAGE_TIMERS, ENGINE_PAGE_COUNT };
 static int enginePage = PAGE_MAIN;
 static bool timerChoosing = false;		// the timers page: choosing a timer to reset
-static int timerChoice = 0;				// 0 the oil change, 1 this flight's values
+static int timerChoice = 0;				// TIMER_FLIGHT, ...
+enum { TIMER_FLIGHT, TIMER_OIL_CHANGE, TIMER_EXTREMES, TIMER_CHOICES };	// what can be reset (not the engine hours)
+#define RESET_MESSAGE_MS		3000	// what was reset is shown for this long
+static const char *resetMessage = "";
+static uint32_t resetMessageTime = 0;
 static bool engineLongPending = false;	// a long press is held: what it resets flashes
 
 //----------------------------------------------------------------------------
@@ -758,7 +762,7 @@ void drawEngineTimers() {
 				else snprintf(text, sizeof(text), "--:--Z");
 				break;
 		}
-		bool chosen = timerChoosing && timerChoice == 0 && row == 2;
+		bool chosen = timerChoosing && ((timerChoice == TIMER_FLIGHT && row == 0) || (timerChoice == TIMER_OIL_CHANGE && row == 2));
 		roundBox(38, y, 230, y + 28, BUG_BOX_RADIUS, POINTER_BOX_COLOUR, chosen ? SETTING_COLOUR : VS_OUTLINE_COLOUR, chosen ? 3 : 1);
 		textAt(&FreeSans7pt7b, 44, y + 18, name, grey);
 		if (!(chosen && flashOff)) textRightAt(&FreeSans12pt7b, 224, y + 22, text, colour);
@@ -766,7 +770,7 @@ void drawEngineTimers() {
 	}
 
 	// this flight's highest and lowest on the right
-	bool chosen = timerChoosing && timerChoice == 1;
+	bool chosen = timerChoosing && timerChoice == TIMER_EXTREMES;
 	if (chosen) {
 		roundBox(244, 196, 446, 366, BUG_BOX_RADIUS, -1, SETTING_COLOUR, 3);
 	}
@@ -824,7 +828,9 @@ void drawEngineTimers() {
 	}
 
 	if (drawEngineAnnunciations() == 0) {
-		if (timerChoosing) drawHint("TURN: CHOOSE   HOLD 1 S: RESET", SETTING_COLOUR);
+		if (resetMessage[0] && millis() - resetMessageTime < RESET_MESSAGE_MS) drawHint(resetMessage, LINE_COLOUR);
+		else if (engineLongPending) drawHint("LET GO TO RESET", SETTING_COLOUR);
+		else if (timerChoosing) drawHint("TURN: CHOOSE   HOLD 1 S: RESET", SETTING_COLOUR);
 		else drawHint("PUSH: RESET A TIMER", TAPE_TEXT_COLOUR);
 	}
 }
@@ -889,7 +895,8 @@ void engineAlertArrived() {
 void engineKnob(int event, int clicks) {
 	if (clicks != 0) {
 		if (enginePage == PAGE_TIMERS && timerChoosing) {
-			timerChoice = ((timerChoice + clicks) % 2 + 2) % 2;
+			// one step a turn however many clicks arrived together
+			timerChoice = (timerChoice + (clicks > 0 ? 1 : TIMER_CHOICES - 1)) % TIMER_CHOICES;
 		} else {
 			enginePage = ((enginePage + clicks) % ENGINE_PAGE_COUNT + ENGINE_PAGE_COUNT) % ENGINE_PAGE_COUNT;
 			timerChoosing = false;
@@ -904,13 +911,23 @@ void engineKnob(int event, int clicks) {
 				engineLongPending = false;
 				if (enginePage == PAGE_CYLINDERS) {
 					startLean();
-				} else if (timerChoice == 0) {
-					resetOilChange();
+					resetMessage = "";
 				} else {
-					resetExtremes();
+					if (timerChoice == TIMER_FLIGHT) {
+						flightSeconds = 0;
+						resetMessage = "FLIGHT TIME RESET";
+					} else if (timerChoice == TIMER_OIL_CHANGE) {
+						resetOilChange();
+						resetMessage = "OIL CHANGE RESET";
+					} else {
+						resetExtremes();
+						resetMessage = "THIS FLIGHT RESET";
+					}
+					resetMessageTime = millis();
+					timerChoosing = false;			// done: the message says what was reset
 				}
 #ifdef DEBUG
-				Serial.printf("%.1f s: engine reset on page %d\n", millis() / 1000.0, enginePage + 1);
+				Serial.printf("%.1f s: engine reset on page %d %s\n", millis() / 1000.0, enginePage + 1, resetMessage);
 #endif
 				break;
 			}
@@ -923,7 +940,7 @@ void engineKnob(int event, int clicks) {
 				else startLean();
 			} else if (enginePage == PAGE_TIMERS) {
 				timerChoosing = !timerChoosing;
-				timerChoice = 0;
+				timerChoice = TIMER_FLIGHT;
 			}
 			break;
 		case BUTTON_HOLD:

@@ -222,7 +222,7 @@ void readKnob() {
 
 	// The engine pages have their own use of the knob (EngineDisplay.ino)
 	if (displayMode == MODE_ENGINE) {
-		engineKnob(event, clicks);
+		engineKnob(event, pressed ? 0 : clicks);		// a knock on the knob while it is pressed is not a turn
 		if (!pressed && now - lastActivity >= HOME_TIMEOUT_MS) {
 			engineKnobTimeout();
 		}
