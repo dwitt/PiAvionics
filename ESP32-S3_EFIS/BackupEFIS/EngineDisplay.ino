@@ -369,12 +369,12 @@ void drawSmallBox(int x0, int y0, int x1, int y1, const char *label, int cylinde
 	roundBox(x0, y0, x1, y1, BUG_BOX_RADIUS, fill, level ? fill : VS_OUTLINE_COLOUR, 1);
 	uint16_t labelColour = level ? rgb565(levelDigits(level)) : rgb565(TAPE_TEXT_COLOUR);
 	int midY = (y0 + y1) / 2;
-	textAt(&FreeSans7pt7b, x0 + 5, midY + 4, label, labelColour);
+	// the name in the size of the digits, on their baseline, and the cylinder
+	// number small and raised after it ("EGT" with a small 2: cylinder 2)
+	textAt(&FreeSans12pt7b, x0 + 5, midY + 8, label, labelColour);
 	if (cylinder > 0) {
-		int lx = x0 + 7 + textAdvance(&FreeSans7pt7b, label);
 		char number[2] = { (char)('0' + cylinder), 0 };
-		canvas->drawRoundRect(lx, y0 + 8, 12, y1 - y0 - 15, 2, labelColour);
-		textMidAt(&FreeSans7pt7b, lx + 6, midY, number, labelColour);
+		textAt(&FreeSans7pt7b, x0 + 7 + textAdvance(&FreeSans12pt7b, label), midY - 1, number, labelColour);
 	}
 	if (!flashedOff) {
 		textRightAt(&FreeSans12pt7b, x1 - 5, midY + 8, value, rgb565(levelDigits(level)));
@@ -539,13 +539,15 @@ void drawEngineMain() {
 	int e = hottest(false), c = hottest(true);
 	if (e >= 0) snprintf(text, sizeof(text), "%d", (int)lroundf(cToF(engine.egt[e])));
 	else snprintf(text, sizeof(text), "---");
-	drawSmallBox(16, 192, 123, 222, "EGT", e + 1, text, e >= 0 ? alarmNow[ALARM_EGT + e] : 0, alarmFlashedOff(ALARM_EGT, 4));
+	drawSmallBox(10, 192, 136, 222, "EGT", e + 1, text, e >= 0 ? alarmNow[ALARM_EGT + e] : 0, alarmFlashedOff(ALARM_EGT, 4));
 	if (c >= 0) snprintf(text, sizeof(text), "%d", (int)lroundf(cToF(engine.cht[c])));
 	else snprintf(text, sizeof(text), "---");
-	drawSmallBox(129, 192, 234, 222, "CHT", c + 1, text, c >= 0 ? alarmNow[ALARM_CHT + c] : 0, alarmFlashedOff(ALARM_CHT, 4));
+	drawSmallBox(141, 192, 267, 222, "CHT", c + 1, text, c >= 0 ? alarmNow[ALARM_CHT + c] : 0, alarmFlashedOff(ALARM_CHT, 4));
 
-	const int x0 = 30, x1 = 230;
-	drawCylinderBars(x0, x1, 232, 326, 15, 3);
+	// (1.0.95: the left column is wider, for the bigger EGT and CHT names; the
+	// oil gauges are shorter to make room)
+	const int x0 = 24, x1 = 262;
+	drawCylinderBars(x0, x1, 232, 326, 18, 4);
 	for (int i = 0; i < 4; i++) {
 		int mid = cylinderCentre(x0, x1, i);
 		char number[2] = { (char)('1' + i), 0 };
@@ -559,14 +561,14 @@ void drawEngineMain() {
 			textCentreAt(&FreeSans12pt7b, mid, 350, number, rgb565(TAPE_TEXT_COLOUR));
 		}
 	}
-	canvas->drawFastVLine(CENTRE_X, 192, 163, rgb565(ENGINE_RULE_COLOUR));
+	canvas->drawFastVLine(274, 192, 163, rgb565(ENGINE_RULE_COLOUR));
 
 	// oil pressure and oil temperature
 	snprintf(text, sizeof(text), "%d", (int)lroundf(barToPsi(engine.oilP)));
-	drawStripGauge(252, 362, 230, OILP_SCALE, engine.hasOilP, engine.failOilP, barToPsi(engine.oilP), "OIL P", text, "PSI", false,
+	drawStripGauge(286, 368, 230, OILP_SCALE, engine.hasOilP, engine.failOilP, barToPsi(engine.oilP), "OIL P", text, "PSI", false,
 		alarmNow[ALARM_OILP], alarmFlashedOff(ALARM_OILP, 1));
 	snprintf(text, sizeof(text), "%d", (int)lroundf(cToF(engine.oilT)));
-	drawStripGauge(252, 362, 316, OILT_SCALE, engine.hasOilT, engine.failOilT, cToF(engine.oilT), "OIL T", text, "F", true,
+	drawStripGauge(286, 368, 316, OILT_SCALE, engine.hasOilT, engine.failOilT, cToF(engine.oilT), "OIL T", text, "F", true,
 		alarmNow[ALARM_OILT], alarmFlashedOff(ALARM_OILT, 1));
 	engineRule(ENGINE_RULE_BOTTOM);
 
