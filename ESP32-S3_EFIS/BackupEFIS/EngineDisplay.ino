@@ -565,10 +565,10 @@ void drawEngineMain() {
 
 	// oil pressure and oil temperature
 	snprintf(text, sizeof(text), "%d", (int)lroundf(barToPsi(engine.oilP)));
-	drawStripGauge(286, 368, 230, OILP_SCALE, engine.hasOilP, engine.failOilP, barToPsi(engine.oilP), "OIL P", text, "PSI", false,
+	drawStripGauge(286, 368, 238, OILP_SCALE, engine.hasOilP, engine.failOilP, barToPsi(engine.oilP), "OIL P", text, "PSI", false,
 		alarmNow[ALARM_OILP], alarmFlashedOff(ALARM_OILP, 1));
 	snprintf(text, sizeof(text), "%d", (int)lroundf(cToF(engine.oilT)));
-	drawStripGauge(286, 368, 316, OILT_SCALE, engine.hasOilT, engine.failOilT, cToF(engine.oilT), "OIL T", text, "F", true,
+	drawStripGauge(286, 368, 324, OILT_SCALE, engine.hasOilT, engine.failOilT, cToF(engine.oilT), "OIL T", text, "F", true,
 		alarmNow[ALARM_OILT], alarmFlashedOff(ALARM_OILT, 1));
 	engineRule(ENGINE_RULE_BOTTOM);
 
