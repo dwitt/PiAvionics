@@ -39,7 +39,7 @@
 
 // The ring of items, in the Pi EFIS's order (it also has the brightness
 // after the QNH)
-const KnobItem KNOB_RING[] = { ITEM_QNH, ITEM_HEADING_BUG, ITEM_ALTITUDE_BUG, ITEM_PITCH_OFFSET };
+const KnobItem KNOB_RING[] = { ITEM_QNH, ITEM_HEADING_BUG, ITEM_ALTITUDE_BOX, ITEM_ALTITUDE_BUG, ITEM_PITCH_OFFSET };
 const int KNOB_RING_SIZE = sizeof(KNOB_RING) / sizeof(KNOB_RING[0]);
 
 // The knob's state
@@ -84,6 +84,10 @@ void adjustItem(KnobItem item, int clicks, bool fast) {
 			}
 			altitudeBug = constrain(altitudeBug + clicks * (fast ? 100 : 25), -1000.0f, 12500.0f);
 			resetAltitudeAlert();
+			break;
+		case ITEM_ALTITUDE_BOX:
+			// each click to the next of GPS, pressure and density altitude
+			altitudeSource = (AltitudeSource)((((int)altitudeSource + clicks) % 3 + 3) % 3);
 			break;
 		case ITEM_PITCH_OFFSET:
 			setPitchOffset(pitchOffset + clicks * PITCH_OFFSET_STEP);

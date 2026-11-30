@@ -56,7 +56,7 @@
 #include <Adafruit_seesaw.h>
 #include <Preferences.h>				// settings kept in the ESP32's flash (the pitch offset)		// the rotary encoder (Adafruit seesaw encoder on the STEMMA QT port)
 
-#define VERSION "1.0.85"
+#define VERSION "1.0.86"
 
 /*****************************************************************************
  * Defines to help with debugging
@@ -674,6 +674,12 @@ static bool syncPending = false;		// a long press is held: the item's value flas
 // The pitch offset, degrees, + moves the aircraft symbol up (see
 // PITCH_OFFSET_STEP), and when it last changed (0 = saved)
 static float pitchOffset = 0.0;
+
+// What the altitude box at the top right shows (as the Pi EFIS's
+// altitudeDisplay.mjs): GPS altitude, pressure altitude or density altitude,
+// chosen with the knob
+enum AltitudeSource { SOURCE_GPS, SOURCE_PRESSURE, SOURCE_DENSITY };
+static AltitudeSource altitudeSource = SOURCE_GPS;
 static uint32_t pitchOffsetChanged = 0;
 static Preferences preferences;
 
@@ -3168,6 +3174,13 @@ void drawBugBoxes() {
 	drawEdgeBox(true, BUG_BOX2_TOP, BUG_BOX_HEIGHT, TAS_BOX_INNER, grey, 1);		// the true airspeed box (not selectable)
 	drawEdgeBox(false, BUG_BOX2_TOP, BUG_BOX_HEIGHT, ALT_BUG_BOX_INNER,
 		outlineColourFor(ITEM_ALTITUDE_BUG), outlineWidthFor(ITEM_ALTITUDE_BUG));
+	if (knobItem == ITEM_ALTITUDE_BOX) {
+		// the altitude box above shares its bottom line with this box: draw its
+		// cyan outline again, so all of it shows (as the Pi EFIS draws the box
+		// being selected on top)
+		drawEdgeBoxOutline(false, BUG_BOX_TOP, BUG_BOX_HEIGHT, GSL_BOX_INNER,
+			outlineColourFor(ITEM_ALTITUDE_BOX), outlineWidthFor(ITEM_ALTITUDE_BOX));
+	}
 	canvas->setFont(&FreeSans12pt7b);
 	canvas->setTextColor(cyan);
 
@@ -3306,15 +3319,23 @@ void drawBugBoxes() {
 void drawEdgeBox(bool leftSide, int top, int height, int inner, uint16_t outline, int width) {
 	uint16_t black = rgb565(POINTER_BOX_COLOUR);
 	drawEdgeBoxShape(leftSide, top, height, inner, outline, true);
-	// Thicker outlines for the knob (as the Pi EFIS): selected, a second line
-	// just inside; being edited, a third just outside as well
+	drawEdgeBoxOutline(leftSide, top, height, inner, outline, width);
+	(void)black;
+}
+
+/*****************************************************************************
+ * The extra lines of a thicker edge box outline (as the Pi EFIS): selected
+ * (width 2), a second line just inside; being edited (width 3), a third just
+ * outside as well. With width 1 it draws just the outline itself.
+ *****************************************************************************/
+void drawEdgeBoxOutline(bool leftSide, int top, int height, int inner, uint16_t outline, int width) {
+	drawEdgeBoxShape(leftSide, top, height, inner, outline, false);
 	if (width >= 2) {
 		drawEdgeBoxShape(leftSide, top + 1, height - 2, leftSide ? inner - 1 : inner + 1, outline, false);
 	}
 	if (width >= 3) {
 		drawEdgeBoxShape(leftSide, top - 1, height + 2, leftSide ? inner + 1 : inner - 1, outline, false);
 	}
-	(void)black;
 }
 
 /*****************************************************************************
@@ -3475,7 +3496,8 @@ void drawGpsBoxes() {
 	char text[8];
 
 	drawEdgeBox(true, BUG_BOX_TOP, BUG_BOX_HEIGHT, GS_BOX_INNER, outline, 1);
-	drawEdgeBox(false, BUG_BOX_TOP, BUG_BOX_HEIGHT, GSL_BOX_INNER, outline, 1);
+	drawEdgeBox(false, BUG_BOX_TOP, BUG_BOX_HEIGHT, GSL_BOX_INNER,
+		outlineColourFor(ITEM_ALTITUDE_BOX), outlineWidthFor(ITEM_ALTITUDE_BOX));
 
 	// The label starting at labelLeft (left justified, so it never moves),
 	// centred vertically on the digits, and the value ending at valueRight
@@ -3503,14 +3525,32 @@ void drawGpsBoxes() {
 	}
 	labelledValue("GS", CENTRE_X - rowHalfWidth[midY] + 5, text, GS_BOX_INNER - 5);
 
-	// GSL: the label at the box's inner side, the value just inside the edge
-	// of the circle. Above 9999 feet the label is just G: a fifth digit would
-	// run into GSL.
-	snprintf(text, sizeof(text), "%d", (int)lroundf(gpsAltitude));
-	if (!valid.gps) {
+	// The altitude box: GPS, pressure or density altitude (chosen with the
+	// knob, as the Pi EFIS), the label at the box's inner side, the value just
+	// inside the edge of the circle. GPS altitude in the GPS magenta, the
+	// other two in white (air data). Above 9999 feet the label is just its
+	// first letter: a fifth digit would run into it.
+	float value = gpsAltitude;
+	bool known = valid.gps;
+	const char *label = "GPS";
+	if (altitudeSource == SOURCE_PRESSURE) {
+		value = pressureAltitude();
+		known = valid.staticPressure;
+		label = "PRE";
+	} else if (altitudeSource == SOURCE_DENSITY) {
+		value = densityAltitude();
+		known = valid.staticPressure && valid.oat;
+		label = "DEN";
+	}
+	snprintf(text, sizeof(text), "%d", (int)lroundf(value));
+	if (!known) {
 		snprintf(text, sizeof(text), "---");
 	}
-	labelledValue(gpsAltitude < 9999.5 ? "GSL" : "G", GSL_BOX_INNER + 5, text, CENTRE_X + rowHalfWidth[midY] - 1 - 5);
+	char shortLabel[2] = { label[0], 0 };
+	if (altitudeSource != SOURCE_GPS) {
+		magenta = rgb565(LINE_COLOUR);		// (labelledValue draws in "magenta")
+	}
+	labelledValue(known && value >= 9999.5 ? shortLabel : label, GSL_BOX_INNER + 5, text, CENTRE_X + rowHalfWidth[midY] - 1 - 5);
 }
 
 /*****************************************************************************
@@ -3842,4 +3882,25 @@ void drawVSpeedList() {
 		canvas->setCursor(left + 4, baseline);
 		canvas->print(text);
 	}
+}
+
+/*****************************************************************************
+ * Pressure altitude, feet: the altitude the static pressure gives with the
+ * standard 29.92 (as the Pi EFIS's altitudeDisplay.mjs)
+ *****************************************************************************/
+float pressureAltitude() {
+	return 145442 * (1 - powf(staticPressure / 1013.25, 0.1902632));
+}
+
+/*****************************************************************************
+ * Density altitude, feet: the pressure altitude corrected for the outside air
+ * temperature's difference from standard (as the Pi EFIS)
+ *****************************************************************************/
+float densityAltitude() {
+	const float lapseRate = 0.0019812;			// K per foot
+	const float tempExponent = 0.234960;
+	float pa = pressureAltitude();
+	float standardK = 288.15 - lapseRate * pa;
+	float oatK = oat + 273.15;
+	return pa + (standardK / lapseRate) * (1 - powf(standardK / oatK, tempExponent));
 }
