@@ -42,7 +42,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 | `0x02C` | [QNH_SPARE_2C](#0x02c-qnh_spare_2c) | Future panel | AIR module, Pi EFIS, Backup display | — | 8 | 🔘 Reserved |
 | `0x02D` | [QNH_BACKUP](#0x02d-qnh_backup) | Backup display | AIR module, Pi EFIS | 1 s | 8 | ✅ Active |
 | `0x02E` | [QNH](#0x02e-qnh) | Pi EFIS | AIR module, Backup display | 1 s | 8 | ✅ Active |
-| `0x02F` | [QNH_SPARE_2F](#0x02f-qnh_spare_2f) | Future panel | AIR module, Pi EFIS, Backup display | — | 8 | 🔘 Reserved |
+| `0x02F` | [QNH_ROUND_EFIS](#0x02f-qnh_round_efis) | Round backup EFIS | AIR module, Pi EFIS, Backup display | — | 8 | 🟡 Partial |
 | `0x032` | [EMS_RPM](#0x032-ems_rpm) | EMS module | — | — | 8 | ⚪ Planned |
 | `0x048` | [AHRS_ORIENT](#0x048-ahrs_orient) | IMU / AHRS module | Pi EFIS, Backup display | 100 ms | 8 | ✅ Active |
 | `0x049` | [AHRS_ACCEL](#0x049-ahrs_accel) | IMU / AHRS module | Pi EFIS, Backup display | 100 ms | 8 | ✅ Active |
@@ -330,17 +330,17 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 - Sender: aio_server.py (qnh_state.py)
 - Receiver: AIR_Module.ino (CAN_QNH_FIRST_ID to CAN_QNH_LAST_ID)
 
-### 0x02F QNH_SPARE_2F
+### 0x02F QNH_ROUND_EFIS
 
-**Altimeter setting (spare sender ID for a future panel)**
+**Altimeter setting from the round backup EFIS**
 
 | | |
 |---|---|
-| Sent by | Future panel |
+| Sent by | Round backup EFIS |
 | Received by | AIR module, Pi EFIS, Backup display |
-| Rate | Same rules as 0x2E. Nothing sends it yet |
+| Rate | Same rules as 0x2E |
 | Data length | 8 bytes |
-| Status | 🔘 Reserved |
+| Status | 🟡 Partial |
 
 | Bytes | Field | Type | Unit | Description |
 |:-----:|-------|------|------|-------------|
@@ -357,6 +357,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 **Notes**
 
 - Part of the QNH block 0x2C to 0x2F. See 0x2E for the rules.
+- Sent by the round backup EFIS (BackupEFIS 1.0.82, Qnh.ino). Until it has its own CAN transceiver its frames reach the bus through ESP32-S3_EFIS/can_bridge.sh (cansend on the Pi).
 
 ### 0x032 EMS_RPM
 
@@ -978,7 +979,8 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 | GPS module | Position, speed, track, time | `Sensors/GPS_Module/GPS_Module.ino` |
 | Pi EFIS | Display computer (Raspberry Pi). Listens to everything, shares the QNH. | `EFIS/aio_server.py` |
 | Backup display | Feather RP2040 with a 20x4 LCD and rotary encoder; shows the flight, GPS and system pages from the bus alone and sets the QNH | `Sensors/Backup_Display/Backup_Display.ino` |
-| Future panel | Spare sender for the QNH IDs 0x2C and 0x2F | — |
+| Round backup EFIS | Qualia ESP32-S3 with a 2.1" round display (GI 275 style attitude indicator); shows the flight data from the bus and sets the QNH | `ESP32-S3_EFIS/BackupEFIS/BackupEFIS.ino` |
+| Future panel | Spare sender for the QNH ID 0x2C | — |
 | CAN display feather | The old KS0108 display design, superseded by the backup display (kept for reference) | `Legacy/CAN_Display_v1/CAN_Feather/CAN_Feather.ino` |
 | EMS module | Engine monitor (planned). Only a legacy CircuitPython version exists. | — |
 

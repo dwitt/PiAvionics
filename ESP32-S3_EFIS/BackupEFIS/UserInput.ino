@@ -61,6 +61,9 @@ static bool debugButton = false;
 // Turned while editing: change the value by "clicks" (fast: turned quickly)
 void adjustItem(KnobItem item, int clicks, bool fast) {
 	switch (item) {
+		case ITEM_QNH:
+			qnhAdjust(clicks);					// 0.01 inHg a click (Qnh.ino)
+			break;
 		case ITEM_HEADING_BUG:
 			if (!headingBugSet) {
 				// the first click: the bug appears at the current heading
@@ -90,6 +93,7 @@ void adjustItem(KnobItem item, int clicks, bool fast) {
 // True if a long press can sync this item now
 bool canSync(KnobItem item) {
 	switch (item) {
+		case ITEM_QNH:          return groundQnhFromGps() > 0;	// on the ground with a good GPS fix
 		case ITEM_HEADING_BUG:  return valid.heading;
 		case ITEM_ALTITUDE_BUG: return valid.altitude;
 		default:                return false;
@@ -99,6 +103,9 @@ bool canSync(KnobItem item) {
 // The long press, let go: set the item from the aircraft
 void syncItem(KnobItem item) {
 	switch (item) {
+		case ITEM_QNH:
+			qnhSync();
+			break;
 		case ITEM_HEADING_BUG:
 			headingBug = (int)lroundf(heading) % 360;
 			headingBugSet = true;

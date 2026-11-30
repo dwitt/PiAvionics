@@ -84,9 +84,13 @@ nodes:
     name: Backup display
     description: Feather RP2040 with a 20x4 LCD and rotary encoder; shows the flight, GPS and system pages from the bus alone and sets the QNH
     code: Sensors/Backup_Display/Backup_Display.ino
+  round_efis:
+    name: Round backup EFIS
+    description: Qualia ESP32-S3 with a 2.1" round display (GI 275 style attitude indicator); shows the flight data from the bus and sets the QNH
+    code: ESP32-S3_EFIS/BackupEFIS/BackupEFIS.ino
   panel:
     name: Future panel
-    description: Spare sender for the QNH IDs 0x2C and 0x2F
+    description: Spare sender for the QNH ID 0x2C
     code: null
   can_display:
     name: CAN display feather
@@ -307,19 +311,22 @@ messages:
 
   # ---------------------------------------------------------------------------
   - id: 0x2F
-    name: QNH_SPARE_2F
-    title: Altimeter setting (spare sender ID for a future panel)
-    sender: panel
+    name: QNH_ROUND_EFIS
+    title: Altimeter setting from the round backup EFIS
+    sender: round_efis
     receivers: [air, efis, backup]
-    period_note: "Same rules as 0x2E. Nothing sends it yet"
+    period_note: "Same rules as 0x2E"
     dlc: 8
-    status: reserved
+    status: partial
     fields:
       - {bytes: "0-1", name: qnh_hpa,  type: int16, unit: hPa,  desc: "Informational"}
       - {bytes: "2-3", name: qnh_inhg, type: int16, unit: inHg, scale: 0.0025, desc: "inHg x 400"}
       - {bytes: "4-7", name: reserved, type: uint8, desc: "Always 0"}
     notes:
       - Part of the QNH block 0x2C to 0x2F. See 0x2E for the rules.
+      - >
+        Sent by the round backup EFIS (BackupEFIS 1.0.82, Qnh.ino). Until it has its own CAN
+        transceiver its frames reach the bus through ESP32-S3_EFIS/can_bridge.sh (cansend on the Pi).
 
   # ---------------------------------------------------------------------------
   - id: 0x32

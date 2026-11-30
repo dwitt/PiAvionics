@@ -55,7 +55,7 @@
 #include "FreeSans7pt7b.h"			// small labels in the information strip (made for this sketch, see the file)
 #include <Adafruit_seesaw.h>		// the rotary encoder (Adafruit seesaw encoder on the STEMMA QT port)
 
-#define VERSION "1.0.81"
+#define VERSION "1.0.82"
 
 /*****************************************************************************
  * Defines to help with debugging
@@ -598,6 +598,14 @@ static HeadingStatus headingStatus = { true, false, false };
 
 //    canFrameCount: CAN frames decoded (CanInput.ino), for the debug print
 static uint32_t canFrameCount = 0;
+//    qnhIsSet: a QNH has been set here or heard on the bus (until then 29.92
+//    flashes); qnhMismatch: the AIR module uses a different QNH (see Qnh.ino)
+static bool qnhIsSet = false;
+static bool qnhMismatch = false;
+//    gpsFix3d: 1 none, 2 2D, 3 3D; gpsVdop: vertical dilution (0x65), for
+//    setting the QNH from the GPS
+static int gpsFix3d = 0;
+static float gpsVdop = 99.0;
 
 //----------------------------------------------------------------------------
 // The bugs (the pilot's targets). Fixed test values for now; they will be
@@ -818,6 +826,7 @@ void loop() {
 	updateStatus();
 	updateTrends();
 	readKnob();
+	qnhService();
 
 	// Draw the whole picture into the canvas, back to front
 	uint32_t startMicros = micros();
@@ -1094,7 +1103,7 @@ void simulateMotion() {
 	airspeed = 90.0;
 	altitude = 3500.0;
 	verticalSpeed = 0.0;
-	qnh = 29.92;
+	qnhIsSet = true;						// the QNH is left to the knob
 	oat = 12.0;
 	groundSpeed = 90.0;
 	gpsAltitude = 3500.0;
@@ -1121,7 +1130,7 @@ void simulateMotion() {
 	const float altitudePeriod = 150.0;		// seconds
 	altitude = 3450.0 + altitudeSwing * sinf(2 * PI * seconds / altitudePeriod);
 	verticalSpeed = altitudeSwing * (2 * PI / altitudePeriod) * cosf(2 * PI * seconds / altitudePeriod) * 60.0;
-	qnh = 29.92;
+	qnhIsSet = true;						// the QNH is left to the knob
 	oat = 12.0 + 3.0 * sinf(2 * PI * seconds / 200.0);		// 9 to 15 degrees C, slowly
 	groundSpeed = airspeed + 6.0;							// a little tailwind
 	gpsAltitude = altitude + 60.0;							// GPS altitude a little above the altimeter
@@ -2242,8 +2251,13 @@ void drawQnhBox() {
 
 	char text[8];
 	snprintf(text, sizeof(text), "%.2f", qnh);
-	if (!valid.qnh) {
-		snprintf(text, sizeof(text), "--.--");	// until the first QNH arrives
+	// Not set yet: 29.92 flashing once a second (as the Pi EFIS); a long press
+	// held: flashing quickly; amber when the AIR module uses a different QNH
+	if ((!qnhIsSet && millis() % 1000 >= 500) || valueFlashedOff(ITEM_QNH)) {
+		text[0] = 0;
+	}
+	if (qnhMismatch) {
+		cyan = rgb565(CAUTION_COLOUR);
 	}
 	canvas->setFont(&FreeSans12pt7b);			// regular (not bold), as the tape labels
 	int16_t boxX, boxY;

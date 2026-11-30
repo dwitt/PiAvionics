@@ -38,6 +38,7 @@ const uint16_t ID_QNH_LAST = 0x2F;
 const uint16_t ID_AHRS_ORIENT = 0x48;		// heading, pitch, roll, turn rate (degrees x 10)
 const uint16_t ID_AHRS_ACCEL = 0x49;		// acceleration X, Y, Z (m/s^2 x 100)
 const uint16_t ID_GPS_SPEED_TRACK = 0x64;	// ground speed (kt), GPS altitude (ft), true and magnetic track (degrees)
+const uint16_t ID_GPS_STATUS = 0x65;		// fix quality, fix 3D, satellites, HDOP, VDOP
 const uint16_t ID_TIME_SYNC = 0x66;			// year, month, day, hour, minute, second (UTC)
 const uint16_t ID_HEARTBEAT_IMU = 0x701;	// module heartbeats 0x701 IMU, 0x702 AIR, 0x703 GPS
 const uint16_t ID_HEARTBEAT_GPS = 0x703;
@@ -61,7 +62,6 @@ static float turnRate = 0.0;
 static uint32_t timeAttitude = 0, timeHeading = 0, timeSlip = 0;
 static uint32_t timeAirspeed = 0, timeAltitude = 0, timeVerticalSpeed = 0;
 static uint32_t timeOat = 0, timeStaticPressure = 0, timeGps = 0, timeUtc = 0;
-static bool qnhKnown = false;
 // When a frame of each kind last arrived at all (with or without markers),
 // for the annunciations (InstrumentStatus.ino), and any frame at all
 static uint32_t frameTimeAirData = 0, frameTimeAttitude = 0, frameTimeOat = 0;
@@ -96,7 +96,7 @@ void updateValidity() {
 	valid.staticPressure = fresh(timeStaticPressure, STATIC_TIMEOUT_MS);
 	valid.gps = fresh(timeGps, GPS_TIMEOUT_MS);
 	valid.utc = fresh(timeUtc, GPS_TIMEOUT_MS);
-	valid.qnh = qnhKnown;
+	valid.qnh = qnhIsSet;
 #endif
 }
 
@@ -141,14 +141,10 @@ void handleCanFrame(uint16_t id, const uint8_t *b) {
 		int16_t tenths = int16At(b, 0);
 		if (tenths != NO_VALUE) staticPressure = tenths / 10.0;
 		timeStaticPressure = stampFor(tenths != NO_VALUE);
+		qnhAirReport(b);							// the QNH the AIR module uses (Qnh.ino)
 
 	} else if (id >= ID_QNH_FIRST && id <= ID_QNH_LAST) {
-		// Bytes 0-1: hPa; bytes 2-3: inches of mercury x 400 (x 100, x 4)
-		int16_t x400 = int16At(b, 2);
-		if (x400 > 0 && x400 != NO_VALUE) {
-			qnh = x400 / 400.0;
-			qnhKnown = true;
-		}
+		qnhHeard(id, b);							// see Qnh.ino
 
 	} else if (id == ID_AHRS_ORIENT) {
 		// Already in the aircraft's directions (as the Pi EFIS uses them)
@@ -177,6 +173,12 @@ void handleCanFrame(uint16_t id, const uint8_t *b) {
 		if (magTrack != NO_VALUE) track = magTrack;
 		// (the GPS has no markers: without a fix it stops sending this frame)
 		timeGps = stampFor(speed != NO_VALUE && feet != NO_VALUE);
+
+	} else if (id == ID_GPS_STATUS) {
+		// Bytes: fix quality, fix 3D (1 none, 2 2D, 3 3D), satellites, -,
+		// HDOP x 100, VDOP x 100
+		gpsFix3d = b[1];
+		gpsVdop = (uint16_t)int16At(b, 6) / 100.0;
 
 	} else if (id == ID_TIME_SYNC) {
 		// Bytes: year, month, day, hour, minute, second
@@ -262,3 +264,15 @@ void readBridgeFrames() {
 	}
 }
 #endif
+
+/*****************************************************************************
+ * Send a CAN frame (8 data bytes). Until the transceiver is fitted it goes to
+ * the Mac as a line of text, "TX 02F#E4031C2E00000000", and can_bridge.sh
+ * sends it on the Pi's bus (SERIAL_CAN_BRIDGE).
+ *****************************************************************************/
+void canSend(uint16_t id, const uint8_t *data) {
+#ifdef SERIAL_CAN_BRIDGE
+	Serial.printf("TX %03X#%02X%02X%02X%02X%02X%02X%02X%02X\n", id,
+		data[0], data[1], data[2], data[3], data[4], data[5], data[6], data[7]);
+#endif
+}
