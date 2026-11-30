@@ -78,7 +78,7 @@ const GaugeBand RPM_BANDS[] = {
 	{ 800, RPM_HIGH_CAUTION, SPEED_GREEN_COLOUR },
 	{ RPM_HIGH_CAUTION, RPM_HIGH_ALARM, GAUGE_YELLOW_COLOUR },
 };
-const GaugeScale RPM_SCALE = { 0, 4400, RPM_BANDS, 2, RPM_HIGH_ALARM };
+const GaugeScale RPM_SCALE = { 0, 4400, RPM_BANDS, 2, RPM_HIGH_ALARM, 500, 1000, 1000 };	// ticks every 500, numbered in thousands
 const GaugeScale MAP_SCALE = { 10, 32, nullptr, 0, NAN };
 const GaugeBand OILP_BANDS[] = {
 	{ 0, OILP_LOW_ALARM_BAR * 14.5038f, GAUGE_RED_COLOUR },
@@ -183,6 +183,23 @@ void drawArcGauge(int cx, int cy, int r, bool small, const GaugeScale &scale, bo
 	for (int i = 0; i < scale.bandCount; i++) {
 		canvas->fillArc(cx, cy, r + bandOut, r + bandIn, arcAngle(scale, scale.bands[i].low), arcAngle(scale, scale.bands[i].high),
 			rgb565(scale.bands[i].colour));
+	}
+	// ticks inside the scale line, the numbered ones longer, their numbers
+	// inside them (clear of the pointer)
+	if (scale.tickEvery > 0) {
+		uint16_t white = rgb565(LINE_COLOUR);
+		for (float v = scale.low; v <= scale.high + 0.5; v += scale.tickEvery) {
+			bool numbered = scale.labelEvery > 0 && fmodf(v - scale.low + 0.5, scale.labelEvery) < 1;
+			float a = arcAngle(scale, v) * DEG_TO_RAD;
+			float c = cosf(a), s = sinf(a);
+			int length = numbered ? 11 : 6;
+			drawThickLine(cx + (r - 1) * c, cy + (r - 1) * s, cx + (r - length) * c, cy + (r - length) * s, 2, white);
+			if (numbered) {
+				char number[6];
+				snprintf(number, sizeof(number), "%d", (int)lroundf(v / scale.labelDivisor));
+				textMidAt(&FreeSans7pt7b, cx + (r - 22) * c, cy + (r - 22) * s, number, rgb565(TAPE_TEXT_COLOUR));
+			}
+		}
 	}
 	if (!isnan(scale.redLine)) {
 		float a = arcAngle(scale, scale.redLine) * DEG_TO_RAD;

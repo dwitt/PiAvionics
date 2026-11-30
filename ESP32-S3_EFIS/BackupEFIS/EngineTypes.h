@@ -34,4 +34,7 @@ struct GaugeScale {
 	const GaugeBand *bands;
 	int bandCount;
 	float redLine;
+	float tickEvery;		// a tick inside the scale line this often (0: none)
+	float labelEvery;		// a longer tick with a number this often (0: none)
+	float labelDivisor;		// the number shown is the value over this (RPM in thousands)
 };
