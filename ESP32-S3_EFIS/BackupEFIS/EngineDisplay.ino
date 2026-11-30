@@ -239,8 +239,8 @@ void drawArcGauge(int cx, int boxY, int r, bool small, const GaugeScale &scale, 
 
 /*****************************************************************************
  * A strip gauge (oil pressure, oil temperature): the name, a scale line with
- * its bands under it, a pointer above it, and the value to the right in
- * large digits (in an amber or red box for a caution or alarm). A failed
+ * its bands under it, a pointer above it, and the value and its unit on the
+ * name's line, over the right end of the strip, in large digits (in an amber or red box for a caution or alarm). A failed
  * sender: a red X over the strip and dashes.
  *****************************************************************************/
 void drawStripGauge(int x0, int x1, int y, const GaugeScale &scale, bool has, bool failed, float value, const char *label,
@@ -261,16 +261,24 @@ void drawStripGauge(int x0, int x1, int y, const GaugeScale &scale, bool has, bo
 	canvas->fillRect(x0, y - 5, 3, 23, white);			// the end ticks
 	canvas->fillRect(x1 - 2, y - 5, 3, 23, white);
 
-	const int valueLeft = x1 + 10;
-	const int valueRight = valueLeft + 74;
-	// the unit under the value (a degree sign before an F)
-	int unitRight = valueRight;
-	textRightAt(&FreeSans7pt7b, unitRight, y + 25, unit, grey);
-	if (degree) {
-		degreeAt(unitRight - textAdvance(&FreeSans7pt7b, unit) - 4, y + 18, grey);
+	// The value and its unit on the name's line, over the right end of the
+	// strip: the value right justified, the unit (a degree sign before an F)
+	// to its right, always in the same place. In an amber or red box for a
+	// caution or alarm.
+	const int baseline = y - 24;
+	const int unitLeft = x1 - textAdvance(&FreeSans7pt7b, "PSI");
+	const int valueRight = unitLeft - 4;
+	uint16_t unitColour = grey;
+	if (has && !failed && level > 0) {
+		roundBox(valueRight - 62, baseline - 30, x1 + 4, baseline + 5, 4, levelFill(level), -1, 0);
+		unitColour = rgb565(levelDigits(level));
 	}
+	if (degree) {
+		degreeAt(unitLeft + 2, baseline - 8, unitColour);
+	}
+	textAt(&FreeSans7pt7b, unitLeft + (degree ? 6 : 0), baseline, unit, unitColour);
 	if (failed || !has) {
-		textRightAt(&FreeSansBold18pt7b, valueRight, y + 7, "---", white);
+		textRightAt(&FreeSansBold18pt7b, valueRight, baseline, "---", white);
 		if (failed) {
 			uint16_t red = rgb565(FAILURE_X_COLOUR);
 			drawThickLine(x0, y - 14, x1, y + 20, 4, red);
@@ -281,11 +289,8 @@ void drawStripGauge(int x0, int x1, int y, const GaugeScale &scale, bool has, bo
 	int xv = xOf(value);
 	canvas->fillTriangle(xv, y - 1, xv - 9, y - 17, xv + 9, y - 17, rgb565(levelPointer(level)));
 	canvas->drawTriangle(xv, y - 1, xv - 9, y - 17, xv + 9, y - 17, rgb565(OUTLINE_COLOUR));
-	if (level > 0) {
-		roundBox(valueLeft, y - 24, valueRight + 4, y + 12, 4, levelFill(level), -1, 0);
-	}
 	if (!flashedOff) {
-		textRightAt(&FreeSansBold18pt7b, valueRight, y + 7, text, rgb565(levelDigits(level)));
+		textRightAt(&FreeSansBold18pt7b, valueRight, baseline, text, rgb565(levelDigits(level)));
 	}
 }
 
@@ -548,8 +553,7 @@ void drawEngineMain() {
 	else snprintf(text, sizeof(text), "---");
 	drawSmallBox(141, 192, 267, 222, "CHT", c + 1, text, c >= 0 ? alarmNow[ALARM_CHT + c] : 0, alarmFlashedOff(ALARM_CHT, 4));
 
-	// (1.0.95: the left column is wider, for the bigger EGT and CHT names; the
-	// oil gauges are shorter to make room)
+	// (1.0.95: the left column is wider, for the bigger EGT and CHT names)
 	const int x0 = 24, x1 = 262;
 	drawCylinderBars(x0, x1, 232, 326, 18, 4);
 	for (int i = 0; i < 4; i++) {
@@ -569,10 +573,10 @@ void drawEngineMain() {
 
 	// oil pressure and oil temperature
 	snprintf(text, sizeof(text), "%d", (int)lroundf(barToPsi(engine.oilP)));
-	drawStripGauge(286, 368, 238, OILP_SCALE, engine.hasOilP, engine.failOilP, barToPsi(engine.oilP), "OIL P", text, "PSI", false,
+	drawStripGauge(286, 446, 248, OILP_SCALE, engine.hasOilP, engine.failOilP, barToPsi(engine.oilP), "OIL P", text, "PSI", false,
 		alarmNow[ALARM_OILP], alarmFlashedOff(ALARM_OILP, 1));
 	snprintf(text, sizeof(text), "%d", (int)lroundf(cToF(engine.oilT)));
-	drawStripGauge(286, 368, 324, OILT_SCALE, engine.hasOilT, engine.failOilT, cToF(engine.oilT), "OIL T", text, "F", true,
+	drawStripGauge(286, 446, 330, OILT_SCALE, engine.hasOilT, engine.failOilT, cToF(engine.oilT), "OIL T", text, "F", true,
 		alarmNow[ALARM_OILT], alarmFlashedOff(ALARM_OILT, 1));
 	engineRule(ENGINE_RULE_BOTTOM);
 
