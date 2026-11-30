@@ -177,7 +177,7 @@ void drawArcGauge(int cx, int boxY, int r, bool small, const GaugeScale &scale, 
 		const char *text, const char *unit, int level, bool flashedOff) {
 	// the small gauge (MAP) has everything about half the size
 	const int bandIn = small ? 3 : 6, bandOut = small ? 7 : 13;
-	const int pointerLength = small ? 8 : 14, pointerHalf = small ? 4 : 7;
+	const int pointerLength = small ? 12 : 16, pointerHalf = small ? 7 : 9;		// RPM: the size of the oil gauges' pointers
 	const int boxHalfWidth = small ? SMALL_BOX_HALF_WIDTH : ARC_BOX_HALF_WIDTH;
 	const int boxHalfHeight = small ? SMALL_BOX_HALF_HEIGHT : ARC_BOX_HALF_HEIGHT;
 	const int cy = small ? boxY - MAP_ARC_RISE : boxY;		// the arc's centre
@@ -187,7 +187,7 @@ void drawArcGauge(int cx, int boxY, int r, bool small, const GaugeScale &scale, 
 			rgb565(scale.bands[i].colour));
 	}
 	// ticks inside the scale line, the numbered ones longer, their numbers
-	// inside them (clear of the pointer)
+	// inside them (past the pointer's triangle: only its line crosses them)
 	if (scale.tickEvery > 0) {
 		uint16_t white = rgb565(LINE_COLOUR);
 		for (float v = scale.low; v <= scale.high + 0.5; v += scale.tickEvery) {
@@ -199,7 +199,7 @@ void drawArcGauge(int cx, int boxY, int r, bool small, const GaugeScale &scale, 
 			if (numbered) {
 				char number[6];
 				snprintf(number, sizeof(number), "%d", (int)lroundf(v / scale.labelDivisor));
-				textMidAt(&FreeSans7pt7b, cx + (r - 22) * c, cy + (r - 22) * s, number, rgb565(TAPE_TEXT_COLOUR));
+				textMidAt(&FreeSans7pt7b, cx + (r - 28) * c, cy + (r - 28) * s, number, rgb565(TAPE_TEXT_COLOUR));
 			}
 		}
 	}
@@ -211,11 +211,22 @@ void drawArcGauge(int cx, int boxY, int r, bool small, const GaugeScale &scale, 
 	if (has) {
 		float a = arcAngle(scale, value) * DEG_TO_RAD;
 		float c = cosf(a), s = sinf(a);
-		int tipX = cx + (r - 3) * c, tipY = cy + (r - 3) * s;
-		float baseX = cx + (r - 3 - pointerLength) * c, baseY = cy + (r - 3 - pointerLength) * s;
-		int x1 = baseX - s * pointerHalf, y1 = baseY + c * pointerHalf, x2 = baseX + s * pointerHalf, y2 = baseY - c * pointerHalf;
-		canvas->fillTriangle(tipX, tipY, x1, y1, x2, y2, rgb565(levelPointer(level)));
-		canvas->drawTriangle(tipX, tipY, x1, y1, x2, y2, rgb565(OUTLINE_COLOUR));
+		// a triangle from the tip to the base (distances from the arc's centre)
+		auto triangle = [&](float tip, float base, float half, uint16_t colour) {
+			canvas->fillTriangle(lroundf(cx + tip * c), lroundf(cy + tip * s),
+				lroundf(cx + base * c - half * s), lroundf(cy + base * s + half * c),
+				lroundf(cx + base * c + half * s), lroundf(cy + base * s - half * c), colour);
+		};
+		const float tip = r - 3, base = tip - pointerLength;
+		uint16_t colour = rgb565(levelPointer(level));
+		// a black edge outside it, so the ticks do not run into it
+		triangle(tip + 2, base - 2, pointerHalf + 3, rgb565(OUTLINE_COLOUR));
+		if (!small) {
+			// RPM: a line in from the base, so it is easier to see
+			drawThickLine(lroundf(cx + base * c), lroundf(cy + base * s), lroundf(cx + (base - 14) * c),
+				lroundf(cy + (base - 14) * s), 4, colour);
+		}
+		triangle(tip, base, pointerHalf, colour);
 	}
 	// the name above the box, in the size of the bottom row's digits
 	textCentreAt(&FreeSans12pt7b, cx, boxY - boxHalfHeight - (small ? 4 : 7), label, rgb565(TAPE_TEXT_COLOUR));
