@@ -67,6 +67,10 @@ const uint16_t ID_RDAC_RPM_MAP = 0x208;		// rpm, MAP (raw), current (raw); every
 // (thresholds), the same as the Backup_Display. NAN is a limit that is off.
 //----------------------------------------------------------------------------
 #define ENGINE_INHIBIT_MS		10000	// no caution or alarm for 10 s after power-up (the Blaze rule)
+#define SENDER_FAILED_MS		1000	// a sender failed this long has failed (longer than the RDAC's 500 ms between
+										// frames, so one that has not arrived yet is not a failure)
+#define SENDER_GOOD_MS			10000	// and good this long is working again (so a loose one is not a new failure
+										// every time it comes and goes)
 #define ENGINE_FLASH_MS			250		// an alarm not yet acknowledged blanks its digits this long, then shows them this long
 const float RPM_HIGH_CAUTION = 3800, RPM_HIGH_ALARM = 4000;
 const float OILP_LOW_ALARM_BAR = 0.7, OILP_LOW_CAUTION_BAR = 1.4;
@@ -121,6 +125,10 @@ static Engine engine = {};
 enum AlarmChannel { ALARM_RPM, ALARM_OILP, ALARM_OILT, ALARM_VOLTS, ALARM_EGT, ALARM_CHT = ALARM_EGT + 4, ALARM_CHANNELS = ALARM_CHT + 4 };
 static int alarmNow[ALARM_CHANNELS];		// 0 normal, 1 caution, 2 alarm
 static bool alarmAcked[ALARM_CHANNELS];
+
+// The senders that can fail, and whether each has failed (SENDER_FAILED_MS)
+enum SenderChannel { SENDER_OILP, SENDER_OILT, SENDER_EGT, SENDER_CHT = SENDER_EGT + 4, SENDER_CHANNELS = SENDER_CHT + 4 };
+static bool senderFailed[SENDER_CHANNELS];
 
 // The highest and lowest values this flight (since power-up or the last reset)
 struct Extremes {
@@ -426,9 +434,36 @@ void updateEngineAlarms(uint32_t now) {
 		if (alarmNow[i] < 2) alarmAcked[i] = false;		// gone: if it comes back it is a new alarm
 		if (alarmNow[i] > before[i]) worse = true;
 	}
+	if (updateSenderFailures(now)) worse = true;		// (called every time: it keeps the times)
 	if (worse) {
 		engineAlertArrived();					// back to the main page (EngineDisplay.ino)
 	}
+}
+
+// Note which senders have failed. True when one newly has. Nothing in the
+// first 10 s after power-up, and while the RDAC is lost they stay as they were
+// (so the RDAC coming back does not make an old failure a new one).
+bool updateSenderFailures(uint32_t now) {
+	static uint32_t changing[SENDER_CHANNELS];		// when it stopped agreeing with senderFailed, 0 for it agrees
+	bool newFailure = false;
+	if (now < ENGINE_INHIBIT_MS) return false;
+	for (int i = 0; i < SENDER_CHANNELS; i++) {
+		bool failed = (i == SENDER_OILP) ? engine.failOilP : (i == SENDER_OILT) ? engine.failOilT :
+			(i < SENDER_CHT) ? engine.failEgt[i - SENDER_EGT] : engine.failCht[i - SENDER_CHT];
+		if (!engine.rdac || failed == senderFailed[i]) {
+			changing[i] = 0;
+		} else if (changing[i] == 0) {
+			changing[i] = stampFor(true);
+		} else if (now - changing[i] >= (failed ? SENDER_FAILED_MS : SENDER_GOOD_MS)) {
+			senderFailed[i] = failed;
+			changing[i] = 0;
+			newFailure = newFailure || failed;
+#ifdef DEBUG
+			Serial.printf("%.1f s: engine sender %d %s\n", now / 1000.0, i, failed ? "failed" : "good");
+#endif
+		}
+	}
+	return newFailure;
 }
 
 bool alarmUnacknowledged() {

@@ -22,7 +22,7 @@
  *
  * Alerts as the EFIS and the Blaze: a caution is black digits on amber, an
  * alarm white on red, flashing until the knob push acknowledges it. A new
- * alert goes back to the main page. A failed sender has a red X over its
+ * alert or failed sender goes back to the main page. A failed sender has a red X over its
  * gauge or bar, and with the RDAC lost everything is crossed out with ENGINE
  * DATA (and NO ENGINE DATA in the annunciations).
  *****************************************************************************/
@@ -876,7 +876,7 @@ void drawEnginePage() {
 }
 
 /*****************************************************************************
- * A new caution or alarm: back to the main page (in either display mode, so
+ * A new caution, alarm or failed sender: back to the main page (in either display mode, so
  * the main page is there when the pilot switches to the engine)
  *****************************************************************************/
 void engineAlertArrived() {
