@@ -245,14 +245,15 @@ void drawStripGauge(int x0, int x1, int y, const GaugeScale &scale, bool has, bo
 		v = constrain(v, scale.low, scale.high);
 		return (int)lroundf(x0 + (x1 - x0) * (v - scale.low) / (scale.high - scale.low));
 	};
-	textAt(&FreeSans7pt7b, x0, y - 22, label, grey);
-	canvas->fillRect(x0, y, x1 - x0 + 1, 2, white);
+	// (1.0.93: thicker than the mock-up: a 3 pixel line, 14 pixel bands)
+	textAt(&FreeSans7pt7b, x0, y - 24, label, grey);
+	canvas->fillRect(x0, y, x1 - x0 + 1, 3, white);
 	for (int i = 0; i < scale.bandCount; i++) {
 		int a = xOf(scale.bands[i].low), b = xOf(scale.bands[i].high);
-		canvas->fillRect(a, y + 3, b - a + 1, 8, rgb565(scale.bands[i].colour));
+		canvas->fillRect(a, y + 4, b - a + 1, 14, rgb565(scale.bands[i].colour));
 	}
-	canvas->fillRect(x0, y - 4, 2, 15, white);			// the end ticks
-	canvas->fillRect(x1 - 1, y - 4, 2, 15, white);
+	canvas->fillRect(x0, y - 5, 3, 23, white);			// the end ticks
+	canvas->fillRect(x1 - 2, y - 5, 3, 23, white);
 
 	const int valueLeft = x1 + 10;
 	const int valueRight = valueLeft + 74;
@@ -266,14 +267,14 @@ void drawStripGauge(int x0, int x1, int y, const GaugeScale &scale, bool has, bo
 		textRightAt(&FreeSansBold18pt7b, valueRight, y + 7, "---", white);
 		if (failed) {
 			uint16_t red = rgb565(FAILURE_X_COLOUR);
-			drawThickLine(x0, y - 12, x1, y + 14, 3, red);
-			drawThickLine(x0, y + 14, x1, y - 12, 3, red);
+			drawThickLine(x0, y - 14, x1, y + 20, 4, red);
+			drawThickLine(x0, y + 20, x1, y - 14, 4, red);
 		}
 		return;
 	}
 	int xv = xOf(value);
-	canvas->fillTriangle(xv, y - 1, xv - 7, y - 13, xv + 7, y - 13, rgb565(levelPointer(level)));
-	canvas->drawTriangle(xv, y - 1, xv - 7, y - 13, xv + 7, y - 13, rgb565(OUTLINE_COLOUR));
+	canvas->fillTriangle(xv, y - 1, xv - 9, y - 17, xv + 9, y - 17, rgb565(levelPointer(level)));
+	canvas->drawTriangle(xv, y - 1, xv - 9, y - 17, xv + 9, y - 17, rgb565(OUTLINE_COLOUR));
 	if (level > 0) {
 		roundBox(valueLeft, y - 24, valueRight + 4, y + 12, 4, levelFill(level), -1, 0);
 	}
