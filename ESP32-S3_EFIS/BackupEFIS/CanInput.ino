@@ -221,6 +221,12 @@ void readBridgeFrames() {
 		if (used == 0) {
 			continue;
 		}
+#ifdef DEBUG
+		if (line[0] == '!') {
+			knobDebugCommand(line);		// the knob, worked from the Mac (UserInput.ino)
+			continue;
+		}
+#endif
 
 		// The ID, in hex, up to the #
 		int i = 0;

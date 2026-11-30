@@ -55,7 +55,7 @@
 #include "FreeSans7pt7b.h"			// small labels in the information strip (made for this sketch, see the file)
 #include <Adafruit_seesaw.h>		// the rotary encoder (Adafruit seesaw encoder on the STEMMA QT port)
 
-#define VERSION "1.0.80"
+#define VERSION "1.0.81"
 
 /*****************************************************************************
  * Defines to help with debugging
@@ -603,8 +603,10 @@ static uint32_t canFrameCount = 0;
 // The bugs (the pilot's targets). Fixed test values for now; they will be
 // set with the knob, and later shared with the Pi EFIS over CAN.
 //----------------------------------------------------------------------------
-static float altitudeBug = 3500.0;		// feet
-static float headingBug = 330.0;		// degrees magnetic
+static float altitudeBug = 0.0;			// feet
+static float headingBug = 0.0;			// degrees magnetic
+static bool altitudeBugSet = false;		// false until set: dashes in the box, no bug on the tape (as the Pi EFIS)
+static bool headingBugSet = false;
 
 //----------------------------------------------------------------------------
 // The rotary encoder (an Adafruit seesaw encoder with a push button, I2C
@@ -628,8 +630,11 @@ static bool encoderFound = false;
 static bool encoderWasPressed = false;
 
 // Which bug the encoder changes
-enum SelectedBug { SELECT_NONE, SELECT_ALTITUDE, SELECT_HEADING };
-static SelectedBug selectedBug = SELECT_NONE;
+// The items the knob sets, and what it is doing (see UserInput.ino)
+enum KnobItem { ITEM_QNH, ITEM_HEADING_BUG, ITEM_ALTITUDE_BOX, ITEM_ALTITUDE_BUG, ITEM_PITCH_OFFSET };
+static KnobItem knobItem = ITEM_QNH;	// the selected item
+static bool knobEditing = false;		// true while the knob changes it
+static bool syncPending = false;		// a long press is held: the item's value flashes
 
 //----------------------------------------------------------------------------
 // Rates worked out on the display (see updateTrends())
@@ -812,7 +817,7 @@ void loop() {
 	updateValidity();
 	updateStatus();
 	updateTrends();
-	readEncoder();
+	readKnob();
 
 	// Draw the whole picture into the canvas, back to front
 	uint32_t startMicros = micros();
@@ -1054,48 +1059,10 @@ void updateTrends() {
 	lastTrendMicros = now;
 }
 
-/*****************************************************************************
- * Read the encoder, once a frame
- *
- * A push (acted on when the button is let go, as the Pi EFIS) selects the
- * next bug: altitude, heading, then none. A turn changes the selected bug:
- * altitude 100 feet a click (as the GI 275), heading 1 degree; turned quickly
- * (ENCODER_FAST_CLICKS or more clicks since the last frame) the steps are 5
- * times bigger. (There is no speed bug: flying VFR at a set RPM without an
- * autopilot, it would rarely be used, and the Pi EFIS has none.)
- *****************************************************************************/
-void readEncoder() {
-	if (!encoderFound) {
-		return;
-	}
+// (The knob is read by readKnob(), see UserInput.ino)
 
-	// The push button (pulled up, so pressed reads low)
-	bool pressed = !encoder.digitalRead(SEESAW_SWITCH_PIN);
-	if (encoderWasPressed && !pressed) {
-		switch (selectedBug) {
-			case SELECT_NONE:     selectedBug = SELECT_ALTITUDE; break;
-			case SELECT_ALTITUDE: selectedBug = SELECT_HEADING; break;
-			case SELECT_HEADING:  selectedBug = SELECT_NONE; break;
-		}
-	}
-	encoderWasPressed = pressed;
-
-	// Turns since the last frame
-	int clicks = ENCODER_SIGN * encoder.getEncoderDelta();
-	if (clicks == 0 || selectedBug == SELECT_NONE) {
-		return;
-	}
-	int step = (abs(clicks) >= ENCODER_FAST_CLICKS) ? 5 : 1;
-	switch (selectedBug) {
-		case SELECT_ALTITUDE:
-			altitudeBug = constrain(altitudeBug + clicks * step * 100, -1000.0f, 20000.0f);
-			break;
-		case SELECT_HEADING:
-			headingBug = fmodf(headingBug + clicks * step + 360.0f * 10, 360.0f);
-			break;
-		default:
-			break;
-	}
+// Altitude alerting is reset when the altitude bug changes (step 3 fills it in)
+void resetAltitudeAlert() {
 }
 
 /*****************************************************************************
@@ -2023,8 +1990,10 @@ void drawAltitudeTape() {
 	// The altitude bug, half parked under the box at the end of the tape if it
 	// is off it (see BUG_PARK_TOP)
 	//------------------------------------------------------------------------
-	int bugY = constrain((int)lroundf(altitudeToY(altitudeBug)), BUG_PARK_TOP, BUG_PARK_BOTTOM);
-	drawEdgeBug(bugY, false);
+	if (altitudeBugSet) {
+		int bugY = constrain((int)lroundf(altitudeToY(altitudeBug)), BUG_PARK_TOP, BUG_PARK_BOTTOM);
+		drawEdgeBug(bugY, false);
+	}
 
 	drawAltitudePointerBox();
 }
@@ -2254,8 +2223,9 @@ void drawQnhBox() {
 	uint16_t cyan = rgb565(SETTING_COLOUR);
 	int midY = QNH_BOX_TOP + QNH_BOX_HEIGHT / 2;
 
-	// The box runs off the edge of the circle like the bug boxes
-	drawEdgeBox(false, QNH_BOX_TOP, QNH_BOX_HEIGHT, QNH_BOX_LEFT, cyan);
+	// The box runs off the edge of the circle like the bug boxes;
+	// grey outline, cyan and thicker when the knob has it (as the Pi EFIS)
+	drawEdgeBox(false, QNH_BOX_TOP, QNH_BOX_HEIGHT, QNH_BOX_LEFT, outlineColourFor(ITEM_QNH), outlineWidthFor(ITEM_QNH));
 
 	// The value then INHG in the small built in font (IN above HG), centred
 	// vertically on the value, the two right justified in the part of the box
@@ -2390,7 +2360,9 @@ void drawHeadingTape() {
 	float bugOffset = fmodf(headingBug - heading + 540.0, 360.0) - 180.0;	// -180 to 180 degrees
 	int bugEdge = rowHalfWidth[HDG_BUG_TIP_Y] - 1;							// furthest the V tip can be from the middle
 	int bugX = CENTRE_X + constrain((int)lroundf(bugOffset * HDG_PIXELS_PER_DEGREE), -bugEdge, bugEdge);
-	drawHeadingTapeBug(bugX);
+	if (headingBugSet) {
+		drawHeadingTapeBug(bugX);
+	}
 
 	//------------------------------------------------------------------------
 	// The GPS track: a magenta diamond with a thin black edge on the tape (as
@@ -2963,9 +2935,6 @@ void drawBugBoxes() {
 	uint16_t black = rgb565(POINTER_BOX_COLOUR);
 	uint16_t grey = rgb565(VS_OUTLINE_COLOUR);
 	// The outline of a box: cyan while the encoder has its bug selected
-	auto outlineFor = [&](SelectedBug bug) -> uint16_t {
-		return (selectedBug == bug) ? rgb565(SETTING_COLOUR) : grey;
-	};
 	uint16_t cyan = rgb565(SETTING_COLOUR);
 	canvas->setFont(&FreeSans12pt7b);
 	canvas->setTextColor(cyan);
@@ -2978,8 +2947,9 @@ void drawBugBoxes() {
 
 	// The selected airspeed and altitude boxes under them, sharing the GPS
 	// boxes' bottom outline (drawn after, so a selected box's cyan shows)
-	drawEdgeBox(true, BUG_BOX2_TOP, BUG_BOX_HEIGHT, TAS_BOX_INNER, grey);		// the true airspeed box (not selectable)
-	drawEdgeBox(false, BUG_BOX2_TOP, BUG_BOX_HEIGHT, ALT_BUG_BOX_INNER, outlineFor(SELECT_ALTITUDE));
+	drawEdgeBox(true, BUG_BOX2_TOP, BUG_BOX_HEIGHT, TAS_BOX_INNER, grey, 1);		// the true airspeed box (not selectable)
+	drawEdgeBox(false, BUG_BOX2_TOP, BUG_BOX_HEIGHT, ALT_BUG_BOX_INNER,
+		outlineColourFor(ITEM_ALTITUDE_BUG), outlineWidthFor(ITEM_ALTITUDE_BUG));
 	canvas->setFont(&FreeSans12pt7b);
 	canvas->setTextColor(cyan);
 
@@ -3057,6 +3027,12 @@ void drawBugBoxes() {
 
 	// Selected altitude, top right, with a small altitude bug (notch on the left)
 	snprintf(text, sizeof(text), "%d", (int)lroundf(altitudeBug));
+	if (!altitudeBugSet) {
+		snprintf(text, sizeof(text), "----");		// not set yet
+	}
+	if (valueFlashedOff(ITEM_ALTITUDE_BUG)) {
+		text[0] = 0;								// a long press is held: the value flashes
+	}
 	symbolLeft = valueAndSymbolRight(text, rightVisible - 5, symbolWidth, midY, 0);	// right justified too
 	int symbolRight = symbolLeft + symbolWidth - 1;
 	drawSideBug(symbolLeft + symbolNotch, midY, false, symbolHalf, symbolNotch,
@@ -3067,13 +3043,20 @@ void drawBugBoxes() {
 	// edge of the circle like the top boxes, with a small heading bug
 	//------------------------------------------------------------------------
 	const int right = HDG_BUG_BOX_INNER;					// the inner side
-	drawEdgeBox(true, QNH_BOX_TOP, QNH_BOX_HEIGHT, right, outlineFor(SELECT_HEADING));
+	drawEdgeBox(true, QNH_BOX_TOP, QNH_BOX_HEIGHT, right,
+		outlineColourFor(ITEM_HEADING_BUG), outlineWidthFor(ITEM_HEADING_BUG));
 	const int left = CENTRE_X - rowHalfWidth[QNH_BOX_TOP + QNH_BOX_HEIGHT / 2] + 4;	// the visible part
 	int whole = (int)lroundf(headingBug) % 360;
 	if (whole == 0) {
 		whole = 360;
 	}
 	snprintf(text, sizeof(text), "%03d", whole);
+	if (!headingBugSet) {
+		snprintf(text, sizeof(text), "---");		// not set yet
+	}
+	if (valueFlashedOff(ITEM_HEADING_BUG)) {
+		text[0] = 0;								// a long press is held: the value flashes
+	}
 	// A small heading bug: the side bug symbols turned on their side, 13 pixels
 	// wide and 5 high with a 3 pixel notch
 	const int headingSymbolHalf = 6;
@@ -3085,7 +3068,9 @@ void drawBugBoxes() {
 	const int degreeSpace = 6;
 	symbolLeft = valueAndSymbolRight(text, right - 5, 2 * headingSymbolHalf + 1, y, degreeSpace);
 	int degreeX = symbolLeft - BUG_SYMBOL_GAP - degreeSpace + 3;
-	canvas->drawCircle(degreeX, y - 6, 2, cyan);
+	if (headingBugSet && text[0] != 0) {
+		canvas->drawCircle(degreeX, y - 6, 2, cyan);
+	}
 	drawDownBug(symbolLeft + headingSymbolHalf, y - headingSymbolHeight / 2, y + headingSymbolHeight / 2,
 		headingSymbolHalf, headingSymbolNotch, cyan);
 }
@@ -3098,7 +3083,24 @@ void drawBugBoxes() {
  * rounded. Each row stops at the circle, so nothing is drawn outside it.
  * leftSide: true for a box on the left of the display.
  *****************************************************************************/
-void drawEdgeBox(bool leftSide, int top, int height, int inner, uint16_t outline) {
+void drawEdgeBox(bool leftSide, int top, int height, int inner, uint16_t outline, int width) {
+	uint16_t black = rgb565(POINTER_BOX_COLOUR);
+	drawEdgeBoxShape(leftSide, top, height, inner, outline, true);
+	// Thicker outlines for the knob (as the Pi EFIS): selected, a second line
+	// just inside; being edited, a third just outside as well
+	if (width >= 2) {
+		drawEdgeBoxShape(leftSide, top + 1, height - 2, leftSide ? inner - 1 : inner + 1, outline, false);
+	}
+	if (width >= 3) {
+		drawEdgeBoxShape(leftSide, top - 1, height + 2, leftSide ? inner + 1 : inner - 1, outline, false);
+	}
+	(void)black;
+}
+
+/*****************************************************************************
+ * One outline of an edge box (see drawEdgeBox), filled black inside if fill
+ *****************************************************************************/
+void drawEdgeBoxShape(bool leftSide, int top, int height, int inner, uint16_t outline, bool fill) {
 	uint16_t black = rgb565(POINTER_BOX_COLOUR);
 	const int bottom = top + height - 1;
 	const int r = BUG_BOX_RADIUS;
@@ -3110,12 +3112,16 @@ void drawEdgeBox(bool leftSide, int top, int height, int inner, uint16_t outline
 		if (leftSide) {
 			int edge = CENTRE_X - rowHalfWidth[row];
 			int end = inner - inset;
-			canvas->drawFastHLine(edge, row, end - edge + 1, edgeRow ? outline : black);
+			if (fill || edgeRow) {
+				canvas->drawFastHLine(edge, row, end - edge + 1, edgeRow ? outline : black);
+			}
 			canvas->drawPixel(end, row, outline);				// the inner side and its corners
 		} else {
 			int edge = CENTRE_X + rowHalfWidth[row] - 1;
 			int start = inner + inset;
-			canvas->drawFastHLine(start, row, edge - start + 1, edgeRow ? outline : black);
+			if (fill || edgeRow) {
+				canvas->drawFastHLine(start, row, edge - start + 1, edgeRow ? outline : black);
+			}
 			canvas->drawPixel(start, row, outline);
 		}
 	}
@@ -3248,8 +3254,8 @@ void drawGpsBoxes() {
 	const int digitTop = baseline - digitHeight;
 	char text[8];
 
-	drawEdgeBox(true, BUG_BOX_TOP, BUG_BOX_HEIGHT, GS_BOX_INNER, outline);
-	drawEdgeBox(false, BUG_BOX_TOP, BUG_BOX_HEIGHT, GSL_BOX_INNER, outline);
+	drawEdgeBox(true, BUG_BOX_TOP, BUG_BOX_HEIGHT, GS_BOX_INNER, outline, 1);
+	drawEdgeBox(false, BUG_BOX_TOP, BUG_BOX_HEIGHT, GSL_BOX_INNER, outline, 1);
 
 	// The label starting at labelLeft (left justified, so it never moves),
 	// centred vertically on the digits, and the value ending at valueRight
