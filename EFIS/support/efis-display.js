@@ -44,18 +44,19 @@ import { WindEstimate } from './windEstimate.mjs';
 import { RouteOverlay } from './routeOverlay.mjs';
 import { OrientationPanel } from './orientationPanel.mjs';
 import { AirspeedLimitsPanel, AIRSPEED_LIMITS, V_SPEEDS } from './airspeedLimitsPanel.mjs';
-import { InstrumentStatus, describeModule } from './instrumentStatus.mjs';
+import { InstrumentStatus, describeModule, WARNING, CAUTION } from './instrumentStatus.mjs';
 import { ModulePanel } from './modulePanel.mjs';
 import { FailureFlag } from './failureFlag.mjs';
 import { Annunciators } from './annunciators.mjs';
 import { FAILURE_LOOK } from './failureLook.mjs';
 import { EngineDisplay, ENGINE_TEST_DATA } from './engineDisplay.mjs';
+import { engineView } from './engineView.mjs';
 
 
 
 // ----------------------------------------------------------------------------
 
-const VERSION = "0.8.49";
+const VERSION = "0.8.50";
 
 // Viewer mode: a page that is not the Pi's own display only watches. It sends
 // nothing to the server, ignores the encoder, and shows the QNH and brightness
@@ -67,7 +68,9 @@ const VERSION = "0.8.49";
 //   ?pi=true           lay the page out at the size of the Pi's own screen, portrait (below)
 //   ?pi=portrait       the same, portrait: 576 x 1024, canvases stacked
 //   ?pi=landscape      the Pi's screen turned: 1024 x 576, canvases side by side
-//   ?engine=1          the engine display mock-up over the HSI's canvas, cruise values (PLAN.md item 26)
+//   ?engine=1          the engine display over the HSI's canvas with fixed cruise values (PLAN.md item 26;
+//                      the live engine page is chosen with the Menu's "Lower Display" row)
+//   ?engine=live       the engine page with the server's engine data, whatever the Menu says
 //   ?engine=alerts     the same with alerts
 //   ?engine=top        the same with the RPM pointer at the top of its arc
 //   ?engine=off        the same with the engine off (RPM 0, MAP 31)
@@ -207,6 +210,11 @@ const HSI_ANTIALIAS = storedFlag(HSI_ANTIALIAS_KEY, false);
 const FPS_CAP_30 = storedFlag(FPS_CAP_KEY, true);
 // Slip/skid cue: the ball at the bottom, the trapezoid under the roll pointer, or both. Chosen with the
 // Menu's "Slip Cue" row (each press steps to the next) and kept in this browser's storage; takes effect at once.
+// What the second canvas shows: the HSI or the engine page (PLAN.md item 26). The Menu's "Lower Display" row,
+// kept in this browser's storage. With the HSI showing, an engine caution or alarm shows ENGINE in the annunciators.
+const LOWER_DISPLAY_KEY = 'efis.lowerDisplay';
+let engineShown = false;
+try { engineShown = localStorage.getItem(LOWER_DISPLAY_KEY) === 'engine'; } catch (error) { /* storage blocked: the HSI */ }
 // V-speed tags on the speed tape: the Menu's "V-Speed Tags" row, kept in this browser's storage
 const VSPEED_TAGS_KEY = 'efis.vspeedTags';
 let vspeedTagsShown = storedFlag(VSPEED_TAGS_KEY, true);
@@ -333,11 +341,18 @@ const routeBtn = new SoftButtons(app2, {
 let _lastRouteLen = undefined;
 let _lastActiveLeg = undefined;
 
-// --- Engine display mock-up (?engine=1, alerts, top or off), over everything on the HSI's canvas ---
+// --- Engine page, over everything on the HSI's canvas when it is chosen (or ?engine=1, alerts, top or off:
+// fixed values, to look at the layout) ---
 const engineParam = pageParams.get('engine');
-if (engineParam) {
-    const engineDisplay = new EngineDisplay(app2, 0, 0, app2.screen.width, app2.screen.height);
-    engineDisplay.update(ENGINE_TEST_DATA[engineParam] || ENGINE_TEST_DATA.cruise);
+const engineDisplay = new EngineDisplay(app2, 0, 0, app2.screen.width, app2.screen.height);
+if (engineParam) engineShown = true;
+showLowerDisplay();
+
+// The HSI or the engine page on the second canvas. The HSI is hidden under the engine page so it is not drawn.
+function showLowerDisplay() {
+    engineDisplay.container.visible = engineShown;
+    hsi.hsiContainer.visible = !engineShown;
+    if (engineShown) routeOverlay.hide();
 }
 
 // ----------------------------------------------------------------------------
@@ -773,6 +788,15 @@ function setup() {
             storeFlag(STD_RATE_MARKS_KEY, stdRateMarksShown);
         },
     }, {
+        label: "Lower Display",
+        getValue: () => engineShown ? "Engine" : "HSI",
+        keepOpen: true,
+        action: () => {
+            engineShown = !engineShown;
+            try { localStorage.setItem(LOWER_DISPLAY_KEY, engineShown ? 'engine' : 'hsi'); } catch (error) { /* not kept */ }
+            showLowerDisplay();
+        },
+    }, {
         label: "Modules",
         getValue: () => {
             let notOk = 0;
@@ -897,6 +921,12 @@ function DisplayUpdateLoop(delta) {
     instrumentStatus.update(dataObject, Date.now());
     const valid = instrumentStatus.valid;
     updateFailureDisplay(instrumentStatus);
+
+    if (engineShown) {
+        const testData = engineParam && engineParam !== 'live';
+        engineDisplay.update(testData ? (ENGINE_TEST_DATA[engineParam] || ENGINE_TEST_DATA.cruise)
+                                      : engineView(dataObject.engine, valid.oat ? dataObject.oat : null), Date.now());
+    }
 
     // Data arrives in NED frame from Arduino, no corrections needed here
     if (valid.attitude) {
@@ -1302,7 +1332,20 @@ function updateFailureDisplay(status) {
     hsi.setHeadingDisplay(heading.show, heading.dim ? FAILURE_LOOK.headingDimAlpha : 1.0);
     hsiFlag.shown = heading.flag;
 
-    annunciators.update(status.annunciations, Date.now());
+    // With the HSI showing, an engine alarm is a red ENGINE and a caution, a failed sender or the RDAC lost an amber
+    // one (the round display's EFIS page does the same); the engine page shows the details
+    const annunciations = status.annunciations.slice();
+    const engine = dataObject.engine;
+    if (!engineShown && engine) {
+        if (engine.alert_level == 2) {
+            const firstCaution = annunciations.findIndex((item) => item.level === CAUTION);
+            annunciations.splice(firstCaution < 0 ? annunciations.length : firstCaution, 0,
+                                 { text: 'ENGINE', level: WARNING });
+        } else if (engine.alert_level == 1 || engine.data_fault) {
+            annunciations.push({ text: 'ENGINE', level: CAUTION });
+        }
+    }
+    annunciators.update(annunciations, Date.now());
 }
 
 // ----------------------------------------------------------------------------

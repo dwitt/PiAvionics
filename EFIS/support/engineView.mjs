@@ -1,0 +1,71 @@
+'use strict';
+
+export const VERSION = '1.0.0';
+
+// The server's units to the ones shown
+const PSI_PER_BAR = 14.5038;
+
+/*****************************************************************************
+ * What the page shows, from the server's engine facts (engine_data.py) and the
+ * OAT (degrees C, null when not valid). A value is null when it is missing.
+ * The annunciations are in the round display's order (EngineDisplay.ino):
+ * alarms, failed senders, cautions.
+ * @param {object} facts "engine" from the server (null or undefined: none yet)
+ * @param {number} oat
+ ****************************************************************************/
+export function engineView(facts, oat) {
+    const f = (c) => c == null ? null : Math.round(c * 1.8 + 32);
+    const none = [null, null, null, null];
+    const no = [false, false, false, false];
+    if (!facts || !facts.rdac) {
+        return {
+            rdac: false, map: null, rpm: null, rpmLevel: 0,
+            egt: none, maxEgt: none, cht: none, maxCht: none, egtLevel: [0, 0, 0, 0], chtLevel: [0, 0, 0, 0],
+            egtFailed: no, chtFailed: no,
+            oilP: null, oilPLevel: 0, oilPFailed: false, oilT: null, oilTLevel: 0, oilTFailed: false,
+            volts: null, voltsLevel: 0, amps: null,
+            flightMinutes: facts ? Math.floor(facts.running_s / 60) : 0, oat: oat,
+            alerts: [{ text: 'NO ENGINE DATA', level: 2 }],
+        };
+    }
+    const levels = facts.levels, failed = facts.failed;
+    const alerts = [];
+    const single = (level, name, wanted) => { if (level == wanted) alerts.push({ text: name, level: wanted }); };
+    // a group (EGT or CHT): the name and the cylinders at this level, "CHT 2 3"
+    const group = (name, list, wanted) => {
+        const cylinders = [];
+        list.forEach((level, i) => { if (level == wanted) cylinders.push(i + 1); });
+        if (cylinders.length > 0) alerts.push({ text: name + ' ' + cylinders.join(' '), level: wanted });
+    };
+    single(levels.oil_p, 'OIL PRESS', 2);
+    single(levels.oil_t, 'OIL TEMP', 2);
+    group('CHT', levels.cht, 2);
+    group('EGT', levels.egt, 2);
+    single(levels.rpm, 'RPM', 2);
+    single(levels.volts, 'VOLTS', 2);
+    if (failed.oil_p) alerts.push({ text: 'OIL P SENDER', level: 1 });
+    if (failed.oil_t) alerts.push({ text: 'OIL T SENDER', level: 1 });
+    for (let i = 0; i < 4; i++) {
+        if (failed.egt[i]) alerts.push({ text: 'EGT ' + (i + 1) + ' PROBE', level: 1 });
+        if (failed.cht[i]) alerts.push({ text: 'CHT ' + (i + 1) + ' PROBE', level: 1 });
+    }
+    single(levels.oil_p, 'OIL PRESS', 1);
+    single(levels.oil_t, 'OIL TEMP', 1);
+    group('CHT', levels.cht, 1);
+    single(levels.rpm, 'RPM', 1);
+    single(levels.volts, 'VOLTS', 1);
+    return {
+        rdac: true,
+        map: facts.map_inhg, rpm: facts.rpm, rpmLevel: levels.rpm,
+        egt: facts.egt_c.map(f), maxEgt: facts.max_egt_c.map(f),
+        cht: facts.cht_c.map(f), maxCht: facts.max_cht_c.map(f),
+        egtLevel: levels.egt, chtLevel: levels.cht, egtFailed: failed.egt, chtFailed: failed.cht,
+        oilP: facts.oil_p_bar == null ? null : Math.round(facts.oil_p_bar * PSI_PER_BAR), oilPLevel: levels.oil_p,
+        oilPFailed: failed.oil_p,
+        oilT: f(facts.oil_t_c), oilTLevel: levels.oil_t, oilTFailed: failed.oil_t,
+        volts: facts.volts == null ? null : Math.round(facts.volts * 10) / 10, voltsLevel: levels.volts,
+        amps: facts.amps == null ? null : Math.round(facts.amps),
+        flightMinutes: Math.floor(facts.running_s / 60), oat: oat,
+        alerts: alerts,
+    };
+}

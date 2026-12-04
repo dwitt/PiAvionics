@@ -23,6 +23,7 @@ softButtons.mjs
 menuOverlay.mjs
 hsi.mjs
 engineDisplay.mjs
+engineView.mjs
 routeOverlay.mjs
 orientationPanel.mjs
 instrumentStatus.mjs

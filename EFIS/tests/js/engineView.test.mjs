@@ -1,0 +1,68 @@
+'use strict';
+// Tests for support/engineView.mjs (no browser needed). From the EFIS directory:
+//     node --test tests/js
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { engineView } from '../../support/engineView.mjs';
+
+export const VERSION = '1.0.0';
+
+// The server's facts (engine_data.py) for a healthy engine, in the server's units (bar, degrees C)
+function facts() {
+    return {
+        rdac: true, rpm: null, map_inhg: null, oil_p_bar: 3.03, oil_t_c: 91.1, volts: 14.0, amps: null,
+        egt_c: [699, 717, 710, 688], cht_c: [179, 193, 176, 184],
+        max_egt_c: [705, 724, 714, 693], max_cht_c: [183, 195, 177, 186],
+        failed: { oil_p: false, oil_t: false, egt: [false, false, false, false], cht: [false, false, false, false] },
+        levels: { rpm: 0, oil_p: 0, oil_t: 0, volts: 0, egt: [0, 0, 0, 0], cht: [0, 0, 0, 0] },
+        alert_level: 0, data_fault: false, worse_count: 0, inhibit: false, running: true, running_s: 2820,
+    };
+}
+
+test('units: psi, degrees F, volts to 0.1, flight minutes', () => {
+    const v = engineView(facts(), 22);
+    assert.equal(v.oilP, 44);
+    assert.equal(v.oilT, 196);
+    assert.deepEqual(v.egt, [1290, 1323, 1310, 1270]);
+    assert.deepEqual(v.cht, [354, 379, 349, 363]);
+    assert.equal(v.volts, 14);
+    assert.equal(v.flightMinutes, 47);
+    assert.equal(v.oat, 22);
+    assert.equal(v.rpm, null);
+    assert.equal(v.map, null);
+    assert.equal(v.amps, null);
+    assert.deepEqual(v.alerts, []);
+});
+
+test('the alert list is in the round display order: alarms, failed senders, cautions', () => {
+    const f = facts();
+    f.levels = { rpm: 1, oil_p: 2, oil_t: 1, volts: 1, egt: [0, 0, 0, 2], cht: [0, 1, 1, 2] };
+    f.failed.oil_t = true;
+    f.failed.cht[0] = true;
+    const texts = engineView(f, 22).alerts.map((a) => a.level + ' ' + a.text);
+    assert.deepEqual(texts, ['2 OIL PRESS', '2 CHT 4', '2 EGT 4', '1 OIL T SENDER', '1 CHT 1 PROBE',
+                             '1 OIL TEMP', '1 CHT 2 3', '1 RPM', '1 VOLTS']);
+});
+
+test('a failed sender has no value and is marked failed', () => {
+    const f = facts();
+    f.oil_t_c = null;
+    f.failed.oil_t = true;
+    f.egt_c[3] = null;
+    f.failed.egt[3] = true;
+    const v = engineView(f, 22);
+    assert.equal(v.oilT, null);
+    assert.equal(v.oilTFailed, true);
+    assert.equal(v.egt[3], null);
+    assert.deepEqual(v.egtFailed, [false, false, false, true]);
+});
+
+test('no RDAC, or no engine facts from the server: NO ENGINE DATA and no values', () => {
+    for (const f of [{ ...facts(), rdac: false }, undefined, null]) {
+        const v = engineView(f, null);
+        assert.equal(v.rdac, false);
+        assert.deepEqual(v.alerts, [{ text: 'NO ENGINE DATA', level: 2 }]);
+        assert.equal(v.oilP, null);
+        assert.deepEqual(v.cht, [null, null, null, null]);
+    }
+});

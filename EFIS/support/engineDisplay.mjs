@@ -1,18 +1,22 @@
 'use strict';
 
-export const VERSION = '1.0.9';
+export const VERSION = '1.0.10';
 
 import { Container, Graphics, TextStyle, Text } from './pixi.mjs';
+import { FAILURE_LOOK } from './failureLook.mjs';
 
 /*****************************************************************************
  * Engine display — the round backup display's main engine page
  * (ESP32-S3_EFIS/BackupEFIS, EngineDisplay.ino) redrawn for the EFIS's
  * second canvas, in place of the HSI (PLAN.md item 26).
  *
- * First step: a mock-up drawn from fixed values (ENGINE_TEST_DATA), shown
- * with ?engine=1 (cruise), ?engine=alerts, ?engine=top (the RPM pointer at
- * the top) or ?engine=off (engine off). The server has no engine data
- * yet.
+ * It draws from the server's engine facts ("engine" in the JSON,
+ * engine_data.py), turned into what is shown by engineView.mjs: psi and
+ * degrees F, dashes for a value that is missing, a red X over a failed
+ * sender, and the annunciations in the round display's order. A new alarm
+ * annunciation flashes (filled) for a few seconds, then stays steady, like
+ * the EFIS's annunciators. With ?engine=1, alerts, top or off it shows fixed
+ * values instead (ENGINE_TEST_DATA, for looking at the layout).
  *
  * Layout, top to bottom: MAP and RPM arcs (MAP centred up and down in the top
  * band, on its own, which keeps its pointer clear of RPM's with the engine off), the
@@ -118,6 +122,9 @@ const OILT_SCALE = { low: 100, high: 260, bands: [[160, 230, GREEN], [230, 241, 
 const CHT_SCALE_LOW = 100, CHT_RED = 449.6, CHT_CAUTION = 420.8;   // degrees F
 const EGT_SCALE_LOW = 700, EGT_RED = 1400;
 
+// a value that is missing
+const DASHES = '---';
+
 // Tahoma's descent, as a part of the font size: Text is placed by its box,
 // and this puts its baseline where it is wanted
 const TAHOMA_DESCENT = 0.207;
@@ -184,7 +191,11 @@ export class EngineDisplay {
         this.height = height;
         this.container = new Container();
         this.container.position.set(x, y);
+        // it covers the HSI's canvas, so a touch must not reach the HSI or its Route button under it
+        this.container.eventMode = 'static';
         app.stage.addChild(this.container);
+        this._shown = null;         // what was drawn last (to draw again only on a change)
+        this._firstSeen = {};       // annunciation text -> time (ms) it first appeared, for the flashing
 
         // the panels across the middle band, with three equal gaps
         const gap = (width - CYL_PANEL_WIDTH - OIL_PANEL_WIDTH) / 3;
@@ -205,10 +216,32 @@ export class EngineDisplay {
     }
 
     /*************************************************************************
-     * Draw everything again from the values (see ENGINE_TEST_DATA)
+     * Show the values (from engineView(), or ENGINE_TEST_DATA). Call every
+     * frame: it draws again only when something shown has changed.
      * @param {object} engine
+     * @param {number} now The current time in milliseconds (for the flashing)
      ************************************************************************/
-    update(engine) {
+    update(engine, now = 0) {
+        // a new alarm flashes (filled) for a few seconds, then stays steady
+        const present = {};
+        for (const alert of engine.alerts) present[alert.text] = true;
+        for (const text of Object.keys(this._firstSeen)) {
+            if (!present[text]) delete this._firstSeen[text];
+        }
+        const alerts = engine.alerts.map((alert) => {
+            if (!(alert.text in this._firstSeen)) this._firstSeen[alert.text] = now;
+            const age = (now - this._firstSeen[alert.text]) / 1000;
+            const filled = alert.level == 2 && age < FAILURE_LOOK.flashSeconds &&
+                           Math.floor(age * FAILURE_LOOK.flashChangesPerSecond) % 2 == 0;
+            return { text: alert.text, level: alert.level, filled: filled };
+        });
+        const key = JSON.stringify({ ...engine, alerts: alerts });
+        if (key === this._shown) return;
+        this._shown = key;
+        this._draw(engine, alerts);
+    }
+
+    _draw(engine, alerts) {
         for (const child of this.container.removeChildren()) child.destroy();
         this.g = new Graphics();
         this.container.addChild(this.g);
@@ -216,11 +249,13 @@ export class EngineDisplay {
 
         // black behind everything (it covers the HSI's canvas)
         this.g.rect(0, 0, this.width, this.height).fill({ color: 0x000000 });
+        this.g.eventMode = 'static';
 
         // ---- top band: MAP and RPM ------------------------------------------
-        this._arcGauge(this.mapX, this.mapY, L.mapRadius, true, MAP_LOOK, MAP_SCALE, engine.map, 'MAP', engine.map.toFixed(1), 'IN', 0);
+        this._arcGauge(this.mapX, this.mapY, L.mapRadius, true, MAP_LOOK, MAP_SCALE, engine.map, 'MAP',
+                       engine.map == null ? DASHES : engine.map.toFixed(1), 'IN', 0);
         this._arcGauge(this.rpmX, L.rpmArcY, L.rpmRadius, false, RPM_LOOK, RPM_SCALE, engine.rpm, 'RPM',
-                       String(Math.round(engine.rpm / 10) * 10), '', engine.rpmLevel);
+                       engine.rpm == null ? DASHES : String(Math.round(engine.rpm / 10) * 10), '', engine.rpmLevel);
         this._rule(L.ruleTop);
 
         // ---- middle band: cylinders, oil ------------------------------------
@@ -228,9 +263,11 @@ export class EngineDisplay {
         const hottestCht = this._hottest(engine.cht);
         const boxWidth = (CYL_PANEL_WIDTH - 5) / 2;
         this._smallBox(this.cylLeft, L.smallBoxTop, this.cylLeft + boxWidth, 'EGT', hottestEgt + 1,
-                       String(engine.egt[hottestEgt]), engine.egtLevel[hottestEgt]);
+                       hottestEgt < 0 ? DASHES : String(engine.egt[hottestEgt]),
+                       hottestEgt < 0 ? 0 : engine.egtLevel[hottestEgt]);
         this._smallBox(this.cylRight - boxWidth, L.smallBoxTop, this.cylRight, 'CHT', hottestCht + 1,
-                       String(engine.cht[hottestCht]), engine.chtLevel[hottestCht]);
+                       hottestCht < 0 ? DASHES : String(engine.cht[hottestCht]),
+                       hottestCht < 0 ? 0 : engine.chtLevel[hottestCht]);
         const barsLeft = this.cylLeft + 12, barsRight = this.cylRight - 4;
         this._cylinderBars(engine, barsLeft, barsRight);
         for (let i = 0; i < 4; i++) {
@@ -249,19 +286,22 @@ export class EngineDisplay {
         this.g.rect(ruleX, L.smallBoxTop, 1, L.cylNumberY + 12 - L.smallBoxTop).fill({ color: RULE_COLOUR });
 
         this._stripGauge(this.oilLeft, this.oilRight, L.oilPLineY, OILP_SCALE, engine.oilP, 'OIL P',
-                         String(Math.round(engine.oilP)), 'PSI', engine.oilPLevel);
+                         engine.oilP == null ? DASHES : String(Math.round(engine.oilP)), 'PSI', engine.oilPLevel,
+                         engine.oilPFailed);
         this._stripGauge(this.oilLeft, this.oilRight, L.oilTLineY, OILT_SCALE, engine.oilT, 'OIL T',
-                         String(Math.round(engine.oilT)), '°F', engine.oilTLevel);
+                         engine.oilT == null ? DASHES : String(Math.round(engine.oilT)), '°F', engine.oilTLevel,
+                         engine.oilTFailed);
         this._rule(L.ruleBottom);
 
         // ---- bottom row: volts, flight time, amps ---------------------------
         this._bottomRow(engine);
 
         // ---- annunciations, or the OAT --------------------------------------
-        if (engine.alerts.length == 0) {
-            this._text('OAT ' + engine.oat + '°C', 18, GREY_TEXT, this.width / 2, L.pillY, 0.5, 0.5);
+        if (alerts.length == 0) {
+            this._text('OAT ' + (engine.oat == null ? DASHES : Math.round(engine.oat)) + '°C', 18, GREY_TEXT,
+                       this.width / 2, L.pillY, 0.5, 0.5);
         } else {
-            this._annunciations(engine.alerts);
+            this._annunciations(alerts);
         }
 
         // ---- page dots (this is the first of three) -------------------------
@@ -302,10 +342,20 @@ export class EngineDisplay {
         return level == 1 ? 0x000000 : WHITE;
     }
 
+    // the hottest cylinder, -1 when none has a value
     _hottest(values) {
-        let best = 0;
-        for (let i = 1; i < values.length; i++) if (values[i] > values[best]) best = i;
+        let best = -1;
+        for (let i = 0; i < values.length; i++) {
+            if (values[i] != null && (best < 0 || values[i] > values[best])) best = i;
+        }
         return best;
+    }
+
+    // a red X over a failed sender (the EFIS's failure X)
+    _cross(x0, y0, x1, y1) {
+        const look = { color: FAILURE_LOOK.xColour, width: 3, alpha: FAILURE_LOOK.xAlpha };
+        this.g.moveTo(x0, y0).lineTo(x1, y1).stroke(look);
+        this.g.moveTo(x0, y1).lineTo(x1, y0).stroke(look);
     }
 
     // ------------------------------------------------------------------------
@@ -344,15 +394,17 @@ export class EngineDisplay {
             const a = angle(scale.redLine);
             g.moveTo(...at(r + 2, a)).lineTo(...at(r - bandInner - 2, a)).stroke({ color: RED, width: look.redWidth });
         }
-        // the pointer: outside the scale line, pointing in at it
-        const a = angle(value);
-        const length = look.pointerLength, half = look.pointerHalf;
-        const c = Math.cos(a), s = Math.sin(a);
-        const tip = r + 2, base = tip + length;
-        g.poly([cx + tip * c, cy + tip * s,
-                cx + base * c - half * s, cy + base * s + half * c,
-                cx + base * c + half * s, cy + base * s - half * c])
-            .fill({ color: level == 2 ? RED : level == 1 ? CAUTION_COLOUR : WHITE });
+        // the pointer: outside the scale line, pointing in at it (none without a value)
+        if (value != null) {
+            const a = angle(value);
+            const length = look.pointerLength, half = look.pointerHalf;
+            const c = Math.cos(a), s = Math.sin(a);
+            const tip = r + 2, base = tip + length;
+            g.poly([cx + tip * c, cy + tip * s,
+                    cx + base * c - half * s, cy + base * s + half * c,
+                    cx + base * c + half * s, cy + base * s - half * c])
+                .fill({ color: level == 2 ? RED : level == 1 ? CAUTION_COLOUR : WHITE });
+        }
 
         // the value box, the name above it
         const boxHalfWidth = small ? 40 : 54, boxHalfHeight = small ? MAP_BOX_HALF_HEIGHT : 21;
@@ -372,9 +424,10 @@ export class EngineDisplay {
     // A strip gauge (oil pressure, oil temperature): the name, a scale line
     // with its bands under it, a pointer above it, and the value and its unit
     // on the name's line over the right end (in an amber or red box for a
-    // caution or alarm)
+    // caution or alarm). A failed sender has no pointer and a red X over the
+    // scale.
     // ------------------------------------------------------------------------
-    _stripGauge(x0, x1, y, scale, value, name, text, unit, level) {
+    _stripGauge(x0, x1, y, scale, value, name, text, unit, level, failed = false) {
         const g = this.g;
         const xOf = (v) => {
             v = Math.min(Math.max(v, scale.low), scale.high);
@@ -397,10 +450,14 @@ export class EngineDisplay {
         }
         this._text(text, 28, this._levelDigits(level), valueRight, baseline, 1, 1, true);
 
-        const xv = xOf(value);
-        g.poly([xv, y - 1, xv - 9, y - 17, xv + 9, y - 17])
-            .fill({ color: level == 2 ? RED : level == 1 ? CAUTION_COLOUR : WHITE })
-            .stroke({ color: 0x000000, width: 1 });
+        if (failed) {
+            this._cross(x0, y - 5, x1, y + 18);
+        } else if (value != null) {
+            const xv = xOf(value);
+            g.poly([xv, y - 1, xv - 9, y - 17, xv + 9, y - 17])
+                .fill({ color: level == 2 ? RED : level == 1 ? CAUTION_COLOUR : WHITE })
+                .stroke({ color: 0x000000, width: 1 });
+        }
     }
 
     // ------------------------------------------------------------------------
@@ -425,14 +482,22 @@ export class EngineDisplay {
         for (let i = 0; i < 4; i++) {
             const egtX = Math.round(x0 + i * pair + (pair - 2 * barWidth - barGap) / 2);
             const chtX = egtX + barWidth + barGap;
-            const bar = (x, y, maxY, colour) => {
-                g.rect(x, y, barWidth, bottom - y + 1).fill({ color: colour });
-                g.rect(x, maxY - 3, barWidth, 2).fill({ color: WHITE });
+            // a bar (none without a value, a red X for a failed probe), and the highest mark
+            const bar = (x, value, max, low, red, failed, colour) => {
+                if (failed) {
+                    this._cross(x, bottom - 2 * barWidth, x + barWidth, bottom);
+                } else if (value != null) {
+                    const y = yOf(value, low, red);
+                    g.rect(x, y, barWidth, bottom - y + 1).fill({ color: colour });
+                }
+                if (max != null) g.rect(x, yOf(max, low, red) - 3, barWidth, 2).fill({ color: WHITE });
             };
-            bar(egtX, yOf(engine.egt[i], EGT_SCALE_LOW, EGT_RED), yOf(engine.maxEgt[i], EGT_SCALE_LOW, EGT_RED),
+            const egtFailed = engine.egtFailed ? engine.egtFailed[i] : false;
+            const chtFailed = engine.chtFailed ? engine.chtFailed[i] : false;
+            bar(egtX, engine.egt[i], engine.maxEgt[i], EGT_SCALE_LOW, EGT_RED, egtFailed,
                 engine.egtLevel[i] == 2 ? RED : EGT_BAR_COLOUR);
             const chtLevel = engine.chtLevel[i];
-            bar(chtX, yOf(engine.cht[i], CHT_SCALE_LOW, CHT_RED), yOf(engine.maxCht[i], CHT_SCALE_LOW, CHT_RED),
+            bar(chtX, engine.cht[i], engine.maxCht[i], CHT_SCALE_LOW, CHT_RED, chtFailed,
                 chtLevel == 2 ? RED : chtLevel == 1 ? YELLOW : CHT_BAR_COLOUR);
         }
         g.rect(x0, bottom + 1, x1 - x0 + 1, 1).fill({ color: WHITE });
@@ -450,7 +515,7 @@ export class EngineDisplay {
         const nameColour = level ? this._levelDigits(level) : GREY_TEXT;
         const midY = y0 + BOX_HEIGHT / 2;
         const label = this._text(name, 16, nameColour, x0 + 6, midY, 0, 0.5);
-        if (cylinder > 0) {
+        if (cylinder > 0) {             // (0: no cylinder has a value)
             const left = x0 + 8 + label.width;
             g.roundRect(left, midY - 8, 13, 16, 2).stroke({ color: nameColour, width: 1 });
             this._text(String(cylinder), 12, nameColour, left + 6.5, midY, 0.5, 0.5);
@@ -477,7 +542,7 @@ export class EngineDisplay {
         box(this.cylLeft, this.cylLeft + sideWidth, level);
         const unitColour = level ? this._levelDigits(level) : GREY_TEXT;
         const v = this._text('V', 13, unitColour, this.cylLeft + sideWidth - 6, midY + 7, 1, 1);
-        this._text(engine.volts.toFixed(1), 20, this._levelDigits(level), v.x - v.width - 3, midY, 1, 0.5);
+        this._text(engine.volts == null ? DASHES : engine.volts.toFixed(1), 20, this._levelDigits(level), v.x - v.width - 3, midY, 1, 0.5);
 
         const fx = this.width / 2 - flightWidth / 2;
         box(fx, fx + flightWidth, 0);
@@ -487,11 +552,12 @@ export class EngineDisplay {
 
         box(this.oilRight - sideWidth, this.oilRight, 0);
         const a = this._text('A', 13, GREY_TEXT, this.oilRight - 6, midY + 7, 1, 1);
-        this._text((engine.amps >= 0 ? '+' : '') + engine.amps, 20, WHITE, a.x - a.width - 3, midY, 1, 0.5);
+        this._text(engine.amps == null ? DASHES : (engine.amps >= 0 ? '+' : '') + engine.amps, 20, WHITE, a.x - a.width - 3, midY, 1, 0.5);
     }
 
     // ------------------------------------------------------------------------
-    // The annunciations, most serious first, outlined in their colour: one or
+    // The annunciations, most serious first, outlined in their colour (filled
+    // with black text while a new alarm flashes): one or
     // two in a column in the middle, three or four in two columns (down the
     // left column first), and "+N" beside the top right one when there are
     // more (red if one of them is an alarm)
@@ -510,10 +576,16 @@ export class EngineDisplay {
         alerts.slice(0, PILLS_SHOWN).forEach((alert, index) => {
             const x = columnX[Math.floor(index / 2)];
             const y = this.layout.pillY + (index % 2) * PILL_GAP;
-            const label = this._text(alert.text, 19, colourOf(alert.level), x, y, 0.5, 0.5, true);
+            const colour = colourOf(alert.level);
+            const label = new Text({ text: alert.text, style: new TextStyle({ fontFamily: 'Tahoma', fontSize: 19,
+                fill: alert.filled ? 0x000000 : colour, fontWeight: 'bold' }) });
+            label.anchor.set(0.5, 0.5);
+            label.position.set(x, y);
             const pillWidth = label.width + 20;
-            g.roundRect(x - pillWidth / 2, y - PILL_HEIGHT / 2, pillWidth, PILL_HEIGHT, 5)
-                .stroke({ color: colourOf(alert.level), width: 2 });
+            const pill = g.roundRect(x - pillWidth / 2, y - PILL_HEIGHT / 2, pillWidth, PILL_HEIGHT, 5);
+            if (alert.filled) pill.fill({ color: colour });
+            pill.stroke({ color: colour, width: 2 });
+            this.container.addChild(label);
         });
         const hidden = alerts.slice(PILLS_SHOWN);
         if (hidden.length > 0) {

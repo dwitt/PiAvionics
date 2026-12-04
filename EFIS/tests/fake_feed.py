@@ -14,12 +14,14 @@ screen orientation facts come from the real display_orientation.py with a preten
     curl 'localhost:8097/control?airspeed=60'        fake airspeed (for the orientation lock)
 
 tests/page_shots.py drives a headless Chrome through the scenarios and saves a screenshot of each.
-VERSION 1.7.0"""
+VERSION 1.7.1"""
 import argparse
 import asyncio
 import copy
 import json
+import math
 import os
+import struct
 import sys
 import tempfile
 import time
@@ -30,6 +32,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 EFIS = os.path.abspath(os.path.join(HERE, ".."))
 sys.path.insert(0, EFIS)
 import display_orientation as display_orientation        # noqa: E402
+import engine_data                                        # noqa: E402
 
 
 def good_facts():
@@ -135,6 +138,7 @@ SCENARIOS = {
     "slow": lambda f: None, "taxi_9kt": lambda f: None, "pitot_marker": pitot, "static_marker": static, "race_gyro": lambda f: None, "race_pitot": lambda f: None,
     "oat_marker": oat, "gyro_marker": att, "efis_nodisplay": lambda f: None,
     "all_air_imu": lambda f: (airmod(f), imumod(f)),
+    "engine_alerts": lambda f: None, "engine_failed": lambda f: None, "engine_lost": lambda f: None,
 }
 
 
@@ -172,6 +176,68 @@ SCENARIO_DATA = {
 }
 
 
+# Engine facts: RDAC frames made from engine values (degrees F, psi, volts) and run through the server's own
+# engine_data.py, so the page gets exactly what the real server would send. Every scenario has the cruise values
+# except the engine_ ones.
+ENGINE_CRUISE = {"egt": [1290, 1323, 1310, 1270], "cht": [355, 380, 348, 364], "oil_p": 44, "oil_t": 196,
+                 "volts": 14.0}
+ENGINE_SCENARIOS = {
+    "engine_alerts": {**ENGINE_CRUISE, "cht": [355, 434, 348, 364], "oil_p": 8, "oil_t": 233, "volts": 11.8},
+    "engine_failed": {**ENGINE_CRUISE, "oil_t": None, "egt": [1290, 1323, 1310, None]},     # None: an open sender
+    "engine_lost": None,                                                                     # no RDAC frames
+}
+COLD_JUNCTION_C = 20
+
+
+def engine_frames(values):
+    def raw(ohms, pullup):
+        return engine_data.ADC_FULL_SCALE if ohms is None else round(engine_data.ADC_FULL_SCALE * ohms / (ohms + pullup))
+
+    def oil_t_ohms(f):
+        if f is None:
+            return None
+        k_a, k_b, k_c = engine_data.OILT_STEINHART_HART
+
+        def celsius(ohms):
+            ln = math.log(ohms)
+            return 1.0 / (k_a + k_b * ln + k_c * ln ** 3) - 273.15
+        low, high = 15.0, 400.0                     # the sender's resistance falls as it warms: halve the range
+        for _ in range(60):
+            mid = (low + high) / 2
+            if celsius(mid) > (f - 32) / 1.8:
+                low = mid
+            else:
+                high = mid
+        return mid
+
+    a, b, c = engine_data.OILP_QUADRATIC
+    p = values["oil_p"] / 14.5038
+    tc = [0x7FFF if f is None else round((f - 32) / 1.8) - COLD_JUNCTION_C for f in values["egt"] + values["cht"]]
+    return {
+        engine_data.ID_TC_1_4: struct.pack("<hhhh", *tc[:4]),
+        engine_data.ID_TC_5_8: struct.pack("<hhhh", *tc[4:]),
+        engine_data.ID_ANALOG: struct.pack("<HHHH", raw(oil_t_ohms(values["oil_t"]), engine_data.OILT_PULLUP_OHM),
+                                           raw(a * p * p + b * p + c, engine_data.OILP_PULLUP_OHM), 3908, 3908),
+        engine_data.ID_SUPPLY: struct.pack("<hH", COLD_JUNCTION_C, round(values["volts"] * engine_data.SUPPLY_COUNTS_PER_VOLT)),
+        engine_data.ID_RPM_MAP: bytes(8),
+    }
+
+
+def engine_facts(values):
+    engine = engine_data.EngineData(0.0)
+    frames = engine_frames(values) if values is not None else {}
+    for t in (20.0, 21.5, 23.0):                    # past the 10 s inhibit, and a failed sender counts after 1 s
+        for can_id, data in frames.items():
+            engine.on_frame(can_id, data, t)
+        facts = engine.evaluate(t)
+    facts["running_s"] = 47 * 60.0
+    return facts
+
+
+ENGINE_FACTS = {name: engine_facts(values) for name, values in ENGINE_SCENARIOS.items()}
+ENGINE_FACTS["cruise"] = engine_facts(ENGINE_CRUISE)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, default=8097)
@@ -200,6 +266,7 @@ def main():
         data.update(facts)
         data["efis"] = efis_facts(facts, state["scenario"])
         data.update(SCENARIO_DATA.get(state["scenario"], {}))
+        data["engine"] = ENGINE_FACTS.get(state["scenario"], ENGINE_FACTS["cruise"])
         return data
 
     async def ws_handler(request):
