@@ -25,6 +25,9 @@
  *      switched on or off, so it has no brightness item.)
  *    - A turn of more than MAX_CLICKS_PER_FRAME clicks between two frames
  *      cannot be a hand on the knob: it is a bad read and is ignored.
+ *    - A knob read that fails on the I2C bus counts as no turn and not
+ *      pressed (counted in the 5 s status line; with DEBUG every press and
+ *      let go is printed).
  *
  * With DEBUG, the knob can also be worked from the Mac over the USB serial
  * port (to test it), by lines mixed in with the CAN frames:
@@ -199,9 +202,35 @@ void readKnob() {
 	debugClicks = 0;
 	bool pressed = debugButton;
 	if (encoderFound) {
-		clicks += ENCODER_SIGN * encoder.getEncoderDelta();
-		pressed = pressed || !encoder.digitalRead(SEESAW_SWITCH_PIN);	// pulled up: pressed reads low
+		// A read that failed counts as no turn and not pressed, so a bad
+		// bus can never make a press or a hold
+		int32_t delta;
+		bool down;
+		if (encoder.readDelta(delta)) {
+			clicks += ENCODER_SIGN * delta;
+		} else {
+			knobBadReads++;
+		}
+		if (encoder.readPressed(SEESAW_SWITCH_PIN, down)) {
+			pressed = pressed || down;
+		} else {
+			knobBadReads++;
+		}
 	}
+#ifdef DEBUG
+	// Every press and let go, to find presses nobody made
+	static bool wasPressed = false;
+	static uint32_t pressedAt = 0;
+	if (pressed != wasPressed) {
+		if (pressed) {
+			pressedAt = now;
+			Serial.printf("%.1f s: knob pressed (%lu bad knob reads so far)\n", now / 1000.0, (unsigned long)knobBadReads);
+		} else {
+			Serial.printf("%.1f s: knob let go after %.1f s\n", now / 1000.0, (now - pressedAt) / 1000.0);
+		}
+		wasPressed = pressed;
+	}
+#endif
 	if (abs(clicks) > MAX_CLICKS_PER_FRAME) {
 		clicks = 0;			// a bad read, not a hand on the knob
 	}

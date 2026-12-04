@@ -63,7 +63,7 @@
 #include <Preferences.h>				// settings kept in the ESP32's flash (the pitch offset)
 #include "EngineTypes.h"			// types for the engine pages (EngineData.ino, EngineDisplay.ino)		// the rotary encoder (Adafruit seesaw encoder on the STEMMA QT port)
 
-#define VERSION "1.0.107"
+#define VERSION "1.0.108"
 
 /*****************************************************************************
  * Defines to help with debugging
@@ -670,8 +670,39 @@ static bool headingBugSet = false;
 #define I2C_TIMEOUT_MS			25		// a missing or stuck encoder cannot hold up the display for longer
 #define ENCODER_FAST_CLICKS		3		// this many clicks between two reads is a quick turn
 
-Adafruit_seesaw encoder(&Wire);
+// The seesaw library drops whether a read worked: a failed read gives back
+// whatever was in its buffer, which can look like a turn or a press. These
+// two reads say whether they worked.
+class KnobSeesaw : public Adafruit_seesaw {
+public:
+	KnobSeesaw(TwoWire *bus) : Adafruit_seesaw(bus) {}
+
+	// The turn since the last read. False if the read failed.
+	bool readDelta(int32_t &delta) {
+		uint8_t buf[4];
+		if (!read(SEESAW_ENCODER_BASE, SEESAW_ENCODER_DELTA, buf, 4)) {
+			return false;
+		}
+		delta = (int32_t)(((uint32_t)buf[0] << 24) | ((uint32_t)buf[1] << 16) | ((uint32_t)buf[2] << 8) | buf[3]);
+		return true;
+	}
+
+	// Whether the button on "pin" is pressed (it pulls the pin low). False if
+	// the read failed.
+	bool readPressed(uint8_t pin, bool &pressed) {
+		uint8_t buf[4];
+		if (!read(SEESAW_GPIO_BASE, SEESAW_GPIO_BULK, buf, 4)) {
+			return false;
+		}
+		uint32_t pins = ((uint32_t)buf[0] << 24) | ((uint32_t)buf[1] << 16) | ((uint32_t)buf[2] << 8) | buf[3];
+		pressed = (pins & (1ul << pin)) == 0;
+		return true;
+	}
+};
+
+KnobSeesaw encoder(&Wire);
 static bool encoderFound = false;
+static uint32_t knobBadReads = 0;			// knob reads that failed (counted as no turn and not pressed)
 static bool encoderWasPressed = false;
 
 // Which bug the encoder changes
@@ -982,12 +1013,12 @@ void printFrameRate() {
 		// ground and for the swap (mostly waiting for the display), in ms
 		// Also the longest frame, and how long the previous print took
 		uint32_t printStart = micros();
-		Serial.printf("%.1f frames per second, sky and ground %.1f ms, pitch ladder %.1f ms, airspeed tape %.1f ms, altitude tape %.1f ms, heading %.1f ms, swap and wait %.1f ms, longest frame %.1f ms, last print %.1f ms, encoder %s, %lu CAN frames\n",
+		Serial.printf("%.1f frames per second, sky and ground %.1f ms, pitch ladder %.1f ms, airspeed tape %.1f ms, altitude tape %.1f ms, heading %.1f ms, swap and wait %.1f ms, longest frame %.1f ms, last print %.1f ms, encoder %s, %lu bad knob reads, %lu CAN frames\n",
 			frameCount * 1000.0 / (millis() - frameTimeStamp),
 			skyMicros / 1000.0 / frameCount, ladderMicros / 1000.0 / frameCount, speedTapeMicros / 1000.0 / frameCount,
 			altTapeMicros / 1000.0 / frameCount, headingMicros / 1000.0 / frameCount,
 			waitMicros / 1000.0 / frameCount, longestFrameMicros / 1000.0, lastPrintMicros / 1000.0,
-			encoderFound ? "found" : "not found", (unsigned long)canFrameCount);
+			encoderFound ? "found" : "not found", (unsigned long)knobBadReads, (unsigned long)canFrameCount);
 		lastPrintMicros = micros() - printStart;
 		longestFrameMicros = 0;
 		speedTapeMicros = 0;
