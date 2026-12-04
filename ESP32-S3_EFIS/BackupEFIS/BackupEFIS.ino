@@ -63,7 +63,7 @@
 #include <Preferences.h>				// settings kept in the ESP32's flash (the pitch offset)
 #include "EngineTypes.h"			// types for the engine pages (EngineData.ino, EngineDisplay.ino)		// the rotary encoder (Adafruit seesaw encoder on the STEMMA QT port)
 
-#define VERSION "1.0.112"
+#define VERSION "1.0.113"
 
 /*****************************************************************************
  * Defines to help with debugging
@@ -76,6 +76,24 @@
 //#define STRIP_WIDEST_TEST		// Show the information strip's fields at their widest (to check the spacing)
 //#define MEMORY_SPEED_TEST		// One-off timing of memory writes and the sky at start up (to plan the frame rate work)
 //#define GSL_5_DIGIT_TEST		// Hold the GPS altitude at 12500 feet (to see the GSL box with 5 digits)
+
+//#define AIRCRAFT_BUILD		// Uncomment for the build that goes in the aircraft (see below)
+
+/*****************************************************************************
+ * Never a simulation or a test in the aircraft (PLAN.md item 27). Any switch
+ * above makes a bench build: it shows BENCH and the version at the top of
+ * the screen in both modes, so it cannot be mistaken for the aircraft build.
+ * With AIRCRAFT_BUILD the compile stops if any of them is on.
+ *****************************************************************************/
+#if defined(DEBUG) || defined(SIMULATE) || defined(SERIAL_CAN_BRIDGE) || defined(STATIC_TEST) || \
+	defined(STRIP_WIDEST_TEST) || defined(MEMORY_SPEED_TEST) || defined(GSL_5_DIGIT_TEST)
+#define BENCH_BUILD
+#endif
+#if defined(AIRCRAFT_BUILD) && defined(BENCH_BUILD)
+#error "AIRCRAFT_BUILD: comment out DEBUG, SIMULATE, SERIAL_CAN_BRIDGE and every _TEST switch"
+#endif
+#define BENCH_MARK_TOP			6		// the BENCH box at the top of the screen
+#define BENCH_MARK_HEIGHT		17
 
 /*****************************************************************************
  * Create the display objects
@@ -928,6 +946,9 @@ void loop() {
 	} else {
 		drawEfis();
 	}
+#ifdef BENCH_BUILD
+	drawBenchMark();			// over everything, in both modes
+#endif
 
 	// Show the finished picture, and wait until the other buffer is free
 	// to draw the next frame into
@@ -3489,6 +3510,20 @@ void drawEdgeBoxOutline(bool leftSide, int top, int height, int inner, uint16_t 
 // advance (how far the cursor moves after it). For the digits of these fonts
 // it is the same for every digit, unlike the width of their shapes.
 //----------------------------------------------------------------------------
+#ifdef BENCH_BUILD
+/*****************************************************************************
+ * A bench build (see BENCH_BUILD): BENCH and the version in a black box at
+ * the top of the screen
+ *****************************************************************************/
+void drawBenchMark() {
+	const char *text = "BENCH " VERSION;
+	int halfWidth = (textAdvance(&FreeSans7pt7b, text) + 14) / 2;
+	canvas->fillRoundRect(CENTRE_X - halfWidth, BENCH_MARK_TOP, 2 * halfWidth, BENCH_MARK_HEIGHT, 4, rgb565(OUTLINE_COLOUR));
+	canvas->drawRoundRect(CENTRE_X - halfWidth, BENCH_MARK_TOP, 2 * halfWidth, BENCH_MARK_HEIGHT, 4, rgb565(VS_OUTLINE_COLOUR));
+	textMidAt(&FreeSans7pt7b, CENTRE_X, BENCH_MARK_TOP + BENCH_MARK_HEIGHT / 2, text, rgb565(LINE_COLOUR));
+}
+#endif
+
 int textAdvance(const GFXfont *font, const char *text) {
 	int width = 0;
 	for (const char *c = text; *c; c++) {
