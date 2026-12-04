@@ -1,7 +1,7 @@
 """ Asynchronous I/O based webserver to handle page and websocket"""
 # pyright: reportMissingImports=false
 
-VERSION = "1.7.12"
+VERSION = "1.7.13"
 
 import asyncio
 import ipaddress
@@ -51,6 +51,7 @@ import display_orientation
 import aircraft_settings
 import efis_heartbeat
 import qnh_state
+import engine_data
 
 #import board #pylint: disable=import-error
 from adafruit_extended_bus import ExtendedI2C as I2C
@@ -280,6 +281,7 @@ class AvionicsData:
         self.display = None         # screen orientation, saved setting and any trial (display_orientation.py)
         self.aircraft = None        # aircraft settings: airspeed limits and V-speeds in knots (aircraft_settings.py)
         self.aircraft_save = None   # answer to the page's last save: {"id", "ok", "reason"}
+        self.engine = None          # engine values, levels and failures from the RDAC (engine_data.py), about every 0.1 s
         # The web page decides what to show (wording, colours, flashing) from these facts.
         # Navigation (computed from flight plan + GPS position)
         self.dtk = None         # desired track (degrees)
@@ -300,6 +302,7 @@ class AvionicsData:
         self._bearing_true = None  # update_status() sends them as dtk and bearing in magnetic degrees
         self._status = module_status.StatusTracker(time.monotonic())  # heartbeats and validity
         self._qnh = qnh_state.QnhState(time.monotonic())  # the shared QNH: adopt, send, mismatch
+        self._engine = engine_data.EngineData(time.monotonic())  # the RDAC frames and the engine alarm rules
         self._modules_ok_mask = 0  # bit 0 AIR, 1 IMU, 2 GPS seen healthy (for the EFIS heartbeat 0x700)
 
 # *****************************************************************************
@@ -1244,6 +1247,12 @@ async def process_heartbeat_message(msg, data, last_received_times):
     Returns True if it was a valid heartbeat."""
     return data._status.on_heartbeat(msg.arbitration_id, bytes(msg.data), time.monotonic())
 
+async def process_rdac_message(msg, data, last_received_times):
+    """Process an MGL RDAC XF frame (0x202 to 0x208, address 32). The RDAC sends these by itself; nothing asks
+    for them. engine_data.py keeps the frames; monitor_status() works out the engine values.
+    Returns True if it was a frame the engine page uses."""
+    return data._engine.on_frame(msg.arbitration_id, bytes(msg.data), time.monotonic())
+
 # -----------------------------------------------------------------------------
 # --- CAN Message Handler Dispatch Table                                      ---
 # -----------------------------------------------------------------------------
@@ -1268,6 +1277,7 @@ CAN_MESSAGE_HANDLERS = {
     CAN_MSG_ID.AIR_HEARTBEAT.value: process_heartbeat_message,
     CAN_MSG_ID.GPS_HEARTBEAT.value: process_heartbeat_message,
     CAN_MSG_ID.BACKUP_HEARTBEAT.value: process_heartbeat_message,
+    **{rdac_id: process_rdac_message for rdac_id in engine_data.RDAC_IDS},
 }
 
 # -----------------------------------------------------------------------------
@@ -1423,7 +1433,9 @@ async def monitor_status(data, last_received_times):
             (time.monotonic())
     """
     while True:
-        update_status(data, last_received_times, time.monotonic())
+        now = time.monotonic()
+        update_status(data, last_received_times, now)
+        data.engine = data._engine.evaluate(now)
         await asyncio.sleep(STATUS_UPDATE_PERIOD)
 
 async def send_efis_heartbeat(data, bus, heartbeat):

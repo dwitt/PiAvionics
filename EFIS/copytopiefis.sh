@@ -24,6 +24,7 @@ rsync flightplan.py "$user"@"$destination_server":"$piefis_main_dir"flightplan.p
 rsync module_status.py "$user"@"$destination_server":"$piefis_main_dir"module_status.py
 rsync display_orientation.py "$user"@"$destination_server":"$piefis_main_dir"display_orientation.py
 rsync qnh_state.py "$user"@"$destination_server":"$piefis_main_dir"qnh_state.py
+rsync engine_data.py "$user"@"$destination_server":"$piefis_main_dir"engine_data.py
 rsync efis_heartbeat.py "$user"@"$destination_server":"$piefis_main_dir"efis_heartbeat.py
 rsync aircraft_settings.py "$user"@"$destination_server":"$piefis_main_dir"aircraft_settings.py
 # aircraft_settings.json (the airspeed limits) is never copied: it is kept on the Pi

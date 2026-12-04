@@ -1,7 +1,7 @@
 """Runs the real aio_server handlers and receive loop with a fake CAN reader.
 Needs the server's own libraries (aiohttp, python-can, ...), so it is skipped where they are not
 installed (for example on the Mac) and is run on the Pi:  python3 -m unittest discover -s tests -v"""
-VERSION = "1.7.0"
+VERSION = "1.7.1"
 
 import asyncio
 import contextlib
@@ -128,6 +128,17 @@ class ServerGlueTests(unittest.TestCase):
         self.assertEqual(self.data.modules["air"]["version"], "1.0.15")
         self.assertEqual(self.data.modules["imu"]["state"], 1)
         json.dumps({k: v for k, v in self.data.__dict__.items() if not k.startswith("_")})
+
+    def test_rdac_frames_reach_the_engine_values(self):
+        run_loop(self.data, self.times, [
+            FakeMsg(0x205, bytes.fromhex("280173001c0f1c0f")), FakeMsg(0x207, bytes.fromhex("0e00ad02")),
+            FakeMsg(0x208, bytes.fromhex("00000000c105440f")),
+        ])
+        engine = self.data._engine.evaluate(time.monotonic())
+        self.assertTrue(engine["rdac"])
+        self.assertAlmostEqual(engine["volts"], 11.94, delta=0.01)
+        self.assertAlmostEqual(engine["oil_p_bar"], 0.54, delta=0.02)
+        json.dumps(engine)
 
     def test_qnh_from_any_id_in_the_block_is_adopted(self):
         run_loop(self.data, self.times, [qnh_frame(0x2D, 3010)])
