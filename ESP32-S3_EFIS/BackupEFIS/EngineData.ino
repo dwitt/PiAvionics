@@ -25,8 +25,8 @@
  *      acknowledges it, a value that leaves the alarm and comes back is a new
  *      alarm.
  *    - Timers: flight time (the engine running since power-up), engine hours
- *      and the hours to the next oil change (both kept in flash), and the
- *      highest and lowest values of this flight.
+ *      and the hours to the next oil change (both kept in flash, but not in a
+ *      SIMULATE build), and the highest and lowest values of this flight.
  *    - Lean mode (the cylinders page): the peak of each EGT as the mixture is
  *      leaned, and the order they peaked in.
  *
@@ -168,15 +168,22 @@ void loadEngineTimers() {
 	resetExtremes();
 }
 
+// With SIMULATE the timers count on the page but nothing is written to flash,
+// so a simulation never changes the real engine hours or oil change (and
+// does not wear the flash): after a restart they are the saved ones again.
 void saveEngineHours() {
+#ifndef SIMULATE
 	preferences.putFloat("engineHours", engineHours);
+#endif
 	unsavedSeconds = 0;
 }
 
 // Oil changed: the next one is due OIL_CHANGE_HOURS from now
 void resetOilChange() {
 	oilChangeDueHours = engineHours + OIL_CHANGE_HOURS;
+#ifndef SIMULATE
 	preferences.putFloat("oilChangeDue", oilChangeDueHours);
+#endif
 }
 
 void resetExtremes() {
@@ -551,7 +558,8 @@ void updateLean() {
  *    !e0   simulate a cruise       !e1   alerts (low oil pressure, ...)
  *    !e2   a failed CHT 3 probe    !e3   the RDAC lost
  *    !h86.4   set the engine hours (to match the Blaze's); the next oil
- *             change is then due OIL_CHANGE_HOURS later
+ *             change is then due OIL_CHANGE_HOURS later (kept in flash
+ *             only in a build without SIMULATE)
  *****************************************************************************/
 void engineDebugCommand(const char *line) {
 	Serial.printf("%.1f s: engine command %s\n", millis() / 1000.0, line);
