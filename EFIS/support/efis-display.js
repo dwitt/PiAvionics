@@ -49,12 +49,13 @@ import { ModulePanel } from './modulePanel.mjs';
 import { FailureFlag } from './failureFlag.mjs';
 import { Annunciators } from './annunciators.mjs';
 import { FAILURE_LOOK } from './failureLook.mjs';
+import { EngineDisplay, ENGINE_TEST_DATA } from './engineDisplay.mjs';
 
 
 
 // ----------------------------------------------------------------------------
 
-const VERSION = "0.8.47";
+const VERSION = "0.8.49";
 
 // Viewer mode: a page that is not the Pi's own display only watches. It sends
 // nothing to the server, ignores the encoder, and shows the QNH and brightness
@@ -66,6 +67,10 @@ const VERSION = "0.8.47";
 //   ?pi=true           lay the page out at the size of the Pi's own screen, portrait (below)
 //   ?pi=portrait       the same, portrait: 576 x 1024, canvases stacked
 //   ?pi=landscape      the Pi's screen turned: 1024 x 576, canvases side by side
+//   ?engine=1          the engine display mock-up over the HSI's canvas, cruise values (PLAN.md item 26)
+//   ?engine=alerts     the same with alerts
+//   ?engine=top        the same with the RPM pointer at the top of its arc
+//   ?engine=off        the same with the engine off (RPM 0, MAP 31)
 // Plan: EFIS/docs/MULTI_CLIENT_PLAN.md
 const pageParams = new URLSearchParams(location.search);
 const serverOverride = pageParams.get('server');
@@ -327,6 +332,13 @@ const routeBtn = new SoftButtons(app2, {
 });
 let _lastRouteLen = undefined;
 let _lastActiveLeg = undefined;
+
+// --- Engine display mock-up (?engine=1, alerts, top or off), over everything on the HSI's canvas ---
+const engineParam = pageParams.get('engine');
+if (engineParam) {
+    const engineDisplay = new EngineDisplay(app2, 0, 0, app2.screen.width, app2.screen.height);
+    engineDisplay.update(ENGINE_TEST_DATA[engineParam] || ENGINE_TEST_DATA.cruise);
+}
 
 // ----------------------------------------------------------------------------
 // --- Create a new object to hold the data object coming from the websocket---
