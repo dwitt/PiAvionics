@@ -54,6 +54,7 @@
 #define ENGINE_PILL_Y			420		// centre of the first annunciation (the second is 26 lower)
 #define ENGINE_PILL_GAP			26
 #define ENGINE_PILL_LINES		2		// room for two at the bottom of the circle
+#define ENGINE_WIDEST_PILL		"OIL P SENDER"	// the widest annunciation: the count of the hidden ones goes beside it
 #define ENGINE_DOTS_Y			471		// the page dots
 
 // Cylinder bar scales (degrees F): the bottom of each, and the red line at
@@ -466,14 +467,24 @@ void drawEngineBottomRow() {
  * alarms, failed senders, cautions. An alarm not yet acknowledged flashes
  * (filled red, then outlined); the rest are steady. Returns how many were
  * drawn (the pages' hints go in the space when there are none).
+ * Only two fit: when there are more, "+N" beside the first line (always in
+ * the same place, beside where the widest one would end) counts the hidden
+ * ones, red if one of them is an alarm, else amber, and flashes while a
+ * hidden alarm is not yet acknowledged.
  *****************************************************************************/
 int drawEngineAnnunciations() {
 	char texts[ENGINE_PILL_LINES][24];
 	uint32_t colours[ENGINE_PILL_LINES];
 	bool flashing[ENGINE_PILL_LINES];
 	int count = 0;
+	int hidden = 0;					// more than fit
+	bool hiddenAlarm = false, hiddenFlash = false;
 	auto add = [&](const char *text, uint32_t colour, bool flash) {
-		if (count < ENGINE_PILL_LINES) {
+		if (count >= ENGINE_PILL_LINES) {
+			hidden++;
+			hiddenAlarm = hiddenAlarm || colour == WARNING_COLOUR;
+			hiddenFlash = hiddenFlash || flash;
+		} else {
 			strncpy(texts[count], text, sizeof(texts[0]) - 1);
 			texts[count][sizeof(texts[0]) - 1] = 0;
 			colours[count] = colour;
@@ -530,6 +541,12 @@ int drawEngineAnnunciations() {
 		roundBox(CENTRE_X - width / 2, cy - 12, CENTRE_X + width / 2, cy + 12, 6, filled ? colours[line] : POINTER_BOX_COLOUR,
 			colours[line], 2);
 		textMidAt(&FreeSansBold12pt7b, CENTRE_X, cy, texts[line], rgb565(filled ? LINE_COLOUR : colours[line]));
+	}
+	if (hidden > 0 && (!hiddenFlash || flashOn)) {
+		char text[8];
+		snprintf(text, sizeof(text), "+%d", hidden);
+		int x = CENTRE_X + (textAdvance(&FreeSansBold12pt7b, ENGINE_WIDEST_PILL) + 18) / 2 + 6;
+		textAt(&FreeSans12pt7b, x, ENGINE_PILL_Y + 8, text, rgb565(hiddenAlarm ? WARNING_COLOUR : CAUTION_COLOUR));
 	}
 	return count;
 }
