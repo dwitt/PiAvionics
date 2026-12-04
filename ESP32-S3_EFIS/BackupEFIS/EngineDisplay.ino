@@ -20,8 +20,10 @@
  *       timer to reset (the flight time, the oil change, or this flight's
  *       values), a long press resets it and says so.
  *
- * Alerts as the EFIS and the Blaze: a caution is black digits on amber, an
- * alarm white on red, flashing until the knob push acknowledges it. A new
+ * Alerts: a caution is black digits on amber, an alarm white on red (as the
+ * EFIS and the Blaze), flashing until the knob push acknowledges it (ours:
+ * the Blaze manual describes no acknowledge). When there are more than the
+ * two annunciation lines show, a push on the main page lists them all. A new
  * alert or failed sender goes back to the main page. A failed sender has a red X over its
  * gauge or bar, and with the RDAC lost everything is crossed out with ENGINE
  * DATA (and NO ENGINE DATA in the annunciations).
@@ -55,6 +57,14 @@
 #define ENGINE_PILL_GAP			26
 #define ENGINE_PILL_LINES		2		// room for two at the bottom of the circle
 #define ENGINE_WIDEST_PILL		"OIL P SENDER"	// the widest annunciation: the count of the hidden ones goes beside it
+// The alert list (a push when there are more annunciations than two)
+#define ALERT_LIST_TOP			178		// over the middle band, just clear of the MAP box (176) and the bottom row (370)
+#define ALERT_LIST_BOTTOM		364
+#define ALERT_LIST_ROWS			6		// a column; two columns past that
+#define ALERT_LIST_HALF_WIDTH_TWO	204	// two columns: the panel from 36 to 444
+#define ALERT_LIST_COLUMN_OFFSET	100	// the columns' centres from the middle
+#define ALERT_LIST_MARGIN		16		// one column: this much beside the widest annunciation
+#define ALERT_LIST_MS			5000	// open this long
 #define ENGINE_DOTS_Y			471		// the page dots
 
 // Cylinder bar scales (degrees F): the bottom of each, and the red line at
@@ -72,6 +82,8 @@
 
 #define TIMER_CHOOSE_TIMEOUT_MS	10000	// choosing a timer stops after this long untouched (the EFIS's home timeout)
 #define ENGINE_PAGE_TIMEOUT_MS	30000	// the other pages go back to the main page after this long untouched (not in lean mode)
+static bool alertListOpen = false;			// the alert list is showing (drawAlertList())
+static uint32_t alertListOpened = 0;		// millis() when it opened
 
 enum EnginePage { PAGE_MAIN, PAGE_CYLINDERS, PAGE_TIMERS, ENGINE_PAGE_COUNT };
 static int enginePage = PAGE_MAIN;
@@ -463,34 +475,23 @@ void drawEngineBottomRow() {
 }
 
 /*****************************************************************************
- * The engine annunciations, in a stack under the bottom row: the RDAC lost,
- * alarms, failed senders, cautions. An alarm not yet acknowledged flashes
- * (filled red, then outlined); the rest are steady. Returns how many were
- * drawn (the pages' hints go in the space when there are none).
- * Only two fit: when there are more, "+N" beside the first line (always in
- * the same place, beside where the widest one would end) counts the hidden
- * ones, red if one of them is an alarm, else amber, and flashes while a
- * hidden alarm is not yet acknowledged.
+ * The engine annunciations: the RDAC lost, alarms, failed senders, cautions,
+ * most serious first. An alarm not yet acknowledged flashes. Fills "list"
+ * with up to "max" and returns how many there are in all (Annunciation is
+ * in EngineTypes.h).
  *****************************************************************************/
-int drawEngineAnnunciations() {
-	char texts[ENGINE_PILL_LINES][24];
-	uint32_t colours[ENGINE_PILL_LINES];
-	bool flashing[ENGINE_PILL_LINES];
+#define ANNUNCIATIONS_MAX		24		// more than can ever be at once
+
+int collectAnnunciations(Annunciation *list, int max) {
 	int count = 0;
-	int hidden = 0;					// more than fit
-	bool hiddenAlarm = false, hiddenFlash = false;
 	auto add = [&](const char *text, uint32_t colour, bool flash) {
-		if (count >= ENGINE_PILL_LINES) {
-			hidden++;
-			hiddenAlarm = hiddenAlarm || colour == WARNING_COLOUR;
-			hiddenFlash = hiddenFlash || flash;
-		} else {
-			strncpy(texts[count], text, sizeof(texts[0]) - 1);
-			texts[count][sizeof(texts[0]) - 1] = 0;
-			colours[count] = colour;
-			flashing[count] = flash;
-			count++;
+		if (count < max) {
+			strncpy(list[count].text, text, sizeof(list[0].text) - 1);
+			list[count].text[sizeof(list[0].text) - 1] = 0;
+			list[count].colour = colour;
+			list[count].flash = flash;
 		}
+		count++;
 	};
 	// A group (EGT or CHT): the name and the cylinders at this level, "CHT 2 3"
 	auto addGroup = [&](const char *name, int first, int level, uint32_t colour) {
@@ -532,23 +533,105 @@ int drawEngineAnnunciations() {
 		single(ALARM_RPM, "RPM", 1, CAUTION_COLOUR);
 		single(ALARM_VOLTS, "VOLTS", 1, CAUTION_COLOUR);
 	}
+	return count;
+}
 
+// One annunciation, centred on (cx, cy): outlined, or filled (the flash)
+void drawPill(int cx, int cy, const char *text, uint32_t colour, bool filled) {
+	int width = textAdvance(&FreeSansBold12pt7b, text) + 18;
+	roundBox(cx - width / 2, cy - 12, cx + width / 2, cy + 12, 6, filled ? colour : POINTER_BOX_COLOUR, colour, 2);
+	textMidAt(&FreeSansBold12pt7b, cx, cy, text, rgb565(filled ? LINE_COLOUR : colour));
+}
+
+/*****************************************************************************
+ * The annunciations under the bottom row: room for two. An alarm not yet
+ * acknowledged flashes (filled red, then outlined); the rest are steady.
+ * When there are more, "+N" beside the first line (always in the same place,
+ * beside where the widest one would end) counts the hidden ones, red if one
+ * of them is an alarm, else amber, and flashes while a hidden alarm is not
+ * yet acknowledged (a push on the main page then shows them all, see
+ * drawAlertList()). Returns how many were drawn (the pages' hints go in the
+ * space when there are none).
+ *****************************************************************************/
+int drawEngineAnnunciations() {
+	Annunciation list[ANNUNCIATIONS_MAX];
+	int total = min(collectAnnunciations(list, ANNUNCIATIONS_MAX), ANNUNCIATIONS_MAX);
+	int shown = min(total, ENGINE_PILL_LINES);
 	bool flashOn = (millis() / ENGINE_FLASH_MS) % 2 == 0;
-	for (int line = 0; line < count; line++) {
-		int cy = ENGINE_PILL_Y + line * ENGINE_PILL_GAP;
-		int width = textAdvance(&FreeSansBold12pt7b, texts[line]) + 18;
-		bool filled = flashing[line] && flashOn;
-		roundBox(CENTRE_X - width / 2, cy - 12, CENTRE_X + width / 2, cy + 12, 6, filled ? colours[line] : POINTER_BOX_COLOUR,
-			colours[line], 2);
-		textMidAt(&FreeSansBold12pt7b, CENTRE_X, cy, texts[line], rgb565(filled ? LINE_COLOUR : colours[line]));
+	for (int line = 0; line < shown; line++) {
+		drawPill(CENTRE_X, ENGINE_PILL_Y + line * ENGINE_PILL_GAP, list[line].text, list[line].colour, list[line].flash && flashOn);
 	}
-	if (hidden > 0 && (!hiddenFlash || flashOn)) {
+	bool hiddenAlarm = false, hiddenFlash = false;
+	for (int i = shown; i < total; i++) {
+		hiddenAlarm = hiddenAlarm || list[i].colour == WARNING_COLOUR;
+		hiddenFlash = hiddenFlash || list[i].flash;
+	}
+	if (total > shown && (!hiddenFlash || flashOn)) {
 		char text[8];
-		snprintf(text, sizeof(text), "+%d", hidden);
+		snprintf(text, sizeof(text), "+%d", total - shown);
 		int x = CENTRE_X + (textAdvance(&FreeSansBold12pt7b, ENGINE_WIDEST_PILL) + 18) / 2 + 6;
 		textAt(&FreeSans12pt7b, x, ENGINE_PILL_Y + 8, text, rgb565(hiddenAlarm ? WARNING_COLOUR : CAUTION_COLOUR));
 	}
-	return count;
+	return shown;
+}
+
+// More annunciations than the two lines show (the push opens the list)
+bool annunciationsHidden() {
+	Annunciation none[1];
+	return collectAnnunciations(none, 0) > ENGINE_PILL_LINES;
+}
+
+/*****************************************************************************
+ * The alert list: every annunciation, over the middle of the main page,
+ * opened by a push when there are more than the two lines show (the push
+ * also acknowledges). One column up to six, as wide as the widest one can be;
+ * two columns (down, then across) up to twelve; past that the last says
+ * "+N MORE". Closed after ALERT_LIST_MS, by a push or a turn (which then does
+ * nothing else), or by a new alert.
+ *****************************************************************************/
+void openAlertList() {
+	alertListOpen = true;
+	alertListOpened = millis();
+#ifdef DEBUG
+	Serial.printf("%.1f s: engine alert list opened\n", millis() / 1000.0);
+#endif
+}
+
+void closeAlertList() {
+#ifdef DEBUG
+	if (alertListOpen) Serial.printf("%.1f s: engine alert list closed\n", millis() / 1000.0);
+#endif
+	alertListOpen = false;
+}
+
+void drawAlertList() {
+	if (!alertListOpen) return;
+	if (millis() - alertListOpened >= ALERT_LIST_MS) {
+		closeAlertList();
+		return;
+	}
+	Annunciation list[ANNUNCIATIONS_MAX];
+	int total = min(collectAnnunciations(list, ANNUNCIATIONS_MAX), ANNUNCIATIONS_MAX);
+	const int maxShown = 2 * ALERT_LIST_ROWS;
+	if (total > maxShown) {
+		// the last place says how many more
+		bool alarm = false;
+		for (int i = maxShown - 1; i < total; i++) alarm = alarm || list[i].colour == WARNING_COLOUR;
+		snprintf(list[maxShown - 1].text, sizeof(list[0].text), "+%d MORE", total - (maxShown - 1));
+		list[maxShown - 1].colour = alarm ? WARNING_COLOUR : CAUTION_COLOUR;
+		total = maxShown;
+	}
+	bool twoColumns = total > ALERT_LIST_ROWS;
+	int halfWidth = twoColumns ? ALERT_LIST_HALF_WIDTH_TWO
+		: (textAdvance(&FreeSansBold12pt7b, ENGINE_WIDEST_PILL) + 18) / 2 + ALERT_LIST_MARGIN;
+	roundBox(CENTRE_X - halfWidth, ALERT_LIST_TOP, CENTRE_X + halfWidth, ALERT_LIST_BOTTOM, 8, POINTER_BOX_COLOUR,
+		VS_OUTLINE_COLOUR, 2);
+	textCentreAt(&FreeSans7pt7b, CENTRE_X, ALERT_LIST_TOP + 15, "ALERTS", rgb565(TAPE_TEXT_COLOUR));
+	for (int i = 0; i < total; i++) {
+		int column = twoColumns ? i / ALERT_LIST_ROWS : 0, row = twoColumns ? i % ALERT_LIST_ROWS : i;
+		int cx = twoColumns ? (column == 0 ? CENTRE_X - ALERT_LIST_COLUMN_OFFSET : CENTRE_X + ALERT_LIST_COLUMN_OFFSET) : CENTRE_X;
+		drawPill(cx, ALERT_LIST_TOP + 35 + row * ENGINE_PILL_GAP, list[i].text, list[i].colour, false);
+	}
 }
 
 // The page dots at the bottom: the page shown filled
@@ -621,6 +704,7 @@ void drawEngineMain() {
 		degreeAt(left + 3, ENGINE_PILL_Y - 5, grey);
 		textAt(&FreeSans7pt7b, left + 7, ENGINE_PILL_Y + 4, "C", grey);
 	}
+	drawAlertList();
 }
 
 /*****************************************************************************
@@ -898,6 +982,7 @@ void drawEnginePage() {
  *****************************************************************************/
 void engineAlertArrived() {
 	enginePage = PAGE_MAIN;
+	closeAlertList();						// the gauges are wanted, not the list
 	timerChoosing = false;
 	engineLongPending = false;
 #ifdef DEBUG
@@ -909,13 +994,22 @@ void engineAlertArrived() {
  * The knob on the engine pages (from readKnob(), UserInput.ino):
  *    turn: the next or previous page (on the timers page while choosing, the
  *          next timer)
- *    push: acknowledge the alarms, if one is flashing; otherwise the page's
+ *    push: on the main page with more annunciations than two ("+N"), show
+ *          them all (the alert list) and acknowledge the alarms; else
+ *          acknowledge the alarms, if one is flashing; otherwise the page's
  *          action: start or end lean mode (cylinders), choose a timer to reset
  *          or stop choosing (timers)
  *    long press, let go: start lean mode again, or reset the chosen timer
  *    (the hold, 3 s, switches back to the EFIS: done in readKnob())
  *****************************************************************************/
 void engineKnob(int event, int clicks) {
+	// The alert list open: a turn or a push only closes it
+	if (alertListOpen) {
+		if (clicks != 0 || event == BUTTON_PUSH || event == BUTTON_LONG_RELEASE) {
+			closeAlertList();
+		}
+		return;
+	}
 	if (clicks != 0) {
 		if (enginePage == PAGE_TIMERS && timerChoosing) {
 			// one step a turn however many clicks arrived together
@@ -956,7 +1050,10 @@ void engineKnob(int event, int clicks) {
 			}
 			// (a long press with nothing to reset counts as a push)
 		case BUTTON_PUSH:
-			if (alarmUnacknowledged()) {
+			if (enginePage == PAGE_MAIN && engine.rdac && annunciationsHidden()) {
+				acknowledgeAlarms();			// more than two: show them all, and that is seeing them
+				openAlertList();
+			} else if (alarmUnacknowledged()) {
 				acknowledgeAlarms();
 			} else if (enginePage == PAGE_CYLINDERS) {
 				if (lean.active) stopLean();

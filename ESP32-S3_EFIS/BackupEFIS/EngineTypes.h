@@ -38,3 +38,10 @@ struct GaugeScale {
 	float labelEvery;		// a longer tick with a number this often (0: none)
 	float labelDivisor;		// the number shown is the value over this (RPM in thousands)
 };
+
+// One engine annunciation (see collectAnnunciations() in EngineDisplay.ino)
+struct Annunciation {
+	char text[24];
+	uint32_t colour;		// 0xRRGGBB
+	bool flash;				// an alarm not yet acknowledged
+};
