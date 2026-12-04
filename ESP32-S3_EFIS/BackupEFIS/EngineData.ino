@@ -78,6 +78,12 @@ const float OILT_HIGH_CAUTION_C = 110, OILT_HIGH_ALARM_C = 116;
 const float CHT_HIGH_CAUTION_C = 216, CHT_HIGH_ALARM_C = 232;
 const float EGT_HIGH_ALARM_C = 760;
 const float VOLTS_LOW_ALARM = 11.0, VOLTS_LOW_CAUTION = 12.0, VOLTS_HIGH_CAUTION = 14.8, VOLTS_HIGH_ALARM = 15.5;
+// Dead bands: a caution or alarm clears only once the value is this far back
+// inside its limit (the Blaze has plain limits; this is ours)
+const float RPM_DEAD_BAND = 20;
+const float OILP_DEAD_BAND_BAR = 1 / 14.5038;	// 1 psi
+const float TEMP_DEAD_BAND_C = 2 / 1.8;			// 2 F (oil, CHT and EGT)
+const float VOLTS_DEAD_BAND = 0.1;
 
 // The engine is running (for the timers, and for the low oil pressure alarm
 // once the RPM is known): RPM at or above this, or until the RPM is
@@ -446,12 +452,20 @@ void updateEngine() {
 // Alarms (as the Backup_Display)
 //----------------------------------------------------------------------------
 // 0 normal, 1 caution, 2 alarm. A missing value never alarms, nor does
-// anything in the first 10 s after power-up.
-int alarmLevel(bool has, float value, float lowAlarm, float lowCaution, float highCaution, float highAlarm, uint32_t now) {
+// anything in the first 10 s after power-up. Getting worse is at once; a
+// level (before) is kept until the value is deadBand back inside its limit,
+// so a value sitting on a limit does not flicker, coming back as a new alarm
+// (flashing, and a jump to the main page) every time.
+int alarmLevel(bool has, float value, float lowAlarm, float lowCaution, float highCaution, float highAlarm,
+		float deadBand, int before, uint32_t now) {
 	if (!has || now < ENGINE_INHIBIT_MS) return 0;
-	if (value < lowAlarm || value > highAlarm) return 2;		// a comparison with NAN is false, so a limit that is off never trips
-	if (value < lowCaution || value > highCaution) return 1;
-	return 0;
+	// a comparison with NAN is false, so a limit that is off never trips
+	auto level = [&](float band) {
+		if (value < lowAlarm + band || value > highAlarm - band) return 2;
+		if (value < lowCaution + band || value > highCaution - band) return 1;
+		return 0;
+	};
+	return max(level(0), min(before, level(deadBand)));
 }
 
 void updateEngineAlarms(uint32_t now) {
@@ -460,13 +474,19 @@ void updateEngineAlarms(uint32_t now) {
 	// Low oil pressure only counts with the engine running, once the RPM is
 	// known (until then it counts all the time, as on the Backup_Display)
 	bool oilPCounts = !engine.hasRpm || engine.running;
-	alarmNow[ALARM_RPM] = alarmLevel(engine.hasRpm, engine.rpm, NAN, NAN, RPM_HIGH_CAUTION, RPM_HIGH_ALARM, now);
-	alarmNow[ALARM_OILP] = alarmLevel(engine.hasOilP && oilPCounts, engine.oilP, OILP_LOW_ALARM_BAR, OILP_LOW_CAUTION_BAR, NAN, NAN, now);
-	alarmNow[ALARM_OILT] = alarmLevel(engine.hasOilT, engine.oilT, NAN, NAN, OILT_HIGH_CAUTION_C, OILT_HIGH_ALARM_C, now);
-	alarmNow[ALARM_VOLTS] = alarmLevel(engine.hasVolts, engine.volts, VOLTS_LOW_ALARM, VOLTS_LOW_CAUTION, VOLTS_HIGH_CAUTION, VOLTS_HIGH_ALARM, now);
+	alarmNow[ALARM_RPM] = alarmLevel(engine.hasRpm, engine.rpm, NAN, NAN, RPM_HIGH_CAUTION, RPM_HIGH_ALARM,
+		RPM_DEAD_BAND, before[ALARM_RPM], now);
+	alarmNow[ALARM_OILP] = alarmLevel(engine.hasOilP && oilPCounts, engine.oilP, OILP_LOW_ALARM_BAR, OILP_LOW_CAUTION_BAR, NAN, NAN,
+		OILP_DEAD_BAND_BAR, before[ALARM_OILP], now);
+	alarmNow[ALARM_OILT] = alarmLevel(engine.hasOilT, engine.oilT, NAN, NAN, OILT_HIGH_CAUTION_C, OILT_HIGH_ALARM_C,
+		TEMP_DEAD_BAND_C, before[ALARM_OILT], now);
+	alarmNow[ALARM_VOLTS] = alarmLevel(engine.hasVolts, engine.volts, VOLTS_LOW_ALARM, VOLTS_LOW_CAUTION, VOLTS_HIGH_CAUTION, VOLTS_HIGH_ALARM,
+		VOLTS_DEAD_BAND, before[ALARM_VOLTS], now);
 	for (int i = 0; i < 4; i++) {
-		alarmNow[ALARM_EGT + i] = alarmLevel(engine.hasEgt[i], engine.egt[i], NAN, NAN, NAN, EGT_HIGH_ALARM_C, now);
-		alarmNow[ALARM_CHT + i] = alarmLevel(engine.hasCht[i], engine.cht[i], NAN, NAN, CHT_HIGH_CAUTION_C, CHT_HIGH_ALARM_C, now);
+		alarmNow[ALARM_EGT + i] = alarmLevel(engine.hasEgt[i], engine.egt[i], NAN, NAN, NAN, EGT_HIGH_ALARM_C,
+			TEMP_DEAD_BAND_C, before[ALARM_EGT + i], now);
+		alarmNow[ALARM_CHT + i] = alarmLevel(engine.hasCht[i], engine.cht[i], NAN, NAN, CHT_HIGH_CAUTION_C, CHT_HIGH_ALARM_C,
+			TEMP_DEAD_BAND_C, before[ALARM_CHT + i], now);
 	}
 	bool worse = false;
 	for (int i = 0; i < ALARM_CHANNELS; i++) {
