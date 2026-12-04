@@ -86,6 +86,8 @@ Two independent loggers, so one failure mode does not lose everything. The tail 
     - Set the Blaze's own limits to match, and watch what it actually does on a cold start (the manual is silent).
 26. Engine screens on the Pi EFIS (see the reopened scope decision). Not started.
 
+27. No simulation in the aircraft (David, 2026-12-04): the aircraft build of the round display must not be able to run a simulation by accident. SIMULATE and DEBUG are compile-time switches, so a build without them has no simulation code and no serial test commands (!e, !h, !k, !m). Still to do: a guard so a wrong build cannot reach the aircraft, e.g. an AIRCRAFT_BUILD switch that stops the compile (#error) if SIMULATE, STATIC_TEST or DEBUG is on, and the version string marking a bench build on screen. Since 1.0.109 a SIMULATE build never writes the engine hours or oil change to flash.
+
 ## Dropped
 
 - 6 to 8: Main EFIS engine page (reopened 2026-12-04 as item 26).
