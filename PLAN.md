@@ -5,7 +5,7 @@ Agreed 2026-10-27. Item numbers are kept from the review so earlier references s
 ## Scope decisions
 
 - The backup display (Sensors/Backup_Display) is only a backup. It backs up both the Pi EFIS and the MGL EMS-2, which is the primary engine monitor.
-- The Pi EFIS gets no Engine page. The conversion table (`Protocol/engine_conversions.yaml`, `Protocol/engine_convert.py`) stays as the reference for the backup display only.
+- The Pi EFIS gets no Engine page (reopened 2026-12-04: David wants the round display's engine screens as a possible lower portion of the Pi EFIS, see item 26). The conversion table (`Protocol/engine_conversions.yaml`, `Protocol/engine_convert.py`) stays as the reference for the backup display only.
 - No EGT caution (the EMS-2 manual gives none). EGT has a high alarm only.
 - No request for the uAvionix UCP ICD. The tailBeaconX serial research stays in RESUME.md as a note only.
 
@@ -76,7 +76,17 @@ Two independent loggers, so one failure mode does not lose everything. The tail 
     - Later: after landing, the Pi pulls the tail log over the CAN bus (item 23) and stores it beside its own.
     - Suggested order: this first (no hardware, shows what is worth logging), then item 23 with the SD card only.
 
+## I. Round engine display (BackupEFIS engine pages)
+
+25. Oil sender start-up and off-scale rules. Decided 2026-12-04: for now follow the Blaze EMS-2 (manual 1.23): alarms inhibited for the first 10 s after power-up, each limit a plain threshold, "running" from an RPM threshold (the Blaze's HOBBS RPM). The Blaze manual says nothing about start-up checks, warm-up or off-scale senders. Open, for when David fine-tunes the instrument:
+    - Today an oil T below 104 F (VDO 150 range) or oil P above about 77 psi (VDO 5 bar range) counts as a failed sender, so a cold start shows red X's and an amber ENGINE. Proposed: only an open or shorted sender is failed; past the end of the range shows LO / HI and is not a failure.
+    - David's start-up logic, as an improvement over the Blaze: flash all alarms for 5 s at power-up (a lamp test) then clear them; with RPM below the running threshold, zero or LO values do not alarm; after RPM comes up, oil P must start to move within 10 s and be in the green (20 psi) within 30 s, else an alarm; oil T has no low alarm while warming (an optional "not warmed up after N minutes" caution); once in the green, leaving it is a normal alarm. The times as settings (code constants first, maybe the knob later).
+    - Oil P off the top of the scale on a cold engine: alarm, caution or HI only?
+    - Until RPM is calibrated, "running" comes from oil P >= 5 psi, which cannot catch "started without oil pressure". Option: alternator volts above about 13.5 V as the running signal.
+    - Set the Blaze's own limits to match, and watch what it actually does on a cold start (the manual is silent).
+26. Engine screens on the Pi EFIS (see the reopened scope decision). Not started.
+
 ## Dropped
 
-- 6 to 8: Main EFIS engine page.
+- 6 to 8: Main EFIS engine page (reopened 2026-12-04 as item 26).
 - 18: tailBeaconX UCP ICD request.
