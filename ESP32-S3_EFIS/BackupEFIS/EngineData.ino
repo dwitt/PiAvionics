@@ -156,8 +156,8 @@ struct Lean {
 static Lean lean = {};
 
 #ifdef SIMULATE
-// What is simulated (engineDebugCommand(), "!e0" to "!e5")
-enum EngineScenario { SIM_CRUISE, SIM_ALERTS, SIM_FAILED_PROBE, SIM_DATA_LOST, SIM_MANY_ALARMS, SIM_MANY_CAUTIONS };
+// What is simulated (engineDebugCommand(), "!e0" to "!e6")
+enum EngineScenario { SIM_CRUISE, SIM_ALERTS, SIM_FAILED_PROBE, SIM_DATA_LOST, SIM_MANY_ALARMS, SIM_MANY_CAUTIONS, SIM_TWO_COLUMNS };
 static EngineScenario engineScenario = SIM_CRUISE;
 #endif
 
@@ -343,10 +343,20 @@ void simulateEngine() {
 		oilPsi = 8;				// below the alarm (10 psi)
 		oilTF = 233;			// over the caution (230 F)
 	}
+	float egtAdd[4] = { 0, 0, 0, 0 };
+	if (engineScenario == SIM_TWO_COLUMNS) {
+		e.rpm = 4100;			// over the alarm (4000)
+		oilTF = 245;			// over the alarm (241 F)
+		egtAdd[0] = 130;		// EGT 1 over the alarm (1400 F)
+		chtAdd[1] = 90;			// cylinders 2 and 3 over the alarm (450 F)
+		chtAdd[2] = 110;
+		chtAdd[3] = 70;			// cylinder 4 over the caution (421 F)
+		chtSwing[1] = chtSwing[2] = chtSwing[3] = 0;
+	}
 	e.oilP = oilPsi / 14.5038;
 	e.oilT = (oilTF - 32) / 1.8;
 	for (int i = 0; i < 4; i++) {
-		float f = egtF[i] + 15 * sinf(2 * PI * s / (30 + 7 * i));
+		float f = egtF[i] + egtAdd[i] + 15 * sinf(2 * PI * s / (30 + 7 * i));
 		if (lean.active) {
 			// leaning: each EGT rises 60 F to its peak, then falls 4 F a second
 			const float peakAt[4] = { 12, 9, 15, 18 };
@@ -361,8 +371,16 @@ void simulateEngine() {
 		e.hasCht[2] = false;		// CHT 3
 		e.failCht[2] = true;
 	}
+	if (engineScenario == SIM_TWO_COLUMNS) {
+		e.hasOilP = false;			// the oil pressure sender failed
+		e.failOilP = true;
+		e.hasCht[0] = false;		// CHT 1 and EGT 4 probes failed
+		e.failCht[0] = true;
+		e.hasEgt[3] = false;
+		e.failEgt[3] = true;
+	}
 	e.volts = 14.1 + 0.1 * sinf(2 * PI * s / 33);
-	if (engineScenario == SIM_MANY_ALARMS || engineScenario == SIM_MANY_CAUTIONS) {
+	if (engineScenario == SIM_MANY_ALARMS || engineScenario == SIM_MANY_CAUTIONS || engineScenario == SIM_TWO_COLUMNS) {
 		e.volts = 11.8;				// below the caution (12.0 V)
 	}
 	e.amps = 6 + 1.0 * sinf(2 * PI * s / 27);
@@ -573,6 +591,7 @@ void updateLean() {
  *    !e2   a failed CHT 3 probe    !e3   the RDAC lost
  *    !e4   four alarms and a caution (more than the two annunciation lines)
  *    !e5   an alarm, a failed probe and two cautions
+ *    !e6   nine annunciations, every kind (the alert list in two columns)
  *    !h86.4   set the engine hours (to match the Blaze's); the next oil
  *             change is then due OIL_CHANGE_HOURS later (kept in flash
  *             only in a build without SIMULATE)
@@ -586,7 +605,7 @@ void engineDebugCommand(const char *line) {
 	}
 #ifdef SIMULATE
 	if (line[1] == 'e') {
-		engineScenario = (EngineScenario)constrain(atoi(line + 2), 0, 5);
+		engineScenario = (EngineScenario)constrain(atoi(line + 2), 0, 6);
 	}
 #endif
 }
