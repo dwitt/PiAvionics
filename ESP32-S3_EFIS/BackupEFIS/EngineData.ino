@@ -53,6 +53,7 @@ const uint16_t ID_RDAC_RPM_MAP = 0x208;		// rpm, MAP (raw), current (raw); every
 #define RDAC_ADC_FULL_SCALE		3908	// an open input reads this
 #define OILP_PULLUP_OHM			1000
 #define OILT_PULLUP_OHM			1500
+#define OILP_FAILED_OHM			250		// more than the oil pressure sender can read: a bad connection
 #define RDAC_SUPPLY_COUNTS_PER_VOLT	57.3758
 #define RPM_PULSES_PER_REV		0		// 0: the RPM pickup is not chosen yet, so RPM shows dashes
 #define MAP_ZERO_RAW			-1		// -1: the MAP sensor is not calibrated yet, so MAP shows dashes
@@ -115,6 +116,7 @@ struct Engine {
 	bool hasRpm, hasMap, hasOilP, hasOilT, hasVolts, hasAmps;	// a number to show
 	bool hasEgt[4], hasCht[4];
 	bool failOilP, failOilT;	// the sender is open or shorted (a red X)
+	int8_t oilPOffScale, oilTOffScale;	// past the end of the sender's range: -1 LO, 1 HI (the value is the end), 0 not
 	bool failEgt[4], failCht[4];	// the probe is missing or reads nonsense (a red X)
 	float rpm;					// revolutions a minute
 	float map;					// inches of mercury
@@ -162,8 +164,9 @@ struct Lean {
 static Lean lean = {};
 
 #ifdef SIMULATE
-// What is simulated (engineDebugCommand(), "!e0" to "!e6")
-enum EngineScenario { SIM_CRUISE, SIM_ALERTS, SIM_FAILED_PROBE, SIM_DATA_LOST, SIM_MANY_ALARMS, SIM_MANY_CAUTIONS, SIM_TWO_COLUMNS };
+// What is simulated (engineDebugCommand(), "!e0" to "!e7")
+enum EngineScenario { SIM_CRUISE, SIM_ALERTS, SIM_FAILED_PROBE, SIM_DATA_LOST, SIM_MANY_ALARMS, SIM_MANY_CAUTIONS, SIM_TWO_COLUMNS,
+	SIM_COLD_START };
 static EngineScenario engineScenario = SIM_CRUISE;
 #endif
 
@@ -242,25 +245,44 @@ float senderOhms(int raw, float pullupOhm) {
 	return pullupOhm * raw / (RDAC_ADC_FULL_SCALE - raw);
 }
 
-// VDO 5 bar (80 psi) sender: R = a p^2 + b p + c. NAN when open, shorted or
-// beyond the sender's range.
-float oilPressureBar(float ohms) {
-	if (ohms < 0) return NAN;
-	const float a = -0.3682, b = 36.465, c = 10.648;
+// An oil sender past the end of its range is not failed (David, 2026-12-05:
+// a cold start must not show red X's): its value is the end of the range and
+// offScale says LO (-1) or HI (1); its limits are checked with that value, as
+// the Pi EFIS (EFIS/engine_data.py). NAN (a failed sender, the red X) only
+// when open or shorted, or for oil pressure past what the sender can read.
+
+// VDO 5 bar (80 psi) sender: R = a p^2 + b p + c. Past 5.3 bar it is HI; past
+// OILP_FAILED_OHM (its end stop is about 190 to 200 ohm) a bad connection.
+float oilPressureBar(float ohms, int8_t *offScale) {
+	*offScale = 0;
+	if (ohms < 0 || ohms > OILP_FAILED_OHM) return NAN;
+	const float a = -0.3682, b = 36.465, c = 10.648, top = 5.3;
 	if (ohms <= c) return 0;
 	const float disc = b * b - 4 * a * (c - ohms);
-	if (disc < 0) return NAN;
-	const float p = (-b + sqrtf(disc)) / (2 * a);
-	return (p > 5.3) ? NAN : p;
+	const float p = disc < 0 ? top + 1 : (-b + sqrtf(disc)) / (2 * a);
+	if (p > top) {
+		*offScale = 1;
+		return top;
+	}
+	return p;
 }
 
 // VDO 150 C (300 F) sender: Steinhart-Hart through 322.8 ohm at 50 C, 36.5
-// at 120 and 18.6 at 150. NAN outside 40 to 160 C.
-float oilTempC(float ohms) {
+// at 120 and 18.6 at 150. Below 40 C it is LO (cold oil), above 160 C HI.
+float oilTempC(float ohms, int8_t *offScale) {
+	*offScale = 0;
 	if (ohms < 0) return NAN;
 	const double ln = log((double)ohms);
 	const double t = 1.0 / (0.0015525513345798962 + 0.00028091203795547765 * ln - 4.1934592032947954e-07 * ln * ln * ln) - 273.15;
-	return (t < 40 || t > 160) ? NAN : (float)t;
+	if (t < 40) {
+		*offScale = -1;
+		return 40;
+	}
+	if (t > 160) {
+		*offScale = 1;
+		return 160;
+	}
+	return (float)t;
 }
 
 // The units the pages show
@@ -291,10 +313,10 @@ void engineFromFrames() {
 			}
 		}
 		bool analog = fresh(timeAnalog, RDAC_FRAME_TIMEOUT_MS);
-		e.oilT = oilTempC(senderOhms(rdacOilTRaw, OILT_PULLUP_OHM));
+		e.oilT = oilTempC(senderOhms(rdacOilTRaw, OILT_PULLUP_OHM), &e.oilTOffScale);
 		e.hasOilT = analog && !isnan(e.oilT);
 		e.failOilT = !e.hasOilT;
-		e.oilP = oilPressureBar(senderOhms(rdacOilPRaw, OILP_PULLUP_OHM));
+		e.oilP = oilPressureBar(senderOhms(rdacOilPRaw, OILP_PULLUP_OHM), &e.oilPOffScale);
 		e.hasOilP = analog && !isnan(e.oilP);
 		e.failOilP = !e.hasOilP;
 		e.hasVolts = fresh(timeSupply, RDAC_FRAME_TIMEOUT_MS);
@@ -361,6 +383,11 @@ void simulateEngine() {
 	}
 	e.oilP = oilPsi / 14.5038;
 	e.oilT = (oilTF - 32) / 1.8;
+	if (engineScenario == SIM_COLD_START) {
+		// through the sender conversions: about 0 C (4400 ohm, LO) and past 5.3 bar (210 ohm, HI)
+		e.oilT = oilTempC(4400, &e.oilTOffScale);
+		e.oilP = oilPressureBar(210, &e.oilPOffScale);
+	}
 	for (int i = 0; i < 4; i++) {
 		float f = egtF[i] + egtAdd[i] + 15 * sinf(2 * PI * s / (30 + 7 * i));
 		if (lean.active) {
@@ -612,6 +639,7 @@ void updateLean() {
  *    !e4   four alarms and a caution (more than the two annunciation lines)
  *    !e5   an alarm, a failed probe and two cautions
  *    !e6   nine annunciations, every kind (the alert list in two columns)
+ *    !e7   a cold start: oil temperature LO and oil pressure HI (not failed)
  *    !h86.4   set the engine hours (to match the Blaze's); the next oil
  *             change is then due OIL_CHANGE_HOURS later (kept in flash
  *             only in a build without SIMULATE)
@@ -625,7 +653,7 @@ void engineDebugCommand(const char *line) {
 	}
 #ifdef SIMULATE
 	if (line[1] == 'e') {
-		engineScenario = (EngineScenario)constrain(atoi(line + 2), 0, 6);
+		engineScenario = (EngineScenario)constrain(atoi(line + 2), 0, (int)SIM_COLD_START);
 	}
 #endif
 }

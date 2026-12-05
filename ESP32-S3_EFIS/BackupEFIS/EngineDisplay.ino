@@ -684,10 +684,13 @@ void drawEngineMain() {
 	canvas->drawFastVLine(274, 192, 163, rgb565(ENGINE_RULE_COLOUR));
 
 	// oil pressure and oil temperature
-	snprintf(text, sizeof(text), "%d", (int)lroundf(barToPsi(engine.oilP)));
+	// past the end of the sender's range: LO or HI in place of the number
+	if (engine.oilPOffScale) snprintf(text, sizeof(text), "%s", engine.oilPOffScale > 0 ? "HI" : "LO");
+	else snprintf(text, sizeof(text), "%d", (int)lroundf(barToPsi(engine.oilP)));
 	drawStripGauge(286, 446, 248, OILP_SCALE, engine.hasOilP, engine.failOilP, barToPsi(engine.oilP), "OIL P", text, "PSI", false,
 		alarmNow[ALARM_OILP], alarmFlashedOff(ALARM_OILP, 1));
-	snprintf(text, sizeof(text), "%d", (int)lroundf(cToF(engine.oilT)));
+	if (engine.oilTOffScale) snprintf(text, sizeof(text), "%s", engine.oilTOffScale > 0 ? "HI" : "LO");
+	else snprintf(text, sizeof(text), "%d", (int)lroundf(cToF(engine.oilT)));
 	drawStripGauge(286, 446, 330, OILT_SCALE, engine.hasOilT, engine.failOilT, cToF(engine.oilT), "OIL T", text, "F", true,
 		alarmNow[ALARM_OILT], alarmFlashedOff(ALARM_OILT, 1));
 	engineRule(ENGINE_RULE_BOTTOM);
