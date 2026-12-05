@@ -1,0 +1,12 @@
+# /var/log is in RAM (tmpfs, SD_CARD.md change 2), so it starts empty at each boot:
+# make the folders and files the programs expect.
+# VERSION 1.0.0
+# Install: sudo cp ~/EFIS/linux/piefis-varlog.tmpfiles /etc/tmpfiles.d/piefis-varlog.conf
+d /var/log/samba        0750 root  adm   -
+d /var/log/samba/cores  0700 root  root  -
+d /var/log/apt          0755 root  root  -
+d /var/log/runit        0755 root  root  -
+d /var/log/runit/ssh    0755 root  root  -
+f /var/log/wtmp         0664 root  utmp  -
+f /var/log/btmp         0660 root  utmp  -
+f /var/log/piefis.log   0644 david david -

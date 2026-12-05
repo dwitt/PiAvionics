@@ -1,0 +1,23 @@
+# Saves the RAM logs (/var/log and the system log) to ~/saved_logs at a clean shutdown (SD_CARD.md change 4).
+# It does nothing at boot; its stop runs piefis-savelogs.sh. Started before piefis.service, so it is stopped after
+# it (the server's last lines are kept), and while the system log and /var/log are still there.
+# VERSION 1.0.0
+# Install: sudo cp ~/EFIS/linux/piefis-savelogs.service /etc/systemd/system/
+#          sudo systemctl enable --now piefis-savelogs.service
+[Unit]
+Description=Save the EFIS RAM logs to the SD card at shutdown
+DefaultDependencies=no
+RequiresMountsFor=/var/log /home/david
+After=local-fs.target systemd-journald.service
+Before=piefis.service shutdown.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/true
+ExecStop=/home/david/EFIS/linux/piefis-savelogs.sh
+TimeoutStopSec=30
+
+[Install]
+WantedBy=multi-user.target

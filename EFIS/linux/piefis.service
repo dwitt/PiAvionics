@@ -1,7 +1,10 @@
+# VERSION 1.0.1
 [Unit]
 Description=Start the PiEfis webserver
 DefaultDependencies=false
 After=network.target
+# /var/log is in RAM (EFIS/linux/SD_CARD.md): wait for it before writing piefis.log
+RequiresMountsFor=/var/log
 
 [Service]
 # The user and group under which the service will run
