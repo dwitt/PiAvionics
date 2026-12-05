@@ -57,7 +57,7 @@ import { DisplaySettings, fetchSaved } from './displaySettings.mjs';
 
 // ----------------------------------------------------------------------------
 
-const VERSION = "0.8.51";
+const VERSION = "0.8.52";
 
 // Viewer mode: a page that is not the Pi's own display only watches. It sends
 // nothing to the server, ignores the encoder, and shows the QNH and brightness
@@ -748,11 +748,24 @@ function setup() {
     ];
     const maintenanceOverlay = new MenuOverlay(app, maintenanceDefs, [], "Maintenance");
 
-    // Screen orientation (portrait / landscape): a row in the Menu opens the panels. Only the
-    // controller (the Pi's own page) can change it, so viewers do not get the row.
-    // The module status page is read only, so viewers get it too.
+    // The Menu (David, 2026-12-05): Display, Aircraft, Modules, Maintenance. With all the rows on one page it was
+    // taller than the portrait canvas (512 pixels), so the rows are grouped by what they are:
+    //   "Display Setup": how this screen looks (Lower Display, Slip Cue, V-Speed Tags, Std Rate Marks, Orientation)
+    //   "Aircraft": the aircraft's speeds (Airspeed Limits, V-Speeds), kept on the Pi and changed on the ground only
+    // Screen orientation and the aircraft speeds can only be changed by the controller (the Pi's own page), so
+    // viewers get neither the Orientation row nor the Aircraft page. The module status page is read only, so
+    // viewers get it too.
     modulePanel = new ModulePanel(app);
-    const actionDefs = [{
+    const displayDefs = [{
+        label: "Lower Display",
+        getValue: () => engineShown ? "Engine" : "HSI",
+        keepOpen: true,
+        action: () => {
+            engineShown = !engineShown;
+            displaySettings.set('lower_display', engineShown ? 'engine' : 'hsi');
+            showLowerDisplay();
+        },
+    }, {
         label: "Slip Cue",
         getValue: () => SLIP_CUES[slipCue],
         keepOpen: true,
@@ -777,16 +790,47 @@ function setup() {
             stdRateMarksShown = !stdRateMarksShown;
             displaySettings.set('std_rate_marks', stdRateMarksShown);
         },
-    }, {
-        label: "Lower Display",
-        getValue: () => engineShown ? "Engine" : "HSI",
-        keepOpen: true,
-        action: () => {
-            engineShown = !engineShown;
-            displaySettings.set('lower_display', engineShown ? 'engine' : 'hsi');
-            showLowerDisplay();
-        },
-    }, {
+    }];
+    const aircraftDefs = [];
+    if (!VIEW_ONLY) {
+        orientationPanel = new OrientationPanel(app, sendCommand);
+        displayDefs.push({
+            label: "Orientation",
+            getValue: () => {
+                const o = dataObject.display && dataObject.display.orientation;
+                return o ? o.replace('_', ' ') : '...';
+            },
+            action: () => orientationPanel.show(),
+        });
+        // The speeds that colour the speed tape, kept on the Pi; changed only on the ground
+        airspeedLimitsPanel = new AirspeedLimitsPanel(app, sendCommand, AIRSPEED_LIMITS);
+        aircraftDefs.push({
+            label: "Airspeed Limits",
+            getValue: () => "",
+            action: () => airspeedLimitsPanel.show(airspeedRibbon.limits),
+        });
+        vspeedsPanel = new AirspeedLimitsPanel(app, sendCommand, V_SPEEDS);
+        aircraftDefs.push({
+            label: "V-Speeds",
+            getValue: () => "",
+            action: () => vspeedsPanel.show(airspeedRibbon.vspeeds),
+        });
+    }
+    const displayOverlay = new MenuOverlay(app, [], displayDefs, "Display Setup");
+    const actionDefs = [{
+        label: "Display",
+        getValue: () => "",
+        action: () => displayOverlay.show(),
+    }];
+    if (aircraftDefs.length > 0) {
+        const aircraftOverlay = new MenuOverlay(app, [], aircraftDefs, "Aircraft");
+        actionDefs.push({
+            label: "Aircraft",
+            getValue: () => "",
+            action: () => aircraftOverlay.show(),
+        });
+    }
+    actionDefs.push({
         label: "Modules",
         getValue: () => {
             let notOk = 0;
@@ -797,31 +841,7 @@ function setup() {
             return notOk === 0 ? 'all OK' : notOk + ' not OK';
         },
         action: () => modulePanel.show(),
-    }];
-    if (!VIEW_ONLY) {
-        orientationPanel = new OrientationPanel(app, sendCommand);
-        actionDefs.push({
-            label: "Orientation",
-            getValue: () => {
-                const o = dataObject.display && dataObject.display.orientation;
-                return o ? o.replace('_', ' ') : '...';
-            },
-            action: () => orientationPanel.show(),
-        });
-        // The speeds that colour the speed tape, kept on the Pi; changed only on the ground
-        airspeedLimitsPanel = new AirspeedLimitsPanel(app, sendCommand, AIRSPEED_LIMITS);
-        actionDefs.push({
-            label: "Airspeed Limits",
-            getValue: () => "",
-            action: () => airspeedLimitsPanel.show(airspeedRibbon.limits),
-        });
-        vspeedsPanel = new AirspeedLimitsPanel(app, sendCommand, V_SPEEDS);
-        actionDefs.push({
-            label: "V-Speeds",
-            getValue: () => "",
-            action: () => vspeedsPanel.show(airspeedRibbon.vspeeds),
-        });
-    }
+    });
     actionDefs.push({
         label: "Maintenance",
         getValue: () => "",
