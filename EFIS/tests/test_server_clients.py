@@ -1,7 +1,7 @@
 """Tests of the multi-client websocket handling in aio_server.py (EFIS/docs/MULTI_CLIENT_PLAN.md).
 Needs the server's libraries, so it is skipped where they are missing. On the Pi:
     ~/EFIS/venv/bin/python -m unittest discover -s tests -v"""
-VERSION = "1.3.0"
+VERSION = "1.3.1"
 
 import asyncio
 import json
@@ -224,7 +224,8 @@ class ClientTests(unittest.IsolatedAsyncioTestCase):
         await viewer.send_str('json{"qnh": 3010, "brightness": 20, "active_leg": 2}')
         await asyncio.sleep(0.2)
         self.assertIsNone(self.data.controller_state)
-        self.assertIsNone(self.handler.last_qnh)
+        self.assertFalse(self.data._qnh.is_set)                     # the shared QNH (qnh_state.py) untouched
+        self.assertEqual(self.data._qnh.value, srv.qnh_state.QNH_DEFAULT)
         await viewer.close()
 
     async def test_controller_commands_work_and_are_shared_with_viewers(self):
@@ -232,7 +233,8 @@ class ClientTests(unittest.IsolatedAsyncioTestCase):
         viewer = await self.connect("viewer")
         await controller.send_str('json{"qnh": 3010, "brightness": 40}')
         await asyncio.sleep(0.2)
-        self.assertEqual(self.handler.last_qnh, 3010)
+        self.assertEqual(self.data._qnh.value, 3010)                # the shared QNH (qnh_state.py)
+        self.assertTrue(self.data._qnh.is_set)
         # messages already queued for the viewer were sent before the controller's setting arrived:
         # read on until one carries it
         message = await self.receive_json(viewer)
@@ -249,7 +251,8 @@ class ClientTests(unittest.IsolatedAsyncioTestCase):
         await controller.send_str('json{"qnh": 3010, "brightness": 40}')
         await controller.send_str('json{"active_leg": 1}')
         await asyncio.sleep(0.2)
-        self.assertEqual(self.handler.last_qnh, 3010)
+        self.assertEqual(self.data._qnh.value, 3010)                # the shared QNH (qnh_state.py)
+        self.assertTrue(self.data._qnh.is_set)
         self.assertEqual(self.data.controller_state["qnh"], 3010)
         await controller.close()
 
