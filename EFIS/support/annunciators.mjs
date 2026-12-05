@@ -2,13 +2,15 @@
 import { Container, Graphics, TextStyle, Text } from './pixi.mjs';
 import { FAILURE_LOOK } from './failureLook.mjs';
 import { WARNING } from './instrumentStatus.mjs';
+import { FlashTimes } from './flashTimes.mjs';
 
-export const VERSION = '1.1.0';
+export const VERSION = '1.1.1';
 
 /*****************************************************************************
  * The annunciator strip: short red warnings and amber cautions stacked
  * upward from just above the slip/skid ball, warnings at the top of the stack.
- * A new entry flashes for a few seconds and then stays steady.
+ * A new entry flashes for a few seconds and then stays steady; it flashes again
+ * when a caution becomes a warning with the same text (flashTimes.mjs).
  * What to show comes from InstrumentStatus; this class only draws it.
  ****************************************************************************/
 export class Annunciators {
@@ -31,7 +33,8 @@ export class Annunciators {
 
         this._shown = '';           // text and level of the lines currently drawn, to spot a change
         this._lines = [];           // {text, pill, label, firstSeen}
-        this._firstSeen = {};       // text -> time (ms) it first appeared, for the flashing
+        this._flashTimes = new FlashTimes();    // when each line started flashing
+        this._flashStart = {};                  // text -> that time (ms), for the lines drawn
     }
 
     /**
@@ -42,14 +45,12 @@ export class Annunciators {
     update(annunciations, now) {
         const items = annunciations.slice(0, FAILURE_LOOK.annunciatorMaxLines);
 
-        // forget entries that went away so they flash again if they come back
-        const present = {};
-        for (const item of annunciations) present[item.text] = true;
-        for (const text of Object.keys(this._firstSeen)) {
-            if (!present[text]) delete this._firstSeen[text];
-        }
+        // forget entries that went away so they flash again if they come back; a caution that becomes a
+        // warning flashes again
+        this._flashTimes.keepOnly(annunciations.map((item) => item.text));
+        this._flashStart = {};
         for (const item of items) {
-            if (!(item.text in this._firstSeen)) this._firstSeen[item.text] = now;
+            this._flashStart[item.text] = this._flashTimes.seen(item.text, item.level === WARNING ? 2 : 1, now);
         }
 
         // rebuild the lines only when the list changed
@@ -61,7 +62,7 @@ export class Annunciators {
 
         // flashing: a new entry switches on and off for a few seconds, then stays on
         for (const line of this._lines) {
-            const age = (now - this._firstSeen[line.text]) / 1000;
+            const age = (now - this._flashStart[line.text]) / 1000;
             const flashing = age < FAILURE_LOOK.flashSeconds;
             const on = !flashing || (Math.floor(age * FAILURE_LOOK.flashChangesPerSecond) % 2 === 0);
             line.label.visible = on;

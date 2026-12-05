@@ -1,9 +1,10 @@
 'use strict';
 
-export const VERSION = '1.0.10';
+export const VERSION = '1.0.11';
 
 import { Container, Graphics, TextStyle, Text } from './pixi.mjs';
 import { FAILURE_LOOK } from './failureLook.mjs';
+import { FlashTimes } from './flashTimes.mjs';
 
 /*****************************************************************************
  * Engine display — the round backup display's main engine page
@@ -15,7 +16,8 @@ import { FAILURE_LOOK } from './failureLook.mjs';
  * degrees F, dashes for a value that is missing, a red X over a failed
  * sender, and the annunciations in the round display's order. A new alarm
  * annunciation flashes (filled) for a few seconds, then stays steady, like
- * the EFIS's annunciators. With ?engine=1, alerts, top or off it shows fixed
+ * the EFIS's annunciators; a caution that becomes an alarm flashes too
+ * (flashTimes.mjs). With ?engine=1, alerts, top or off it shows fixed
  * values instead (ENGINE_TEST_DATA, for looking at the layout).
  *
  * Layout, top to bottom: MAP and RPM arcs (MAP centred up and down in the top
@@ -195,7 +197,7 @@ export class EngineDisplay {
         this.container.eventMode = 'static';
         app.stage.addChild(this.container);
         this._shown = null;         // what was drawn last (to draw again only on a change)
-        this._firstSeen = {};       // annunciation text -> time (ms) it first appeared, for the flashing
+        this._flashTimes = new FlashTimes();    // when each annunciation started flashing
 
         // the panels across the middle band, with three equal gaps
         const gap = (width - CYL_PANEL_WIDTH - OIL_PANEL_WIDTH) / 3;
@@ -222,15 +224,10 @@ export class EngineDisplay {
      * @param {number} now The current time in milliseconds (for the flashing)
      ************************************************************************/
     update(engine, now = 0) {
-        // a new alarm flashes (filled) for a few seconds, then stays steady
-        const present = {};
-        for (const alert of engine.alerts) present[alert.text] = true;
-        for (const text of Object.keys(this._firstSeen)) {
-            if (!present[text]) delete this._firstSeen[text];
-        }
+        // a new alarm flashes (filled) for a few seconds, then stays steady; so does a caution that becomes an alarm
+        this._flashTimes.keepOnly(engine.alerts.map((alert) => alert.text));
         const alerts = engine.alerts.map((alert) => {
-            if (!(alert.text in this._firstSeen)) this._firstSeen[alert.text] = now;
-            const age = (now - this._firstSeen[alert.text]) / 1000;
+            const age = (now - this._flashTimes.seen(alert.text, alert.level, now)) / 1000;
             const filled = alert.level == 2 && age < FAILURE_LOOK.flashSeconds &&
                            Math.floor(age * FAILURE_LOOK.flashChangesPerSecond) % 2 == 0;
             return { text: alert.text, level: alert.level, filled: filled };
@@ -463,7 +460,8 @@ export class EngineDisplay {
     // ------------------------------------------------------------------------
     // The cylinder bars: for each cylinder an EGT bar (grey) and a CHT bar
     // (green, yellow over the caution, red over the alarm), a white mark at
-    // this flight's highest, both red lines at the same height (one dashed red
+    // this flight's highest (none while it is below the bottom of the scale:
+    // a cold engine), both red lines at the same height (one dashed red
     // line) and a dashed yellow line at the CHT caution
     // ------------------------------------------------------------------------
     _cylinderBars(engine, x0, x1) {
@@ -490,7 +488,7 @@ export class EngineDisplay {
                     const y = yOf(value, low, red);
                     g.rect(x, y, barWidth, bottom - y + 1).fill({ color: colour });
                 }
-                if (max != null) g.rect(x, yOf(max, low, red) - 3, barWidth, 2).fill({ color: WHITE });
+                if (max != null && max >= low) g.rect(x, yOf(max, low, red) - 3, barWidth, 2).fill({ color: WHITE });
             };
             const egtFailed = engine.egtFailed ? engine.egtFailed[i] : false;
             const chtFailed = engine.chtFailed ? engine.chtFailed[i] : false;
