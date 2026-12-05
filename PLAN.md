@@ -53,6 +53,7 @@ Agreed 2026-10-27. Item numbers are kept from the review so earlier references s
 17. COM radio Feather module (GTR 205x, RS-232 `$PGRMC`).
 19. Airport data source (OurAirports vs NASR). Waits on which airport David flies from.
 20. Flight plan transfer from ForeFlight to the Pi at the aircraft. Needs a way to switch the Pi's local network on, and a fixed Samba share (the path is `/home/pi` but the user is `david`). Merges the old items 20 and 21.
+    - Idea (David, 2026-12-05): a separate ESP32 Wi-Fi bridge module on the CAN bus, keeping the radio off the EFIS. GDL 90 out to ForeFlight (attitude, GPS, engine) is an open format; sending a route from ForeFlight to other avionics is, as far as known, not open, so a `.fpl` export may stay the way the route gets in.
 
 ## G. System test
 
@@ -88,11 +89,23 @@ Two independent loggers, so one failure mode does not lose everything. The tail 
     - Layout done 2026-12-04: `EFIS/support/engineDisplay.mjs` 1.0.9, portrait (576 x 512) and landscape (512 x 576) tables chosen by the canvas shape, EFIS box and font sizes, the GI 275 green. Shown only with `?engine=1`, `alerts`, `top` or `off` (fixed test values); David checked it on the Pi's own screen.
     - Decided 2026-12-04 for the first version: the main page only (cylinders/lean and timers pages later); a Menu setting "Lower display: HSI / Engine" (a knob later, with the second knob); with the HSI showing, an engine caution or alarm shows an ENGINE annunciation on the PFD, no automatic page switch; a new alarm flashes for a few seconds then stays steady, like the EFIS annunciators (a real acknowledge comes with the knob); flight time from the server, no engine hours on the Pi (the round display and the Blaze keep them).
     - Server done 2026-12-04 (EFIS server 1.7.13, `EFIS/engine_data.py` 1.0.0): it listens to the RDAC frames (the RDAC sends by itself; 0x019 only gets its calibration reply) and publishes "engine" in the JSON with the round display's rules (conversions, 10 s inhibit, dead bands, failed senders). Facts only: the page builds the alert list. Checked live on the bench: the values match the frames decoded by hand.
-    - Page done 2026-12-04 (page 0.8.50, `engineDisplay.mjs` 1.0.10, `engineView.mjs` 1.0.0): live values with dashes for RPM, MAP and amps, red X's for failed senders, the alert list and flash-then-steady, the ENGINE annunciation, the Menu row "Lower Display". To do: David's check on the Pi with the RDAC.
-    - Open: the kiosk's browser storage is in /run (`--user-data-dir=/run/piefis/chromium-kiosk`), so the Menu settings (this one, Slip Cue, V-Speed Tags...) go back to their defaults at every reboot: the lower display starts on the HSI.
+    - Page done 2026-12-04 (page 0.8.50, `engineDisplay.mjs` 1.0.10, `engineView.mjs` 1.0.0): live values with dashes for RPM, MAP and amps, red X's for failed senders, the alert list and flash-then-steady, the ENGINE annunciation, the Menu row "Lower Display". David saw it live on the Pi 2026-12-04.
+    - Menu settings kept across restarts, done 2026-12-05 (server 1.7.14, `EFIS/display_settings.py` 1.0.0; page 0.8.51, `displaySettings.mjs` 1.0.0). The kiosk's browser storage is in /run, so the server keeps the Pi page's Menu rows (Lower Display, Slip Cue, V-Speed Tags, Std Rate Marks), the Maintenance rows and the CDI scale in `~/EFIS/display_settings.json` (not copied by copytopiefis.sh). Written 3 s after the last change and only when a value changed. Viewers keep their own in their browser. Not brightness (starts at 100). To do: David's check across a reboot.
     - Small follow-up for both displays: hide a cylinder's "highest this flight" mark while it is below the bottom of the scale.
 
 27. No simulation in the aircraft (David, 2026-12-04): the aircraft build of the round display must not be able to run a simulation by accident. SIMULATE and DEBUG are compile-time switches, so a build without them has no simulation code and no serial test commands (!e, !h, !k, !m). Since 1.0.109 a SIMULATE build never writes the engine hours or oil change to flash. Done in 1.0.113: any test switch (DEBUG, SIMULATE, SERIAL_CAN_BRIDGE or a _TEST switch) makes a bench build, which shows "BENCH 1.0.113" at the top of the screen in both modes; uncommenting AIRCRAFT_BUILD stops the compile (#error) if any of them is on. Checked: the aircraft build compiles only with all of them off.
+
+## J. Shared data and the Pi's SD card (David, 2026-12-05)
+
+28. Aircraft settings shared on CAN. Some settings (V-speeds, airspeed limits) would be useful on the round displays, and the EFIS should not be the only copy. Proposed: no dedicated storage module (it would be another single point of failure). The EFIS stays the place they are edited; on a change, and slowly in the background, it sends them on the bus with a version number and a checksum; each device that needs them keeps the last copy in its own flash (ESP32 NVS; RP2040 two slots with a checksum); if the EFIS's file is missing or damaged it asks on the bus and a device with a copy answers. Needs the message layout. Screen preferences (item 26's Menu settings) stay on each screen.
+29. Route and active leg on CAN for a backup HSI. The route is only on the EFIS today; if it goes down, a round HSI would lose it. The EFIS sends the route (about 60 frames for 20 waypoints) and the active leg on a change and slowly in the background; the receiver keeps it and computes course and distance from the GPS module's position. Needs a multi-frame message layout.
+30. The Pi's SD card: fewer writes and safe power cuts. David wants to move away from regular SD card writes and worries about power being pulled. Measured 2026-12-05: about 18 MB written in the first 3.5 h after a boot; the system log is persistent (`/etc/systemd/journald.conf.d/50-persistent.conf`, 50 MB, synced every 5 min), the server appends to `/var/log/piefis.log`, and the apt, man-db, dpkg backup and zram writeback timers run; Chromium is already in /run. Steps, roughly in order:
+    - Logs in RAM in the aircraft (volatile journal, the server log in /run or only on demand); the timers off (updates are done on the bench).
+    - A clean shutdown when the master goes off: a hold-up supply (supercapacitor or UPS board) and a power-lost signal, tied in with the sleep button.
+    - A read-only system (the Raspberry Pi OS overlay) with a small writable partition for the settings files.
+    - A high-endurance or industrial SD card.
+    - Item 28's copies on the bus, so the card is not the only copy.
+    - Item 24 (Pi flight logger) writes all flight: a USB stick or the tail logger (item 23) rather than the boot card.
 
 ## Dropped
 
