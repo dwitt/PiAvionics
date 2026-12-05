@@ -51,12 +51,13 @@ import { Annunciators } from './annunciators.mjs';
 import { FAILURE_LOOK } from './failureLook.mjs';
 import { EngineDisplay, ENGINE_TEST_DATA } from './engineDisplay.mjs';
 import { engineView } from './engineView.mjs';
+import { DisplaySettings, fetchSaved } from './displaySettings.mjs';
 
 
 
 // ----------------------------------------------------------------------------
 
-const VERSION = "0.8.50";
+const VERSION = "0.8.51";
 
 // Viewer mode: a page that is not the Pi's own display only watches. It sends
 // nothing to the server, ignores the encoder, and shows the QNH and brightness
@@ -184,48 +185,37 @@ const drawingOptions = SHARP_DRAWING ? { resolution: window.devicePixelRatio, au
 // HSI only, 48 fps, about 118 slow; both, 34 fps, about 221 slow. With the 30 fps cap below, both antialiased held
 // 30 fps with 0 slow, except with the Route list open (28-29 fps, about 25 slow over 40 ms, so the PFD above it
 // hitched); with the HSI not antialiased it held 30 and 0. So the defaults are: cap on, PFD antialiased, HSI not.
-// Each canvas follows its Maintenance row, "PFD Antialias" and "HSI Antialias" (kept in this browser's storage; reloads
+// Each canvas follows its Maintenance row, "PFD Antialias" and "HSI Antialias" (kept as display settings, below; reloads
 // the page, since antialiasing can only be chosen when a canvas is made).
 // "30 fps Cap" (Maintenance, on by default) draws on every other refresh of the 60 Hz screen, so every frame is on screen
 // for the same time (at 48 fps some frames stay up twice as long as others). Data arrives at 10 to 20 a second, so
 // 30 is still faster than the data. Pixi's own ticker.maxFPS is not used: it rounds the time between frames down
 // to whole milliseconds, so two refreshes (33.3 ms) count as 33 ms, too short, and it waits for a third (20 fps).
-const ANTIALIAS_KEY = 'efis.pfdAntialias';
-const HSI_ANTIALIAS_KEY = 'efis.hsiAntialias';
-const FRAME_RATE_KEY = 'efis.frameRateShown';
-const FPS_CAP_KEY = 'efis.fpsCap30';
-function storedFlag(key, fallback) {
-    try {
-        const value = localStorage.getItem(key);
-        return value === null ? fallback : value === 'on';
-    } catch (error) {
-        return fallback;            // storage blocked: use the default
-    }
-}
-function storeFlag(key, on) {
-    try { localStorage.setItem(key, on ? 'on' : 'off'); } catch (error) { /* storage blocked: not kept */ }
-}
-const PFD_ANTIALIAS = storedFlag(ANTIALIAS_KEY, true);
-const HSI_ANTIALIAS = storedFlag(HSI_ANTIALIAS_KEY, false);
-const FPS_CAP_30 = storedFlag(FPS_CAP_KEY, true);
+// The Menu's display rows and the Maintenance rows are display settings (displaySettings.mjs): the Pi's own page
+// keeps them on the Pi (the server's display_settings.json; the kiosk browser's storage is lost at every restart),
+// read here before the canvases are made; a viewer keeps its own in its browser's storage.
+const displaySettings = VIEW_ONLY
+    ? new DisplaySettings({ storage: window.localStorage })
+    : new DisplaySettings({ saved: await fetchSaved('/display_settings'), send: (cmd) => sendCommand(cmd) });
+const PFD_ANTIALIAS = displaySettings.get('pfd_antialias');
+const HSI_ANTIALIAS = displaySettings.get('hsi_antialias');
+const FPS_CAP_30 = displaySettings.get('fps_cap_30');
 // Slip/skid cue: the ball at the bottom, the trapezoid under the roll pointer, or both. Chosen with the
-// Menu's "Slip Cue" row (each press steps to the next) and kept in this browser's storage; takes effect at once.
-// What the second canvas shows: the HSI or the engine page (PLAN.md item 26). The Menu's "Lower Display" row,
-// kept in this browser's storage. With the HSI showing, an engine caution or alarm shows ENGINE in the annunciators.
-const LOWER_DISPLAY_KEY = 'efis.lowerDisplay';
-let engineShown = false;
-try { engineShown = localStorage.getItem(LOWER_DISPLAY_KEY) === 'engine'; } catch (error) { /* storage blocked: the HSI */ }
-// V-speed tags on the speed tape: the Menu's "V-Speed Tags" row, kept in this browser's storage
-const VSPEED_TAGS_KEY = 'efis.vspeedTags';
-let vspeedTagsShown = storedFlag(VSPEED_TAGS_KEY, true);
-// Standard-rate bank marks on the bank arc: the Menu's "Std Rate Marks" row, kept in this browser's storage
-const STD_RATE_MARKS_KEY = 'efis.stdRateMarks';
-let stdRateMarksShown = storedFlag(STD_RATE_MARKS_KEY, true);
-const SLIP_CUE_KEY = 'efis.slipCue';
+// Menu's "Slip Cue" row (each press steps to the next); takes effect at once.
+// What the second canvas shows: the HSI or the engine page (PLAN.md item 26). The Menu's "Lower Display" row.
+// With the HSI showing, an engine caution or alarm shows ENGINE in the annunciators.
+let engineShown = displaySettings.get('lower_display') === 'engine';
+// V-speed tags on the speed tape: the Menu's "V-Speed Tags" row
+let vspeedTagsShown = displaySettings.get('vspeed_tags');
+// Standard-rate bank marks on the bank arc: the Menu's "Std Rate Marks" row
+let stdRateMarksShown = displaySettings.get('std_rate_marks');
 const SLIP_CUES = { both: "Both", ball: "Ball", trapezoid: "Trapezoid" };
-let slipCue = 'both';
-try { slipCue = localStorage.getItem(SLIP_CUE_KEY) || 'both'; } catch (error) { /* storage blocked: use the default */ }
-if (!(slipCue in SLIP_CUES)) slipCue = 'both';
+let slipCue = displaySettings.get('slip_cue');
+// A setting that needs a reload (antialias, the cap): give the server a moment to take it before the page goes
+const RELOAD_AFTER_SETTING_MS = 300;
+function reloadSoon() {
+    setTimeout(() => location.reload(), RELOAD_AFTER_SETTING_MS);
+}
 
 const app = new Application();  // the applicaiton object available globally
 await app.init({width: width,
@@ -680,7 +670,7 @@ function setup() {
     });
     fpsText.anchor.set(0, 1);
     fpsText.position.set(6, app2.screen.height - (VIEW_ONLY ? 24 : 4));
-    fpsText.visible = storedFlag(FRAME_RATE_KEY, false);
+    fpsText.visible = displaySettings.get('frame_rate_shown');
     app2.stage.addChild(fpsText);
     const frameTimes = [];      // time of each frame in the last second
     const slowFrames = [];      // time of each slow frame in the last 10 s
@@ -701,8 +691,8 @@ function setup() {
     }, 500);
 
     // --- Maintenance page: test and display-tuning toggles, kept out of the pilot's Menu ---
-    // Opened from the "Maintenance" row in the Menu. The antialias and cap settings are kept in this
-    // browser's storage, so viewers get the page too.
+    // Opened from the "Maintenance" row in the Menu. The Frame Rate, antialias and cap rows are display settings
+    // (kept on the Pi for its own page, in the browser for a viewer), so viewers get the page too.
     const maintenanceDefs = [
         {
             label: "Airspeed Sweep",
@@ -722,7 +712,7 @@ function setup() {
                 fpsText.visible = val;
                 frameTimes.length = 0;
                 slowFrames.length = 0;
-                storeFlag(FRAME_RATE_KEY, val);
+                displaySettings.set('frame_rate_shown', val);
             },
         },
         {
@@ -730,8 +720,8 @@ function setup() {
             getState: () => PFD_ANTIALIAS,
             setState: (val) => {
                 if (val !== PFD_ANTIALIAS) {
-                    storeFlag(ANTIALIAS_KEY, val);
-                    location.reload();          // antialiasing is chosen when the canvas is made
+                    displaySettings.set('pfd_antialias', val);
+                    reloadSoon();               // antialiasing is chosen when the canvas is made
                 }
             },
         },
@@ -740,8 +730,8 @@ function setup() {
             getState: () => HSI_ANTIALIAS,
             setState: (val) => {
                 if (val !== HSI_ANTIALIAS) {
-                    storeFlag(HSI_ANTIALIAS_KEY, val);
-                    location.reload();          // antialiasing is chosen when the canvas is made
+                    displaySettings.set('hsi_antialias', val);
+                    reloadSoon();               // antialiasing is chosen when the canvas is made
                 }
             },
         },
@@ -750,8 +740,8 @@ function setup() {
             getState: () => FPS_CAP_30,
             setState: (val) => {
                 if (val !== FPS_CAP_30) {
-                    storeFlag(FPS_CAP_KEY, val);
-                    location.reload();          // the drawing loop is chosen when the page starts
+                    displaySettings.set('fps_cap_30', val);
+                    reloadSoon();               // the drawing loop is chosen when the page starts
                 }
             },
         },
@@ -769,7 +759,7 @@ function setup() {
         action: () => {
             const names = Object.keys(SLIP_CUES);
             slipCue = names[(names.indexOf(slipCue) + 1) % names.length];
-            try { localStorage.setItem(SLIP_CUE_KEY, slipCue); } catch (error) { /* storage blocked: not kept */ }
+            displaySettings.set('slip_cue', slipCue);
         },
     }, {
         label: "V-Speed Tags",
@@ -777,7 +767,7 @@ function setup() {
         keepOpen: true,
         action: () => {
             vspeedTagsShown = !vspeedTagsShown;
-            storeFlag(VSPEED_TAGS_KEY, vspeedTagsShown);
+            displaySettings.set('vspeed_tags', vspeedTagsShown);
         },
     }, {
         label: "Std Rate Marks",
@@ -785,7 +775,7 @@ function setup() {
         keepOpen: true,
         action: () => {
             stdRateMarksShown = !stdRateMarksShown;
-            storeFlag(STD_RATE_MARKS_KEY, stdRateMarksShown);
+            displaySettings.set('std_rate_marks', stdRateMarksShown);
         },
     }, {
         label: "Lower Display",
@@ -793,7 +783,7 @@ function setup() {
         keepOpen: true,
         action: () => {
             engineShown = !engineShown;
-            try { localStorage.setItem(LOWER_DISPLAY_KEY, engineShown ? 'engine' : 'hsi'); } catch (error) { /* not kept */ }
+            displaySettings.set('lower_display', engineShown ? 'engine' : 'hsi');
             showLowerDisplay();
         },
     }, {

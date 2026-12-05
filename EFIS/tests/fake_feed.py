@@ -12,9 +12,11 @@ screen orientation facts come from the real display_orientation.py with a preten
     curl 'localhost:8097/scenario?name=pitot'        choose a scenario (list: /scenario)
     curl 'localhost:8097/stall'  and  /resume        stop / restart the data (data link down)
     curl 'localhost:8097/control?airspeed=60'        fake airspeed (for the orientation lock)
+    curl 'localhost:8097/settings?lower_display=engine'   a display setting for the next page load
+                                              (display_settings.py, kept in a temp file; /settings lists them)
 
 tests/page_shots.py drives a headless Chrome through the scenarios and saves a screenshot of each.
-VERSION 1.7.1"""
+VERSION 1.7.2"""
 import argparse
 import asyncio
 import copy
@@ -33,6 +35,7 @@ EFIS = os.path.abspath(os.path.join(HERE, ".."))
 sys.path.insert(0, EFIS)
 import display_orientation as display_orientation        # noqa: E402
 import engine_data                                        # noqa: E402
+import display_settings                                   # noqa: E402
 
 
 def good_facts():
@@ -250,6 +253,7 @@ def main():
         print(f"(pretend screen rotated: wlr-randr --transform {transform})", flush=True)
         return True
     orientation = display_orientation.DisplayOrientation(fake_runner, saved)
+    settings = display_settings.DisplaySettings(os.path.join(os.path.dirname(saved), "display_settings.json"))
 
     def message():
         facts = good_facts()
@@ -293,6 +297,10 @@ def main():
                     await orientation.keep()
                 if command.get("orientation_revert"):
                     await orientation.revert()
+                setting = command.get("display_setting")
+                if isinstance(setting, dict):
+                    print("display setting:", setting, settings.change(setting.get("name"), setting.get("value")),
+                          flush=True)
         task.cancel()
         return ws
 
@@ -315,6 +323,14 @@ def main():
             state["airspeed"] = float(request.query["airspeed"])
         return web.Response(text="ok")
 
+    async def get_settings(request):
+        return web.json_response(settings.settings)
+
+    async def set_settings(request):
+        results = {name: settings.change(name, json.loads(value) if value in ("true", "false") else value)
+                   for name, value in request.query.items()}
+        return web.Response(text=f"{results}\n{settings.settings}\n")
+
     async def index(request):
         return web.FileResponse(os.path.join(EFIS, "index.html"))
 
@@ -325,7 +341,8 @@ def main():
     app = web.Application()
     app.add_routes([web.get("/", index), web.get("/ws", ws_handler), web.get("/scenario", scenario),
                     web.get("/stall", stall), web.get("/resume", resume), web.get("/control", control),
-                    web.get("/support/pixi.mjs", pixi),
+                    web.get("/support/pixi.mjs", pixi), web.get("/display_settings", get_settings),
+                    web.get("/settings", set_settings),
                     web.static("/support", os.path.join(EFIS, "support"))])
     print(f"fake EFIS feed on http://localhost:{args.port}/  (scenarios: {', '.join(SCENARIOS)})", flush=True)
     web.run_app(app, host="127.0.0.1", port=args.port, print=None)
