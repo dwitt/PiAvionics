@@ -1,7 +1,7 @@
 """Runs the real aio_server handlers and receive loop with a fake CAN reader.
 Needs the server's own libraries (aiohttp, python-can, ...), so it is skipped where they are not
 installed (for example on the Mac) and is run on the Pi:  python3 -m unittest discover -s tests -v"""
-VERSION = "1.7.1"
+VERSION = "1.7.2"
 
 import asyncio
 import contextlib
@@ -565,6 +565,25 @@ class ServerGlueTests(unittest.TestCase):
         asyncio.run(run_briefly())
         self.assertIsNotNone(self.data.valid)
         self.assertIsNotNone(self.data.data_lost)
+
+
+@unittest.skipIf(srv is None, "aio_server cannot be imported here")
+class TestBacklightPath(unittest.TestCase):
+    """The backlight's name changed with the kernel (10-0045, then panel_backlight@1)."""
+    def test_known_names_then_the_only_one(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            self.assertIsNone(srv.find_backlight_path(d))
+            os.mkdir(os.path.join(d, "panel_backlight@1"))
+            self.assertEqual(srv.find_backlight_path(d), os.path.join(d, "panel_backlight@1"))
+            os.mkdir(os.path.join(d, "10-0045"))
+            self.assertEqual(srv.find_backlight_path(d), os.path.join(d, "10-0045"))     # the first known name
+        with tempfile.TemporaryDirectory() as d:
+            os.mkdir(os.path.join(d, "some_other_backlight"))
+            self.assertEqual(srv.find_backlight_path(d), os.path.join(d, "some_other_backlight"))
+            os.mkdir(os.path.join(d, "a_second_one"))
+            self.assertIsNone(srv.find_backlight_path(d))                           # two unknown ones: none
+        self.assertIsNone(srv.find_backlight_path("/no/such/folder"))
 
 
 if __name__ == "__main__":

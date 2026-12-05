@@ -1,7 +1,7 @@
 """ Asynchronous I/O based webserver to handle page and websocket"""
 # pyright: reportMissingImports=false
 
-VERSION = "1.7.14"
+VERSION = "1.7.15"
 
 import asyncio
 import ipaddress
@@ -110,8 +110,24 @@ class CAN_MSG_ID(Enum):
 # =============================================================================
 
 # Backlight configuration
-BACKLIGHT_PATH = "/sys/class/backlight/10-0045"
+# The touch display's backlight: its name changed with the kernel (6.12: 10-0045, 6.18: panel_backlight@1; Pi software
+# update 2026-12-05). The first that exists is used, else the only backlight there is (find_backlight_path()).
+BACKLIGHT_NAMES = ("10-0045", "panel_backlight@1")
 BACKLIGHT_DIR = "/sys/class/backlight"  # Base directory for backlight devices
+
+
+def find_backlight_path(backlight_dir=BACKLIGHT_DIR, names=BACKLIGHT_NAMES):
+    """The backlight's sysfs path: the first of `names` that exists, else the only backlight in `backlight_dir`,
+    else None."""
+    for name in names:
+        path = os.path.join(backlight_dir, name)
+        if os.path.exists(path):
+            return path
+    try:
+        found = os.listdir(backlight_dir)
+    except OSError:
+        return None
+    return os.path.join(backlight_dir, found[0]) if len(found) == 1 else None
 
 # Encoder configuration
 ENCODER_I2C_BUS = 1  # I2C bus number for rotary encoder
@@ -348,8 +364,9 @@ class MyWebSocketResponse:
         self._brightness_changed_at = 0.0
         try:
             # Check if the backlight path exists
-            if not os.path.exists(BACKLIGHT_PATH):
-                print(f"Warning: Backlight path {BACKLIGHT_PATH} does not exist.")
+            backlight_path = find_backlight_path()
+            if backlight_path is None:
+                print(f"Warning: no backlight found ({', '.join(BACKLIGHT_NAMES)}).")
                 print("Available backlight devices:")
                 if os.path.exists(BACKLIGHT_DIR):
                     for item in os.listdir(BACKLIGHT_DIR):
@@ -358,10 +375,10 @@ class MyWebSocketResponse:
                     print(f"  Backlight directory {BACKLIGHT_DIR} does not exist")
                 print("Continuing without backlight control.")
             else:
-                self.backlight = Backlight(backlight_sysfs_path=BACKLIGHT_PATH)
+                self.backlight = Backlight(backlight_sysfs_path=backlight_path)
                 # Test if backlight is accessible
                 current_brightness = self.backlight.brightness
-                print(f"Backlight initialized successfully. Current brightness: {current_brightness}%")
+                print(f"Backlight {backlight_path} initialized successfully. Current brightness: {current_brightness}%")
         except PermissionError as e:
             print(f"Permission error accessing backlight: {e}")
             print("You may need to create a udev rule:")
