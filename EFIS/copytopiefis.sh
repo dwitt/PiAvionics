@@ -1,4 +1,7 @@
 #!/bin/bash
+# VERSION 1.0.1
+# rsync -t keeps the file times, so only files that changed are written on the Pi (David, 2026-12-05:
+# without it every deploy rewrote about 13 MB on the Pi's SD card, Pixi and the fonts included)
 
 # Script to be run from the EFIS directory
 
@@ -18,17 +21,17 @@ echo 'Copying main files to the Pi Efis'
 
 echo "$destination_server"
 
-rsync index.html "$user"@"$destination_server":"$piefis_main_dir"index.html
-rsync aio_server.py "$user"@"$destination_server":"$piefis_main_dir"aio_server.py
-rsync flightplan.py "$user"@"$destination_server":"$piefis_main_dir"flightplan.py
-rsync module_status.py "$user"@"$destination_server":"$piefis_main_dir"module_status.py
-rsync display_orientation.py "$user"@"$destination_server":"$piefis_main_dir"display_orientation.py
-rsync qnh_state.py "$user"@"$destination_server":"$piefis_main_dir"qnh_state.py
-rsync engine_data.py "$user"@"$destination_server":"$piefis_main_dir"engine_data.py
-rsync efis_heartbeat.py "$user"@"$destination_server":"$piefis_main_dir"efis_heartbeat.py
-rsync aircraft_settings.py "$user"@"$destination_server":"$piefis_main_dir"aircraft_settings.py
+rsync -t index.html "$user"@"$destination_server":"$piefis_main_dir"index.html
+rsync -t aio_server.py "$user"@"$destination_server":"$piefis_main_dir"aio_server.py
+rsync -t flightplan.py "$user"@"$destination_server":"$piefis_main_dir"flightplan.py
+rsync -t module_status.py "$user"@"$destination_server":"$piefis_main_dir"module_status.py
+rsync -t display_orientation.py "$user"@"$destination_server":"$piefis_main_dir"display_orientation.py
+rsync -t qnh_state.py "$user"@"$destination_server":"$piefis_main_dir"qnh_state.py
+rsync -t engine_data.py "$user"@"$destination_server":"$piefis_main_dir"engine_data.py
+rsync -t efis_heartbeat.py "$user"@"$destination_server":"$piefis_main_dir"efis_heartbeat.py
+rsync -t aircraft_settings.py "$user"@"$destination_server":"$piefis_main_dir"aircraft_settings.py
 # aircraft_settings.json (the airspeed limits) is never copied: it is kept on the Pi
-rsync display_settings.py "$user"@"$destination_server":"$piefis_main_dir"display_settings.py
+rsync -t display_settings.py "$user"@"$destination_server":"$piefis_main_dir"display_settings.py
 # display_settings.json (the Menu settings) is never copied either
 
 # Read the support files line by line
@@ -43,7 +46,7 @@ while IFS= read -r line || [[ -n "$line" ]]; do
 
     echo "copying $line"
 
-    rsync support/"$line" "$user"@"$destination_server":"$piefis_support_dir/$line"
+    rsync -t support/"$line" "$user"@"$destination_server":"$piefis_support_dir/$line"
 
 done < "./$supportfilelist"
 
@@ -75,13 +78,13 @@ done < "./$supportfilelist"
 #rsync support/pixi-v8.1.5.js "$user"@"$destination_server":"$piefis_support_dir"pixi.js
 #rsync support/pixi-v8.1.5.js.map "$user"@"$destination_server":"$piefis_support_dir"pixi.js.map
 
-rsync support/pixi-v8.6.6.mjs "$user@$destination_server:$piefis_support_dir/pixi.mjs"
-rsync support/pixi-v8.6.6.min.mjs "$user@$destination_server:$piefis_support_dir/pixi.min.mjs"
-rsync support/pixi-v8.6.6.mjs.map "$user@$destination_server:$piefis_support_dir/pixi.mjs.map"
-rsync support/pixi-v8.6.6.min.mjs.map "$user@$destination_server:$piefis_support_dir/pixi.min.mjs.map"
+rsync -t support/pixi-v8.6.6.mjs "$user@$destination_server:$piefis_support_dir/pixi.mjs"
+rsync -t support/pixi-v8.6.6.min.mjs "$user@$destination_server:$piefis_support_dir/pixi.min.mjs"
+rsync -t support/pixi-v8.6.6.mjs.map "$user@$destination_server:$piefis_support_dir/pixi.mjs.map"
+rsync -t support/pixi-v8.6.6.min.mjs.map "$user@$destination_server:$piefis_support_dir/pixi.min.mjs.map"
 
-rsync "support/Tahoma Bold.ttf" "$user@$destination_server:$piefis_support_dir/Tahoma\ Bold.ttf"
-rsync support/Tahoma.ttf "$user@$destination_server:$piefis_support_dir/Tahoma.ttf"
+rsync -t "support/Tahoma Bold.ttf" "$user@$destination_server:$piefis_support_dir/Tahoma\ Bold.ttf"
+rsync -t support/Tahoma.ttf "$user@$destination_server:$piefis_support_dir/Tahoma.ttf"
 # rsync support/efis-test.js "$user"@"$destination_server":"$piefis_support_dir"efis-test.js
 
 
