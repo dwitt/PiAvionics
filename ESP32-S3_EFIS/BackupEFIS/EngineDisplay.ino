@@ -351,11 +351,12 @@ void drawCylinderBars(int x0, int x1, int top, int bottom, int barWidth, int gap
 	for (int i = 0; i < 4; i++) {
 		int egtX = x0 + i * pair + (pair - 2 * barWidth - gap) / 2;
 		int chtX = egtX + barWidth + gap;
-		// one bar, or its failure
+		// one bar, or its failure; maxY < 0: no mark (the highest this flight
+		// is below the bottom of the scale, a cold engine; as the Pi EFIS)
 		auto bar = [&](int x, bool has, bool failed, int y, int maxY, uint32_t colour) {
 			if (has) {
 				canvas->fillRect(x, y, barWidth, bottom - y + 1, rgb565(colour));
-				canvas->fillRect(x, maxY - 3, barWidth, 2, white);		// the highest this flight
+				if (maxY >= 0) canvas->fillRect(x, maxY - 3, barWidth, 2, white);		// the highest this flight
 			} else if (failed) {
 				canvas->fillRect(x, redY + 2, barWidth, bottom - redY - 1, rgb565(TAPE_COVER_COLOUR));
 				drawThickLine(x + 1, redY + 4, x + barWidth - 2, bottom - 1, 3, cross);
@@ -363,9 +364,10 @@ void drawCylinderBars(int x0, int x1, int top, int bottom, int barWidth, int gap
 			}
 		};
 		int egtLevel = alarmNow[ALARM_EGT + i], chtLevel = alarmNow[ALARM_CHT + i];
-		bar(egtX, engine.hasEgt[i], engine.failEgt[i], yEgt(cToF(engine.egt[i])), yEgt(cToF(extremes.maxEgt[i])),
+		float maxEgtF = cToF(extremes.maxEgt[i]), maxChtF = cToF(extremes.maxCht[i]);
+		bar(egtX, engine.hasEgt[i], engine.failEgt[i], yEgt(cToF(engine.egt[i])), maxEgtF >= EGT_SCALE_LOW_F ? yEgt(maxEgtF) : -1,
 			egtLevel == 2 ? GAUGE_RED_COLOUR : EGT_BAR_COLOUR);
-		bar(chtX, engine.hasCht[i], engine.failCht[i], yCht(cToF(engine.cht[i])), yCht(cToF(extremes.maxCht[i])),
+		bar(chtX, engine.hasCht[i], engine.failCht[i], yCht(cToF(engine.cht[i])), maxChtF >= CHT_SCALE_LOW_F ? yCht(maxChtF) : -1,
 			chtLevel == 2 ? GAUGE_RED_COLOUR : chtLevel == 1 ? GAUGE_YELLOW_COLOUR : CHT_BAR_COLOUR);
 		if (lean.active && engine.hasEgt[i]) {
 			int y = yEgt(cToF(lean.peak[i]));

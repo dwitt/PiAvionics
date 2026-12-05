@@ -400,6 +400,11 @@ void simulateEngine() {
 		e.cht[i] = (chtF[i] + chtAdd[i] + chtSwing[i] * sinf(2 * PI * s / (45 + 11 * i)) - 32) / 1.8;
 		e.hasEgt[i] = e.hasCht[i] = true;
 	}
+	if (engineScenario == SIM_COLD_START) {
+		for (int i = 0; i < 4; i++) {
+			e.egt[i] = e.cht[i] = 10 + i;	// 50 to 55 F: below both scales, so no highest-this-flight marks
+		}
+	}
 	if (engineScenario == SIM_FAILED_PROBE || engineScenario == SIM_MANY_CAUTIONS) {
 		e.hasCht[2] = false;		// CHT 3
 		e.failCht[2] = true;
@@ -639,7 +644,8 @@ void updateLean() {
  *    !e4   four alarms and a caution (more than the two annunciation lines)
  *    !e5   an alarm, a failed probe and two cautions
  *    !e6   nine annunciations, every kind (the alert list in two columns)
- *    !e7   a cold start: oil temperature LO and oil pressure HI (not failed)
+ *    !e7   a cold start: oil temperature LO and oil pressure HI (not failed),
+ *          cold cylinders, the highest-this-flight values cleared
  *    !h86.4   set the engine hours (to match the Blaze's); the next oil
  *             change is then due OIL_CHANGE_HOURS later (kept in flash
  *             only in a build without SIMULATE)
@@ -654,6 +660,7 @@ void engineDebugCommand(const char *line) {
 #ifdef SIMULATE
 	if (line[1] == 'e') {
 		engineScenario = (EngineScenario)constrain(atoi(line + 2), 0, (int)SIM_COLD_START);
+		if (engineScenario == SIM_COLD_START) resetExtremes();	// a cold start begins a new flight
 	}
 #endif
 }
