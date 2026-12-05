@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { engineView } from '../../support/engineView.mjs';
 
-export const VERSION = '1.0.0';
+export const VERSION = '1.0.1';
 
 // The server's facts (engine_data.py) for a healthy engine, in the server's units (bar, degrees C)
 function facts() {
@@ -65,4 +65,19 @@ test('no RDAC, or no engine facts from the server: NO ENGINE DATA and no values'
         assert.equal(v.oilP, null);
         assert.deepEqual(v.cht, [null, null, null, null]);
     }
+});
+
+test('an oil value past its sender\'s range: LO or HI, not failed; an older server without off_scale: none', () => {
+    const f = facts();
+    f.oil_t_c = 40.0;
+    f.oil_p_bar = 5.3;
+    f.off_scale = { oil_p: 'hi', oil_t: 'lo' };
+    const v = engineView(f, 22);
+    assert.equal(v.oilTOffScale, 'LO');
+    assert.equal(v.oilPOffScale, 'HI');
+    assert.equal(v.oilT, 104);
+    assert.equal(v.oilTFailed, false);
+    assert.deepEqual(v.alerts, []);
+    assert.equal(engineView(facts(), 22).oilTOffScale, null);
+    assert.equal(engineView(null, 22).oilPOffScale, null);
 });

@@ -1,6 +1,6 @@
 'use strict';
 
-export const VERSION = '1.0.11';
+export const VERSION = '1.0.12';
 
 import { Container, Graphics, TextStyle, Text } from './pixi.mjs';
 import { FAILURE_LOOK } from './failureLook.mjs';
@@ -13,7 +13,8 @@ import { FlashTimes } from './flashTimes.mjs';
  *
  * It draws from the server's engine facts ("engine" in the JSON,
  * engine_data.py), turned into what is shown by engineView.mjs: psi and
- * degrees F, dashes for a value that is missing, a red X over a failed
+ * degrees F, dashes for a value that is missing, LO or HI for an oil value
+ * past the end of its sender's range, a red X over a failed
  * sender, and the annunciations in the round display's order. A new alarm
  * annunciation flashes (filled) for a few seconds, then stays steady, like
  * the EFIS's annunciators; a caution that becomes an alarm flashes too
@@ -151,7 +152,7 @@ export const ENGINE_TEST_DATA = {
         egt: [72, 72, 72, 72], maxEgt: [72, 72, 72, 72],
         cht: [72, 72, 72, 72], maxCht: [72, 72, 72, 72],
         egtLevel: [0, 0, 0, 0], chtLevel: [0, 0, 0, 0],
-        oilP: 0, oilPLevel: 0, oilT: 72, oilTLevel: 0,
+        oilP: 0, oilPLevel: 0, oilT: 104, oilTLevel: 0, oilTOffScale: 'LO',     // cold oil: below its sender's range
         volts: 12.4, voltsLevel: 0, amps: -3, flightMinutes: 0, oat: 9,
         alerts: [],
     },
@@ -283,10 +284,12 @@ export class EngineDisplay {
         this.g.rect(ruleX, L.smallBoxTop, 1, L.cylNumberY + 12 - L.smallBoxTop).fill({ color: RULE_COLOUR });
 
         this._stripGauge(this.oilLeft, this.oilRight, L.oilPLineY, OILP_SCALE, engine.oilP, 'OIL P',
-                         engine.oilP == null ? DASHES : String(Math.round(engine.oilP)), 'PSI', engine.oilPLevel,
+                         engine.oilP == null ? DASHES : engine.oilPOffScale || String(Math.round(engine.oilP)), 'PSI',
+                         engine.oilPLevel,
                          engine.oilPFailed);
         this._stripGauge(this.oilLeft, this.oilRight, L.oilTLineY, OILT_SCALE, engine.oilT, 'OIL T',
-                         engine.oilT == null ? DASHES : String(Math.round(engine.oilT)), '°F', engine.oilTLevel,
+                         engine.oilT == null ? DASHES : engine.oilTOffScale || String(Math.round(engine.oilT)), '°F',
+                         engine.oilTLevel,
                          engine.oilTFailed);
         this._rule(L.ruleBottom);
 

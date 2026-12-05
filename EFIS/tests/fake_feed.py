@@ -16,7 +16,7 @@ screen orientation facts come from the real display_orientation.py with a preten
                                               (display_settings.py, kept in a temp file; /settings lists them)
 
 tests/page_shots.py drives a headless Chrome through the scenarios and saves a screenshot of each.
-VERSION 1.7.2"""
+VERSION 1.7.3"""
 import argparse
 import asyncio
 import copy
@@ -141,7 +141,7 @@ SCENARIOS = {
     "slow": lambda f: None, "taxi_9kt": lambda f: None, "pitot_marker": pitot, "static_marker": static, "race_gyro": lambda f: None, "race_pitot": lambda f: None,
     "oat_marker": oat, "gyro_marker": att, "efis_nodisplay": lambda f: None,
     "all_air_imu": lambda f: (airmod(f), imumod(f)),
-    "engine_alerts": lambda f: None, "engine_failed": lambda f: None, "engine_lost": lambda f: None,
+    "engine_alerts": lambda f: None, "engine_failed": lambda f: None, "engine_lost": lambda f: None, "engine_cold": lambda f: None,
 }
 
 
@@ -188,6 +188,7 @@ ENGINE_SCENARIOS = {
     "engine_alerts": {**ENGINE_CRUISE, "cht": [355, 434, 348, 364], "oil_p": 8, "oil_t": 233, "volts": 11.8},
     "engine_failed": {**ENGINE_CRUISE, "oil_t": None, "egt": [1290, 1323, 1310, None]},     # None: an open sender
     "engine_lost": None,                                                                     # no RDAC frames
+    "engine_cold": {**ENGINE_CRUISE, "oil_t": 50, "oil_p": 85},     # a cold start: oil T LO, oil P HI (not failed)
 }
 COLD_JUNCTION_C = 20
 
@@ -204,7 +205,7 @@ def engine_frames(values):
         def celsius(ohms):
             ln = math.log(ohms)
             return 1.0 / (k_a + k_b * ln + k_c * ln ** 3) - 273.15
-        low, high = 15.0, 400.0                     # the sender's resistance falls as it warms: halve the range
+        low, high = 15.0, 100000.0                  # the sender's resistance falls as it warms: halve the range
         for _ in range(60):
             mid = (low + high) / 2
             if celsius(mid) > (f - 32) / 1.8:

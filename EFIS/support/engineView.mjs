@@ -1,6 +1,6 @@
 'use strict';
 
-export const VERSION = '1.0.0';
+export const VERSION = '1.0.1';
 
 // The server's units to the ones shown
 const PSI_PER_BAR = 14.5038;
@@ -8,6 +8,8 @@ const PSI_PER_BAR = 14.5038;
 /*****************************************************************************
  * What the page shows, from the server's engine facts (engine_data.py) and the
  * OAT (degrees C, null when not valid). A value is null when it is missing.
+ * An oil value past the end of its sender's range is the end of the range, with
+ * 'LO' or 'HI' to show in place of the number (oilPOffScale, oilTOffScale).
  * The annunciations are in the round display's order (EngineDisplay.ino):
  * alarms, failed senders, cautions.
  * @param {object} facts "engine" from the server (null or undefined: none yet)
@@ -23,12 +25,14 @@ export function engineView(facts, oat) {
             egt: none, maxEgt: none, cht: none, maxCht: none, egtLevel: [0, 0, 0, 0], chtLevel: [0, 0, 0, 0],
             egtFailed: no, chtFailed: no,
             oilP: null, oilPLevel: 0, oilPFailed: false, oilT: null, oilTLevel: 0, oilTFailed: false,
+            oilPOffScale: null, oilTOffScale: null,
             volts: null, voltsLevel: 0, amps: null,
             flightMinutes: facts ? Math.floor(facts.running_s / 60) : 0, oat: oat,
             alerts: [{ text: 'NO ENGINE DATA', level: 2 }],
         };
     }
     const levels = facts.levels, failed = facts.failed;
+    const offScale = (name) => facts.off_scale && facts.off_scale[name] ? facts.off_scale[name].toUpperCase() : null;
     const alerts = [];
     const single = (level, name, wanted) => { if (level == wanted) alerts.push({ text: name, level: wanted }); };
     // a group (EGT or CHT): the name and the cylinders at this level, "CHT 2 3"
@@ -63,6 +67,7 @@ export function engineView(facts, oat) {
         oilP: facts.oil_p_bar == null ? null : Math.round(facts.oil_p_bar * PSI_PER_BAR), oilPLevel: levels.oil_p,
         oilPFailed: failed.oil_p,
         oilT: f(facts.oil_t_c), oilTLevel: levels.oil_t, oilTFailed: failed.oil_t,
+        oilPOffScale: offScale('oil_p'), oilTOffScale: offScale('oil_t'),
         volts: facts.volts == null ? null : Math.round(facts.volts * 10) / 10, voltsLevel: levels.volts,
         amps: facts.amps == null ? null : Math.round(facts.amps),
         flightMinutes: Math.floor(facts.running_s / 60), oat: oat,

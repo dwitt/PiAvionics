@@ -1,6 +1,6 @@
 """Tests for engine_data.py (standard library only; the table check needs PyYAML and is skipped without it):
     python3 -m unittest discover -s tests          (from the EFIS directory)"""
-VERSION = "1.0.1"
+VERSION = "1.0.2"
 
 import os
 import struct
@@ -55,17 +55,25 @@ class Feed:
 class TestConversions(unittest.TestCase):
     def test_bench_120_ohm(self):
         r = ed.sender_ohms(428, ed.OILP_PULLUP_OHM)
-        self.assertAlmostEqual(ed.oil_pressure_bar(r), 3.1, delta=0.1)      # the Blaze showed 45 psi
-        self.assertAlmostEqual(ed.oil_temp_c(120.0), 77.6, delta=0.2)
-        self.assertAlmostEqual(ed.oil_temp_c(36.5), 120.0, delta=0.1)
+        self.assertAlmostEqual(ed.oil_pressure_bar(r)[0], 3.1, delta=0.1)   # the Blaze showed 45 psi
+        self.assertAlmostEqual(ed.oil_temp_c(120.0)[0], 77.6, delta=0.2)
+        self.assertAlmostEqual(ed.oil_temp_c(36.5)[0], 120.0, delta=0.1)
 
     def test_open_shorted_and_past_range(self):
         self.assertIsNone(ed.sender_ohms(3908, 1000))
         self.assertIsNone(ed.sender_ohms(0, 1000))
-        self.assertEqual(ed.oil_pressure_bar(10.0), 0.0)
-        self.assertAlmostEqual(ed.oil_pressure_bar(184), 5.0, delta=0.1)
-        self.assertIsNone(ed.oil_pressure_bar(210))                     # two 420 ohm in parallel: past 5 bar
-        self.assertIsNone(ed.oil_temp_c(1000))                          # below 40 C
+        self.assertEqual(ed.oil_pressure_bar(10.0), (0.0, None))
+        self.assertAlmostEqual(ed.oil_pressure_bar(184)[0], 5.0, delta=0.1)
+        self.assertIsNone(ed.oil_pressure_bar(184)[1])
+        top = ed.OILP_RANGE_BAR[1] + ed.OILP_RANGE_MARGIN_BAR
+        self.assertEqual(ed.oil_pressure_bar(210), (top, "hi"))         # two 420 ohm in parallel: past 5 bar, HI
+        self.assertEqual(ed.oil_pressure_bar(250), (top, "hi"))
+        self.assertEqual(ed.oil_pressure_bar(251), (None, None))        # past the end stop: a bad connection
+        self.assertEqual(ed.oil_pressure_bar(None), (None, None))       # open or shorted
+        self.assertEqual(ed.oil_temp_c(1000), (40.0, "lo"))             # below 40 C: cold oil, LO
+        self.assertEqual(ed.oil_temp_c(23000), (40.0, "lo"))            # about -20 C
+        self.assertEqual(ed.oil_temp_c(10), (160.0, "hi"))              # above 160 C
+        self.assertEqual(ed.oil_temp_c(None), (None, None))
 
     def test_same_as_the_table(self):
         try:
@@ -172,6 +180,45 @@ class TestFailures(unittest.TestCase):
         self.assertTrue(f["data_fault"])                               # good again only after 10 s
         f = feed.run(6)
         self.assertFalse(f["data_fault"])
+
+    def test_cold_oil_is_lo_not_failed(self):
+        feed = Feed()
+        feed.run(11)
+        feed.frames[0x205] = analog(oil_t_raw=ohms_to_raw(4400, ed.OILT_PULLUP_OHM))     # about 0 C
+        f = feed.run(3)
+        self.assertEqual(f["oil_t_c"], 40.0)
+        self.assertEqual(f["off_scale"]["oil_t"], "lo")
+        self.assertFalse(f["failed"]["oil_t"])
+        self.assertFalse(f["data_fault"])
+        self.assertEqual(f["levels"]["oil_t"], 0)
+
+    def test_hot_oil_is_hi_and_an_alarm(self):
+        feed = Feed()
+        feed.run(11)
+        feed.frames[0x205] = analog(oil_t_raw=ohms_to_raw(10, ed.OILT_PULLUP_OHM))
+        f = feed.run(1)
+        self.assertEqual(f["off_scale"]["oil_t"], "hi")
+        self.assertFalse(f["failed"]["oil_t"])
+        self.assertEqual(f["levels"]["oil_t"], 2)
+
+    def test_high_oil_pressure_is_hi_without_an_alarm(self):
+        feed = Feed()
+        feed.run(11)
+        feed.frames[0x205] = analog(oil_p_raw=ohms_to_raw(210, ed.OILP_PULLUP_OHM))
+        f = feed.run(3)
+        self.assertEqual(f["off_scale"]["oil_p"], "hi")
+        self.assertFalse(f["failed"]["oil_p"])
+        self.assertFalse(f["data_fault"])
+        self.assertEqual(f["levels"]["oil_p"], 0)
+
+    def test_oil_pressure_past_the_end_stop_is_failed(self):
+        feed = Feed()
+        feed.run(11)
+        feed.frames[0x205] = analog(oil_p_raw=ohms_to_raw(400, ed.OILP_PULLUP_OHM))
+        f = feed.run(2)
+        self.assertIsNone(f["oil_p_bar"])
+        self.assertTrue(f["failed"]["oil_p"])
+        self.assertTrue(f["data_fault"])
 
     def test_open_thermocouple(self):
         feed = Feed()

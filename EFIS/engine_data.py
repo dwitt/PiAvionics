@@ -12,8 +12,14 @@ two agree:
   - Nothing alarms, and no sender counts as failed, for the first 10 s after start (the Blaze rule).
   - Each limit is a plain threshold. Getting worse is at once; a level is kept until the value is back inside
     its limit by a dead band, so a value sitting on a limit does not flicker.
-  - A sender that is open, shorted or past its range has no value and is "failed" at once (the red X). For the
-    ENGINE annunciation it must stay failed 1 s, and good again 10 s, so a loose one is not a new failure each time.
+  - An oil sender past the end of its range is not failed (David, 2026-12-05: a cold start must not show red X's):
+    its value is held at the end of the range and marked "lo" or "hi" (off_scale), and its limits are checked with
+    that value. Cold oil below 104 F is LO (no alarm); oil pressure above about 77 psi is HI (no alarm); oil
+    temperature above 320 F is HI (an alarm).
+  - A sender that is open or shorted (a broken or chafed wire), an oil pressure sender reading more than it can
+    (past its end stop: a bad connection), or a thermocouple outside -50 to 1100 C has no value and is "failed" at
+    once (the red X). For the ENGINE annunciation it must stay failed 1 s, and good again 10 s, so a loose one is
+    not a new failure each time.
   - Low oil pressure counts only with the engine running, once the RPM is known (until then always).
   - Running: by RPM once it is known, until then by oil pressure.
 Units are those of the table: bar, degrees C, volts, amps, inHg, rpm. The page converts to psi and F.
@@ -28,7 +34,7 @@ How it is used (aio_server.py):
 import math
 import struct
 
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 
 # -----------------------------------------------------------------------------
 # The RDAC frames (address 32: ID = 0x200 + type, Protocol/mgl_can_messages.yaml)
@@ -51,7 +57,8 @@ OILP_PULLUP_OHM = 1000
 OILT_PULLUP_OHM = 1500
 OILP_QUADRATIC = (-0.3682, 36.465, 10.648)     # VDO 5 bar: ohm = a p^2 + b p + c, p in bar
 OILP_RANGE_BAR = (0, 5)
-OILP_RANGE_MARGIN_BAR = 0.3                    # a little past 5 bar still reads; beyond is a failed sender
+OILP_RANGE_MARGIN_BAR = 0.3                    # a little past 5 bar still reads; beyond is HI
+OILP_FAILED_OHM = 250       # more than the sender can read (its end stop is about 190 to 200 ohm): a bad connection
 OILT_STEINHART_HART = (0.0015525513345798962, 0.00028091203795547765, -4.1934592032947954e-07)  # VDO 150 C
 OILT_RANGE_C = (40, 160)
 SUPPLY_COUNTS_PER_VOLT = 57.3758
@@ -96,27 +103,34 @@ def sender_ohms(raw, pullup_ohm):
 
 
 def oil_pressure_bar(ohms):
-    """VDO 5 bar sender. 0 below its zero resistance; None if open, shorted or past its range."""
-    if ohms is None:
-        return None
+    """VDO 5 bar sender: (bar, off_scale). 0 below its zero resistance; past the range (5 bar and a margin) the
+    end of the range and "hi"; (None, None) if open, shorted or past what the sender can read (a failed sender)."""
+    if ohms is None or ohms > OILP_FAILED_OHM:
+        return None, None
     a, b, c = OILP_QUADRATIC
     if ohms <= c:
-        return 0.0
+        return 0.0, None
+    top = OILP_RANGE_BAR[1] + OILP_RANGE_MARGIN_BAR
     disc = b * b - 4 * a * (c - ohms)
     if disc < 0:
-        return None
+        return top, "hi"        # past the top of the quadratic: far past the range
     p = (-b + math.sqrt(disc)) / (2 * a)
-    return None if p > OILP_RANGE_BAR[1] + OILP_RANGE_MARGIN_BAR else p
+    return (top, "hi") if p > top else (p, None)
 
 
 def oil_temp_c(ohms):
-    """VDO 150 C sender (Steinhart-Hart). None if open, shorted or outside 40 to 160 C."""
+    """VDO 150 C sender (Steinhart-Hart): (degrees C, off_scale). Outside 40 to 160 C the end of the range and
+    "lo" or "hi"; (None, None) if open or shorted (a failed sender)."""
     if ohms is None:
-        return None
+        return None, None
     a, b, c = OILT_STEINHART_HART
     ln = math.log(ohms)
     t = 1.0 / (a + b * ln + c * ln ** 3) - 273.15
-    return t if OILT_RANGE_C[0] <= t <= OILT_RANGE_C[1] else None
+    if t < OILT_RANGE_C[0]:
+        return float(OILT_RANGE_C[0]), "lo"
+    if t > OILT_RANGE_C[1]:
+        return float(OILT_RANGE_C[1]), "hi"
+    return t, None
 
 
 def alarm_level(value, limits, before):
@@ -178,7 +192,7 @@ class EngineData:
         """The engine values from the frames, and which senders have no value because they are bad."""
         v = {"rdac": self._fresh(ID_RPM_MAP, now, RDAC_LOST_S),
              "rpm": None, "map": None, "oil_p": None, "oil_t": None, "volts": None, "amps": None,
-             "egt": [None] * 4, "cht": [None] * 4}
+             "egt": [None] * 4, "cht": [None] * 4, "off_scale": {"oil_p": None, "oil_t": None}}
         bad = {"oil_p": False, "oil_t": False, "egt": [False] * 4, "cht": [False] * 4}
         if not v["rdac"]:
             return v, bad
@@ -195,8 +209,10 @@ class EngineData:
             v[group][i % 4] = c
             bad[group][i % 4] = c is None
         if self._fresh(ID_ANALOG, now, FRAME_TIMEOUT_S):
-            v["oil_t"] = oil_temp_c(sender_ohms(self._int16(ID_ANALOG, 0, False), OILT_PULLUP_OHM))
-            v["oil_p"] = oil_pressure_bar(sender_ohms(self._int16(ID_ANALOG, 2, False), OILP_PULLUP_OHM))
+            v["oil_t"], v["off_scale"]["oil_t"] = oil_temp_c(
+                sender_ohms(self._int16(ID_ANALOG, 0, False), OILT_PULLUP_OHM))
+            v["oil_p"], v["off_scale"]["oil_p"] = oil_pressure_bar(
+                sender_ohms(self._int16(ID_ANALOG, 2, False), OILP_PULLUP_OHM))
         bad["oil_t"] = v["oil_t"] is None
         bad["oil_p"] = v["oil_p"] is None
         if supply:
@@ -302,13 +318,14 @@ class EngineData:
             "map_inhg": v["map"],
             "oil_p_bar": v["oil_p"],
             "oil_t_c": v["oil_t"],
+            "off_scale": v["off_scale"],        # oil_p, oil_t: None, "lo" or "hi" (the value is the end of the range)
             "volts": v["volts"],
             "amps": v["amps"],
             "egt_c": v["egt"],
             "cht_c": v["cht"],
             "max_egt_c": list(self._max_egt),   # the highest this flight
             "max_cht_c": list(self._max_cht),
-            # the sender has no value because it is open, shorted or past its range (the red X); only with the RDAC heard
+            # the sender has no value because it is open or shorted (the red X); only with the RDAC heard
             "failed": {"oil_p": v["rdac"] and bad["oil_p"], "oil_t": v["rdac"] and bad["oil_t"],
                        "egt": [v["rdac"] and b for b in bad["egt"]], "cht": [v["rdac"] and b for b in bad["cht"]]},
             "levels": levels,                   # 0 normal, 1 caution, 2 alarm
