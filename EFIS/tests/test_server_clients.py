@@ -1,7 +1,7 @@
 """Tests of the multi-client websocket handling in aio_server.py (EFIS/docs/MULTI_CLIENT_PLAN.md).
 Needs the server's libraries, so it is skipped where they are missing. On the Pi:
     ~/EFIS/venv/bin/python -m unittest discover -s tests -v"""
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 
 import asyncio
 import json
@@ -41,8 +41,9 @@ class SlowSocket:
 @unittest.skipIf(srv is None, "aio_server cannot be imported here")
 class ClientTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        self.saved = (srv.JSON_UPDATE_RATE, srv.CLIENT_SEND_TIMEOUT, srv.MAX_VIEWERS)
+        self.saved = (srv.JSON_UPDATE_RATE, srv.CLIENT_SEND_TIMEOUT, srv.MAX_VIEWERS, srv.DISPLAY_SETTINGS_SAVE_DELAY)
         srv.JSON_UPDATE_RATE = 0.02
+        srv.DISPLAY_SETTINGS_SAVE_DELAY = 0.2
         srv.CLIENT_SEND_TIMEOUT = 0.3
         self.handler = TestResponse()
         self.handler.backlight = None               # never touch the real backlight
@@ -57,8 +58,18 @@ class ClientTests(unittest.IsolatedAsyncioTestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.orientation_file = os.path.join(self.tmp.name, "display_orientation.json")
         self.handler.orientation = srv.display_orientation.DisplayOrientation(fake_runner, self.orientation_file)
+        self.settings_file = os.path.join(self.tmp.name, "display_settings.json")
+        self.handler.display_settings = srv.display_settings.DisplaySettings(self.settings_file, log=lambda text: None)
+        self.saves = 0
+        real_save = self.handler.display_settings.save
+
+        def counted_save():
+            self.saves += 1
+            return real_save()
+        self.handler.display_settings.save = counted_save
         self.app = web.Application()
-        self.app.add_routes([web.get("/ws", self.handler.handler)])
+        self.app.add_routes([web.get("/ws", self.handler.handler),
+                             web.get("/display_settings", self.handler.get_display_settings)])
         self.server = TestServer(self.app)
         await self.server.start_server()
         self.session = aiohttp.ClientSession()
@@ -73,7 +84,7 @@ class ClientTests(unittest.IsolatedAsyncioTestCase):
         await self.session.close()
         await self.server.close()
         self.tmp.cleanup()
-        srv.JSON_UPDATE_RATE, srv.CLIENT_SEND_TIMEOUT, srv.MAX_VIEWERS = self.saved
+        srv.JSON_UPDATE_RATE, srv.CLIENT_SEND_TIMEOUT, srv.MAX_VIEWERS, srv.DISPLAY_SETTINGS_SAVE_DELAY = self.saved
 
     async def connect(self, role="controller"):
         return await self.session.ws_connect(self.server.make_url(f"/ws?as={role}"))
@@ -156,6 +167,57 @@ class ClientTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.data.clients, {"controller": 1, "viewers": 1})
         await a.close()
         await b.close()
+
+    # --- display settings (display_settings.py) ---
+
+    def saved_settings(self):
+        return srv.display_settings.load(self.settings_file)[0]
+
+    async def test_display_setting_is_used_at_once_and_saved_after_a_pause(self):
+        controller = await self.connect("controller")
+        await controller.send_str('json{"display_setting": {"name": "lower_display", "value": "engine"}}')
+        await asyncio.sleep(0.05)
+        self.assertEqual(self.handler.display_settings.settings["lower_display"], "engine")
+        self.assertFalse(os.path.exists(self.settings_file))       # not yet: waits for more changes
+        await asyncio.sleep(0.4)
+        self.assertEqual(self.saved_settings()["lower_display"], "engine")
+        await controller.close()
+
+    async def test_quick_changes_make_one_write_and_no_change_makes_none(self):
+        controller = await self.connect("controller")
+        for cue in ("ball", "trapezoid", "both", "ball"):
+            await controller.send_str("json" + json.dumps({"display_setting": {"name": "slip_cue", "value": cue}}))
+            await asyncio.sleep(0.05)
+        await asyncio.sleep(0.4)
+        self.assertEqual(self.saves, 1)
+        self.assertEqual(self.saved_settings()["slip_cue"], "ball")
+        await controller.send_str('json{"display_setting": {"name": "slip_cue", "value": "ball"}}')
+        await controller.send_str('json{"display_setting": {"name": "slip_cue", "value": "sideways"}}')
+        await asyncio.sleep(0.4)
+        self.assertEqual(self.saves, 1)
+        await controller.close()
+
+    async def test_cdi_scale_is_saved(self):
+        controller = await self.connect("controller")
+        await controller.send_str('json{"cdi_scale": 1.25}')
+        await asyncio.sleep(0.4)
+        self.assertEqual(self.data.controller_state["cdi_scale"], 1.25)
+        self.assertEqual(self.saved_settings()["cdi_scale"], 1.25)
+        await controller.close()
+
+    async def test_viewer_cannot_change_a_display_setting(self):
+        viewer = await self.connect("viewer")
+        await viewer.send_str('json{"display_setting": {"name": "lower_display", "value": "engine"}, "cdi_scale": 5}')
+        await asyncio.sleep(0.4)
+        self.assertEqual(self.handler.display_settings.settings["lower_display"], "hsi")
+        self.assertFalse(os.path.exists(self.settings_file))
+        await viewer.close()
+
+    async def test_the_page_reads_the_settings(self):
+        self.handler.display_settings.change("pfd_antialias", False)
+        async with self.session.get(self.server.make_url("/display_settings")) as response:
+            settings = await response.json()
+        self.assertEqual(settings, dict(srv.display_settings.DEFAULTS, pfd_antialias=False))
 
     async def test_viewer_commands_are_ignored(self):
         viewer = await self.connect("viewer")

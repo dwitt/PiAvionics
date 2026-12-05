@@ -28,6 +28,8 @@ rsync engine_data.py "$user"@"$destination_server":"$piefis_main_dir"engine_data
 rsync efis_heartbeat.py "$user"@"$destination_server":"$piefis_main_dir"efis_heartbeat.py
 rsync aircraft_settings.py "$user"@"$destination_server":"$piefis_main_dir"aircraft_settings.py
 # aircraft_settings.json (the airspeed limits) is never copied: it is kept on the Pi
+rsync display_settings.py "$user"@"$destination_server":"$piefis_main_dir"display_settings.py
+# display_settings.json (the Menu settings) is never copied either
 
 # Read the support files line by line
 while IFS= read -r line || [[ -n "$line" ]]; do

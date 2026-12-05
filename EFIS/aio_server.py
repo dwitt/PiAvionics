@@ -1,7 +1,7 @@
 """ Asynchronous I/O based webserver to handle page and websocket"""
 # pyright: reportMissingImports=false
 
-VERSION = "1.7.13"
+VERSION = "1.7.14"
 
 import asyncio
 import ipaddress
@@ -49,6 +49,7 @@ from flightplan import FlightPlan, compute_navigation
 import module_status
 import display_orientation
 import aircraft_settings
+import display_settings
 import efis_heartbeat
 import qnh_state
 import engine_data
@@ -126,7 +127,6 @@ KNOB_SLOW_READ_S = 0.2  # a knob read (position and button) taking longer than t
 KNOB_FAILS_TO_REPORT = 3  # this many failed or slow reads in a row are logged as "knob not answering"
 KNOB_RETRY_INTERVAL = 0.25  # seconds between tries while the knob is failing
 BRIGHTNESS_LOG_SETTLE_S = 2.0  # a brightness change is logged once it has not changed for this long
-CDI_SCALE_CHOICES_NM = (5.0, 1.25, 0.25)  # the fixed CDI scales the page may set (G5 / G3X VFR scales); else "auto"
 SEESAW_EXPECTED_PRODUCT_ID = 4991  # Expected product ID for seesaw encoder
 
 # =============================================================================
@@ -171,6 +171,7 @@ MARKER_INSTRUMENT = {
 ORIENTATION_UPDATE_PERIOD = 0.2  # seconds between display orientation checks (trial timeout)
 AIRCRAFT_SETTINGS_PERIOD = 2     # seconds between checks for a changed aircraft settings file
 PITCH_OFFSET_SAVE_DELAY = 3      # seconds after the last pitch offset change before it is written to the SD card
+DISPLAY_SETTINGS_SAVE_DELAY = 3  # seconds after the last display setting change before it is written to the SD card
 
 # Display clients (EFIS/docs/MULTI_CLIENT_PLAN.md). The page served to this computer's own browser
 # (the Pi's kiosk Chromium) is the controller: its commands are processed. Any other page is a
@@ -336,6 +337,8 @@ class MyWebSocketResponse:
         self._orientation_tasks = set()   # keeps the orientation commands from being garbage collected
         self.aircraft_settings = None     # aircraft_settings.AircraftSettings, set in main()
         self._pitch_offset_save = None    # the pending save of a pitch offset change (a task)
+        self.display_settings = None      # display_settings.DisplaySettings, set in main()
+        self._display_settings_save = None    # the pending save of a display setting change (a task)
         # Initialize backlight with error handling
         self.backlight = None
         self.last_brightness = None
@@ -524,10 +527,11 @@ class MyWebSocketResponse:
                 # The pilot's CDI scale ("auto", or a fixed full scale in NM), kept for reloads and viewer pages
                 cdi_scale = dict_object.get('cdi_scale', None)
                 if cdi_scale is not None and self.data is not None:
-                    if cdi_scale == 'auto' or cdi_scale in CDI_SCALE_CHOICES_NM:
+                    if cdi_scale == 'auto' or cdi_scale in display_settings.CDI_SCALE_CHOICES_NM:
                         previous = self.data.controller_state.get('cdi_scale', 'auto')
                         self.data.controller_state['cdi_scale'] = cdi_scale
                         print(f"CDI scale {previous} -> {cdi_scale} from the page", flush=True)
+                        self.change_display_setting('cdi_scale', cdi_scale, log=False)
 
                 # Process brightness if provided
                 brightness = dict_object.get('brightness', None)
@@ -607,6 +611,12 @@ class MyWebSocketResponse:
                         print(f"Pitch offset {previous:+.1f} -> {value:+.1f} deg from the page", flush=True)
                         self._schedule_pitch_offset_save()
 
+                # A display setting from the Menu or Maintenance rows (display_settings.py), used at once and saved
+                # a few seconds after the last change: {"display_setting": {"name": "lower_display", "value": "engine"}}
+                setting = dict_object.get('display_setting', None)
+                if isinstance(setting, dict):
+                    self.change_display_setting(setting.get('name'), setting.get('value'))
+
                 # New speeds from the Menu's Airspeed Limits or V-Speeds page (refused in the air):
                 # {"aircraft_settings": {"group": "airspeed" or "vspeeds", "speeds": {...}}, "request_id": n}
                 change = dict_object.get('aircraft_settings', None)
@@ -622,6 +632,41 @@ class MyWebSocketResponse:
             # If we didn't get valid JSON data, just ignore it
             if DEBUG:
                 print(f"Error decoding JSON message: {e}")
+
+    def change_display_setting(self, name, value, log=True):
+        """Take a new display setting from the controller page; the file is written DISPLAY_SETTINGS_SAVE_DELAY
+        after the last change (several quick presses make one write to the SD card)."""
+        if self.display_settings is None:
+            return
+        previous = self.display_settings.settings.get(name)
+        changed, problem = self.display_settings.change(name, value)
+        if problem:
+            print(f"Display setting {name} = {value!r} from the page refused: {problem}", flush=True)
+        elif changed:
+            if log:
+                print(f"Display setting {name} {previous} -> {value} from the page", flush=True)
+            self._schedule_display_settings_save()
+
+    def _schedule_display_settings_save(self):
+        if self._display_settings_save is not None:
+            self._display_settings_save.cancel()
+        self._display_settings_save = None
+        try:
+            self._display_settings_save = asyncio.get_running_loop().create_task(self._save_display_settings_later())
+        except RuntimeError:        # no running loop (not expected in the server)
+            pass
+
+    async def _save_display_settings_later(self):
+        await asyncio.sleep(DISPLAY_SETTINGS_SAVE_DELAY)
+        ok, reason = await asyncio.to_thread(self.display_settings.save)
+        print("Display settings " + ("saved" if ok else f"not saved: {reason}"), flush=True)
+
+    async def get_display_settings(self, request):
+        """The saved display settings for the Pi's own page, read before it makes its canvases (antialias can only
+        be chosen then). The defaults if the settings are not loaded yet."""
+        if self.display_settings is None:
+            return web.json_response(display_settings.defaults())
+        return web.json_response(self.display_settings.settings)
 
     def _schedule_pitch_offset_save(self):
         """Save the settings PITCH_OFFSET_SAVE_DELAY after the last pitch offset change (one write per adjustment,
@@ -729,7 +774,7 @@ class MyWebSocketResponse:
 # -----------------------------------------------------------------------------
 # --- handler = the response handler to be used for the websocket serve     ---
 # -----------------------------------------------------------------------------
-async def create_servers(websocket_handler):
+async def create_servers(websocket_handler, display_settings_handler):
     """Create web server to handle requests for both the web page and the
         websocket"""
 
@@ -754,7 +799,8 @@ async def create_servers(websocket_handler):
     # --- For /ws which is the web socket use the MyWebSocketResponse handler
     server.add_routes([web.get('/', get_index),
                        web.static('/support/','./support/'),
-                       web.get('/ws', websocket_handler)])
+                       web.get('/ws', websocket_handler),
+                       web.get('/display_settings', display_settings_handler)])
 
     # Create the application runner
     runner = web.AppRunner(server)
@@ -1841,7 +1887,7 @@ async def main():
     # --- Create the html and web socket servers and provide the web_socket
     # --- handler. Once the servers are started they will call
     # --- the MyWebSocketResponse.handler when ever a request comes in
-    await create_servers(web_socket_response.handler)
+    await create_servers(web_socket_response.handler, web_socket_response.get_display_settings)
 
     # -------------------------------------------------------------------------
     # --- create can bus interface
@@ -1880,6 +1926,11 @@ async def main():
     # Aircraft settings (airspeed limits) from aircraft_settings.json, or the defaults
     settings = aircraft_settings.AircraftSettings(log=lambda text: print(text, flush=True))
     web_socket_response.aircraft_settings = settings
+
+    # The Pi page's display settings (Menu and Maintenance rows, CDI scale) from display_settings.json, or the
+    # defaults; the CDI scale goes into controller_state so a reloaded page and the viewers start with it
+    web_socket_response.display_settings = display_settings.DisplaySettings(log=lambda text: print(text, flush=True))
+    avionics_data.controller_state = {'cdi_scale': web_socket_response.display_settings.settings['cdi_scale']}
 
     # -------------------------------------------------------------------------
     # --- create a dictionary to keep track of when CAN messages are
