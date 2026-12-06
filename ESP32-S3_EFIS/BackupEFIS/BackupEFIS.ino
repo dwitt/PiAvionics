@@ -63,7 +63,7 @@
 #include <Preferences.h>				// settings kept in the ESP32's flash (the pitch offset)
 #include "EngineTypes.h"			// types for the engine pages (EngineData.ino, EngineDisplay.ino)		// the rotary encoder (Adafruit seesaw encoder on the STEMMA QT port)
 
-#define VERSION "1.0.116"
+#define VERSION "1.0.117"
 
 /*****************************************************************************
  * Defines to help with debugging
@@ -322,19 +322,20 @@ static SemaphoreHandle_t bufferFreeSemaphore = NULL;
 // tape is darkened to half behind it), so a tick or number under a tag can
 // still be read, and the tags are drawn last, over the pointer box, so a
 // V-speed is never hidden behind it. 15 pixels high, so the tags for Vx and
-// Vy (4 knots, 15 pixels apart) just touch. The speeds are the Pi EFIS's
-// defaults (aircraft_settings.py, David's Sonex) until they can come over CAN.
+// Vy (4 knots, 15 pixels apart) just touch. The speeds below are the built-in
+// ones (the Pi EFIS's defaults, aircraft_settings.py, David's Sonex); the
+// EFIS's own come over CAN and are kept in the flash (Speeds.ino).
 #define VSPEED_TAG_HEIGHT	15
 #define VSPEED_TAG_POINT	5		// length of the point
 #define VSPEED_TAG_WIDTH	19		// from the point (at the edge of the circle) to the flag's right side
 struct VSpeed { char letter; int knots; };
-const VSpeed VSPEEDS[] = {
+VSpeed vspeeds[] = {		// in rising order of speed (Speeds.ino keeps them so)
 	{ 'R', 52 },		// rotation
 	{ 'G', 61 },		// best glide
 	{ 'X', 70 },		// best angle of climb
 	{ 'Y', 74 },		// best rate of climb
 };
-const int VSPEED_COUNT = sizeof(VSPEEDS) / sizeof(VSPEEDS[0]);
+const int VSPEED_COUNT = sizeof(vspeeds) / sizeof(vspeeds[0]);
 #define SPEED_LABEL_EVERY	20		// knots between labels
 
 #define SPEED_BOX_LEFT		(SIDE_POINTER_EDGE_GAP + SPEED_BOX_NOTCH)	// pointer box, left edge (the notch points left from here)
@@ -555,9 +556,9 @@ const int VSPEED_COUNT = sizeof(VSPEEDS) / sizeof(VSPEEDS[0]);
 
 /*****************************************************************************
  * Aircraft settings
- * The values that belong to the aircraft rather than to the display. They
- * are kept together here so they can later be loaded at start up (from the
- * board's flash, or sent by the Pi over CAN) instead of being built in.
+ * The values that belong to the aircraft rather than to the display. These
+ * are the built-in ones; the Pi EFIS sends its own over CAN and the display
+ * keeps the last ones in the flash (Speeds.ino).
  * The names match the Pi's aircraft_settings.py (EFIS folder).
  *****************************************************************************/
 struct AircraftSettings {
@@ -882,6 +883,8 @@ void setup() {
 	// The display mode shown last, and the engine hours (EngineData.ino)
 	displayMode = preferences.getUChar("displayMode", MODE_EFIS) == MODE_ENGINE ? MODE_ENGINE : MODE_EFIS;
 	loadEngineTimers();
+	// The speeds last received from the EFIS, if any (Speeds.ino)
+	loadSpeeds();
 
 	// The pitch ladder labels, drawn once with their outlines (see
 	// preparePitchLabels()), and the shaded slip ball
@@ -937,6 +940,7 @@ void loop() {
 	updateTrends();
 	readKnob();
 	qnhService();
+	speedsService();			// answers to the EFIS's request for the speeds (Speeds.ino)
 	updateAltitudeAlert();
 	savePitchOffset();
 	updateEngine();				// in both modes: the EFIS shows ENGINE for an engine alert
@@ -2074,9 +2078,9 @@ void drawAirspeedTape() {
 	// pointer box, where all of a tag fits in the tape window
 	//------------------------------------------------------------------------
 	for (int i = 0; i < VSPEED_COUNT; i++) {
-		int y = (int)lroundf(speedToY(VSPEEDS[i].knots));
+		int y = (int)lroundf(speedToY(vspeeds[i].knots));
 		if (y - VSPEED_TAG_HEIGHT / 2 >= SPEED_TAPE_TOP && y + VSPEED_TAG_HEIGHT / 2 <= SPEED_TAPE_BOTTOM) {
-			drawVSpeedTag(y, VSPEEDS[i].letter);
+			drawVSpeedTag(y, vspeeds[i].letter);
 		}
 	}
 }
@@ -4050,7 +4054,7 @@ void drawVSpeedList() {
 	canvas->setTextColor(rgb565(SETTING_COLOUR));
 	// highest speed first: the table is in rising order
 	for (int line = 0; line < VSPEED_COUNT; line++) {
-		const VSpeed &v = VSPEEDS[VSPEED_COUNT - 1 - line];
+		const VSpeed &v = vspeeds[VSPEED_COUNT - 1 - line];
 		char text[12];
 		snprintf(text, sizeof(text), "V%c %d", v.letter, v.knots);
 		int baseline = top + (line + 1) * lineHeight - 2;

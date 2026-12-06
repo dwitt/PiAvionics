@@ -47,6 +47,11 @@
   unless the knob is turned, to give the others time to speak. With nothing heard the QNH is 29.92 followed by ? (not set,
   and never sent). A ! after the value means the AIR module (0x2B) reports a different QNH for more than 2 s.
 
+  Speeds (PLAN.md item 28, Protocol/can_messages.yaml 0x460 to 0x467): the Pi EFIS sends the airspeed limits (0x460) and
+  the V-speeds (0x461), one byte each in knots. This display keeps the last sensible set of each in its flash (the EEPROM
+  sector), written only when a set differs from the one kept, and answers the EFIS's request (0x462) on 0x466 / 0x467 with
+  each set it has received. It does not show them yet. Until a set is received it holds none and answers nothing.
+
   Watchdog: the chip restarts if either core stops for WATCHDOG_MS. Core 0 feeds the watchdog, but only while core 1 is
   still looping, and an I2C transaction that gets no answer gives up after 25 ms instead of waiting for ever. A restart
   takes about 2 s; the QNH is taken again from the bus.
@@ -76,9 +81,10 @@
 #include <Wire.h>
 #include <Adafruit_LiquidCrystal.h>
 #include <Adafruit_seesaw.h>
+#include <EEPROM.h>
 #include "src/Adafruit_MCP2515/src/Adafruit_MCP2515.h"   // patched copy, see Sensors/Libraries/README.md
 
-#define VERSION "1.7.43"
+#define VERSION "1.7.44"
 
 const uint8_t LCD_COLS = 20;
 const uint8_t LCD_ROWS = 4;
@@ -98,6 +104,21 @@ const uint16_t ID_HEARTBEAT_FIRST = 0x700;           // 0x700 EFIS, 0x701 IMU, 0
 // MGL RDAC XF at CAN address 32: ID = 0x200 + message type (Protocol/mgl_can_messages.yaml). It has no heartbeat.
 const uint16_t ID_RDAC_TC_1_4 = 0x202, ID_RDAC_TC_5_8 = 0x203, ID_RDAC_ANALOG = 0x205, ID_RDAC_SUPPLY = 0x207, ID_RDAC_RPM_MAP = 0x208;
 const uint16_t ID_HEARTBEAT_BACKUP = 0x704;          // this display
+const uint16_t ID_SPEEDS_LIMITS = 0x460, ID_SPEEDS_VSPEEDS = 0x461, ID_SPEEDS_REQUEST = 0x462;   // from the EFIS
+const uint16_t ID_SPEEDS_LIMITS_ANSWER = 0x466, ID_SPEEDS_VSPEEDS_ANSWER = 0x467;               // this display's answers
+// The speeds record kept in the flash (the EEPROM sector, see speedsLoad): a mark, each set with a flag saying it was
+// received, and a checksum
+const uint8_t LIMITS_COUNT = 5, VSPEEDS_COUNT = 4;
+const uint8_t SPEEDS_WANT_LIMITS = 0x01, SPEEDS_WANT_VSPEEDS = 0x02;    // the request's bits
+const uint32_t SPEEDS_ANSWER_JITTER_MS = 50;
+const uint16_t SPEEDS_MARK = 0x5350;                                    // "SP"
+struct SpeedsRecord {
+  uint16_t mark;
+  uint8_t haveLimits, haveVSpeeds;
+  uint8_t limits[LIMITS_COUNT];       // Vso, Vs1, Vfe, Vno, Vne (kt)
+  uint8_t vspeeds[VSPEEDS_COUNT];     // Vr, Vx, Vy, Vg (kt)
+  uint8_t checksum;
+};
 const uint32_t HEARTBEAT_PERIOD_MS = 1000;
 const int16_t MARKER_INT16 = 0x7FFF;
 const int32_t MARKER_INT32 = 0x7FFFFFFF;
@@ -702,6 +723,96 @@ void qnhService(uint32_t now) {
   }
 }
 
+// --- Speeds from the EFIS, owned by core 0 ----------------------------------------------------------------------------
+
+SpeedsRecord speeds = {};
+uint8_t speedsWanted = 0;             // the sets the EFIS asked for, not answered yet
+uint32_t speedsAnswerAt = 0;
+
+uint8_t speedsChecksum(const SpeedsRecord &r) {
+  const uint8_t *b = (const uint8_t *)&r;
+  uint8_t sum = 0xA5;
+  for (size_t i = 0; i < offsetof(SpeedsRecord, checksum); i++) sum = (uint8_t)((sum << 1) | (sum >> 7)) ^ b[i];
+  return sum;
+}
+
+// The EFIS's checks (EFIS/aircraft_settings.py): every speed 1 to 255; Vso <= Vs1 < Vno < Vne and Vso < Vfe <= Vne
+bool limitsGood(const uint8_t *b) {
+  for (uint8_t i = 0; i < LIMITS_COUNT; i++) if (b[i] == 0) return false;
+  return b[0] <= b[1] && b[1] < b[3] && b[3] < b[4] && b[0] < b[2] && b[2] <= b[4];
+}
+
+bool vspeedsGood(const uint8_t *b) {
+  for (uint8_t i = 0; i < VSPEEDS_COUNT; i++) if (b[i] == 0) return false;
+  return true;
+}
+
+// At start up: the record from the flash, or nothing if it is missing or damaged
+void speedsLoad() {
+  EEPROM.begin(256);
+  SpeedsRecord r;
+  EEPROM.get(0, r);
+  if (r.mark == SPEEDS_MARK && r.checksum == speedsChecksum(r)) {
+    if (r.haveLimits && !limitsGood(r.limits)) r.haveLimits = 0;
+    if (r.haveVSpeeds && !vspeedsGood(r.vspeeds)) r.haveVSpeeds = 0;
+    speeds = r;
+  } else {
+    speeds = {};
+    speeds.mark = SPEEDS_MARK;
+  }
+  Serial.printf("Speeds: limits %s, V-speeds %s\n", speeds.haveLimits ? "kept" : "none", speeds.haveVSpeeds ? "kept" : "none");
+}
+
+// Write the record (a flash sector: core 1 pauses for a moment). Only when a set has changed.
+void speedsSave() {
+  speeds.checksum = speedsChecksum(speeds);
+  EEPROM.put(0, speeds);
+  EEPROM.commit();
+}
+
+void speedsHeard(uint16_t id, const uint8_t *b, uint32_t now) {
+  if (id == ID_SPEEDS_LIMITS) {
+    if (!limitsGood(b) || (speeds.haveLimits && memcmp(speeds.limits, b, LIMITS_COUNT) == 0)) return;
+    memcpy(speeds.limits, b, LIMITS_COUNT);
+    speeds.haveLimits = 1;
+    speedsSave();
+    Serial.printf("Speeds: limits from the EFIS saved: Vso %u Vs1 %u Vfe %u Vno %u Vne %u\n", b[0], b[1], b[2], b[3], b[4]);
+  } else if (id == ID_SPEEDS_VSPEEDS) {
+    if (!vspeedsGood(b) || (speeds.haveVSpeeds && memcmp(speeds.vspeeds, b, VSPEEDS_COUNT) == 0)) return;
+    memcpy(speeds.vspeeds, b, VSPEEDS_COUNT);
+    speeds.haveVSpeeds = 1;
+    speedsSave();
+    Serial.printf("Speeds: V-speeds from the EFIS saved: Vr %u Vx %u Vy %u Vg %u\n", b[0], b[1], b[2], b[3]);
+  } else if (id == ID_SPEEDS_REQUEST) {
+    const uint8_t held = (speeds.haveLimits ? SPEEDS_WANT_LIMITS : 0) | (speeds.haveVSpeeds ? SPEEDS_WANT_VSPEEDS : 0);
+    const uint8_t wanted = b[0] & held;
+    if (wanted != 0 && speedsWanted == 0) speedsAnswerAt = now + random(SPEEDS_ANSWER_JITTER_MS + 1);
+    speedsWanted |= wanted;
+  }
+}
+
+// Call every pass of loop() on core 0: send the answers that are due
+void speedsService(uint32_t now) {
+  if (speedsWanted == 0 || (int32_t)(now - speedsAnswerAt) < 0) return;
+  if (canUp) {
+    if (speedsWanted & SPEEDS_WANT_LIMITS) {
+      uint8_t frame[8] = {};
+      memcpy(frame, speeds.limits, LIMITS_COUNT);
+      can.beginPacket(ID_SPEEDS_LIMITS_ANSWER);
+      can.write(frame, 8);
+      can.endPacket();
+    }
+    if (speedsWanted & SPEEDS_WANT_VSPEEDS) {
+      uint8_t frame[8] = {};
+      memcpy(frame, speeds.vspeeds, VSPEEDS_COUNT);
+      can.beginPacket(ID_SPEEDS_VSPEEDS_ANSWER);
+      can.write(frame, 8);
+      can.endPacket();
+    }
+  }
+  speedsWanted = 0;
+}
+
 // --- Core 0: CAN receive ----------------------------------------------------------------------------------------------
 
 void storeSignal(Signal &sig, int32_t value, bool valid, uint32_t now) {
@@ -751,6 +862,8 @@ void canHandleFrame(uint16_t id, const uint8_t *b, uint32_t now) {
     qnhAirReport(b, now);
   } else if (id >= ID_QNH_FIRST && id <= ID_QNH_LAST) {
     qnhHeard(b, now);
+  } else if (id >= ID_SPEEDS_LIMITS && id <= ID_SPEEDS_REQUEST) {
+    speedsHeard(id, b, now);
   } else if (id == ID_RDAC_TC_1_4 || id == ID_RDAC_TC_5_8) {
     const int first = (id == ID_RDAC_TC_1_4) ? 0 : 4;
     for (int i = 0; i < 4; i++) storeSignal(sigTc[first + i], int16At(b, 2 * i), true, now);
@@ -812,6 +925,7 @@ void setup() {
   Serial.println(VERSION);
   if (rp2040.getResetReason() == RP2040::WDT_RESET) Serial.println("Restarted by the watchdog");
 
+  speedsLoad();
   canUp = can.begin(CAN_BAUDRATE);
   Serial.println(canUp ? "CAN bus OK" : "CAN bus (MCP2515) NOT FOUND, simulating");
   simulate = !canUp;
@@ -827,6 +941,7 @@ void loop() {
   }
   if (canUp) canPoll();
   qnhService(now);
+  speedsService(now);
   heartbeatService(now);
   if (now - core1Beat < WATCHDOG_MS / 2) rp2040.wdt_reset();   // not fed when core 1 has stopped
 }
