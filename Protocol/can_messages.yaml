@@ -22,7 +22,7 @@ schema_version: 1
 
 protocol:
   name: PiAvionics CAN
-  version: 0.3.1
+  version: 0.3.2
   last_reviewed: 2026-10-21
   bitrate: 250000
   identifier: Standard 11-bit
@@ -736,6 +736,140 @@ messages:
     code:
       sender: "Backup_Display.ino heartbeatService"
       receiver: "not written yet (aio_server.py)"
+
+  # ---------------------------------------------------------------------------
+  # Aircraft speeds shared on the bus, block 0x460 to 0x467 (PLAN.md item 28, decided 2026-12-05/06).
+  # In the free range above every MGL ID, so they never delay flight data.
+  # ---------------------------------------------------------------------------
+  - id: 0x460
+    name: SPEEDS_LIMITS
+    title: Airspeed limits from the Pi EFIS (the speed tape's colours)
+    sender: efis
+    receivers: [round_efis, backup]
+    period_ms: 10000
+    period_note: "Sent at once when the speeds change on the EFIS, then every 10 s; not sent while the EFIS has no saved limits of its own"
+    dlc: 8
+    status: planned
+    fields: &speeds_limits_fields
+      - {bytes: "0", name: vso, type: uint8, unit: kt, desc: "Stall, landing configuration: bottom of the white strip, top of the low speed red"}
+      - {bytes: "1", name: vs1, type: uint8, unit: kt, desc: "Stall, clean: bottom of the green strip"}
+      - {bytes: "2", name: vfe, type: uint8, unit: kt, desc: "Maximum flap extended: top of the white strip"}
+      - {bytes: "3", name: vno, type: uint8, unit: kt, desc: "Maximum structural cruising: green to yellow"}
+      - {bytes: "4", name: vne, type: uint8, unit: kt, desc: "Never exceed: red above it"}
+      - {bytes: "5-7", name: reserved, type: uint8, desc: "Always 0"}
+    notes:
+      - >
+        Speeds block 0x460 to 0x467. The EFIS is the only place the speeds are edited (the Menu, on the ground only,
+        EFIS/aircraft_settings.py). Every speed is indicated knots, 1 to 255. The EFIS sends 0x460 and 0x461 together.
+      - >
+        Rules. (1) Send: the EFIS sends both at once when a speed changes and then every 10 s. (2) Keep: a display
+        that receives a sensible set different from its saved copy uses it at once and saves it in its flash; a set
+        equal to its copy writes nothing. (3) Check: a receiver ignores a set that fails the EFIS's checks
+        (every speed 1 to 255; vso <= vs1 < vno < vne; vso < vfe <= vne). (4) Never invent: the EFIS sends only
+        speeds a person saved or that it took back from the bus (0x462); its built-in defaults are never sent, so they
+        cannot overwrite the displays' copies. (5) A display starts with its saved copy, or its built-in defaults if
+        it has never received one.
+    code:
+      sender: "aio_server.py (speeds_can.py), not written yet"
+      receiver: "BackupEFIS, Backup_Display: not written yet"
+
+  # ---------------------------------------------------------------------------
+  - id: 0x461
+    name: SPEEDS_VSPEEDS
+    title: V-speeds from the Pi EFIS (the speed tape's tags)
+    sender: efis
+    receivers: [round_efis, backup]
+    period_ms: 10000
+    period_note: "Sent with 0x460: at once on a change, then every 10 s"
+    dlc: 8
+    status: planned
+    fields: &speeds_vspeeds_fields
+      - {bytes: "0", name: vr, type: uint8, unit: kt, desc: "Rotation"}
+      - {bytes: "1", name: vx, type: uint8, unit: kt, desc: "Best angle of climb"}
+      - {bytes: "2", name: vy, type: uint8, unit: kt, desc: "Best rate of climb"}
+      - {bytes: "3", name: vg, type: uint8, unit: kt, desc: "Best glide"}
+      - {bytes: "4-7", name: reserved, type: uint8, desc: "Always 0"}
+    notes:
+      - >
+        The rules of 0x460 apply. Check: every speed 1 to 255 (no order between them).
+
+  # ---------------------------------------------------------------------------
+  - id: 0x462
+    name: SPEEDS_REQUEST
+    title: The Pi EFIS asks for the displays' copies of the speeds
+    sender: efis
+    receivers: [round_efis, backup]
+    period_ms: 5000
+    period_note: "Only while the EFIS has no saved copy of a group (its file is missing or damaged): every 5 s until it has one"
+    dlc: 8
+    status: planned
+    fields:
+      - {bytes: "0", name: wanted, type: uint8, desc: "Bit 0 the limits (0x460 layout), bit 1 the V-speeds (0x461 layout)"}
+      - {bytes: "1-7", name: reserved, type: uint8, desc: "Always 0"}
+    notes:
+      - >
+        A display answers within about 100 ms (a random delay of 0 to 50 ms) on its own IDs, with each wanted group it
+        has received from the EFIS. A display that has only its built-in defaults stays silent. Each display has its
+        own answer IDs, so two answers never collide on one ID.
+      - >
+        The EFIS takes the first sensible answer for each group, saves it in aircraft_settings.json and then sends it
+        on 0x460 / 0x461 as usual.
+
+  # ---------------------------------------------------------------------------
+  - id: 0x464
+    name: SPEEDS_LIMITS_ROUND
+    title: The round display's copy of the airspeed limits
+    sender: round_efis
+    receivers: [efis]
+    period_ms: null
+    period_note: "Only in answer to 0x462"
+    dlc: 8
+    status: planned
+    fields: *speeds_limits_fields
+    notes:
+      - Same layout as 0x460.
+
+  # ---------------------------------------------------------------------------
+  - id: 0x465
+    name: SPEEDS_VSPEEDS_ROUND
+    title: The round display's copy of the V-speeds
+    sender: round_efis
+    receivers: [efis]
+    period_ms: null
+    period_note: "Only in answer to 0x462"
+    dlc: 8
+    status: planned
+    fields: *speeds_vspeeds_fields
+    notes:
+      - Same layout as 0x461.
+
+  # ---------------------------------------------------------------------------
+  - id: 0x466
+    name: SPEEDS_LIMITS_BACKUP
+    title: The backup display's copy of the airspeed limits
+    sender: backup
+    receivers: [efis]
+    period_ms: null
+    period_note: "Only in answer to 0x462"
+    dlc: 8
+    status: planned
+    fields: *speeds_limits_fields
+    notes:
+      - Same layout as 0x460.
+
+  # ---------------------------------------------------------------------------
+  - id: 0x467
+    name: SPEEDS_VSPEEDS_BACKUP
+    title: The backup display's copy of the V-speeds
+    sender: backup
+    receivers: [efis]
+    period_ms: null
+    period_note: "Only in answer to 0x462"
+    dlc: 8
+    status: planned
+    fields: *speeds_vspeeds_fields
+    notes:
+      - Same layout as 0x461. The backup display keeps the speeds but does not show them yet.
 
 # IDs that code refers to but which carry no CAN traffic
 reserved_ids:

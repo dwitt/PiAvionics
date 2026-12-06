@@ -2,7 +2,7 @@
 
 > **Generated file. Do not edit.** Edit `Protocol/can_messages.yaml` and run `Protocol/.venv/bin/python Protocol/generate_can_docs.py`.
 
-Version 0.3.1 · reviewed 2026-10-21
+Version 0.3.2 · reviewed 2026-10-21
 
 Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares the QNH with the AIR module and the other displays, and sends its own heartbeat (0x700). There are no addressed commands yet (see ISSUES.md issue 9).
 
@@ -56,6 +56,13 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 | `0x081` | [MAG_X](#0x081-mag_x) | IMU / AHRS module | Pi EFIS | — | 4 | 🔘 Reserved |
 | `0x082` | [MAG_Y](#0x082-mag_y) | IMU / AHRS module | Pi EFIS | — | 4 | 🔘 Reserved |
 | `0x083` | [MAG_Z](#0x083-mag_z) | IMU / AHRS module | Pi EFIS | — | 4 | 🔘 Reserved |
+| `0x460` | [SPEEDS_LIMITS](#0x460-speeds_limits) | Pi EFIS | Round backup EFIS, Backup display | 10 s | 8 | ⚪ Planned |
+| `0x461` | [SPEEDS_VSPEEDS](#0x461-speeds_vspeeds) | Pi EFIS | Round backup EFIS, Backup display | 10 s | 8 | ⚪ Planned |
+| `0x462` | [SPEEDS_REQUEST](#0x462-speeds_request) | Pi EFIS | Round backup EFIS, Backup display | 5 s | 8 | ⚪ Planned |
+| `0x464` | [SPEEDS_LIMITS_ROUND](#0x464-speeds_limits_round) | Round backup EFIS | Pi EFIS | — | 8 | ⚪ Planned |
+| `0x465` | [SPEEDS_VSPEEDS_ROUND](#0x465-speeds_vspeeds_round) | Round backup EFIS | Pi EFIS | — | 8 | ⚪ Planned |
+| `0x466` | [SPEEDS_LIMITS_BACKUP](#0x466-speeds_limits_backup) | Backup display | Pi EFIS | — | 8 | ⚪ Planned |
+| `0x467` | [SPEEDS_VSPEEDS_BACKUP](#0x467-speeds_vspeeds_backup) | Backup display | Pi EFIS | — | 8 | ⚪ Planned |
 | `0x700` | [EFIS_HEARTBEAT](#0x700-efis_heartbeat) | Pi EFIS | Backup display | 1 s | 8 | ✅ Active |
 | `0x701` | [IMU_HEARTBEAT](#0x701-imu_heartbeat) | IMU / AHRS module | Pi EFIS, Backup display | 1 s | 8 | 🟡 Partial |
 | `0x702` | [AIR_HEARTBEAT](#0x702-air_heartbeat) | AIR module | Pi EFIS, Backup display | 1 s | 8 | 🟡 Partial |
@@ -770,6 +777,223 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 **Notes**
 
 - See 0x81.
+
+### 0x460 SPEEDS_LIMITS
+
+**Airspeed limits from the Pi EFIS (the speed tape's colours)**
+
+| | |
+|---|---|
+| Sent by | Pi EFIS |
+| Received by | Round backup EFIS, Backup display |
+| Rate | 10 s (Sent at once when the speeds change on the EFIS, then every 10 s; not sent while the EFIS has no saved limits of its own) |
+| Data length | 8 bytes |
+| Status | ⚪ Planned |
+
+| Bytes | Field | Type | Unit | Description |
+|:-----:|-------|------|------|-------------|
+| 0 | `vso` | uint8 | kt | Stall, landing configuration: bottom of the white strip, top of the low speed red |
+| 1 | `vs1` | uint8 | kt | Stall, clean: bottom of the green strip |
+| 2 | `vfe` | uint8 | kt | Maximum flap extended: top of the white strip |
+| 3 | `vno` | uint8 | kt | Maximum structural cruising: green to yellow |
+| 4 | `vne` | uint8 | kt | Never exceed: red above it |
+| 5-7 | `reserved` | uint8 |  | Always 0 |
+
+**Byte layout**
+
+| Byte | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+|------|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| Field | `vso` | `vs1` | `vfe` | `vno` | `vne` | `reserved` (1/3) | `reserved` (2/3) | `reserved` (3/3) |
+
+**Notes**
+
+- Speeds block 0x460 to 0x467. The EFIS is the only place the speeds are edited (the Menu, on the ground only, EFIS/aircraft_settings.py). Every speed is indicated knots, 1 to 255. The EFIS sends 0x460 and 0x461 together.
+- Rules. (1) Send: the EFIS sends both at once when a speed changes and then every 10 s. (2) Keep: a display that receives a sensible set different from its saved copy uses it at once and saves it in its flash; a set equal to its copy writes nothing. (3) Check: a receiver ignores a set that fails the EFIS's checks (every speed 1 to 255; vso <= vs1 < vno < vne; vso < vfe <= vne). (4) Never invent: the EFIS sends only speeds a person saved or that it took back from the bus (0x462); its built-in defaults are never sent, so they cannot overwrite the displays' copies. (5) A display starts with its saved copy, or its built-in defaults if it has never received one.
+
+**Code**
+
+- Sender: aio_server.py (speeds_can.py), not written yet
+- Receiver: BackupEFIS, Backup_Display: not written yet
+
+### 0x461 SPEEDS_VSPEEDS
+
+**V-speeds from the Pi EFIS (the speed tape's tags)**
+
+| | |
+|---|---|
+| Sent by | Pi EFIS |
+| Received by | Round backup EFIS, Backup display |
+| Rate | 10 s (Sent with 0x460: at once on a change, then every 10 s) |
+| Data length | 8 bytes |
+| Status | ⚪ Planned |
+
+| Bytes | Field | Type | Unit | Description |
+|:-----:|-------|------|------|-------------|
+| 0 | `vr` | uint8 | kt | Rotation |
+| 1 | `vx` | uint8 | kt | Best angle of climb |
+| 2 | `vy` | uint8 | kt | Best rate of climb |
+| 3 | `vg` | uint8 | kt | Best glide |
+| 4-7 | `reserved` | uint8 |  | Always 0 |
+
+**Byte layout**
+
+| Byte | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+|------|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| Field | `vr` | `vx` | `vy` | `vg` | `reserved` (1/4) | `reserved` (2/4) | `reserved` (3/4) | `reserved` (4/4) |
+
+**Notes**
+
+- The rules of 0x460 apply. Check: every speed 1 to 255 (no order between them).
+
+### 0x462 SPEEDS_REQUEST
+
+**The Pi EFIS asks for the displays' copies of the speeds**
+
+| | |
+|---|---|
+| Sent by | Pi EFIS |
+| Received by | Round backup EFIS, Backup display |
+| Rate | 5 s (Only while the EFIS has no saved copy of a group (its file is missing or damaged): every 5 s until it has one) |
+| Data length | 8 bytes |
+| Status | ⚪ Planned |
+
+| Bytes | Field | Type | Unit | Description |
+|:-----:|-------|------|------|-------------|
+| 0 | `wanted` | uint8 |  | Bit 0 the limits (0x460 layout), bit 1 the V-speeds (0x461 layout) |
+| 1-7 | `reserved` | uint8 |  | Always 0 |
+
+**Byte layout**
+
+| Byte | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+|------|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| Field | `wanted` | `reserved` (1/7) | `reserved` (2/7) | `reserved` (3/7) | `reserved` (4/7) | `reserved` (5/7) | `reserved` (6/7) | `reserved` (7/7) |
+
+**Notes**
+
+- A display answers within about 100 ms (a random delay of 0 to 50 ms) on its own IDs, with each wanted group it has received from the EFIS. A display that has only its built-in defaults stays silent. Each display has its own answer IDs, so two answers never collide on one ID.
+- The EFIS takes the first sensible answer for each group, saves it in aircraft_settings.json and then sends it on 0x460 / 0x461 as usual.
+
+### 0x464 SPEEDS_LIMITS_ROUND
+
+**The round display's copy of the airspeed limits**
+
+| | |
+|---|---|
+| Sent by | Round backup EFIS |
+| Received by | Pi EFIS |
+| Rate | Only in answer to 0x462 |
+| Data length | 8 bytes |
+| Status | ⚪ Planned |
+
+| Bytes | Field | Type | Unit | Description |
+|:-----:|-------|------|------|-------------|
+| 0 | `vso` | uint8 | kt | Stall, landing configuration: bottom of the white strip, top of the low speed red |
+| 1 | `vs1` | uint8 | kt | Stall, clean: bottom of the green strip |
+| 2 | `vfe` | uint8 | kt | Maximum flap extended: top of the white strip |
+| 3 | `vno` | uint8 | kt | Maximum structural cruising: green to yellow |
+| 4 | `vne` | uint8 | kt | Never exceed: red above it |
+| 5-7 | `reserved` | uint8 |  | Always 0 |
+
+**Byte layout**
+
+| Byte | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+|------|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| Field | `vso` | `vs1` | `vfe` | `vno` | `vne` | `reserved` (1/3) | `reserved` (2/3) | `reserved` (3/3) |
+
+**Notes**
+
+- Same layout as 0x460.
+
+### 0x465 SPEEDS_VSPEEDS_ROUND
+
+**The round display's copy of the V-speeds**
+
+| | |
+|---|---|
+| Sent by | Round backup EFIS |
+| Received by | Pi EFIS |
+| Rate | Only in answer to 0x462 |
+| Data length | 8 bytes |
+| Status | ⚪ Planned |
+
+| Bytes | Field | Type | Unit | Description |
+|:-----:|-------|------|------|-------------|
+| 0 | `vr` | uint8 | kt | Rotation |
+| 1 | `vx` | uint8 | kt | Best angle of climb |
+| 2 | `vy` | uint8 | kt | Best rate of climb |
+| 3 | `vg` | uint8 | kt | Best glide |
+| 4-7 | `reserved` | uint8 |  | Always 0 |
+
+**Byte layout**
+
+| Byte | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+|------|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| Field | `vr` | `vx` | `vy` | `vg` | `reserved` (1/4) | `reserved` (2/4) | `reserved` (3/4) | `reserved` (4/4) |
+
+**Notes**
+
+- Same layout as 0x461.
+
+### 0x466 SPEEDS_LIMITS_BACKUP
+
+**The backup display's copy of the airspeed limits**
+
+| | |
+|---|---|
+| Sent by | Backup display |
+| Received by | Pi EFIS |
+| Rate | Only in answer to 0x462 |
+| Data length | 8 bytes |
+| Status | ⚪ Planned |
+
+| Bytes | Field | Type | Unit | Description |
+|:-----:|-------|------|------|-------------|
+| 0 | `vso` | uint8 | kt | Stall, landing configuration: bottom of the white strip, top of the low speed red |
+| 1 | `vs1` | uint8 | kt | Stall, clean: bottom of the green strip |
+| 2 | `vfe` | uint8 | kt | Maximum flap extended: top of the white strip |
+| 3 | `vno` | uint8 | kt | Maximum structural cruising: green to yellow |
+| 4 | `vne` | uint8 | kt | Never exceed: red above it |
+| 5-7 | `reserved` | uint8 |  | Always 0 |
+
+**Byte layout**
+
+| Byte | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+|------|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| Field | `vso` | `vs1` | `vfe` | `vno` | `vne` | `reserved` (1/3) | `reserved` (2/3) | `reserved` (3/3) |
+
+**Notes**
+
+- Same layout as 0x460.
+
+### 0x467 SPEEDS_VSPEEDS_BACKUP
+
+**The backup display's copy of the V-speeds**
+
+| | |
+|---|---|
+| Sent by | Backup display |
+| Received by | Pi EFIS |
+| Rate | Only in answer to 0x462 |
+| Data length | 8 bytes |
+| Status | ⚪ Planned |
+
+| Bytes | Field | Type | Unit | Description |
+|:-----:|-------|------|------|-------------|
+| 0 | `vr` | uint8 | kt | Rotation |
+| 1 | `vx` | uint8 | kt | Best angle of climb |
+| 2 | `vy` | uint8 | kt | Best rate of climb |
+| 3 | `vg` | uint8 | kt | Best glide |
+| 4-7 | `reserved` | uint8 |  | Always 0 |
+
+**Byte layout**
+
+| Byte | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+|------|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| Field | `vr` | `vx` | `vy` | `vg` | `reserved` (1/4) | `reserved` (2/4) | `reserved` (3/4) | `reserved` (4/4) |
+
+**Notes**
+
+- Same layout as 0x461. The backup display keeps the speeds but does not show them yet.
 
 ### 0x700 EFIS_HEARTBEAT
 

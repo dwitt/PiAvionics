@@ -32,6 +32,13 @@ MGL splits an ID into a device address (upper 7 bits) and a message type (lower 
 | `0x081` | MAG_X | 8 | 1 | ⚠️ Reserved: Host / EFIS address space, no current use |
 | `0x082` | MAG_Y | 8 | 2 | ⚠️ Reserved: Host / EFIS address space, no current use |
 | `0x083` | MAG_Z | 8 | 3 | ⚠️ Reserved: Host / EFIS address space, no current use |
+| `0x460` | SPEEDS_LIMITS | 70 | 0 | ✅ Not used by MGL |
+| `0x461` | SPEEDS_VSPEEDS | 70 | 1 | ✅ Not used by MGL |
+| `0x462` | SPEEDS_REQUEST | 70 | 2 | ✅ Not used by MGL |
+| `0x464` | SPEEDS_LIMITS_ROUND | 70 | 4 | ✅ Not used by MGL |
+| `0x465` | SPEEDS_VSPEEDS_ROUND | 70 | 5 | ✅ Not used by MGL |
+| `0x466` | SPEEDS_LIMITS_BACKUP | 70 | 6 | ✅ Not used by MGL |
+| `0x467` | SPEEDS_VSPEEDS_BACKUP | 70 | 7 | ✅ Not used by MGL |
 | `0x700` | EFIS_HEARTBEAT | 112 | 0 | ✅ Not used by MGL |
 | `0x701` | IMU_HEARTBEAT | 112 | 1 | ✅ Not used by MGL |
 | `0x702` | AIR_HEARTBEAT | 112 | 2 | ✅ Not used by MGL |
@@ -63,7 +70,7 @@ MGL splits an ID into a device address (upper 7 bits) and a message type (lower 
 | `0x440`–`0x45F` | 68–69 | External MGL autopilot |
 | `0x460`–`0x7FF` | 70–127 | **Free.** Not used by MGL |
 
-PiAvionics IDs currently in use: `0x023`, `0x028`, `0x029`, `0x02A`, `0x02B`, `0x02C`, `0x02D`, `0x02E`, `0x02F`, `0x032`, `0x048`, `0x049`, `0x051`, `0x052`, `0x053`, `0x063`, `0x064`, `0x065`, `0x066`, `0x081`, `0x082`, `0x083`, `0x700`, `0x701`, `0x702`, `0x703`, `0x704`.
+PiAvionics IDs currently in use: `0x023`, `0x028`, `0x029`, `0x02A`, `0x02B`, `0x02C`, `0x02D`, `0x02E`, `0x02F`, `0x032`, `0x048`, `0x049`, `0x051`, `0x052`, `0x053`, `0x063`, `0x064`, `0x065`, `0x066`, `0x081`, `0x082`, `0x083`, `0x460`, `0x461`, `0x462`, `0x464`, `0x465`, `0x466`, `0x467`, `0x700`, `0x701`, `0x702`, `0x703`, `0x704`.
 
 ## Estimated bus load
 
