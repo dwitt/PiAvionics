@@ -1,7 +1,7 @@
 """Runs the real aio_server handlers and receive loop with a fake CAN reader.
 Needs the server's own libraries (aiohttp, python-can, ...), so it is skipped where they are not
 installed (for example on the Mac) and is run on the Pi:  python3 -m unittest discover -s tests -v"""
-VERSION = "1.7.2"
+VERSION = "1.7.3"
 
 import asyncio
 import contextlib
@@ -565,6 +565,61 @@ class ServerGlueTests(unittest.TestCase):
         asyncio.run(run_briefly())
         self.assertIsNotNone(self.data.valid)
         self.assertIsNotNone(self.data.data_lost)
+
+
+@unittest.skipIf(srv is None, "aio_server cannot be imported here")
+class TestShareSpeeds(unittest.TestCase):
+    """The speeds shared on CAN (0x460 to 0x467, speeds_can.py) through the real receive loop and task."""
+
+    def setUp(self):
+        import tempfile
+        self.dir = tempfile.TemporaryDirectory()
+        self.path = os.path.join(self.dir.name, "aircraft_settings.json")
+        self.data = srv.AvionicsData()
+        self.lines = []
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def run_task(self, bus, settings, seconds=0.12):
+        saved = srv.SPEEDS_SERVICE_PERIOD
+        srv.SPEEDS_SERVICE_PERIOD = 0.02
+
+        async def run_briefly():
+            task = asyncio.create_task(srv.share_speeds(self.data, bus, settings))
+            await asyncio.sleep(seconds)
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+        try:
+            asyncio.run(run_briefly())
+        finally:
+            srv.SPEEDS_SERVICE_PERIOD = saved
+
+    def test_saved_speeds_are_sent_once_not_every_pass(self):
+        with open(self.path, "w") as f:
+            json.dump({"airspeed": {"vso": 35, "vs1": 40, "vfe": 87, "vno": 108, "vne": 171},
+                       "vspeeds": {"vr": 52, "vx": 70, "vy": 74, "vg": 61}}, f)
+        settings = srv.aircraft_settings.AircraftSettings(self.path, log=self.lines.append)
+        bus = FakeBus()
+        self.run_task(bus, settings)
+        self.assertEqual([(i, p) for i, p, _ in bus.sent],
+                         [(0x460, bytes([35, 40, 87, 108, 171, 0, 0, 0])), (0x461, bytes([52, 70, 74, 61, 0, 0, 0, 0]))])
+
+    def test_no_file_asks_and_takes_a_display_copy(self):
+        settings = srv.aircraft_settings.AircraftSettings(self.path, log=self.lines.append)
+        bus = FakeBus()
+        self.run_task(bus, settings)
+        self.assertEqual([i for i, _, _ in bus.sent], [0x462])                 # no defaults sent, only the request
+        run_loop(self.data, {}, [FakeMsg(0x465, bytes([50, 68, 72, 60, 0, 0, 0, 0]))])
+        bus = FakeBus()
+        self.run_task(bus, settings)
+        self.assertEqual(settings.settings["vspeeds"], {"vr": 50, "vx": 68, "vy": 72, "vg": 60})
+        self.assertEqual(settings.saved_groups, {"vspeeds", "attitude"})
+        self.assertIn((0x461, bytes([50, 68, 72, 60, 0, 0, 0, 0])), [(i, p) for i, p, _ in bus.sent])
+        self.assertNotIn(0x460, [i for i, _, _ in bus.sent])                   # the limits are still wanted
 
 
 @unittest.skipIf(srv is None, "aio_server cannot be imported here")

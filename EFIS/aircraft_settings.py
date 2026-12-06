@@ -12,13 +12,17 @@ from half a set of speeds; a file that cannot be read gives the defaults for eve
      "vspeeds": {"vr": 52, "vx": 70, "vy": 74, "vg": 61},
      "attitude": {"pitch_offset": 0.0}}
 
+The speeds are shared on CAN (speeds_can.py, Protocol/can_messages.yaml 0x460 to 0x467): the EFIS sends only a group
+that came from this file, never its defaults, and asks the displays for a copy of a group that is missing or bad here
+(adopt()). So a group is only written to the file when a person saved it or it was taken back from the bus.
+
 The attitude group holds the pitch offset of the yellow aircraft symbol (degrees, + is up, -5 to 5 in 0.5 steps). It
 is set with the knob (the last knob item) and may be changed in the air, unlike the speeds.
 """
 import json
 import os
 
-VERSION = "1.0.4"
+VERSION = "1.0.5"
 
 SAVE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "aircraft_settings.json")
 
@@ -35,7 +39,7 @@ DEFAULT_VSPEEDS = {
     "vy": 74,       # best rate of climb (85 mph)
     "vg": 61,       # best glide (70 mph)
 }
-MAX_KT = 300        # the tape's colour strips go to 300
+MAX_KT = 256        # every speed is below this: one byte on CAN (the tape's colour strips go to 300)
 AIRBORNE_KT = 30    # a change is refused when airspeed or ground speed is above this (as display_orientation.py)
 
 
@@ -111,15 +115,21 @@ def defaults():
 def load(path=SAVE_FILE):
     """The settings and a note on where they came from: (settings, note). Defaults for a group that is missing or
     bad, and for everything if the file is missing or cannot be read."""
+    settings, note, _ = load_with_groups(path)
+    return settings, note
+
+
+def load_with_groups(path=SAVE_FILE):
+    """As load(), and the set of groups taken from the file (the others are defaults): (settings, note, groups)."""
     name = os.path.basename(path)
     try:
         with open(path) as f:
             saved = json.load(f)
     except FileNotFoundError:
-        return defaults(), "defaults (no settings file)"
+        return defaults(), "defaults (no settings file)", set()
     except (OSError, ValueError) as e:
-        return defaults(), f"defaults ({name} could not be read: {e})"
-    settings, notes = {}, []
+        return defaults(), f"defaults ({name} could not be read: {e})", set()
+    settings, notes, groups = {}, [], set()
     for group, (default, check) in GROUPS.items():
         if isinstance(saved, dict) and group not in saved:
             settings[group] = dict(default)
@@ -132,16 +142,22 @@ def load(path=SAVE_FILE):
             notes.append(f"{group} defaults ({name} ignored: {problem})")
         else:
             settings[group] = {n: speeds[n] for n in default}
-    return settings, "; ".join(notes) or f"from {name}"
+            groups.add(group)
+    return settings, "; ".join(notes) or f"from {name}", groups
 
 
 def save(settings, path=SAVE_FILE):
-    """Write the settings atomically (a power cut leaves the old file or the new one, never half); the old file
-    is kept as .bak. Raises ValueError if a group fails its checks."""
+    """Write the groups in `settings` atomically (a power cut leaves the old file or the new one, never half); the
+    old file is kept as .bak. A group left out is not written (it loads as its defaults). Raises ValueError if a group
+    fails its checks or none is known."""
+    settings = {group: settings[group] for group in GROUPS if group in settings}
+    if not settings:
+        raise ValueError("no settings to save")
     for group, (_, check) in GROUPS.items():
-        problem = check(settings.get(group))
-        if problem:
-            raise ValueError(problem)
+        if group in settings:
+            problem = check(settings[group])
+            if problem:
+                raise ValueError(problem)
     tmp = path + ".tmp"
     with open(tmp, "w") as f:
         json.dump(settings, f, indent=2)
@@ -160,6 +176,7 @@ class AircraftSettings:
         self._log = log
         self._stamp = None
         self.settings = None
+        self.saved_groups = set()       # the groups that came from the file (the others are defaults)
         self.reload_if_changed()
 
     def _file_stamp(self):
@@ -175,7 +192,7 @@ class AircraftSettings:
         if self.settings is not None and stamp == self._stamp:
             return False
         self._stamp = stamp
-        self.settings, note = load(self._path)
+        self.settings, note, self.saved_groups = load_with_groups(self._path)
         self._log(f"aircraft settings {note}: {self.settings}")
         return True
 
@@ -191,14 +208,33 @@ class AircraftSettings:
         problem = check(speeds)
         if problem:
             return False, problem
+        return self._save_group(group, speeds, "from the page")
+
+    def adopt(self, group, speeds, source):
+        """Take a group back from a display's copy on the bus (speeds_can.py), allowed in the air. Only a group that
+        is not from the file is taken: the file always wins. Returns True if it was saved."""
+        if group not in ("airspeed", "vspeeds") or group in self.saved_groups:
+            return False
+        if GROUPS[group][1](speeds):
+            return False
+        ok, reason = self._save_group(group, speeds, f"from the {source}'s copy on the bus")
+        if not ok:
+            self._log(f"aircraft settings: {group} from the {source} not saved: {reason}")
+        return ok
+
+    def _save_group(self, group, speeds, source):
+        """Save one group of speeds (already checked) with the other groups from the file. Returns (ok, reason)."""
+        default = GROUPS[group][0]
         old = dict(self.settings[group])
         new = {name: speeds[name] for name in default}
+        written = {g: self.settings[g] for g in self.saved_groups | {"attitude"}}
+        written[group] = new
         try:
-            save(dict(self.settings, **{group: new}), self._path)
+            save(written, self._path)
         except OSError as e:
             return False, f"The file could not be written: {e}"
         changes = ", ".join(f"{n} {old[n]} -> {new[n]}" for n in default if old[n] != new[n]) or "no change"
-        self._log(f"aircraft settings: {group} saved from the page ({changes})")
+        self._log(f"aircraft settings: {group} saved {source} ({changes})")
         self.reload_if_changed()
         return True, None
 
@@ -217,7 +253,7 @@ class AircraftSettings:
     def save(self):
         """Write the settings in memory to the file (in a thread: it waits for the SD card). Returns (ok, reason)."""
         try:
-            save(self.settings, self._path)
+            save({g: self.settings[g] for g in self.saved_groups | {"attitude"}}, self._path)
         except (OSError, ValueError) as e:
             return False, str(e)
         self._stamp = self._file_stamp()    # our own write: no reload needed

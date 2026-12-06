@@ -2,7 +2,7 @@
 
 > **Generated file. Do not edit.** Edit `Protocol/can_messages.yaml` and run `Protocol/.venv/bin/python Protocol/generate_can_docs.py`.
 
-Version 0.3.2 · reviewed 2026-10-21
+Version 0.3.3 · reviewed 2026-10-21
 
 Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares the QNH with the AIR module and the other displays, and sends its own heartbeat (0x700). There are no addressed commands yet (see ISSUES.md issue 9).
 
@@ -56,9 +56,9 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 | `0x081` | [MAG_X](#0x081-mag_x) | IMU / AHRS module | Pi EFIS | — | 4 | 🔘 Reserved |
 | `0x082` | [MAG_Y](#0x082-mag_y) | IMU / AHRS module | Pi EFIS | — | 4 | 🔘 Reserved |
 | `0x083` | [MAG_Z](#0x083-mag_z) | IMU / AHRS module | Pi EFIS | — | 4 | 🔘 Reserved |
-| `0x460` | [SPEEDS_LIMITS](#0x460-speeds_limits) | Pi EFIS | Round backup EFIS, Backup display | 10 s | 8 | ⚪ Planned |
-| `0x461` | [SPEEDS_VSPEEDS](#0x461-speeds_vspeeds) | Pi EFIS | Round backup EFIS, Backup display | 10 s | 8 | ⚪ Planned |
-| `0x462` | [SPEEDS_REQUEST](#0x462-speeds_request) | Pi EFIS | Round backup EFIS, Backup display | 5 s | 8 | ⚪ Planned |
+| `0x460` | [SPEEDS_LIMITS](#0x460-speeds_limits) | Pi EFIS | Round backup EFIS, Backup display | 10 s | 8 | 🟡 Partial |
+| `0x461` | [SPEEDS_VSPEEDS](#0x461-speeds_vspeeds) | Pi EFIS | Round backup EFIS, Backup display | 10 s | 8 | 🟡 Partial |
+| `0x462` | [SPEEDS_REQUEST](#0x462-speeds_request) | Pi EFIS | Round backup EFIS, Backup display | 5 s | 8 | 🟡 Partial |
 | `0x464` | [SPEEDS_LIMITS_ROUND](#0x464-speeds_limits_round) | Round backup EFIS | Pi EFIS | — | 8 | ⚪ Planned |
 | `0x465` | [SPEEDS_VSPEEDS_ROUND](#0x465-speeds_vspeeds_round) | Round backup EFIS | Pi EFIS | — | 8 | ⚪ Planned |
 | `0x466` | [SPEEDS_LIMITS_BACKUP](#0x466-speeds_limits_backup) | Backup display | Pi EFIS | — | 8 | ⚪ Planned |
@@ -788,7 +788,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 | Received by | Round backup EFIS, Backup display |
 | Rate | 10 s (Sent at once when the speeds change on the EFIS, then every 10 s; not sent while the EFIS has no saved limits of its own) |
 | Data length | 8 bytes |
-| Status | ⚪ Planned |
+| Status | 🟡 Partial |
 
 | Bytes | Field | Type | Unit | Description |
 |:-----:|-------|------|------|-------------|
@@ -812,7 +812,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 
 **Code**
 
-- Sender: aio_server.py (speeds_can.py), not written yet
+- Sender: aio_server.py share_speeds (speeds_can.py), EFIS server 1.7.16 onward; checked on the bus 2026-12-06
 - Receiver: BackupEFIS, Backup_Display: not written yet
 
 ### 0x461 SPEEDS_VSPEEDS
@@ -825,7 +825,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 | Received by | Round backup EFIS, Backup display |
 | Rate | 10 s (Sent with 0x460: at once on a change, then every 10 s) |
 | Data length | 8 bytes |
-| Status | ⚪ Planned |
+| Status | 🟡 Partial |
 
 | Bytes | Field | Type | Unit | Description |
 |:-----:|-------|------|------|-------------|
@@ -855,7 +855,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 | Received by | Round backup EFIS, Backup display |
 | Rate | 5 s (Only while the EFIS has no saved copy of a group (its file is missing or damaged): every 5 s until it has one) |
 | Data length | 8 bytes |
-| Status | ⚪ Planned |
+| Status | 🟡 Partial |
 
 | Bytes | Field | Type | Unit | Description |
 |:-----:|-------|------|------|-------------|

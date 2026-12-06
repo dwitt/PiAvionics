@@ -1,7 +1,7 @@
 """Tests for aircraft_settings.py (standard library only; run anywhere):
     python3 -m unittest tests.test_aircraft_settings       (from the EFIS directory)
 or  python3 -m unittest discover -s tests
-VERSION 1.0.3
+VERSION 1.0.4
 """
 import json
 import os
@@ -77,8 +77,48 @@ class TestAircraftSettings(unittest.TestCase):
         with self.assertRaises(ValueError):
             ac.save({"airspeed": dict(GOOD, vno=200), "vspeeds": VS, "attitude": ATT}, self.path)
         with self.assertRaises(ValueError):
-            ac.save({"airspeed": GOOD}, self.path)          # every group must be there
+            ac.save({}, self.path)                          # nothing to save
         self.assertEqual(ac.load(self.path)[0]["airspeed"]["vne"], 170)
+        ac.save({"airspeed": GOOD}, self.path)              # a group left out is not written
+        settings, _, groups = ac.load_with_groups(self.path)
+        self.assertEqual((groups, settings["vspeeds"]), ({"airspeed"}, ac.DEFAULT_VSPEEDS))
+
+    def test_speeds_must_fit_one_byte(self):
+        self.assertIsNone(ac.check_vspeeds(dict(VS, vg=255)))
+        self.assertIn("outside", ac.check_vspeeds(dict(VS, vg=256)))
+
+    def test_saved_groups(self):
+        self.assertEqual(ac.AircraftSettings(self.path, log=self.lines.append).saved_groups, set())
+        self.write({"airspeed": GOOD, "vspeeds": dict(VS, vr=0)})       # bad V-speeds: defaults, not saved
+        settings = ac.AircraftSettings(self.path, log=self.lines.append)
+        self.assertEqual(settings.saved_groups, {"airspeed"})
+
+    def test_a_page_change_does_not_write_the_default_group(self):
+        settings = ac.AircraftSettings(self.path, log=self.lines.append)
+        self.assertEqual(settings.change("airspeed", dict(GOOD, vfe=85), (0, 0)), (True, None))
+        self.assertEqual(settings.saved_groups, {"airspeed", "attitude"})
+        with open(self.path) as f:
+            self.assertNotIn("vspeeds", json.load(f))
+
+    def test_adopt_a_copy_from_the_bus(self):
+        self.write({"airspeed": GOOD, "attitude": {"pitch_offset": 1.5}})
+        settings = ac.AircraftSettings(self.path, log=self.lines.append)
+        self.assertFalse(settings.adopt("airspeed", dict(GOOD, vne=150), "round display"))   # the file wins
+        self.assertFalse(settings.adopt("vspeeds", dict(VS, vr=0), "round display"))          # fails the check
+        self.assertTrue(settings.adopt("vspeeds", dict(VS, vy=77), "round display"))
+        self.assertEqual(settings.saved_groups, {"airspeed", "vspeeds", "attitude"})
+        loaded = ac.load(self.path)[0]
+        self.assertEqual((loaded["vspeeds"]["vy"], loaded["airspeed"]["vne"], loaded["attitude"]["pitch_offset"]),
+                         (77, 171, 1.5))
+        self.assertTrue(any("round display's copy" in line for line in self.lines))
+        self.assertFalse(settings.adopt("vspeeds", dict(VS, vy=80), "backup display"))       # now from the file
+
+    def test_pitch_offset_save_does_not_write_default_speeds(self):
+        settings = ac.AircraftSettings(self.path, log=self.lines.append)
+        settings.set_pitch_offset(2.0)
+        self.assertEqual(settings.save(), (True, None))
+        with open(self.path) as f:
+            self.assertEqual(json.load(f), {"attitude": {"pitch_offset": 2.0}})
 
     def test_reload_only_when_the_file_changes(self):
         settings = ac.AircraftSettings(self.path, log=self.lines.append)

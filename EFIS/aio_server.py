@@ -1,7 +1,7 @@
 """ Asynchronous I/O based webserver to handle page and websocket"""
 # pyright: reportMissingImports=false
 
-VERSION = "1.7.15"
+VERSION = "1.7.16"
 
 import asyncio
 import ipaddress
@@ -53,6 +53,8 @@ import display_settings
 import efis_heartbeat
 import qnh_state
 import engine_data
+import speeds_can
+import collections
 
 #import board #pylint: disable=import-error
 from adafruit_extended_bus import ExtendedI2C as I2C
@@ -186,6 +188,8 @@ MARKER_INSTRUMENT = {
 }
 ORIENTATION_UPDATE_PERIOD = 0.2  # seconds between display orientation checks (trial timeout)
 AIRCRAFT_SETTINGS_PERIOD = 2     # seconds between checks for a changed aircraft settings file
+SPEEDS_SERVICE_PERIOD = 0.5      # seconds between checks of the speeds shared on CAN (speeds_can.py)
+SPEEDS_LOG_PERIOD = 60.0         # failed speeds sends are reported at most this often, with a count
 PITCH_OFFSET_SAVE_DELAY = 3      # seconds after the last pitch offset change before it is written to the SD card
 DISPLAY_SETTINGS_SAVE_DELAY = 3  # seconds after the last display setting change before it is written to the SD card
 
@@ -321,6 +325,7 @@ class AvionicsData:
         self._qnh = qnh_state.QnhState(time.monotonic())  # the shared QNH: adopt, send, mismatch
         self._engine = engine_data.EngineData(time.monotonic())  # the RDAC frames and the engine alarm rules
         self._modules_ok_mask = 0  # bit 0 AIR, 1 IMU, 2 GPS seen healthy (for the EFIS heartbeat 0x700)
+        self._speeds_answers = collections.deque(maxlen=16)  # the displays' copies of the speeds (0x464-0x467), unread
 
 # *****************************************************************************
 
@@ -1322,6 +1327,12 @@ async def process_rdac_message(msg, data, last_received_times):
 
 # Message handler dispatch table - maps CAN message IDs to handler functions
 # Note: Some handlers require last_received_times parameter, handled in process_can_messages
+async def process_speeds_answer(msg, data, last_received_times):
+    """A display's copy of the speeds (0x464 to 0x467), sent when the EFIS asked: kept for share_speeds()."""
+    data._speeds_answers.append((msg.arbitration_id, bytes(msg.data)))
+    return True
+
+
 CAN_MESSAGE_HANDLERS = {
     CAN_MSG_ID.ALTITUDE_AIRSPEED_VSI.value: process_altitude_message,
     CAN_MSG_ID.OAT.value: process_oat_message,
@@ -1341,6 +1352,7 @@ CAN_MESSAGE_HANDLERS = {
     CAN_MSG_ID.GPS_HEARTBEAT.value: process_heartbeat_message,
     CAN_MSG_ID.BACKUP_HEARTBEAT.value: process_heartbeat_message,
     **{rdac_id: process_rdac_message for rdac_id in engine_data.RDAC_IDS},
+    **{answer_id: process_speeds_answer for answer_id in speeds_can.ANSWER_IDS},
 }
 
 # -----------------------------------------------------------------------------
@@ -1552,6 +1564,28 @@ async def monitor_aircraft_settings(data, settings):
         settings.reload_if_changed()
         data.aircraft = settings.settings
         await asyncio.sleep(AIRCRAFT_SETTINGS_PERIOD)
+
+async def share_speeds(data, bus, settings):
+    """Share the aircraft speeds on CAN (speeds_can.py, PLAN.md item 28): send the groups saved in
+    aircraft_settings.json at once on a change and every 10 s, ask the displays for a group that is not in the file,
+    and save the first sensible copy that comes back. A send that fails is counted and reported at most once every
+    SPEEDS_LOG_PERIOD seconds."""
+    sharer = speeds_can.SpeedsSharer()
+    send_errors = RepeatedErrorReporter("Speeds send", SPEEDS_LOG_PERIOD)
+    while True:
+        now = time.monotonic()
+        while data._speeds_answers:
+            answer = speeds_can.parse_answer(*data._speeds_answers.popleft())
+            if answer is not None:
+                settings.adopt(*answer)
+        if bus is not None:
+            for can_id, payload in sharer.frames(settings.settings, settings.saved_groups, now):
+                try:
+                    bus.send(can.Message(arbitration_id=can_id, data=payload, is_extended_id=False),
+                             timeout=EFIS_HEARTBEAT_SEND_TIMEOUT)
+                except (can.CanError, OSError) as error:
+                    send_errors.report(error, now)
+        await asyncio.sleep(SPEEDS_SERVICE_PERIOD)
 
 # -----------------------------------------------------------------------------
 # --- Send regular updates to the client using json                         ---
@@ -1967,6 +2001,7 @@ async def main():
         monitor_flight_plan(avionics_data),
         monitor_orientation(avionics_data, orientation),
         monitor_aircraft_settings(avionics_data, settings),
+        share_speeds(avionics_data, bus, settings),
         monitor_qnh(web_socket_response),
         send_efis_heartbeat(avionics_data, bus, efis_heartbeat.EfisHeartbeat(VERSION, time.monotonic())),
     #    read_input(encoder, button, avionics_data)

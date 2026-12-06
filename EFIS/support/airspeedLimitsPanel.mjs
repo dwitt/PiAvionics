@@ -2,7 +2,7 @@
 
 import { Container, Graphics, TextStyle, Text } from './pixi.mjs';
 
-export const VERSION = '1.0.1';
+export const VERSION = '1.0.2';
 
 /*****************************************************************************
  * Speed pages in the Menu: Airspeed Limits (the speeds that colour the speed tape) and V-Speeds (its tags), in
@@ -51,7 +51,7 @@ export const V_SPEEDS = {
     problem: () => null,
 };
 
-const MAX_KT = 300;             // as aircraft_settings.MAX_KT
+const MAX_KT = 256;             // as aircraft_settings.MAX_KT (one byte on CAN)
 const AIRBORNE_KT = 30;         // as aircraft_settings.AIRBORNE_KT: editing stops above this airspeed or ground speed
 const MAX_DIGITS = 3;
 const SAVE_WAIT_MS = 4000;      // give up waiting for the server's answer after this long

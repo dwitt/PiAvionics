@@ -22,7 +22,7 @@ schema_version: 1
 
 protocol:
   name: PiAvionics CAN
-  version: 0.3.2
+  version: 0.3.3
   last_reviewed: 2026-10-21
   bitrate: 250000
   identifier: Standard 11-bit
@@ -749,7 +749,7 @@ messages:
     period_ms: 10000
     period_note: "Sent at once when the speeds change on the EFIS, then every 10 s; not sent while the EFIS has no saved limits of its own"
     dlc: 8
-    status: planned
+    status: partial
     fields: &speeds_limits_fields
       - {bytes: "0", name: vso, type: uint8, unit: kt, desc: "Stall, landing configuration: bottom of the white strip, top of the low speed red"}
       - {bytes: "1", name: vs1, type: uint8, unit: kt, desc: "Stall, clean: bottom of the green strip"}
@@ -770,7 +770,7 @@ messages:
         cannot overwrite the displays' copies. (5) A display starts with its saved copy, or its built-in defaults if
         it has never received one.
     code:
-      sender: "aio_server.py (speeds_can.py), not written yet"
+      sender: "aio_server.py share_speeds (speeds_can.py), EFIS server 1.7.16 onward; checked on the bus 2026-12-06"
       receiver: "BackupEFIS, Backup_Display: not written yet"
 
   # ---------------------------------------------------------------------------
@@ -782,7 +782,7 @@ messages:
     period_ms: 10000
     period_note: "Sent with 0x460: at once on a change, then every 10 s"
     dlc: 8
-    status: planned
+    status: partial
     fields: &speeds_vspeeds_fields
       - {bytes: "0", name: vr, type: uint8, unit: kt, desc: "Rotation"}
       - {bytes: "1", name: vx, type: uint8, unit: kt, desc: "Best angle of climb"}
@@ -802,7 +802,7 @@ messages:
     period_ms: 5000
     period_note: "Only while the EFIS has no saved copy of a group (its file is missing or damaged): every 5 s until it has one"
     dlc: 8
-    status: planned
+    status: partial
     fields:
       - {bytes: "0", name: wanted, type: uint8, desc: "Bit 0 the limits (0x460 layout), bit 1 the V-speeds (0x461 layout)"}
       - {bytes: "1-7", name: reserved, type: uint8, desc: "Always 0"}
