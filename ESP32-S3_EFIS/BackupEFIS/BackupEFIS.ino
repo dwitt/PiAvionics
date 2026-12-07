@@ -39,7 +39,8 @@
 /*****************************************************************************
  * Boards used
  * Adafruit Qualia ESP32-S3 for TTL RGB-666 Displays
- * 2.1" 480 x 480 round TTL TFT display (TL021WVC02)
+ * 2.1" 480 x 480 round TTL TFT display (TL021WVC02), or the 2.8" one
+ *   (TL028WVC01, PANEL_2_8_INCH below): the same pixels, only bigger
  *
  * Arduino core: esp32:esp32 3.3.x (board: Adafruit Qualia ESP32-S3 RGB666)
  * Build with Tools > USB Mode: "Hardware CDC and JTAG" (and USB CDC On Boot:
@@ -63,7 +64,19 @@
 #include <Preferences.h>				// settings kept in the ESP32's flash (the pitch offset)
 #include "EngineTypes.h"			// types for the engine pages (EngineData.ino, EngineDisplay.ino)		// the rotary encoder (Adafruit seesaw encoder on the STEMMA QT port)
 
-#define VERSION "1.0.118"
+#define VERSION "1.0.119"
+
+/*****************************************************************************
+ * The display fitted: the 2.1" (TL021WVC02) unless this is on. Both are
+ * 480 x 480 with the same timing; only their set up commands differ.
+ *****************************************************************************/
+#define PANEL_2_8_INCH			// the 2.8" round display (TL028WVC01)
+
+#ifdef PANEL_2_8_INCH
+#define PANEL_INIT_OPERATIONS	TL028WVC01_init_operations
+#else
+#define PANEL_INIT_OPERATIONS	TL021WVC02_init_operations
+#endif
 
 /*****************************************************************************
  * Defines to help with debugging
@@ -1073,8 +1086,8 @@ static bool IRAM_ATTR onBufferFree(esp_lcd_panel_handle_t panel, const esp_lcd_r
 
 //----------------------------------------------------------------------------
 // Start the display:
-//    1. Send the display's own set up commands (the TL021WVC02 list from the
-//       GFX library) through the I/O expander, after a software reset.
+//    1. Send the display's own set up commands (the TL021WVC02 or TL028WVC01
+//       list from the GFX library, PANEL_INIT_OPERATIONS) through the I/O expander, after a software reset.
 //    2. Start the ESP32-S3 RGB output with two picture buffers and the
 //       bounce buffer.
 //    3. Make a canvas for each picture buffer and clear both to black (the
@@ -1089,7 +1102,7 @@ bool setupDisplay() {
 	}
 	expander->sendCommand(0x01);		// software reset of the display
 	delay(120);
-	expander->batchOperation(TL021WVC02_init_operations, sizeof(TL021WVC02_init_operations));
+	expander->batchOperation(PANEL_INIT_OPERATIONS, sizeof(PANEL_INIT_OPERATIONS));
 
 	// 2. The RGB output. The pins are the Qualia's (see pins_arduino.h for
 	// the board); the display takes 16 bits per pixel: 5 blue, 6 green, 5 red.
