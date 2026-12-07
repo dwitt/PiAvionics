@@ -6,7 +6,7 @@ hears and publishes what evaluate() returns as "engine" in the JSON.
 The server keeps the facts; the web page decides what to show (wording, colours, flashing, the alert list),
 as in module_status.py. The rules are the round display's (ESP32-S3_EFIS/BackupEFIS/EngineData.ino), so the
 two agree:
-  - Conversions from Protocol/engine_conversions.yaml (version 1.1.2); the constants are copied here so the
+  - Conversions from Protocol/engine_conversions.yaml (version 1.1.3); the constants are copied here so the
     server needs no YAML (tests/test_engine_data.py checks them against the table where PyYAML is installed).
   - The RDAC sends by itself (nothing asks it). It sends no heartbeat, so it is lost when 0x208 stops.
   - Nothing alarms, and no sender counts as failed, for the first 10 s after start (the Blaze rule).
@@ -23,7 +23,7 @@ two agree:
   - Low oil pressure counts only with the engine running, once the RPM is known (until then always).
   - Running: by RPM once it is known, until then by oil pressure.
 Units are those of the table: bar, degrees C, volts, amps, inHg, rpm. The page converts to psi and F.
-RPM, MAP and amps are None until their senders are chosen and calibrated (PLAN items 10 and 11).
+MAP and amps are None until their senders are calibrated (PLAN items 10 and 11). RPM is RPM 1 (the stator).
 
 How it is used (aio_server.py):
     engine = EngineData(time.monotonic())
@@ -34,7 +34,7 @@ How it is used (aio_server.py):
 import math
 import struct
 
-VERSION = "1.0.1"
+VERSION = "1.0.2"
 
 # -----------------------------------------------------------------------------
 # The RDAC frames (address 32: ID = 0x200 + type, Protocol/mgl_can_messages.yaml)
@@ -62,7 +62,7 @@ OILP_FAILED_OHM = 250       # more than the sender can read (its end stop is abo
 OILT_STEINHART_HART = (0.0015525513345798962, 0.00028091203795547765, -4.1934592032947954e-07)  # VDO 150 C
 OILT_RANGE_C = (40, 160)
 SUPPLY_COUNTS_PER_VOLT = 57.3758
-RPM_PULSES_PER_REV = None   # None: the RPM pickup is not chosen yet (PLAN item 10)
+RPM_PULSES_PER_REV = 6      # RPM 1, the alternator stator (AeroVee manual); None: no RPM (dashes)
 MAP_ZERO_RAW = None         # None: the MAP sensor is not calibrated yet
 MAP_INHG_PER_COUNT = None
 AMPS_ZERO_RAW = None        # None: the current sensor is not calibrated yet (PLAN item 11)

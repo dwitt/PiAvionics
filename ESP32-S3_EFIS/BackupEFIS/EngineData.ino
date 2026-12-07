@@ -16,10 +16,10 @@
  *      everything is missing when 0x208 is late (the RDAC is lost: it has no
  *      heartbeat). An open or shorted oil sender, or a thermocouple reading
  *      that cannot be real, is a failed sender.
- *    - RPM, MAP and amps are not calibrated yet (the RPM pickup, the MAP
- *      sensor's scale and the current sensor's zero and gain are still to be
- *      chosen or measured, see RPM_PULSES_PER_REV, MAP_... and AMPS_...): until
- *      they are, they show dashes, which is not a failure.
+ *    - RPM is RPM 1, the alternator stator (RPM_PULSES_PER_REV). MAP and amps
+ *      are not calibrated yet (the MAP sensor's scale and the current
+ *      sensor's zero and gain are still to be measured, see MAP_... and
+ *      AMPS_...): until they are, they show dashes, which is not a failure.
  *    - Alarms and cautions as the Backup_Display and the Blaze: none in the
  *      first 10 s after power-up, an alarm flashes until the knob push
  *      acknowledges it, a value that leaves the alarm and comes back is a new
@@ -55,7 +55,7 @@ const uint16_t ID_RDAC_RPM_MAP = 0x208;		// rpm, MAP (raw), current (raw); every
 #define OILT_PULLUP_OHM			1500
 #define OILP_FAILED_OHM			250		// more than the oil pressure sender can read: a bad connection
 #define RDAC_SUPPLY_COUNTS_PER_VOLT	57.3758
-#define RPM_PULSES_PER_REV		0		// 0: the RPM pickup is not chosen yet, so RPM shows dashes
+#define RPM_PULSES_PER_REV		6		// RPM 1, the alternator stator (AeroVee manual); 0: no RPM (dashes)
 #define MAP_ZERO_RAW			-1		// -1: the MAP sensor is not calibrated yet, so MAP shows dashes
 #define MAP_INHG_PER_COUNT		0.0
 #define AMPS_ZERO_RAW			-1		// -1: the current sensor is not calibrated yet, so amps shows dashes

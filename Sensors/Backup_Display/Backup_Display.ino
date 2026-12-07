@@ -84,7 +84,7 @@
 #include <EEPROM.h>
 #include "src/Adafruit_MCP2515/src/Adafruit_MCP2515.h"   // patched copy, see Sensors/Libraries/README.md
 
-#define VERSION "1.7.44"
+#define VERSION "1.7.45"
 
 const uint8_t LCD_COLS = 20;
 const uint8_t LCD_ROWS = 4;
@@ -258,7 +258,7 @@ bool fresh(const Signal &sig, uint32_t maxAgeMs, uint32_t now) {
 const float RDAC_ADC_FULL_SCALE = 3908;              // an open input reads this
 const float OILP_PULLUP_OHM = 1000, OILT_PULLUP_OHM = 1500;
 const float RDAC_SUPPLY_COUNTS_PER_VOLT = 57.3758f;
-const float RPM_PULSES_PER_REV = 0;                  // 0 = the RPM source is not chosen yet, so RPM shows as dashes
+const float RPM_PULSES_PER_REV = 6;                  // RPM 1, the alternator stator (AeroVee manual); 0 = no RPM (dashes)
 const int AMPS_ZERO_RAW = -1;                        // -1 = the current sensor is not calibrated yet, so amps shows as dashes
 const float AMPS_PER_COUNT = 0;
 

@@ -37,6 +37,8 @@ Agreed 2026-10-27. Item numbers are kept from the review so earlier references s
     - Hall wiring: black GND to the RDAC ground (engine block), white/black OUT to the RPM input (internal pull-up, no external one), red VDD to the 12 V supply (not `5VOU`: VDD minus 2 V is below the 4 V peak to peak low-gain minimum). Rated to 15 kHz and 2 mm air gap.
     - Bench-test that the RDAC counts the Hall pulse rate (teeth x rpm / 60) and that the flywheel magnets do not disturb the sensor.
     - Firmware: one pulses-per-rev value per input (the stator is 6) and a rule for choosing between the two, then the oil pressure gate (item 1). Enter both values in the EMS-2 setup (item 14).
+    - Done 2026-12-06 for RPM 1: the stator at 6 pulses a revolution (Protocol/engine_conversions.yaml 1.1.3; EFIS server engine_data.py 1.0.2; BackupEFIS 1.0.118; Backup_Display 1.7.45). RPM now shows 0 with no stator signal, and "running" comes from RPM (500 and up) on the EFIS and the round display, so a bench resistor on OIL P no longer counts as running and gives no low oil pressure alarm there. Check against idle (800 to 900) or a hand tachometer on the first engine run. Still to do: RPM 2 (tooth count), the rule for choosing between them, the oil pressure gate on the Feather backup display (item 1).
+    - David (2026-12-06): in the end every setting like this (pulses per revolution, sender constants, limits) should be configurable, not a code constant.
 11. Calibrate the LM335 and the current sensor (zero and gain).
 12. Confirm the thermocouple-to-cylinder wiring.
 13. Buy the EGT probes.

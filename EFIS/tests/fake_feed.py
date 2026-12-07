@@ -16,7 +16,7 @@ screen orientation facts come from the real display_orientation.py with a preten
                                               (display_settings.py, kept in a temp file; /settings lists them)
 
 tests/page_shots.py drives a headless Chrome through the scenarios and saves a screenshot of each.
-VERSION 1.7.3"""
+VERSION 1.7.4"""
 import argparse
 import asyncio
 import copy
@@ -183,7 +183,7 @@ SCENARIO_DATA = {
 # engine_data.py, so the page gets exactly what the real server would send. Every scenario has the cruise values
 # except the engine_ ones.
 ENGINE_CRUISE = {"egt": [1290, 1323, 1310, 1270], "cht": [355, 380, 348, 364], "oil_p": 44, "oil_t": 196,
-                 "volts": 14.0}
+                 "volts": 14.0, "rpm": 3200}
 ENGINE_SCENARIOS = {
     "engine_alerts": {**ENGINE_CRUISE, "cht": [355, 434, 348, 364], "oil_p": 8, "oil_t": 233, "volts": 11.8},
     "engine_failed": {**ENGINE_CRUISE, "oil_t": None, "egt": [1290, 1323, 1310, None]},     # None: an open sender
@@ -223,7 +223,7 @@ def engine_frames(values):
         engine_data.ID_ANALOG: struct.pack("<HHHH", raw(oil_t_ohms(values["oil_t"]), engine_data.OILT_PULLUP_OHM),
                                            raw(a * p * p + b * p + c, engine_data.OILP_PULLUP_OHM), 3908, 3908),
         engine_data.ID_SUPPLY: struct.pack("<hH", COLD_JUNCTION_C, round(values["volts"] * engine_data.SUPPLY_COUNTS_PER_VOLT)),
-        engine_data.ID_RPM_MAP: bytes(8),
+        engine_data.ID_RPM_MAP: struct.pack("<H", round(values["rpm"] * engine_data.RPM_PULSES_PER_REV)) + bytes(6),
     }
 
 

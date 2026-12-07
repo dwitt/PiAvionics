@@ -1,11 +1,12 @@
 """Tests for engine_data.py (standard library only; the table check needs PyYAML and is skipped without it):
     python3 -m unittest discover -s tests          (from the EFIS directory)"""
-VERSION = "1.0.2"
+VERSION = "1.0.3"
 
 import os
 import struct
 import sys
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 import engine_data as ed
@@ -28,6 +29,11 @@ def ohms_to_raw(ohms, pullup):
 
 def analog(oil_t_raw=0x128, oil_p_raw=428):
     return struct.pack("<HHHH", oil_t_raw, oil_p_raw, 3868, 3868)
+
+
+def rpm_frame(rpm):
+    """0x208 with RPM 1 at this many revolutions a minute (the bench frame's MAP and current kept)"""
+    return struct.pack("<HH", round(rpm * ed.RPM_PULSES_PER_REV), 0) + BENCH[0x208][4:]
 
 
 def tcs(values):
@@ -84,7 +90,7 @@ class TestConversions(unittest.TestCase):
             self.skipTest("Protocol/engine_conversions.yaml not here (the Pi has no Protocol folder)")
         with open(TABLE) as f:
             t = yaml.safe_load(f)
-        self.assertEqual(t["version"], "1.1.2", "the table changed: check the constants in engine_data.py")
+        self.assertEqual(t["version"], "1.1.3", "the table changed: check the constants in engine_data.py")
         self.assertEqual(t["resistive_input"]["full_scale"], ed.ADC_FULL_SCALE)
         self.assertEqual(t["resistive_input"]["pullup_ohm"]["oil_pressure"], ed.OILP_PULLUP_OHM)
         self.assertEqual(t["resistive_input"]["pullup_ohm"]["oil_temp"], ed.OILT_PULLUP_OHM)
@@ -111,12 +117,14 @@ class TestBenchFrames(unittest.TestCase):
         self.assertAlmostEqual(f["oil_t_c"], 76.8, delta=0.2)
         self.assertAlmostEqual(f["oil_p_bar"], 0.54, delta=0.02)       # 7.9 psi
         self.assertAlmostEqual(f["volts"], 11.94, delta=0.01)
-        self.assertIsNone(f["rpm"])
+        self.assertEqual(f["rpm"], 0)                                  # no stator on the bench
+        self.assertFalse(f["running"])
         self.assertIsNone(f["map_inhg"])
         self.assertIsNone(f["amps"])
 
     def test_no_alarm_for_10_s_then_low_oil_pressure_and_volts(self):
         feed = Feed()
+        feed.frames[0x208] = rpm_frame(2500)
         f = feed.run(9.5)
         self.assertTrue(f["inhibit"])
         self.assertEqual(f["alert_level"], 0)
@@ -128,8 +136,23 @@ class TestBenchFrames(unittest.TestCase):
         self.assertEqual(f["worse_count"], 1)
         self.assertFalse(f["data_fault"])
 
+    def test_rpm_from_the_stator(self):
+        feed = Feed()
+        feed.frames[0x208] = rpm_frame(3200)
+        f = feed.run(1)
+        self.assertEqual(f["rpm"], 3200)
+        self.assertTrue(f["running"])
+
+    def test_stopped_engine_has_no_low_oil_pressure_alarm(self):
+        f = Feed().run(11)                                             # RPM 0, 7.9 psi
+        self.assertEqual(f["levels"]["oil_p"], ed.NORMAL)
+        self.assertEqual(f["running_s"], 0)
+
+    @mock.patch.object(ed, "RPM_PULSES_PER_REV", None)
     def test_running_by_oil_pressure_counts_time(self):
+        # with no RPM (dashes), running comes from the oil pressure
         f = Feed().run(5)
+        self.assertIsNone(f["rpm"])
         self.assertTrue(f["running"])                                  # 0.54 bar >= 0.35
         self.assertAlmostEqual(f["running_s"], 4.9, delta=0.11)
 

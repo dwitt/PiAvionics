@@ -63,13 +63,13 @@
 #include <Preferences.h>				// settings kept in the ESP32's flash (the pitch offset)
 #include "EngineTypes.h"			// types for the engine pages (EngineData.ino, EngineDisplay.ino)		// the rotary encoder (Adafruit seesaw encoder on the STEMMA QT port)
 
-#define VERSION "1.0.117"
+#define VERSION "1.0.118"
 
 /*****************************************************************************
  * Defines to help with debugging
  *****************************************************************************/
 #define DEBUG					// Comment out for production code
-//#define SIMULATE				// Comment out when the data comes from CAN
+// #define SIMULATE				// Comment out when the data comes from CAN
 #define SERIAL_CAN_BRIDGE		// Without SIMULATE: the CAN frames come from the Mac over the USB serial
 								// port (can_bridge.sh), until the CAN transceiver is fitted (see CanInput.ino)
 //#define STATIC_TEST			// With SIMULATE: hold everything still at round values (to check the bugs)
