@@ -4,14 +4,14 @@
 
 #include <Arduino_GFX_Library.h>
 
-#define VERSION "1.0.2"
+#define VERSION "1.0.3"
 
 // Uncomment to cycle colour fills; otherwise the alignment pattern stays on screen.
 // #define CYCLE_COLORS
 
 // Panel select: 480x480 round panels the library knows about.
-// #define PANEL_TL028WVC01   // 2.8" round
-#define PANEL_TL021WVC02   // 2.1" round (this unit)
+#define PANEL_TL028WVC01   // 2.8" round (trying, 2026-12-07)
+// #define PANEL_TL021WVC02   // 2.1" round (works)
 
 Arduino_XCA9554SWSPI *expander = new Arduino_XCA9554SWSPI(
     PCA_TFT_RESET, PCA_TFT_CS, PCA_TFT_SCK, PCA_TFT_MOSI, &Wire, 0x3F);
