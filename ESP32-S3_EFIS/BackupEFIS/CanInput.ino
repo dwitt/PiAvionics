@@ -6,14 +6,18 @@
  * those of CAN Reference/Can Docs.md, decoded the same way as the Pi EFIS
  * server (aio_server.py) and the Backup_Display.
  *
- * Until the CAN transceiver is fitted, the frames come from the Mac over the
- * USB serial port (SERIAL_CAN_BRIDGE): can_bridge.sh on the Mac runs candump
- * on the Pi EFIS and sends every frame of the Pi's bus here as one line of
+ * The frames come from the ESP32's own CAN controller (TWAI) through an
+ * Adafruit CAN Pal transceiver (TJA1051T/3) on the Qualia's A1 (GPIO16, to
+ * the CAN Pal's TX) and A0 (GPIO17, to its RX), at 250 kbit/s like the rest
+ * of the bus. readCanFrames() (once a frame of the display) gives each one
+ * to handleCanFrame().
+ *
+ * Built with SERIAL_CAN_BRIDGE instead (no transceiver), the frames come from
+ * the Mac over the USB serial port: can_bridge.sh on the Mac runs candump on
+ * the Pi EFIS and sends every frame of the Pi's bus here as one line of
  * text, in candump's own format:
  *    028#0000590100000000
- * (the ID in hex, a #, then the data bytes in hex). When the transceiver is
- * fitted, the ESP32's own CAN controller (TWAI) will call handleCanFrame()
- * with the same frames, and the bridge goes away.
+ * (the ID in hex, a #, then the data bytes in hex).
  *
  * Each value also has a time it last arrived good. updateValidity() (once a
  * frame) uses those times to fill in "valid" (see BackupEFIS.ino), following
@@ -197,11 +201,82 @@ void handleCanFrame(uint16_t id, const uint8_t *b) {
 	}
 }
 
-#ifdef SERIAL_CAN_BRIDGE
+#ifndef SERIAL_CAN_BRIDGE
 /*****************************************************************************
- * Read the frames the Mac sends over the USB serial port (see the top of this
- * file). Called once a frame of the display; it takes whatever has arrived
- * and never waits. Lines that are not a whole frame are skipped.
+ * The CAN controller (TWAI). canSetup() starts it (in setup()); readCanFrames()
+ * takes the frames that have arrived, never waiting, and restarts the
+ * controller if too many errors took it off the bus (bus off), for example
+ * with the bus cable unplugged.
+ *****************************************************************************/
+#define CAN_TX_PIN			16		// A1 on the Qualia, to the CAN Pal's TX
+#define CAN_RX_PIN			17		// A0 on the Qualia, to the CAN Pal's RX
+#define CAN_RX_QUEUE		64		// frames kept between two display frames (about 20 arrive in 50 ms)
+#define CAN_TX_QUEUE		8
+
+static bool canStarted = false;
+static uint32_t canSendFailures = 0;	// for the debug print
+
+void canSetup() {
+	twai_general_config_t general = TWAI_GENERAL_CONFIG_DEFAULT((gpio_num_t)CAN_TX_PIN, (gpio_num_t)CAN_RX_PIN, TWAI_MODE_NORMAL);
+	general.rx_queue_len = CAN_RX_QUEUE;
+	general.tx_queue_len = CAN_TX_QUEUE;
+	twai_timing_config_t timing = TWAI_TIMING_CONFIG_250KBITS();
+	twai_filter_config_t filter = TWAI_FILTER_CONFIG_ACCEPT_ALL();
+
+	canStarted = twai_driver_install(&general, &timing, &filter) == ESP_OK && twai_start() == ESP_OK;
+	Serial.println(canStarted ? "CAN started" : "CAN failed to start");
+}
+
+void readCanFrames() {
+	if (!canStarted) {
+		return;
+	}
+	twai_message_t message;
+	while (twai_receive(&message, 0) == ESP_OK) {
+		// Only the bus's own frames: 11 bit IDs with data
+		if (message.extd || message.rtr) {
+			continue;
+		}
+		uint8_t data[8] = {};			// short frames are padded with 0
+		memcpy(data, message.data, min((int)message.data_length_code, 8));
+		handleCanFrame(message.identifier, data);
+	}
+
+	// Back on the bus after a bus off: recover, then start again
+	twai_status_info_t status;
+	if (twai_get_status_info(&status) == ESP_OK) {
+		if (status.state == TWAI_STATE_BUS_OFF) {
+			twai_initiate_recovery();
+		} else if (status.state == TWAI_STATE_STOPPED) {
+			twai_start();
+		}
+	}
+}
+
+#ifdef DEBUG
+// The controller's state and error counts, for the debug print
+void canStatusText(char *text, size_t size) {
+	twai_status_info_t status;
+	if (!canStarted || twai_get_status_info(&status) != ESP_OK) {
+		snprintf(text, size, "CAN not started");
+		return;
+	}
+	const char *states[] = { "stopped", "running", "bus off", "recovering" };
+	snprintf(text, size, "CAN %s, %lu missed, %lu bus errors, %lu send failures",
+		status.state <= TWAI_STATE_RECOVERING ? states[status.state] : "?",
+		(unsigned long)status.rx_missed_count, (unsigned long)status.bus_error_count,
+		(unsigned long)canSendFailures);
+}
+#endif
+#endif
+
+#if defined(SERIAL_CAN_BRIDGE) || defined(DEBUG)
+/*****************************************************************************
+ * Read the lines the Mac sends over the USB serial port: with DEBUG the
+ * commands starting with ! (engine simulation, knob), and with
+ * SERIAL_CAN_BRIDGE the frames (see the top of this file). Called once a
+ * frame of the display; it takes whatever has arrived and never waits. Lines
+ * that are not a whole frame are skipped.
  *****************************************************************************/
 int hexDigit(char c) {
 	if (c >= '0' && c <= '9') return c - '0';
@@ -210,7 +285,7 @@ int hexDigit(char c) {
 	return -1;
 }
 
-void readBridgeFrames() {
+void readSerialLines() {
 	static char line[40];
 	static int length = 0;
 
@@ -240,6 +315,7 @@ void readBridgeFrames() {
 		}
 #endif
 
+#ifdef SERIAL_CAN_BRIDGE
 		// The ID, in hex, up to the #
 		int i = 0;
 		uint16_t id = 0;
@@ -271,18 +347,31 @@ void readBridgeFrames() {
 		if (good) {
 			handleCanFrame(id, data);
 		}
+#endif
 	}
 }
 #endif
 
 /*****************************************************************************
- * Send a CAN frame (8 data bytes). Until the transceiver is fitted it goes to
- * the Mac as a line of text, "TX 02F#E4031C2E00000000", and can_bridge.sh
- * sends it on the Pi's bus (SERIAL_CAN_BRIDGE).
+ * Send a CAN frame (8 data bytes), never waiting: if the controller's queue
+ * is full the frame is dropped (the senders repeat). With SERIAL_CAN_BRIDGE
+ * it goes to the Mac as a line of text, "TX 02F#E4031C2E00000000", and
+ * can_bridge.sh sends it on the Pi's bus.
  *****************************************************************************/
 void canSend(uint16_t id, const uint8_t *data) {
 #ifdef SERIAL_CAN_BRIDGE
 	Serial.printf("TX %03X#%02X%02X%02X%02X%02X%02X%02X%02X\n", id,
 		data[0], data[1], data[2], data[3], data[4], data[5], data[6], data[7]);
+#else
+	if (!canStarted) {
+		return;
+	}
+	twai_message_t message = {};
+	message.identifier = id;
+	message.data_length_code = 8;
+	memcpy(message.data, data, 8);
+	if (twai_transmit(&message, 0) != ESP_OK) {
+		canSendFailures++;
+	}
 #endif
 }

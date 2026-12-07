@@ -3,8 +3,9 @@
  *
  * The layout follows the round 3 1/8" style of instrument (attitude in the
  * middle, airspeed tape on the left, altitude tape on the right, heading along
- * the bottom). The data will come from the CAN bus, the same messages the Pi
- * EFIS uses (see CAN Reference/Can Docs.md). For now the data is simulated.
+ * the bottom). The data comes from the CAN bus (CanInput.ino: the ESP32's own
+ * CAN controller and an Adafruit CAN Pal), the same messages the Pi EFIS uses
+ * (see CAN Reference/Can Docs.md), or is simulated (SIMULATE).
  *
  * Step 4 (this version): the heading tape along the bottom with the heading
  * box (drawHeadingTape()) and the slip ball below it (drawSlipBall())
@@ -61,10 +62,11 @@
 #include "FreeSans14pt7b.h"		// heading tape labels (made for this sketch, see the file)
 #include "FreeSans7pt7b.h"			// small labels in the information strip (made for this sketch, see the file)
 #include <Adafruit_seesaw.h>
+#include <driver/twai.h>			// the ESP32's CAN controller (CanInput.ino)
 #include <Preferences.h>				// settings kept in the ESP32's flash (the pitch offset)
 #include "EngineTypes.h"			// types for the engine pages (EngineData.ino, EngineDisplay.ino)		// the rotary encoder (Adafruit seesaw encoder on the STEMMA QT port)
 
-#define VERSION "1.0.119"
+#define VERSION "1.0.120"
 
 /*****************************************************************************
  * The display fitted: the 2.1" (TL021WVC02) unless this is on. Both are
@@ -83,8 +85,8 @@
  *****************************************************************************/
 #define DEBUG					// Comment out for production code
 // #define SIMULATE				// Comment out when the data comes from CAN
-#define SERIAL_CAN_BRIDGE		// Without SIMULATE: the CAN frames come from the Mac over the USB serial
-								// port (can_bridge.sh), until the CAN transceiver is fitted (see CanInput.ino)
+//#define SERIAL_CAN_BRIDGE		// Instead of the CAN transceiver: the CAN frames come from the Mac over the
+								// USB serial port (can_bridge.sh, without SIMULATE; see CanInput.ino)
 //#define STATIC_TEST			// With SIMULATE: hold everything still at round values (to check the bugs)
 //#define STRIP_WIDEST_TEST		// Show the information strip's fields at their widest (to check the spacing)
 //#define MEMORY_SPEED_TEST		// One-off timing of memory writes and the sky at start up (to plan the frame rate work)
@@ -899,6 +901,10 @@ void setup() {
 	// The speeds last received from the EFIS, if any (Speeds.ino)
 	loadSpeeds();
 
+#ifndef SERIAL_CAN_BRIDGE
+	canSetup();					// the CAN controller (CanInput.ino)
+#endif
+
 	// The pitch ladder labels, drawn once with their outlines (see
 	// preparePitchLabels()), and the shaded slip ball
 	preparePitchLabels();
@@ -942,8 +948,11 @@ void loop() {
 	lastFrameMicros = now;
 #endif
 
-#ifdef SERIAL_CAN_BRIDGE
-	readBridgeFrames();			// CAN frames (and, with DEBUG, knob commands) from the Mac
+#ifndef SERIAL_CAN_BRIDGE
+	readCanFrames();			// the CAN bus (CanInput.ino)
+#endif
+#if defined(SERIAL_CAN_BRIDGE) || defined(DEBUG)
+	readSerialLines();			// with DEBUG, commands from the Mac; with SERIAL_CAN_BRIDGE, its CAN frames
 #endif
 #ifdef SIMULATE
 	simulateData();				// (after the frames, so the simulation wins)
@@ -1051,12 +1060,16 @@ void printFrameRate() {
 		// ground and for the swap (mostly waiting for the display), in ms
 		// Also the longest frame, and how long the previous print took
 		uint32_t printStart = micros();
-		Serial.printf("%.1f frames per second, sky and ground %.1f ms, pitch ladder %.1f ms, airspeed tape %.1f ms, altitude tape %.1f ms, heading %.1f ms, swap and wait %.1f ms, longest frame %.1f ms, last print %.1f ms, encoder %s, %lu bad knob reads, %lu CAN frames\n",
+		char canText[100] = "CAN from the Mac";
+#ifndef SERIAL_CAN_BRIDGE
+		canStatusText(canText, sizeof(canText));
+#endif
+		Serial.printf("%.1f frames per second, sky and ground %.1f ms, pitch ladder %.1f ms, airspeed tape %.1f ms, altitude tape %.1f ms, heading %.1f ms, swap and wait %.1f ms, longest frame %.1f ms, last print %.1f ms, encoder %s, %lu bad knob reads, %lu CAN frames, %s\n",
 			frameCount * 1000.0 / (millis() - frameTimeStamp),
 			skyMicros / 1000.0 / frameCount, ladderMicros / 1000.0 / frameCount, speedTapeMicros / 1000.0 / frameCount,
 			altTapeMicros / 1000.0 / frameCount, headingMicros / 1000.0 / frameCount,
 			waitMicros / 1000.0 / frameCount, longestFrameMicros / 1000.0, lastPrintMicros / 1000.0,
-			encoderFound ? "found" : "not found", (unsigned long)knobBadReads, (unsigned long)canFrameCount);
+			encoderFound ? "found" : "not found", (unsigned long)knobBadReads, (unsigned long)canFrameCount, canText);
 		lastPrintMicros = micros() - printStart;
 		longestFrameMicros = 0;
 		speedTapeMicros = 0;
