@@ -75,7 +75,7 @@
 #include <Preferences.h>				// settings kept in the ESP32's flash (the pitch offset)
 #include "EngineTypes.h"			// types for the engine pages (EngineData.ino, EngineDisplay.ino)		// the rotary encoder (Adafruit seesaw encoder on the STEMMA QT port)
 
-#define VERSION "1.0.122"
+#define VERSION "1.0.123"
 
 /*****************************************************************************
  * The board: the Waveshare ESP32-S3-LCD-2.8C with this on, the Qualia
@@ -107,6 +107,7 @@
 //#define STATIC_TEST			// With SIMULATE: hold everything still at round values (to check the bugs)
 //#define STRIP_WIDEST_TEST		// Show the information strip's fields at their widest (to check the spacing)
 //#define MEMORY_SPEED_TEST		// One-off timing of memory writes and the sky at start up (to plan the frame rate work)
+//#define SKY_CHECK_TEST		// At start up, draw the sky and ground at fixed attitudes: a checksum of each picture and the time (to check a faster drawSkyAndGround() draws the same pixels)
 //#define GSL_5_DIGIT_TEST		// Hold the GPS altitude at 12500 feet (to see the GSL box with 5 digits)
 
 //#define AIRCRAFT_BUILD		// Uncomment for the build that goes in the aircraft (see below)
@@ -118,7 +119,7 @@
  * With AIRCRAFT_BUILD the compile stops if any of them is on.
  *****************************************************************************/
 #if defined(DEBUG) || defined(SIMULATE) || defined(SERIAL_CAN_BRIDGE) || defined(STATIC_TEST) || \
-	defined(STRIP_WIDEST_TEST) || defined(MEMORY_SPEED_TEST) || defined(GSL_5_DIGIT_TEST)
+	defined(STRIP_WIDEST_TEST) || defined(MEMORY_SPEED_TEST) || defined(GSL_5_DIGIT_TEST) || defined(SKY_CHECK_TEST)
 #define BENCH_BUILD
 #endif
 #if defined(AIRCRAFT_BUILD) && defined(BENCH_BUILD)
@@ -959,6 +960,9 @@ void setup() {
 #ifdef MEMORY_SPEED_TEST
 	memorySpeedTest();
 #endif
+#ifdef SKY_CHECK_TEST
+	skyCheckTest();
+#endif
 
 	frameTimeStamp = millis();
 }
@@ -1554,38 +1558,96 @@ void drawWideLine(int16_t x0, int16_t y0, int16_t x1, int16_t y1, uint16_t colou
 // Fill the pixels of one row from x0 up to (not including) x1 with the sky,
 // ground or horizon line colour, carrying on along the row: pixel and
 // distance are left where the next span starts.
+//
+// Speed (1.0.123): the span is cut into runs where one kind of colour holds:
+// far sky (past the end of the gradient), sky gradient, horizon line, ground
+// gradient, far ground. The distance changes by the same step each pixel, so
+// where each run ends is worked out before it (skyRunLength()), and the loop
+// for each run has no tests at all. (Before, every pixel tested which kind it
+// was: 27 ms a frame for the sky and ground.) The pixels are the same.
+//
 // DARK picks the darkened colour tables (the bands behind the tapes). It is
 // fixed when the program is built (a template), so each version of the loop
 // is as simple as possible. The pointer and the distance are copied into
 // local variables for the loop so the compiler can keep them in registers.
-// This is the busiest loop in the program (it runs for every pixel of the
+// This is the busiest code in the program (it runs for every pixel of the
 // circle every frame), so it is built optimised for speed (O2) rather than
 // for size as the rest of the program.
 //----------------------------------------------------------------------------
-// (The #pragma lines ask for speed for this function only. The Arduino build
+// (The #pragma lines ask for speed for these functions only. The Arduino build
 // cannot read the other way of asking, an __attribute__ on the function.)
 #pragma GCC push_options
 #pragma GCC optimize ("O2")
+
+// The kinds of run, by the distance d (1/256 pixel; whole pixels w = d >> 8):
+//    far sky       w <= -(GRADIENT_STEPS - 1)    d < SKY_FAR_END
+//    sky gradient  -(GRADIENT_STEPS - 2) .. -2   SKY_FAR_END <= d < -256
+//    horizon line  -1, 0                         -256 <= d < 256
+//    ground        1 .. GRADIENT_STEPS - 2       256 <= d < GROUND_FAR_START
+//    far ground    w >= GRADIENT_STEPS - 1       d >= GROUND_FAR_START
+#define SKY_FAR_END			(-(GRADIENT_STEPS - 2) * 256)
+#define GROUND_FAR_START	((GRADIENT_STEPS - 1) * 256)
+#define NO_LIMIT			INT32_MIN		// a run with no end on that side
+
+// How many pixels from here (at most left) keep low <= d < high
+static inline int skyRunLength(int32_t d, int32_t step, int32_t low, int32_t high, int left) {
+	int32_t n;
+	if (step > 0) {
+		if (high == NO_LIMIT) return left;
+		n = (high - d + step - 1) / step;			// first k with d + k * step >= high
+	} else if (step < 0) {
+		if (low == NO_LIMIT) return left;
+		n = (d - low) / -step + 1;					// first k with d + k * step < low
+	} else {
+		return left;
+	}
+	return n < left ? (int)n : left;
+}
+
 template <bool DARK>
 inline void fillSkySpan(uint16_t *&pixel, int32_t &distance, int32_t stepPerPixel,
 		int x0, int x1, const uint8_t *ditherRow, uint16_t lineColour) {
 	uint16_t (*sky)[DITHER_CELLS] = DARK ? skyColoursDark : skyColours;
 	uint16_t (*ground)[DITHER_CELLS] = DARK ? groundColoursDark : groundColours;
+	const uint16_t *skyFar = sky[GRADIENT_STEPS - 1];
+	const uint16_t *groundFar = ground[GRADIENT_STEPS - 1];
 	uint16_t *p = pixel;
 	int32_t d = distance;
-	for (int x = x0; x < x1; x++) {
-		int32_t whole = d >> 8;				// whole pixels (rounds down)
-		int cell = ditherRow[x & 3];		// this pixel's cell in the dither pattern
-		if (whole == 0 || whole == -1) {
-			*p = lineColour;				// the 2 pixel horizon line
-		} else if (whole > 0) {
-			*p = ground[whole < GRADIENT_STEPS ? whole : GRADIENT_STEPS - 1][cell];
+	const int32_t step = stepPerPixel;
+	int x = x0;
+	while (x < x1) {
+		int left = x1 - x, n;
+		if (d < SKY_FAR_END) {
+			n = skyRunLength(d, step, NO_LIMIT, SKY_FAR_END, left);
+			for (int end = x + n; x < end; x++) {
+				*p++ = skyFar[ditherRow[x & 3]];
+			}
+		} else if (d < -256) {
+			n = skyRunLength(d, step, SKY_FAR_END, -256, left);
+			for (int end = x + n; x < end; x++) {
+				*p++ = sky[-(d >> 8)][ditherRow[x & 3]];
+				d += step;
+			}
+			continue;								// d is already moved on
+		} else if (d < 256) {
+			n = skyRunLength(d, step, -256, 256, left);
+			for (int end = x + n; x < end; x++) {
+				*p++ = lineColour;
+			}
+		} else if (d < GROUND_FAR_START) {
+			n = skyRunLength(d, step, 256, GROUND_FAR_START, left);
+			for (int end = x + n; x < end; x++) {
+				*p++ = ground[d >> 8][ditherRow[x & 3]];
+				d += step;
+			}
+			continue;
 		} else {
-			int up = -whole;
-			*p = sky[up < GRADIENT_STEPS ? up : GRADIENT_STEPS - 1][cell];
+			n = skyRunLength(d, step, GROUND_FAR_START, NO_LIMIT, left);
+			for (int end = x + n; x < end; x++) {
+				*p++ = groundFar[ditherRow[x & 3]];
+			}
 		}
-		p++;
-		d += stepPerPixel;
+		d += step * n;								// the runs of one colour: move d on in one go
 	}
 	pixel = p;
 	distance = d;
@@ -3984,6 +4046,43 @@ void drawFailedTape(bool leftSide, const char *label) {
 	}
 	drawFailureFlag(left, top, right - left + 1, bottom - top + 1, label);
 }
+
+#ifdef SKY_CHECK_TEST
+/*****************************************************************************
+ * Draw the sky and ground at fixed attitudes and print a checksum of each
+ * picture (FNV-1a over the whole buffer) and the average time of 10 draws.
+ * The checksums must not change when drawSkyAndGround() is made faster.
+ * Printed a few seconds after start up, so the Mac can catch it.
+ *****************************************************************************/
+void skyCheckTest() {
+	static const float attitudes[][2] = {		// pitch, roll (degrees)
+		{ 0, 0 }, { 5, 20 }, { -10, -45 }, { 2.3, -7.7 }, { 0, 90 },
+		{ -30, 135 }, { 25, -170 }, { 85, 0 }, { -85, 10 }, { 12, 60 } };
+	delay(4000);
+	float savedPitch = pitch, savedRoll = roll;
+	uint32_t totalMicros = 0;
+	for (unsigned a = 0; a < sizeof(attitudes) / sizeof(attitudes[0]); a++) {
+		pitch = attitudes[a][0];
+		roll = attitudes[a][1];
+		uint32_t t = micros();
+		for (int n = 0; n < 10; n++) {
+			drawSkyAndGround();
+		}
+		t = micros() - t;
+		totalMicros += t;
+		const uint16_t *frame = canvas->getFramebuffer();
+		uint32_t hash = 2166136261u;
+		for (int i = 0; i < SCREEN_SIZE * SCREEN_SIZE; i++) {
+			hash = (hash ^ (frame[i] & 0xFF)) * 16777619u;
+			hash = (hash ^ (frame[i] >> 8)) * 16777619u;
+		}
+		Serial.printf("SKY pitch %6.1f roll %6.1f: checksum %08lX, %.2f ms\n", pitch, roll, (unsigned long)hash, t / 10000.0);
+	}
+	Serial.printf("SKY average %.2f ms\n", totalMicros / 100000.0);
+	pitch = savedPitch;
+	roll = savedRoll;
+}
+#endif
 
 #ifdef MEMORY_SPEED_TEST
 /*****************************************************************************
