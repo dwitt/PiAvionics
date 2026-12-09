@@ -13,8 +13,9 @@
 
 #include <Arduino_GFX_Library.h>
 #include <Wire.h>
+#include <driver/spi_master.h>
 
-#define VERSION "1.0.0"
+#define VERSION "1.0.5"
 
 // Uncomment to cycle colour fills; otherwise the alignment pattern stays on screen.
 // #define CYCLE_COLORS
@@ -113,8 +114,59 @@ static const uint8_t waveshare_2_8c_init_operations[] = {
 	END_WRITE,
 };
 
-// 9 bit SPI (no DC pin); CS is worked by hand through the expander
-Arduino_DataBus *bus = new Arduino_SWSPI(GFX_NOT_DEFINED /* DC */, GFX_NOT_DEFINED /* CS */, LCD_SCK, LCD_SDA);
+// The set up commands go out on the ESP32's own SPI (SPI2), 9 bits a word: 1
+// bit (0 command, 1 data) then 8 bits, as Waveshare's demo does. The
+// library's software SPI (1.0.0 - 1.0.4) gave a flickering picture or none.
+// CS is worked by hand through the expander.
+static spi_device_handle_t panelSpi = NULL;
+
+void panelWord(bool data, uint8_t value) {
+  spi_transaction_t t = {};
+  t.cmd = data ? 1 : 0;
+  t.addr = value;
+  spi_device_transmit(panelSpi, &t);
+}
+
+// Send an init list in the library's format (only the operations it uses)
+void panelInit(const uint8_t *ops, size_t length) {
+  spi_bus_config_t buscfg = {};
+  buscfg.mosi_io_num = LCD_SDA;
+  buscfg.miso_io_num = -1;
+  buscfg.sclk_io_num = LCD_SCK;
+  buscfg.quadwp_io_num = -1;
+  buscfg.quadhd_io_num = -1;
+  buscfg.max_transfer_sz = 64;
+  spi_bus_initialize(SPI2_HOST, &buscfg, SPI_DMA_CH_AUTO);
+  spi_device_interface_config_t devcfg = {};
+  devcfg.command_bits = 1;
+  devcfg.address_bits = 8;
+  devcfg.mode = SPI_MODE0;
+  devcfg.clock_speed_hz = 40000000;
+  devcfg.spics_io_num = -1;
+  devcfg.queue_size = 1;
+  spi_bus_add_device(SPI2_HOST, &devcfg, &panelSpi);
+
+  size_t i = 0;
+  while (i < length) {
+    uint8_t op = ops[i++];
+    if (op == BEGIN_WRITE || op == END_WRITE) {
+      continue;
+    } else if (op == WRITE_COMMAND_8) {
+      panelWord(false, ops[i++]);
+    } else if (op == WRITE_C8_D8) {
+      panelWord(false, ops[i++]);
+      panelWord(true, ops[i++]);
+    } else if (op == WRITE_BYTES) {
+      uint8_t n = ops[i++];
+      while (n--) panelWord(true, ops[i++]);
+    } else if (op == DELAY) {
+      delay(ops[i++]);
+    } else {
+      Serial.printf("panelInit: unknown operation %u at %u\n", op, (unsigned)(i - 1));
+      return;
+    }
+  }
+}
 
 Arduino_ESP32RGBPanel *rgbpanel = new Arduino_ESP32RGBPanel(
     40 /* DE */, 39 /* VSYNC */, 38 /* HSYNC */, 41 /* PCLK */,
@@ -123,11 +175,12 @@ Arduino_ESP32RGBPanel *rgbpanel = new Arduino_ESP32RGBPanel(
     5, 45, 48, 47, 21,		// B0-B4
     1 /* hsync_polarity */, 50 /* hsync_front_porch */, 8 /* hsync_pulse_width */, 10 /* hsync_back_porch */,
     1 /* vsync_polarity */, 8 /* vsync_front_porch */, 2 /* vsync_pulse_width */, 18 /* vsync_back_porch */,
-    0 /* pclk_active_neg */, 30000000 /* prefer_speed */);
+    0 /* pclk_active_neg */, 30000000 /* prefer_speed */, false /* useBigEndian */,
+    0 /* de_idle_high */, 0 /* pclk_idle_high */, 480 * 10 /* bounce_buffer_size_px: as the demo (1.0.4, 1.0.3 flickered) */);
 
 Arduino_RGB_Display *gfx = new Arduino_RGB_Display(
     480, 480, rgbpanel, 0 /* rotation */, true /* auto_flush */,
-    bus, GFX_NOT_DEFINED /* RST */, waveshare_2_8c_init_operations, sizeof(waveshare_2_8c_init_operations));
+    NULL /* bus: set up by panelInit() */);
 
 static uint8_t expanderOutput = 0;
 
@@ -173,6 +226,26 @@ void pattern() {
   gfx->print("WaveshareDisplayTest " VERSION);
 }
 
+// Big colour patches, to see how each colour comes out (1.0.2)
+void colourPatches() {
+  Serial.println("colour patches");
+  gfx->fillScreen(RGB565_BLACK);
+  gfx->fillRect(90, 60, 100, 100, RGB565_WHITE);
+  gfx->fillRect(290, 60, 100, 100, RGB565_RED);
+  gfx->fillRect(40, 190, 100, 100, RGB565_GREEN);
+  gfx->fillRect(190, 190, 100, 100, RGB565_BLUE);
+  gfx->fillRect(340, 190, 100, 100, 0x8410);	// mid grey
+  gfx->setTextSize(2);
+  gfx->setTextColor(RGB565_WHITE);
+  gfx->setCursor(105, 165); gfx->print("WHITE");
+  gfx->setCursor(310, 165); gfx->print("RED");
+  gfx->setCursor(55, 295); gfx->print("GREEN");
+  gfx->setCursor(210, 295); gfx->print("BLUE");
+  gfx->setCursor(355, 295); gfx->print("GREY");
+  gfx->setCursor(130, 360); gfx->print("background BLACK");
+  gfx->setCursor(150, 390); gfx->print("Test " VERSION);
+}
+
 void setup() {
   Serial.begin(115200);
   delay(500);
@@ -180,6 +253,7 @@ void setup() {
 
   // The expander: all outputs, buzzer off, reset the panel, then select it
   Wire.begin(I2C_SDA, I2C_SCL, 400000);
+  delay(120);				// as the demo
   expanderOutput = 0xFF & ~EXPANDER_BUZZER_BIT;
   bool found = expanderWrite(EXPANDER_OUTPUT, expanderOutput) && expanderWrite(EXPANDER_CONFIG, 0x00);
   Serial.println(found ? "expander found" : "expander NOT found");
@@ -189,20 +263,27 @@ void setup() {
   delay(50);
   expanderBit(EXPANDER_CS_BIT, false);
 
+  Serial.println("panel reset, CS low, sending set up commands");
+  panelInit(waveshare_2_8c_init_operations, sizeof(waveshare_2_8c_init_operations));
+  expanderBit(EXPANDER_CS_BIT, true);	// set up done: release the panel's CS
   if (!gfx->begin()) {
     Serial.println("gfx->begin() failed");
   }
-  expanderBit(EXPANDER_CS_BIT, true);	// set up done: release the panel's CS
 
   ledcAttach(BACKLIGHT_PIN, BACKLIGHT_HZ, BACKLIGHT_BITS);
   ledcWrite(BACKLIGHT_PIN, (1 << BACKLIGHT_BITS) - 1);	// full brightness
   Serial.println("display up, backlight on");
 #ifndef CYCLE_COLORS
-  pattern();
+  colourPatches();
 #endif
 }
 
 void loop() {
+  static uint32_t lastBeat = 0;
+  if (millis() - lastBeat >= 1000) {	// heartbeat (1.0.3): to read the state any time
+    lastBeat = millis();
+    Serial.printf("running %lu s, version " VERSION "\n", (unsigned long)(millis() / 1000));
+  }
 #ifdef CYCLE_COLORS
   step("red", RGB565_RED);
   step("green", RGB565_GREEN);
