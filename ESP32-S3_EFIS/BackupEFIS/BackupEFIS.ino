@@ -43,11 +43,17 @@
  * 2.1" 480 x 480 round TTL TFT display (TL021WVC02), or the 2.8" one
  *   (TL028WVC01, PANEL_2_8_INCH below): the same pixels, only bigger
  *
+ * or (BOARD_WAVESHARE_2_8C below) the Waveshare ESP32-S3-LCD-2.8C, a 2.8"
+ *   480 x 480 round display with the ESP32-S3 on its back (WaveshareBoard.ino)
+ *
  * Arduino core: esp32:esp32 3.3.x (board: Adafruit Qualia ESP32-S3 RGB666)
  * Build with Tools > USB Mode: "Hardware CDC and JTAG" (and USB CDC On Boot:
  * Enabled). With the default TinyUSB mode the uploads often got stuck in the
  * bootloader and needed the BOOT and RESET buttons. With arduino-cli:
  *    --fqbn esp32:esp32:adafruit_qualia_s3_rgb666:USBMode=hwcdc,CDCOnBoot=cdc
+ * The Waveshare board: the plain ESP32-S3 board with its 16 MB flash and
+ * octal PSRAM, through its native USB-C port:
+ *    --fqbn esp32:esp32:esp32s3:PSRAM=opi,FlashSize=16M,USBMode=hwcdc,CDCOnBoot=cdc
  * The 4.0 alpha core does not work with the GFX library.
  *****************************************************************************/
 
@@ -66,15 +72,23 @@
 #include <Preferences.h>				// settings kept in the ESP32's flash (the pitch offset)
 #include "EngineTypes.h"			// types for the engine pages (EngineData.ino, EngineDisplay.ino)		// the rotary encoder (Adafruit seesaw encoder on the STEMMA QT port)
 
-#define VERSION "1.0.120"
+#define VERSION "1.0.121"
 
 /*****************************************************************************
- * The display fitted: the 2.1" (TL021WVC02) unless this is on. Both are
+ * The board: the Waveshare ESP32-S3-LCD-2.8C with this on, the Qualia
+ * without it
+ *****************************************************************************/
+#define BOARD_WAVESHARE_2_8C	// the Waveshare ESP32-S3-LCD-2.8C (WaveshareBoard.ino)
+
+/*****************************************************************************
+ * The Qualia's display: the 2.1" (TL021WVC02) unless this is on. Both are
  * 480 x 480 with the same timing; only their set up commands differ.
  *****************************************************************************/
 #define PANEL_2_8_INCH			// the 2.8" round display (TL028WVC01)
 
-#ifdef PANEL_2_8_INCH
+#ifdef BOARD_WAVESHARE_2_8C
+// (its set up commands are in WaveshareBoard.ino)
+#elif defined(PANEL_2_8_INCH)
 #define PANEL_INIT_OPERATIONS	TL028WVC01_init_operations
 #else
 #define PANEL_INIT_OPERATIONS	TL021WVC02_init_operations
@@ -118,8 +132,10 @@
 // through the I2C I/O expander on the Qualia board (address 0x3F). The
 // expander also switches the backlight.
 //----------------------------------------------------------------------------
+#ifndef BOARD_WAVESHARE_2_8C
 Arduino_XCA9554SWSPI *expander = new Arduino_XCA9554SWSPI(
 	PCA_TFT_RESET, PCA_TFT_CS, PCA_TFT_SCK, PCA_TFT_MOSI, &Wire, 0x3F);
+#endif
 
 //----------------------------------------------------------------------------
 // The picture goes to the display over the parallel RGB bus. The display is
@@ -136,6 +152,9 @@ Arduino_XCA9554SWSPI *expander = new Arduino_XCA9554SWSPI(
 // With a bounce buffer the feed comes from a small buffer in the fast
 // internal RAM instead, which is refilled from PSRAM a few rows at a time.
 //----------------------------------------------------------------------------
+// The Waveshare board: its own pins and Waveshare's porches; the same 12 MHz
+// (about 43 refreshes a second; Waveshare's demo uses 30 MHz, which would
+// take more of the PSRAM's time from the drawing)
 #define PIXEL_CLOCK_HZ		12000000
 #define BOUNCE_BUFFER_ROWS	10		// rows of the display in each half of the bounce buffer
 
@@ -870,8 +889,12 @@ void setup() {
 	if (!setupDisplay()) {
 		Serial.println("Display failed to start");
 	}
+#ifdef BOARD_WAVESHARE_2_8C
+	wsSetBacklight(100);
+#else
 	expander->pinMode(PCA_TFT_BACKLIGHT, OUTPUT);
 	expander->digitalWrite(PCA_TFT_BACKLIGHT, HIGH);
+#endif
 
 	//------------------------------------------------------------------------
 	// Prepare the tables used when drawing every frame
@@ -1108,6 +1131,12 @@ static bool IRAM_ATTR onBufferFree(esp_lcd_panel_handle_t panel, const esp_lcd_r
 // Returns false if something failed.
 //----------------------------------------------------------------------------
 bool setupDisplay() {
+#ifdef BOARD_WAVESHARE_2_8C
+	// 1. Reset the display and send its set up commands (WaveshareBoard.ino)
+	if (!wsStartPanel()) {
+		return false;
+	}
+#else
 	// 1. The I2C bus to the I/O expander runs at 1 MHz (as in Adafruit's examples)
 	Wire.setClock(1000000);
 	if (!expander->begin()) {
@@ -1116,6 +1145,7 @@ bool setupDisplay() {
 	expander->sendCommand(0x01);		// software reset of the display
 	delay(120);
 	expander->batchOperation(PANEL_INIT_OPERATIONS, sizeof(PANEL_INIT_OPERATIONS));
+#endif
 
 	// 2. The RGB output. The pins are the Qualia's (see pins_arduino.h for
 	// the board); the display takes 16 bits per pixel: 5 blue, 6 green, 5 red.
@@ -1124,27 +1154,47 @@ bool setupDisplay() {
 	config.timings.pclk_hz = PIXEL_CLOCK_HZ;
 	config.timings.h_res = SCREEN_SIZE;
 	config.timings.v_res = SCREEN_SIZE;
+#ifdef BOARD_WAVESHARE_2_8C
+	config.timings.hsync_pulse_width = 8;				// Waveshare's demo
+	config.timings.hsync_back_porch = 10;
+	config.timings.hsync_front_porch = 50;
+	config.timings.vsync_pulse_width = 2;
+	config.timings.vsync_back_porch = 18;
+	config.timings.vsync_front_porch = 8;
+#else
 	config.timings.hsync_pulse_width = 2;
 	config.timings.hsync_back_porch = 44;
 	config.timings.hsync_front_porch = 50;
 	config.timings.vsync_pulse_width = 2;
 	config.timings.vsync_back_porch = 18;
 	config.timings.vsync_front_porch = 16;
+#endif
 	config.data_width = 16;
 	config.bits_per_pixel = 16;
 	config.num_fbs = 2;									// double buffering
 	config.bounce_buffer_size_px = SCREEN_SIZE * BOUNCE_BUFFER_ROWS;
 	config.sram_trans_align = 8;
 	config.psram_trans_align = 64;
+	config.disp_gpio_num = GPIO_NUM_NC;					// no display enable pin
+#ifdef BOARD_WAVESHARE_2_8C
+	config.hsync_gpio_num = 38;							// Waveshare's wiki and demo
+	config.vsync_gpio_num = 39;
+	config.de_gpio_num = 40;
+	config.pclk_gpio_num = 41;
+	const int dataPins[16] = {
+		5, 45, 48, 47, 21,								// blue
+		14, 13, 12, 11, 10, 9,							// green
+		46, 3, 8, 18, 17 };								// red
+#else
 	config.hsync_gpio_num = TFT_HSYNC;
 	config.vsync_gpio_num = TFT_VSYNC;
 	config.de_gpio_num = TFT_DE;
 	config.pclk_gpio_num = TFT_PCLK;
-	config.disp_gpio_num = GPIO_NUM_NC;					// no display enable pin
 	const int dataPins[16] = {
 		TFT_B1, TFT_B2, TFT_B3, TFT_B4, TFT_B5,
 		TFT_G0, TFT_G1, TFT_G2, TFT_G3, TFT_G4, TFT_G5,
 		TFT_R1, TFT_R2, TFT_R3, TFT_R4, TFT_R5 };
+#endif
 	for (int i = 0; i < 16; i++) {
 		config.data_gpio_nums[i] = (gpio_num_t)dataPins[i];
 	}

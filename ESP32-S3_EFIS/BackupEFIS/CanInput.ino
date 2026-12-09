@@ -8,7 +8,8 @@
  *
  * The frames come from the ESP32's own CAN controller (TWAI) through an
  * Adafruit CAN Pal transceiver (TJA1051T/3) on the Qualia's A1 (GPIO16, to
- * the CAN Pal's TX) and A0 (GPIO17, to its RX), at 250 kbit/s like the rest
+ * the CAN Pal's TX) and A0 (GPIO17, to its RX), or the Waveshare board's
+ * UART header (TXD GPIO43, RXD GPIO44), at 250 kbit/s like the rest
  * of the bus. readCanFrames() (once a frame of the display) gives each one
  * to handleCanFrame().
  *
@@ -208,8 +209,14 @@ void handleCanFrame(uint16_t id, const uint8_t *b) {
  * controller if too many errors took it off the bus (bus off), for example
  * with the bus cable unplugged.
  *****************************************************************************/
+#ifdef BOARD_WAVESHARE_2_8C
+#define CAN_TX_PIN			43		// TXD on the Waveshare's UART header, to the CAN Pal's TX
+#define CAN_RX_PIN			44		// RXD on the UART header, to the CAN Pal's RX (only while the
+									// board's UART USB-C port is unplugged: it switches these pins)
+#else
 #define CAN_TX_PIN			16		// A1 on the Qualia, to the CAN Pal's TX
 #define CAN_RX_PIN			17		// A0 on the Qualia, to the CAN Pal's RX
+#endif
 #define CAN_RX_QUEUE		64		// frames kept between two display frames (about 20 arrive in 50 ms)
 #define CAN_TX_QUEUE		8
 
