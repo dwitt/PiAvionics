@@ -31,10 +31,13 @@
  * ESP32-S3_EFIS/EngineDisplayProposal). The EFIS alone is kept at the git tag
  * backupefis-efis-only.
  *
- * How it draws (double buffering): there are two picture buffers in PSRAM.
- * The display shows one while the next frame is drawn into the other, then
- * the two are swapped. The display never shows a half drawn frame and
- * nothing has to be copied.
+ * How it draws (triple buffering, 1.0.122): there are three picture buffers
+ * in PSRAM, used in turn. The display shows one; a finished frame can wait in
+ * the second for the display's next refresh while the next frame is already
+ * being drawn into the third. The display never shows a half drawn frame and
+ * nothing has to be copied. (With two buffers the drawing had to wait for the
+ * display to switch, so a frame took a whole number of refreshes: a frame
+ * just over two refreshes took three, and 20 frames a second fell to 14.)
  *****************************************************************************/
 
 /*****************************************************************************
@@ -72,7 +75,7 @@
 #include <Preferences.h>				// settings kept in the ESP32's flash (the pitch offset)
 #include "EngineTypes.h"			// types for the engine pages (EngineData.ino, EngineDisplay.ino)		// the rotary encoder (Adafruit seesaw encoder on the STEMMA QT port)
 
-#define VERSION "1.0.121"
+#define VERSION "1.0.122"
 
 /*****************************************************************************
  * The board: the Waveshare ESP32-S3-LCD-2.8C with this on, the Qualia
@@ -161,11 +164,13 @@ Arduino_XCA9554SWSPI *expander = new Arduino_XCA9554SWSPI(
 static esp_lcd_panel_handle_t panel = NULL;
 
 //----------------------------------------------------------------------------
-// Double buffering: two picture buffers (450 KB each, in PSRAM), and a
+// Triple buffering: three picture buffers (450 KB each, in PSRAM), and a
 // canvas for each one so the GFX drawing functions draw straight into it.
-// drawIndex is the buffer being drawn into; the display shows the other one.
+// drawIndex is the buffer being drawn into; the display shows, or is about
+// to show, the other two (see swapBuffers()).
 //----------------------------------------------------------------------------
-static uint16_t *frameBuffers[2];
+#define FRAME_BUFFERS		3
+static uint16_t *frameBuffers[FRAME_BUFFERS];
 
 // A GFX canvas that draws into a buffer it is given (one of the display's
 // picture buffers) instead of making its own
@@ -175,17 +180,19 @@ public:
 		_framebuffer = buffer;
 	}
 };
-static BufferCanvas *canvases[2];
+static BufferCanvas *canvases[FRAME_BUFFERS];
 static int drawIndex = 0;
 
-// The canvas being drawn into this frame (one of the two above). All the
+// The canvas being drawn into this frame (one of the three above). All the
 // drawing functions use this.
 static Arduino_Canvas *canvas = NULL;
 
 // Given by the display driver (from an interrupt) each time it has finished
-// reading a whole picture buffer, so after a swap we know when the old
-// buffer is free to draw into again
+// reading a whole picture buffer (once a refresh), and a count of those
+// refreshes, so swapBuffers() knows when a buffer is free to draw into again
 static SemaphoreHandle_t bufferFreeSemaphore = NULL;
+static volatile uint32_t refreshCount = 0;
+static uint32_t shownAfter[FRAME_BUFFERS];	// refreshCount when each buffer was handed to the display
 
 /*****************************************************************************
  * Display geometry
@@ -1108,7 +1115,7 @@ void printFrameRate() {
 #endif
 
 /*****************************************************************************
- * Display set up and double buffering
+ * Display set up and triple buffering
  *****************************************************************************/
 //----------------------------------------------------------------------------
 // Called by the display driver (in an interrupt) when it has finished
@@ -1116,6 +1123,7 @@ void printFrameRate() {
 //----------------------------------------------------------------------------
 static bool IRAM_ATTR onBufferFree(esp_lcd_panel_handle_t panel, const esp_lcd_rgb_panel_event_data_t *eventData, void *userData) {
 	BaseType_t higherPriorityTaskWoken = pdFALSE;
+	refreshCount++;
 	xSemaphoreGiveFromISR(bufferFreeSemaphore, &higherPriorityTaskWoken);
 	return higherPriorityTaskWoken == pdTRUE;
 }
@@ -1124,9 +1132,9 @@ static bool IRAM_ATTR onBufferFree(esp_lcd_panel_handle_t panel, const esp_lcd_r
 // Start the display:
 //    1. Send the display's own set up commands (the TL021WVC02 or TL028WVC01
 //       list from the GFX library, PANEL_INIT_OPERATIONS) through the I/O expander, after a software reset.
-//    2. Start the ESP32-S3 RGB output with two picture buffers and the
+//    2. Start the ESP32-S3 RGB output with three picture buffers and the
 //       bounce buffer.
-//    3. Make a canvas for each picture buffer and clear both to black (the
+//    3. Make a canvas for each picture buffer and clear them to black (the
 //       corners outside the circle are never drawn again).
 // Returns false if something failed.
 //----------------------------------------------------------------------------
@@ -1171,7 +1179,7 @@ bool setupDisplay() {
 #endif
 	config.data_width = 16;
 	config.bits_per_pixel = 16;
-	config.num_fbs = 2;									// double buffering
+	config.num_fbs = FRAME_BUFFERS;						// triple buffering
 	config.bounce_buffer_size_px = SCREEN_SIZE * BOUNCE_BUFFER_ROWS;
 	config.sram_trans_align = 8;
 	config.psram_trans_align = 64;
@@ -1213,13 +1221,16 @@ bool setupDisplay() {
 	esp_lcd_panel_reset(panel);
 	esp_lcd_panel_init(panel);
 
-	// 3. A canvas for each picture buffer, both cleared to black
+	// 3. A canvas for each picture buffer, all cleared to black
 	void *buffer0 = NULL;
 	void *buffer1 = NULL;
-	esp_lcd_rgb_panel_get_frame_buffer(panel, 2, &buffer0, &buffer1);
+	void *buffer2 = NULL;
+	esp_lcd_rgb_panel_get_frame_buffer(panel, FRAME_BUFFERS, &buffer0, &buffer1, &buffer2);
 	frameBuffers[0] = (uint16_t *)buffer0;
 	frameBuffers[1] = (uint16_t *)buffer1;
-	for (int i = 0; i < 2; i++) {
+	frameBuffers[2] = (uint16_t *)buffer2;
+	for (int i = 0; i < FRAME_BUFFERS; i++) {
+		shownAfter[i] = 0;
 		canvases[i] = new BufferCanvas(frameBuffers[i]);
 		canvases[i]->begin(GFX_SKIP_OUTPUT_BEGIN);
 		canvases[i]->fillScreen(rgb565(OUTLINE_COLOUR));	// black outside the circle
@@ -1233,8 +1244,13 @@ bool setupDisplay() {
 }
 
 //----------------------------------------------------------------------------
-// Show the buffer that has just been drawn, then wait until the display has
-// finished reading the other one, so the next frame can be drawn into it.
+// Hand the buffer that has just been drawn to the display, then move on to
+// the next of the three. The display switches to a buffer at the end of a
+// refresh (if a newer one is handed over first, it switches to that one). A
+// buffer is free to draw into again once the display has finished a refresh
+// after the next buffer was handed over: from then on it can only be
+// showing that one or a later one. Drawing a frame takes longer than a
+// refresh, so this normally does not wait at all.
 //----------------------------------------------------------------------------
 void swapBuffers() {
 	uint16_t *finished = frameBuffers[drawIndex];
@@ -1243,17 +1259,21 @@ void swapBuffers() {
 	// so the display sees all of it
 	esp_cache_msync(finished, SCREEN_SIZE * SCREEN_SIZE * 2, ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_UNALIGNED);
 
-	// Clear any old "buffer free" signal, then ask the driver to show the
-	// finished buffer. Because the buffer is one of the driver's own, it is
-	// switched to, not copied.
-	xSemaphoreTake(bufferFreeSemaphore, 0);
+	// Hand it over. Because the buffer is one of the driver's own, it is
+	// switched to, not copied. The count is read after, so a refresh that
+	// ends in between only makes the wait below one refresh longer.
 	esp_lcd_panel_draw_bitmap(panel, 0, 0, SCREEN_SIZE, SCREEN_SIZE, finished);
+	shownAfter[drawIndex] = refreshCount;
 
-	// Wait until the display has finished reading the buffer it was showing
-	xSemaphoreTake(bufferFreeSemaphore, pdMS_TO_TICKS(100));
-
-	// Draw the next frame into the other buffer
-	drawIndex = 1 - drawIndex;
+	// The next buffer, once the display has moved past it (it was handed
+	// over two frames ago; the one handed over after it must have been
+	// reached)
+	drawIndex = (drawIndex + 1) % FRAME_BUFFERS;
+	int newer = (drawIndex + 1) % FRAME_BUFFERS;
+	uint32_t waitStart = millis();
+	while (refreshCount == shownAfter[newer] && millis() - waitStart < 100) {
+		xSemaphoreTake(bufferFreeSemaphore, pdMS_TO_TICKS(10));
+	}
 	canvas = canvases[drawIndex];
 }
 
