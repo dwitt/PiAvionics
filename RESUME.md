@@ -1,8 +1,36 @@
-# Resume here (last saved 2026-11-23)
+# Resume here (last saved 2026-12-10)
 
 Tell Claude: "Read RESUME.md and carry on."
 
-## Update 2026-11-23 (latest): EFIS bezel redesign, discussion only (no code or hardware changed)
+## Update 2026-12-10 (latest): Waveshare round display, frame rate, CAN wiring next
+- **State:** BackupEFIS 1.0.123 committed (4ede5f9) and running on the Waveshare ESP32-S3-LCD-2.8C on the bench.
+  Not pushed to the Pi or GitHub. David's local `#define SIMULATE` in BackupEFIS.ino stays uncommitted.
+  `#define BOARD_WAVESHARE_2_8C` is on in the committed file (comment it out for the Qualia build).
+- **Waveshare port (1.0.121):** WaveshareBoard.ino has the panel start (init over hardware SPI2, TCA9554 expander)
+  and the PWM backlight on GPIO6. Build fqbn `esp32:esp32:esp32s3:PSRAM=opi,FlashSize=16M,USBMode=hwcdc,CDCOnBoot=cdc`,
+  flash through the native USB-C (/dev/cu.usbmodem101). If upload says "No serial data received": hold BOOT, press
+  RESET, flash, press RESET. The knob is on the I2C header and works on both the EFIS and engine screens.
+- **Frame rate:** 1.0.122 triple buffering (refresh quantisation had dropped it to 14.4 fps); 1.0.123 sky and ground
+  27.0 -> 17.9 ms, the same pixels (test switch SKY_CHECK_TEST prints checksums of 10 fixed attitudes). Now 24.8 fps,
+  frame about 40 ms: about 10 ms headroom on 20 fps. Tried writing two pixels at a time: only 0.1 ms, so not kept
+  (diff in the scratchpad only). Next biggest piece if ever needed: altitude tape 8 ms. Qualia compiles, not measured.
+- **CAN on the Waveshare, next step:** the 4-pin UART header (J10) is GPIO43 (TXD) / GPIO44 (RXD) through an FSUSB42
+  switch: it only reaches the header while the UART USB-C is unplugged. Wiring to the CAN Pal: TXD-TX, RXD-RX,
+  3V3-Vcc, GND-GND and SLNT; CAN Pal termination switch OFF (bench bus should read about 60 ohm H-L powered off);
+  terminal block ground to the bus ground. Firmware already uses 43/44 for this board.
+- **Before plugging it into the bus:**
+  - Flash a build with SIMULATE off for the test: a simulated build transmits its QNH (0x2F) every second and the
+    other displays would adopt it. Offered, awaiting David: make simulated builds never transmit (in canSend()).
+  - Only one BackupEFIS on the bus at a time (Qualia and Waveshare send the same IDs 0x2F, 0x464, 0x465). Flying two
+    would need separate IDs.
+  - GPIO43 is the ESP32 boot console: the ROM prints at every reset, which would go out on the bus as garbage. Watch
+    the bus from the Pi while David presses RESET. If it disturbs the bus: GPIO19/20 (lose native USB flashing) or
+    silence the boot messages (some ways burn an eFuse: look carefully first).
+- **Other offers still open:** brightness setting on the knob (Waveshare can dim; Qualia stays on/off).
+- **Camera:** works only when Claude Code runs in iTerm. `bash ~/Tools/camera/grab_full.sh`, Waveshare crop
+  `hflip,vflip,crop=1000:1000:840:440,scale=600:600:flags=area`.
+
+## Update 2026-11-23: EFIS bezel redesign, discussion only (no code or hardware changed)
 - **State:** the Mac, the Pi and GitHub match (page 0.8.46, pitchOffset 1.0.6, server 1.7.12).
 - **David's plan for the new bezel:** keep the power button; add a USB-C port wired for USB 2.0 only to a Pi USB port
   (keyboard, memory stick, data on and off); add a second encoder.
