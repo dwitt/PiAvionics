@@ -177,9 +177,20 @@ bool wsStartPanel() {
 	device.queue_size = 1;
 	spi_bus_add_device(SPI2_HOST, &device, &wsPanelSpi);
 
-	// The list, in the GFX library's format (only the operations it uses)
-	const uint8_t *ops = waveshare_2_8c_init_operations;
-	size_t length = sizeof(waveshare_2_8c_init_operations), i = 0;
+	wsPanelOperations(waveshare_2_8c_init_operations, sizeof(waveshare_2_8c_init_operations));
+#ifdef DISPLAY_UPSIDE_DOWN
+	wsPanelOperations(upside_down_operations, sizeof(upside_down_operations));
+#endif
+	wsExpanderBit(WS_EXPANDER_CS_BIT, true);	// done: release the display's CS
+	return true;
+}
+
+/*****************************************************************************
+ * Send the display a list of commands in the GFX library's format (only the
+ * operations the lists here use)
+ *****************************************************************************/
+void wsPanelOperations(const uint8_t *ops, size_t length) {
+	size_t i = 0;
 	while (i < length) {
 		uint8_t op = ops[i++];
 		if (op == BEGIN_WRITE || op == END_WRITE) {
@@ -201,8 +212,6 @@ bool wsStartPanel() {
 			break;
 		}
 	}
-	wsExpanderBit(WS_EXPANDER_CS_BIT, true);	// done: release the display's CS
-	return true;
 }
 
 /*****************************************************************************
