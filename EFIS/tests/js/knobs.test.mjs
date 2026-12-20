@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 
-export const VERSION = '1.0.0';
+export const VERSION = '1.0.1';
 
 registerHooks({
     resolve(specifier, context, next) {
@@ -98,19 +98,21 @@ test('QNH knob: a bad read, a reconnection or a dead knob never changes the QNH'
     assert.equal(qnh.value, 1);
 });
 
-test('lower knob: turning moves the heading bug at once, with the outline for a few seconds', () => {
+test('lower knob: the first turn only highlights the heading bug, the next ones move it', () => {
     const { items, hand } = lower();
+    hand.turn(1);
+    assert.deepEqual([items.hdg.value, items.hdg.state], [0, 'edit']);
     hand.turn(2);
-    assert.deepEqual([items.hdg.value, items.hdg.state], [2, 'edit']);
+    assert.equal(items.hdg.value, 2);
     hand.wait(4100);
     assert.equal(items.hdg.state, '-');
-    hand.turn(-1);
+    hand.turn(-2);
     assert.equal(items.hdg.value, 1);
 });
 
 test('lower knob: push, choose, push, turn, push', () => {
     const { items, hand } = lower();
-    hand.turn(1);
+    hand.turn(2);
     hand.push();
     assert.deepEqual([items.hdg.state, items.alt.state], ['-', 'selected']);
     hand.turn(2);
@@ -119,24 +121,36 @@ test('lower knob: push, choose, push, turn, push', () => {
     assert.deepEqual([items.bright.state, items.bright.value, items.hdg.value], ['edit', -4, 1]);
     hand.push();
     assert.equal(items.bright.state, '-');
-    hand.turn(1);
+    hand.turn(2);
     assert.equal(items.hdg.value, 2);
 });
 
-test('lower knob: the list goes round without the heading bug or the QNH; 10 s goes home', () => {
+test('lower knob: the list goes round with the heading bug but not the QNH; 10 s goes home', () => {
     const { items, hand } = lower();
     hand.push();
     hand.turn(-1);
+    assert.equal(items.hdg.state, 'selected');
+    hand.turn(-1);
     assert.equal(items.pitch.state, 'selected');
-    hand.turn(1);
+    hand.turn(2);
     assert.equal(items.alt.state, 'selected');
     hand.push(); hand.turn(1);
     hand.wait(9500);
     assert.equal(items.alt.state, 'edit');
     hand.wait(700);
     assert.equal(items.alt.state, '-');
-    hand.turn(1);
+    hand.turn(2);
     assert.deepEqual([items.alt.value, items.hdg.value], [1, 1]);
+});
+
+test('lower knob: the heading bug chosen in the list is live at once', () => {
+    const { items, hand } = lower();
+    hand.push(); hand.turn(-1); hand.push();
+    assert.equal(items.hdg.state, 'edit');
+    hand.turn(2);
+    assert.equal(items.hdg.value, 2);
+    hand.push();
+    assert.deepEqual([items.hdg.state, items.alt.state], ['-', 'selected']);
 });
 
 test('lower knob: a long press syncs the heading bug or the item edited; a 3 s hold edits the brightness', () => {
@@ -152,12 +166,12 @@ test('lower knob: a long press syncs the heading bug or the item edited; a 3 s h
 test('lower knob: the QNH is in the list only while its own knob has failed', () => {
     const { items, own, hand } = lower();
     own.qnhFailed = true;
-    hand.push(); hand.turn(-1); hand.push(); hand.turn(2);
+    hand.push(); hand.turn(-2); hand.push(); hand.turn(2);
     assert.deepEqual([items.qnh.state, items.qnh.value], ['edit', 2]);
     own.qnhFailed = false;
     hand.step();
     assert.equal(items.qnh.state, '-');
-    hand.turn(1);
+    hand.turn(2);
     assert.deepEqual([items.qnh.value, items.hdg.value], [2, 1]);
 });
 

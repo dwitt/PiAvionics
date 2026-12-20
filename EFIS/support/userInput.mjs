@@ -1,6 +1,6 @@
 'use strict';
 
-export const VERSION = '1.1.0';
+export const VERSION = '1.1.1';
 import { TextStyle, Text } from './pixi.mjs';
 import { KnobReader, SyncFlash } from './knobReader.mjs';
 
@@ -9,9 +9,11 @@ import { KnobReader, SyncFlash } from './knobReader.mjs';
 const DEBUG = false;
 
 // The lower knob, beside the HSI (David, 2026-12-20; the QNH has its own knob, qnhKnob.mjs). Three modes:
-//   Home:   turning moves the first item registered (the heading bug) at once. It shows its editing outline for
-//           HOME_HIGHLIGHT_MS after the last turn. A push opens the list.
-//   List:   turning chooses between the other items, a push edits the one chosen.
+//   Home:   the first item registered (the heading bug). As the QNH knob: the first turn only highlights it (its
+//           editing outline), the turns after it change it, until HOME_HIGHLIGHT_MS after the last one. So a bump
+//           does not move it, nor a turn meant for the list after it went home by itself. A push opens the list.
+//   List:   turning chooses between the items, a push edits the one chosen. It opens on the second item; the home
+//           item is one click back, and a push on it goes home, highlighted.
 //   Edit:   turning changes the item, a push finishes and goes home.
 // After HOME_TIMEOUT_MS with no turn or press it goes home from the list or an edit.
 //
@@ -148,8 +150,9 @@ export class UserInput {
             if (clicks !== 0) {
                 if (this.mode === LIST) {
                     this.goTo(this.nextInList(this.currentSelection, clicks), LIST);
+                } else if (this.mode === HOME && !this.homeLit) {
+                    this.lightHome();       // the first turn only highlights it
                 } else {
-                    if (this.mode === HOME) this.lightHome();
                     this.virtualEncoderValue[this.currentSelection] += clicks;
                     this.callbackFunction[this.currentSelection].callback(
                         true,   // item is selected
@@ -176,6 +179,9 @@ export class UserInput {
     push() {
         if (this.mode === HOME) {
             this.goTo(this.nextInList(0, 1), LIST);
+        } else if (this.mode === LIST && this.currentSelection === 0) {
+            this.goHome();
+            this.lightHome();
         } else if (this.mode === LIST) {
             this.goTo(this.currentSelection, EDIT);
         } else {
@@ -188,16 +194,15 @@ export class UserInput {
     }
 
     /**
-     * The item a number of clicks from another in the list, going round. The home item is not in the list.
-     * @param {number} from The item to start from (0, home: one click is the first item)
+     * The item a number of clicks from another in the list, going round.
+     * @param {number} from The item to start from
      * @param {number} clicks
      */
     nextInList(from, clicks) {
         const list = [];
-        for (let i = 1; i < this.callbackFunction.length; i++) {
+        for (let i = 0; i < this.callbackFunction.length; i++) {
             if (this.isAvailable(i)) list.push(i);
         }
-        if (list.length === 0) return 0;
         const place = list.indexOf(from) + clicks;
         return list[((place % list.length) + list.length) % list.length];
     }
@@ -211,7 +216,7 @@ export class UserInput {
         this.showDebug();
     }
 
-    /** The home item's editing outline: it is being turned or was synced. */
+    /** The home item's editing outline: it is live, a turn changes it. */
     lightHome() {
         if (this.homeLit) return;
         this.homeLit = true;
@@ -243,7 +248,7 @@ export class UserInput {
     }
 
     /**
-     * Register a callback function. The first one registered is the home item, the others are the list.
+     * Register a callback function. The first one registered is the home item.
      *      The callback must take three parameters
      *      parameter 1 is boolean and indicates if the item is selected (true/false)
      *      parameter 2 is boolean and indicates if the item can be changed (true/false)

@@ -58,7 +58,7 @@ import { DisplaySettings, fetchSaved } from './displaySettings.mjs';
 
 // ----------------------------------------------------------------------------
 
-const VERSION = "0.8.53";
+const VERSION = "0.8.54";
 
 // Viewer mode: a page that is not the Pi's own display only watches. It sends
 // nothing to the server, ignores the encoder, and shows the QNH and brightness
@@ -916,7 +916,7 @@ function setup() {
     // The widest line may use the space between the two tapes (90 pixels on the left, 125 on the right).
     annunciators = new Annunciators(app, y - 50 - 22, x - 90 - 125);
 
-    // The lower knob: the heading bug is home (turned at once), the rest are its list
+    // The lower knob: the heading bug is home and first in the list
     userInput.registerCallback(headingIndicator);
     userInput.registerCallback(selectedAltitudeDisplay);  // the altitude bug (was the tape and its pop-up box)
     userInput.registerCallback(altitudeDisplay);
