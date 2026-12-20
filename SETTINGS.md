@@ -58,10 +58,10 @@ Filled in after reading the Blaze 1.23 and Garmin manuals (the full list comes i
 
 ## 4. Standing alone
 
-- [ ] Every device keeps a full copy of every shared group it uses, in its own flash, and runs from it with no bus.
-- [ ] A device with nothing stored (new or wiped): runs on built-in defaults, shows "NOT SET UP" (or similar), and never sends those defaults.
-- [ ] A device that has been apart from the bus (on the bench, or the other one off) and was changed meanwhile: what happens when they meet again? See section 5.
-- [ ] Bench units: a unit from the bench must not overwrite the aircraft's settings. Option: an aircraft ID (registration) in each group, and a device ignores groups from another aircraft until told to take them.
+- [x] Every device keeps a full copy of every shared group it uses, in its own flash, and runs from it with no bus.
+- [x] A device with nothing stored (new or wiped): runs on built-in defaults, shows "NOT SET UP" until it gets the aircraft's settings from the bus or is set up, and never sends those defaults.
+- [x] A device that has been apart from the bus and was changed meanwhile: handled by the version rules in section 5.
+- [x] Bench units. **Decided 2026-12-20 (David): no aircraft ID.** One aircraft; a bench edit plugged back in is a real edit and should win; simulated builds never send on the bus, and that stays the safeguard (they must never send settings either).
 
 ## 5. Keeping them in step
 
@@ -70,12 +70,11 @@ Two kinds of shared setting (2026-12-20):
 - **Live values**, changed in flight: QNH, pitch offset, selected altitude, heading bug. Whoever changes one sends it and every screen follows at once, as QNH does now. No prompts, no notices.
 - **Setup groups**, changed on the ground: engine limits and bands, sender calibration, units, V-speeds, timers. Rules below.
 
-- [x] Each setup group carries a version number, the version it was edited from, a checksum and an aircraft ID.
+- [x] Each setup group carries a version number, the version it was edited from and a checksum (no aircraft ID, see section 4).
 - [x] How a device treats a group it receives. **Decided 2026-12-20 (David):**
   - edited from the version it has: take it quietly (a normal change, or one made on the bench and plugged back in);
   - it is behind (older version) or has nothing: take the newer copy quietly;
   - both copies were edited from the same version while apart: a mismatch. Both screens show it, and the pilot chooses which copy to keep on either screen. Nothing is overwritten silently;
-  - a different aircraft ID: ignored until the pilot tells the device to take it;
   - fails its checksum or has a value out of range: ignored, keeps its own copy.
 - [x] A notice on the other screen when a setup group arrives from another device, e.g. "ENGINE SETTINGS UPDATED FROM ROUND DISPLAY" for a few seconds. **Decided 2026-12-20 (David): show it; clutter is fine on the ground while settings are being changed.**
 - [x] Who may edit which setup group. **Decided 2026-12-20 (David): any device, any group** (each device must be configurable alone; the version rules handle edits from either side). The Pi's touchscreen suits long entries such as sender tables; the knob suits single values.
