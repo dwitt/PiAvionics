@@ -1,6 +1,6 @@
 'use strict';
 
-export const VERSION = '1.0.9';
+export const VERSION = '1.0.10';
 
 import { Container, Graphics, Text, TextStyle } from './pixi.mjs';
 import { EDITING_FILL } from './displayRectangle.mjs';
@@ -84,7 +84,7 @@ export class PitchOffset {
 
         this.label.anchor.set(1, 0.5);
         this.label.x = boxLeft + boxWidth - LABEL_PAD_X;
-        this.label.y = aircraft.depth / 2;
+        this.label.y = 0;               // centred on the wings (David)
 
         // a semi-transparent black background behind the label, as the ribbons have, so it reads over the sky
         this.labelBack = new Graphics();
