@@ -58,7 +58,7 @@ import { DisplaySettings, fetchSaved } from './displaySettings.mjs';
 
 // ----------------------------------------------------------------------------
 
-const VERSION = "0.8.58";
+const VERSION = "0.8.59";
 
 // Viewer mode: a page that is not the Pi's own display only watches. It sends
 // nothing to the server, ignores the encoder, and shows the QNH and brightness
