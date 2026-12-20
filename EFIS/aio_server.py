@@ -1,7 +1,7 @@
 """ Asynchronous I/O based webserver to handle page and websocket"""
 # pyright: reportMissingImports=false
 
-VERSION = "1.7.16"
+VERSION = "1.7.17"
 
 import asyncio
 import ipaddress
@@ -133,7 +133,12 @@ def find_backlight_path(backlight_dir=BACKLIGHT_DIR, names=BACKLIGHT_NAMES):
 
 # Encoder configuration
 ENCODER_I2C_BUS = 1  # I2C bus number for rotary encoder
-ENCODER_I2C_ADDRESS = 0x36  # Default I2C address for rotary encoder
+
+# The two knobs (David, 2026-12-20), both on the same I2C bus: the top one, beside the PFD, sets the QNH only; the
+# lower one, beside the HSI, does everything else. Each stores its readings in its own attributes of AvionicsData.
+Knob = collections.namedtuple("Knob", "name address position pressed ok")
+QNH_KNOB = Knob("QNH knob", 0x36, "qnh_position", "qnh_pressed", "qnh_knob_ok")
+LOWER_KNOB = Knob("Lower knob", 0x37, "position", "pressed", "knob_ok")     # A0 bridged on the board
 ENCODER_THRESHOLD = 100  # Minimum change in encoder position to register
 ENCODER_MAX_PLAUSIBLE = 2**30  # Reads near +/-2^31 are corrupted I2C transfers (sign-bit glitch)
 ENCODER_REBASELINE_COUNT = 5  # Consecutive rejected reads before accepting a new baseline
@@ -144,6 +149,7 @@ KNOB_HOLD_LOG_S = 3.0  # a press still held this long is logged at once (the pag
 KNOB_SLOW_READ_S = 0.2  # a knob read (position and button) taking longer than this counts as a failure
 KNOB_FAILS_TO_REPORT = 3  # this many failed or slow reads in a row are logged as "knob not answering"
 KNOB_RETRY_INTERVAL = 0.25  # seconds between tries while the knob is failing
+KNOB_DEAD_RETRY_INTERVAL = 3.0  # and once it is "not answering": a try can hold the bus for about 1 s, and the other knob needs it
 BRIGHTNESS_LOG_SETTLE_S = 2.0  # a brightness change is logged once it has not changed for this long
 SEESAW_EXPECTED_PRODUCT_ID = 4991  # Expected product ID for seesaw encoder
 
@@ -288,8 +294,12 @@ class AvionicsData:
         self.tm_hour = None
         self.tm_min = None
         self.tm_sec = None
-        self.position = None
+        self.position = None        # the lower knob
         self.pressed = None
+        self.knob_ok = False        # it is answering (False until its first good read)
+        self.qnh_position = None    # the QNH knob
+        self.qnh_pressed = None
+        self.qnh_knob_ok = False    # while False the page puts the QNH in the lower knob's list
         # Module health and data validity (module_status.py, evaluated about every 0.1 s)
         self.modules = None         # per module: present, missing, state, version, uptime, age, restarted_age, sensors
         self.valid = None           # per instrument: True if the value can be trusted
@@ -1707,21 +1717,22 @@ async def monitor_flight_plan(data):
         await asyncio.sleep(FLIGHTPLAN_POLL_INTERVAL)
 
 
-def read_input(encoder, button, data):
+def read_input(encoder, button, data, knob):
     """
     Read the rotary encoder position and button status and store them in the
     data object.
 
-    Runs forever in its own thread (start_knob_thread), not on the asyncio loop: the knob's I2C
+    Runs forever in its own thread, one per knob (start_knob_thread), not on the asyncio loop: the knob's I2C
     reads block, and when the knob stops answering each read can hang for about a second. On the
     loop that froze CAN, the status checks and the page (2026-11-15); here it only stops the knob.
-    The two values it stores (data.position, data.pressed) are single attribute writes, which the
-    loop reads when it builds the next message.
+    The values it stores (the attributes named in knob) are single attribute writes, which the loop
+    reads when it builds the next message.
 
     Keyword arguments:
     encoder -- an adafruit rotaryio object
     button -- an adafruit digitalio object
     data -- an object in which the data can be stored
+    knob -- QNH_KNOB or LOWER_KNOB: its name in the log and the attributes of data to store in
     """
     last_encoder_position = None
     consecutive_rejects = 0
@@ -1740,7 +1751,7 @@ def read_input(encoder, button, data):
                 pass
             elif (last_encoder_position is None or
                   abs(new_encoder_position - last_encoder_position) < ENCODER_THRESHOLD):
-                data.position = new_encoder_position
+                setattr(data, knob.position, new_encoder_position)
                 last_encoder_position = new_encoder_position
                 consecutive_rejects = 0
             else:
@@ -1749,70 +1760,75 @@ def read_input(encoder, button, data):
                 # itself is bad (poisoned by a corrupt read), so re-baseline.
                 consecutive_rejects += 1
                 if consecutive_rejects >= ENCODER_REBASELINE_COUNT:
-                    print(f"Encoder re-baselined: {last_encoder_position} -> {new_encoder_position}", flush=True)
-                    data.position = new_encoder_position
+                    print(f"{knob.name} re-baselined: {last_encoder_position} -> {new_encoder_position}", flush=True)
+                    setattr(data, knob.position, new_encoder_position)
                     last_encoder_position = new_encoder_position
                     consecutive_rejects = 0
-            data.pressed = not button.value
+            pressed = not button.value
+            setattr(data, knob.pressed, pressed)
+            setattr(data, knob.ok, True)    # a slow read is still good: the other knob may be holding the bus
             error_count = 0  # Reset error count on successful read
             read_time = time.monotonic() - read_started
             if read_time > KNOB_SLOW_READ_S:
                 failures += 1
                 if failures >= KNOB_FAILS_TO_REPORT and not reported:
-                    print(f"Knob not answering: {failures} slow reads in a row (last {read_time:.2f} s)", flush=True)
+                    print(f"{knob.name} not answering: {failures} slow reads in a row (last {read_time:.2f} s)", flush=True)
                     reported = True
             else:
                 if reported:
-                    print(f"Knob answering again after {failures} failed or slow reads", flush=True)
+                    print(f"{knob.name} answering again after {failures} failed or slow reads", flush=True)
                 failures, reported = 0, False
             # Log long presses (to find what turns the brightness to full when nobody is at the knob: a 3 s hold
             # on the page does that). Short presses are not logged.
             now = time.monotonic()
-            if data.pressed and press_started is None:
+            if pressed and press_started is None:
                 press_started, hold_logged = now, False
-            elif data.pressed and not hold_logged and now - press_started >= KNOB_HOLD_LOG_S:
-                print(f"Knob: button held {KNOB_HOLD_LOG_S:.0f} s (the page sets full brightness)", flush=True)
+            elif pressed and not hold_logged and now - press_started >= KNOB_HOLD_LOG_S:
+                print(f"{knob.name}: button held {KNOB_HOLD_LOG_S:.0f} s (the page sets full brightness)", flush=True)
                 hold_logged = True
-            elif not data.pressed and press_started is not None:
+            elif not pressed and press_started is not None:
                 held = now - press_started
                 if held >= KNOB_PRESS_LOG_S:
-                    print(f"Knob: button pressed for {held:.1f} s", flush=True)
+                    print(f"{knob.name}: button pressed for {held:.1f} s", flush=True)
                 press_started = None
         except Exception as e:
             error_count += 1
             failures += 1
             if DEBUG and error_count % 100 == 0:  # Only print every 100 errors to avoid spam
-                print(f"Error reading encoder: {e}")
+                print(f"Error reading {knob.name}: {e}")
             if failures >= KNOB_FAILS_TO_REPORT and not reported:
-                print(f"Knob not answering: {failures} failed reads in a row, last: {e}", flush=True)
+                print(f"{knob.name} not answering: {failures} failed reads in a row, last: {e}", flush=True)
                 reported = True
+            if error_count >= KNOB_FAILS_TO_REPORT:
+                setattr(data, knob.ok, False)
             # Keep the last known good values
-            time.sleep(KNOB_RETRY_INTERVAL)
+            time.sleep(KNOB_DEAD_RETRY_INTERVAL if error_count >= KNOB_FAILS_TO_REPORT else KNOB_RETRY_INTERVAL)
             continue
         time.sleep(KNOB_RETRY_INTERVAL if failures else ENCODER_POLL_INTERVAL)
 
 
-def start_knob_thread(encoder, button, data):
+def start_knob_thread(encoder, button, data, knob):
     """Start read_input in a daemon thread (it ends with the process)."""
-    thread = threading.Thread(target=read_input, args=(encoder, button, data), name="knob", daemon=True)
+    thread = threading.Thread(target=read_input, args=(encoder, button, data, knob), name=knob.name, daemon=True)
     thread.start()
     return thread
 
 
-def connect_to_rotary_encoder(addr=ENCODER_I2C_ADDRESS):
+def connect_to_rotary_encoder(knob):
     """
     Use Seesaw to connect to an adafruit rotary encoder and return the encoder
     and the button. Returns (None, None) if the encoder is not connected.
     
     Args:
-        addr (int): I2C address of the encoder (default: ENCODER_I2C_ADDRESS)
+        knob (Knob): QNH_KNOB or LOWER_KNOB
         
     Returns:
         tuple: (encoder, button) or (None, None) if connection fails
     """
     # create seesaw connection to I2C
     #my_seesaw = seesaw.Seesaw(board.I2C(), addr)
-    print(f"connect_to_rotary_encoder(): bus={ENCODER_I2C_BUS} addr=0x{addr:02X}")
+    addr = knob.address
+    print(f"connect_to_rotary_encoder(): {knob.name} bus={ENCODER_I2C_BUS} addr=0x{addr:02X}")
     try:
         my_seesaw = seesaw.Seesaw(I2C(ENCODER_I2C_BUS), addr)
 
@@ -1828,8 +1844,8 @@ def connect_to_rotary_encoder(addr=ENCODER_I2C_ADDRESS):
 
         return(encoder, button)
     except (OSError, ValueError) as e:
-        print(f"Warning: Could not connect to rotary encoder at 0x{addr:02X}: {e}")
-        print("Continuing without rotary encoder support.")
+        print(f"Warning: Could not connect to the {knob.name} at 0x{addr:02X}: {e}")
+        print(f"Continuing without the {knob.name}.")
         return (None, None)
 
 # -----------------------------------------------------------------------------
@@ -1913,13 +1929,15 @@ async def main():
         signal.signal(signal.SIGTERM, sync_handler)
     
     # --- Initialize Variables
-    encoder = None
-    button = None
+    knobs = []      # (encoder, button, knob) for each knob found
 
-    # --- Create the instance of the encoder and button
+    # --- Create the instances of the encoder and button of each knob (one missing does not stop the other)
     if not DEBUG_DISABLE_ENCODER:
         # if DEBUG_DISABLE_ENCODER is False
-        (encoder, button) = connect_to_rotary_encoder()
+        for knob in (QNH_KNOB, LOWER_KNOB):
+            (encoder, button) = connect_to_rotary_encoder(knob)
+            if encoder is not None and button is not None:
+                knobs.append((encoder, button, knob))
 
     # --- Create an instance of the AvionicsData class to store the data in
     # This object is used to store avionics data and is passed to:
@@ -2004,16 +2022,15 @@ async def main():
         share_speeds(avionics_data, bus, settings),
         monitor_qnh(web_socket_response),
         send_efis_heartbeat(avionics_data, bus, efis_heartbeat.EfisHeartbeat(VERSION, time.monotonic())),
-    #    read_input(encoder, button, avionics_data)
     ]
     
     if not DEBUG_DISABLE_CAN and reader is not None:
         coroutines.append(process_can_messages(reader, avionics_data, last_received_times))
     
-    if encoder is not None and button is not None:
-        # handle the case here we were not able to connect to the encoder
-        # (its own thread, not a coroutine: a stuck knob must not hold up the loop)
-        start_knob_thread(encoder, button, avionics_data)
+    # The knobs that were found: each has its own thread, not a coroutine (a stuck knob must not hold up the loop
+    # or the other knob's reading)
+    for (encoder, button, knob) in knobs:
+        start_knob_thread(encoder, button, avionics_data, knob)
    
     # Create Task objects from coroutines so they can be cancelled
     tasks = [asyncio.create_task(coro) for coro in coroutines]

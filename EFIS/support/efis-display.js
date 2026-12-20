@@ -31,6 +31,7 @@ import { SelectedAltitudeDisplay } from './selectedAltitudeDisplay.mjs';
 import { TempTimeDisplay, TEMP, TIME } from './tempTimeDisplay.mjs';
 // import { calculateCharacterVerticalCentre } from './utilityFunctions.mjs';
 import { UserInput } from './userInput.mjs';
+import { QnhKnob } from './qnhKnob.mjs';
 import { PitchOffset } from './pitchOffset.mjs';
 import { AirspeedWheel } from './airSpeedWheel.mjs';
 import { AltitudeWheel } from './altitudeWheel.mjs';
@@ -57,7 +58,7 @@ import { DisplaySettings, fetchSaved } from './displaySettings.mjs';
 
 // ----------------------------------------------------------------------------
 
-const VERSION = "0.8.52";
+const VERSION = "0.8.53";
 
 // Viewer mode: a page that is not the Pi's own display only watches. It sends
 // nothing to the server, ignores the encoder, and shows the QNH and brightness
@@ -424,6 +425,7 @@ var attitudeIndicator,
     egtGraph,
     chtGraph,
     userInput,
+    qnhKnob,
     softButtons,
     menuOverlay,
     orientationPanel,
@@ -474,6 +476,7 @@ function RecieveWebSocketMessage(event) {
     if (encoderRebasePending) {
         encoderRebasePending = false;
         if (typeof userInput !== 'undefined' && userInput) userInput.rebaseEncoder();
+        if (typeof qnhKnob !== 'undefined' && qnhKnob) qnhKnob.rebaseEncoder();
     }
     instrumentStatus.messageReceived(Date.now());
 }
@@ -647,16 +650,21 @@ function setup() {
     // //chtGraph = new TemperatureGraph(app2, 240, 200, "CHT", 100, 500, 200, 400, 450);
     //-------------------------------------------------------------------------
 
+    // Two knobs (David, 2026-12-20): the top one is the QNH only, the lower one everything else
     userInput = new UserInput(app);
-    userInput.report = (text) => sendCommand({ log: text });     // knob jumps go to the Pi's log
-    // Knob held 3 s, from anywhere: full brightness, left in edit mode so it can be turned down
-    userInput.onLongHold = () => {
+    qnhKnob = new QnhKnob(qnhDisplay);
+    userInput.reader.report = (text) => sendCommand({ log: text });     // knob jumps go to the Pi's log
+    qnhKnob.reader.report = userInput.reader.report;
+    // Either knob held 3 s, from anywhere: full brightness, left in edit mode on the lower knob so it can be turned down
+    const fullBrightness = (knob) => {
         // logged on the Pi, to find what turns the brightness to full when nobody is at the knob (2026-11-14)
         const age = Date.now() - lastMessageAt;
-        sendCommand({ log: "knob held 3 s: full brightness (was " + brightness.value + ", last message " + age + " ms ago)" });
+        sendCommand({ log: knob + " held 3 s: full brightness (was " + brightness.value + ", last message " + age + " ms ago)" });
         brightness.value = 100;
         return brightness;
     };
+    userInput.onLongHold = () => fullBrightness("knob");
+    qnhKnob.onLongHold = () => userInput.edit(fullBrightness("QNH knob"));
 
     // Frame rate readout, bottom left of the HSI canvas (above the VIEW ONLY tag on a viewer), shown by the
     // Maintenance page "Frame Rate" row (kept in this browser's storage, so it survives a reload). Both canvases are drawn
@@ -908,12 +916,13 @@ function setup() {
     // The widest line may use the space between the two tapes (90 pixels on the left, 125 on the right).
     annunciators = new Annunciators(app, y - 50 - 22, x - 90 - 125);
 
-    userInput.registerCallback(qnhDisplay);
-    userInput.registerCallback(brightness);
+    // The lower knob: the heading bug is home (turned at once), the rest are its list
     userInput.registerCallback(headingIndicator);
-    userInput.registerCallback(altitudeDisplay);
     userInput.registerCallback(selectedAltitudeDisplay);  // the altitude bug (was the tape and its pop-up box)
-    userInput.registerCallback(pitchOffset);              // the aircraft symbol's pitch offset, last for now
+    userInput.registerCallback(altitudeDisplay);
+    userInput.registerCallback(brightness);
+    userInput.registerCallback(pitchOffset);              // the aircraft symbol's pitch offset
+    userInput.registerCallback(qnhDisplay, () => dataObject.qnh_knob_ok === false);   // only when its own knob has failed
 
     app.ticker.add(delta => DisplayUpdateLoop(delta));
 }
@@ -1178,12 +1187,14 @@ function DisplayUpdateLoop(delta) {
         return;
     }
 
-    // QNH sync (long press on the knob while editing QNH): only on the ground, where GPS altitude stands in for
+    // QNH sync (long press on the QNH knob): only on the ground, where GPS altitude stands in for
     // field elevation; in the air the temperature error makes a GPS-matched setting differ from the area's QNH.
     qnhDisplay.syncTarget = groundQnhFromGps(valid);
 
     // // Process any change in the user input encoder
-    userInput.processState(dataObject.position, dataObject.pressed)
+    // (the lower knob first: it lets go of the QNH when the QNH knob answers again)
+    userInput.processState(dataObject.position, dataObject.pressed, dataObject.knob_ok);
+    qnhKnob.processState(dataObject.qnh_position, dataObject.qnh_pressed, dataObject.qnh_knob_ok);
 
     current_time_millis = Date.now();
 

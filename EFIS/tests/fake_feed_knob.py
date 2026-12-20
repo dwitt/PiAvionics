@@ -1,6 +1,7 @@
 """A fake EFIS server for trying the page without the aircraft or the real modules.
 
-fake_feed_knob.py: fake_feed.py extended for mockups (2026-11): the knob (position, pressed), a flight plan
+fake_feed_knob.py: fake_feed.py extended for mockups (2026-11): the knobs (position, pressed:
+the lower one; qnh_position, qnh_pressed: the QNH one; knob_ok, qnh_knob_ok), a flight plan
 (dtk, xtrack, bearing), the CDI scale (cdi_auto, and the page's cdi_scale command), heading and track (yaw,
 mag_track), the "imu_starting" scenario, and EFIS_DIR=<dir> to serve a scratch copy of the page. Use it with
 tests/states.py for screenshots. Run it on the Mac only.
@@ -20,7 +21,7 @@ screen orientation facts come from the real display_orientation.py with a preten
 
 tests/page_shots.py drives a headless Chrome through the scenarios and saves a screenshot of each.
 """
-VERSION = "1.8.1"
+VERSION = "1.9.0"
 import argparse
 import asyncio
 import copy
@@ -198,7 +199,7 @@ def main():
     parser.add_argument("--port", type=int, default=8097)
     args = parser.parse_args()
 
-    state = {"scenario": "ok", "stalled": False, "airspeed": 112.0, "position": 0, "pressed": False, "pitch": 3.0, "roll": 8.0, "accy": 0.02, "altitude": 2400.0, "plan": True, "rate": 0.0, "noise": 0.0, "gs": 112.0, "aircraft_save": None, "limits": {"vso": 35, "vs1": 40, "vfe": 87, "vno": 108, "vne": 171}}
+    state = {"scenario": "ok", "stalled": False, "airspeed": 112.0, "position": 0, "pressed": False, "knob_ok": True, "qnh_position": 0, "qnh_pressed": False, "qnh_knob_ok": True, "pitch": 3.0, "roll": 8.0, "accy": 0.02, "altitude": 2400.0, "plan": True, "rate": 0.0, "noise": 0.0, "gs": 112.0, "aircraft_save": None, "limits": {"vso": 35, "vs1": 40, "vfe": 87, "vno": 108, "vne": 171}}
     saved = os.path.join(tempfile.mkdtemp(prefix="efis_orientation_"), "display_orientation.json")
 
     async def fake_runner(transform):
@@ -219,7 +220,8 @@ def main():
             # navigation to a waypoint (computed by the real server from the flight plan and GPS position)
             "wpt_id": "CYFD", "dist": 12.3, "dtk": state.get("dtk", 92), "xtrack": state.get("xtrack", 0.4), "to_from": "TO", "bearing": state.get("bearing", 98),
             "aircraft": {"airspeed": dict(state["limits"]), "vspeeds": dict(settings.settings["vspeeds"]), "attitude": dict(settings.settings["attitude"])}, "tm_hour": time.gmtime().tm_hour, "tm_min": time.gmtime().tm_min,
-            "aircraft_save": state["aircraft_save"], "controller_state": {"cdi_scale": state.get("cdi_scale", "auto")}, "cdi_auto_nm": state.get("cdi_auto", 5.0), "display": orientation.facts(), "position": state["position"], "pressed": state["pressed"],
+            "aircraft_save": state["aircraft_save"], "controller_state": {"cdi_scale": state.get("cdi_scale", "auto")}, "cdi_auto_nm": state.get("cdi_auto", 5.0), "display": orientation.facts(), "position": state["position"], "pressed": state["pressed"], "knob_ok": state["knob_ok"],
+            "qnh_position": state["qnh_position"], "qnh_pressed": state["qnh_pressed"], "qnh_knob_ok": state["qnh_knob_ok"],
         }
         data.update(facts)
         data["efis"] = efis_facts(facts, state["scenario"])
@@ -294,6 +296,11 @@ def main():
                 state["limits"][k] = float(request.query[k])
         if "plan" in request.query:
             state["plan"] = request.query["plan"] == "1"
+        if "qnh_position" in request.query:
+            state["qnh_position"] = int(request.query["qnh_position"])
+        for k in ("qnh_pressed", "knob_ok", "qnh_knob_ok"):
+            if k in request.query:
+                state[k] = request.query[k] == "1"
         if "pressed" in request.query:
             state["pressed"] = request.query["pressed"] == "1"
         for k in ("pitch", "roll", "accy", "altitude", "rate", "noise", "gs", "bearing", "dtk", "xtrack", "cdi_auto", "yaw", "mag_track"):

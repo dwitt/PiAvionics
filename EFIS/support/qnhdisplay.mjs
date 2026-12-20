@@ -3,7 +3,7 @@
 import { DisplayRectangle } from './displayRectangle.mjs';
 import { FAILURE_LOOK } from './failureLook.mjs';
 
-export const VERSION = '1.1.2';
+export const VERSION = '1.1.3';
 
 // QNH range limits in inHg × 100 format (2800 = 28.00 inHg, 3100 = 31.00 inHg)
 const QNH_MIN_INHG_X_100 = 2800;
@@ -60,9 +60,9 @@ export class QNHDisplay extends DisplayRectangle {
     }
     
     /**
-     * Long press on the knob while editing (userInput): set the QNH so the altitude matches the GPS altitude,
+     * Long press on the QNH knob (qnhKnob): set the QNH so the altitude matches the GPS altitude,
      * as setting field elevation. Only on the ground: the page leaves syncTarget null otherwise, and then the
-     * long press works as a normal press. The value flashes while the knob is held (userInput).
+     * long press does nothing. The value flashes while the knob is held.
      */
     sync() {
         if (!this.canSync()) return false;
@@ -81,6 +81,9 @@ export class QNHDisplay extends DisplayRectangle {
     }
 
     callback(selected, changable, value) {
+        // Just became changable: no change yet. The QNH knob and the lower knob (when the QNH knob has failed) each
+        // have their own encoder value, so it is not carried over from the last time.
+        if (changable && !this.changable) this.lastEncoderValue = value;
         super.callback(selected, changable, value);
         
         // Process the encoder value provided
