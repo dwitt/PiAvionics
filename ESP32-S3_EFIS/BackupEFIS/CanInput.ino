@@ -223,15 +223,23 @@ void handleCanFrame(uint16_t id, const uint8_t *b) {
 static bool canStarted = false;
 static uint32_t canSendFailures = 0;	// for the debug print
 
+// A simulation only listens: the controller cannot send anything, so its made up QNH never reaches the other displays
+// (see also canSend())
+#ifdef SIMULATE
+#define CAN_MODE			TWAI_MODE_LISTEN_ONLY
+#else
+#define CAN_MODE			TWAI_MODE_NORMAL
+#endif
+
 void canSetup() {
-	twai_general_config_t general = TWAI_GENERAL_CONFIG_DEFAULT((gpio_num_t)CAN_TX_PIN, (gpio_num_t)CAN_RX_PIN, TWAI_MODE_NORMAL);
+	twai_general_config_t general = TWAI_GENERAL_CONFIG_DEFAULT((gpio_num_t)CAN_TX_PIN, (gpio_num_t)CAN_RX_PIN, CAN_MODE);
 	general.rx_queue_len = CAN_RX_QUEUE;
 	general.tx_queue_len = CAN_TX_QUEUE;
 	twai_timing_config_t timing = TWAI_TIMING_CONFIG_250KBITS();
 	twai_filter_config_t filter = TWAI_FILTER_CONFIG_ACCEPT_ALL();
 
 	canStarted = twai_driver_install(&general, &timing, &filter) == ESP_OK && twai_start() == ESP_OK;
-	Serial.println(canStarted ? "CAN started" : "CAN failed to start");
+	Serial.println(!canStarted ? "CAN failed to start" : CAN_MODE == TWAI_MODE_NORMAL ? "CAN started" : "CAN started, listening only (SIMULATE)");
 }
 
 void readCanFrames() {
@@ -363,10 +371,13 @@ void readSerialLines() {
  * Send a CAN frame (8 data bytes), never waiting: if the controller's queue
  * is full the frame is dropped (the senders repeat). With SERIAL_CAN_BRIDGE
  * it goes to the Mac as a line of text, "TX 02F#E4031C2E00000000", and
- * can_bridge.sh sends it on the Pi's bus.
+ * can_bridge.sh sends it on the Pi's bus. A simulation (SIMULATE) sends
+ * nothing.
  *****************************************************************************/
 void canSend(uint16_t id, const uint8_t *data) {
-#ifdef SERIAL_CAN_BRIDGE
+#ifdef SIMULATE
+	return;
+#elif defined(SERIAL_CAN_BRIDGE)
 	Serial.printf("TX %03X#%02X%02X%02X%02X%02X%02X%02X%02X\n", id,
 		data[0], data[1], data[2], data[3], data[4], data[5], data[6], data[7]);
 #else
