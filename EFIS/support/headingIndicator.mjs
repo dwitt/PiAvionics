@@ -1,8 +1,9 @@
 'use strict';
 
-export const VERSION = '1.0.11';
+export const VERSION = '1.0.12';
 
 import { Container, Graphics, TextStyle, Text, CanvasTextMetrics } from './pixi.mjs';
+import { EDITING_FILL } from './displayRectangle.mjs';
 
 /*****************************************************************************     
  * Class representing a Heading Indicator.
@@ -552,8 +553,8 @@ export class HeadingIndicator {
      *     corners. It shows the bug setting in cyan (025°, or ---° until it is
      *     set) and a small copy of the tape's bug, horizontal with the notch
      *     down, to say it is the bug setting. The outline is grey, 2 px cyan
-     *     when selected; being edited the box is solid cyan with black text, as
-     *     the other boxes.
+     *     when selected; being edited it is 3 px with a dark teal fill, as the
+     *     other boxes.
      * @param {number} height The height of the heading indicator ribbon in pixels.
      * @returns A PixiJS Container holding the box
      *************************************************************************/
@@ -583,7 +584,7 @@ export class HeadingIndicator {
         };
         this.regularBox = box({ alignment: 1, alpha: 0.5, color: 0xFFFFFF, width: 2 });    // grey: 50% white, inside
         this.selectedBox = box({ alignment: 1, alpha: 1, color: 0x00FFFF, width: 2 });     // cyan, 2 px inside
-        this.changingBox = box({ alignment: 2/3, alpha: 1, color: 0x00FFFF, width: 3 }, 0x00FFFF);   // solid cyan, 1 px larger all round
+        this.changingBox = box({ alignment: 2/3, alpha: 1, color: 0x00FFFF, width: 3 }, EDITING_FILL);   // cyan, 2 px inside, 1 px out
         boxContainer.addChild(this.regularBox);
 
         const bugValueTextStyle = new TextStyle({
@@ -648,10 +649,6 @@ export class HeadingIndicator {
     showBox(outline) {
         this.bugBox.removeChildAt(0);
         this.bugBox.addChildAt(outline, 0);
-        // black value and symbol on the solid cyan box
-        for (const item of this.bugBox.children) {
-            if (item !== outline) item.tint = (outline === this.changingBox) ? 0x000000 : 0xFFFFFF;
-        }
     }
 
     /*************************************************************************
@@ -697,7 +694,7 @@ export class HeadingIndicator {
             // TODO: Indicate that the element is CHANGEABLE
             // TODO: We came from the SELECTED state
             //
-            // the solid box; the cyan line under the tape stays as a cue to what is being adjusted
+            // the filled box; the cyan line under the tape stays as a cue to what is being adjusted
             this.showBox(this.changingBox);
             this.headingContainer.addChild(this.selectableGraphics);
             //

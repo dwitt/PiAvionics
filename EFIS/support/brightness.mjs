@@ -1,8 +1,9 @@
 /*global PIXI */
 'use strict';
 
-export const VERSION = '1.0.4';
+export const VERSION = '1.0.5';
 import { Container, Graphics } from './pixi.mjs';
+import { EDITING_FILL } from './displayRectangle.mjs';
 
 // Box drawn round the icon when it is selected or being edited
 const BOX_HALF = 15;    // pixels from the centre of the icon to the box edge
@@ -146,14 +147,14 @@ export class Brightness {
         let rayOffset = radius + 3;
         let rayEnd = radius + 6;
         let lineWidth = 2;
-        let boxColour = 0x00ffff; // Cyan
-        let lineColour = 0x000000; // Black, on the solid cyan box
+        let lineColour = 0x00ffff; // Cyan
 
         var graphics = new Graphics();
 
-        // A solid cyan box behind the icon and the slider, as the boxes being edited
+        // A 3 px box with the editing fill behind the icon and the slider, as the boxes being edited
         graphics.roundRect(-BOX_HALF, -BOX_HALF, BOX_HALF + radius + 61, 2 * BOX_HALF, BOX_RADIUS);
-        graphics.fill({ color: boxColour });
+        graphics.fill({ color: EDITING_FILL });
+        graphics.stroke({ width: 3, color: lineColour, alignment: 1 });   // inside
 
         graphics.strokeStyle = {
             width: lineWidth,

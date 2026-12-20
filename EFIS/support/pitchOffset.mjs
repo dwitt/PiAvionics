@@ -1,8 +1,9 @@
 'use strict';
 
-export const VERSION = '1.0.7';
+export const VERSION = '1.0.8';
 
 import { Container, Graphics, Text, TextStyle } from './pixi.mjs';
+import { EDITING_FILL } from './displayRectangle.mjs';
 
 const CYAN = 0x00FFFF;              // a value the pilot sets, and the knob's selected / editing outline
 const STEP = 0.5;                   // degrees per knob click
@@ -24,7 +25,8 @@ const LABEL_PAD_Y = 1;              // and above and below it
  *
  * Selected: a 2 px cyan line tight round the symbol's parts (wings and dot) and the offset ("+2.0°") in cyan right of
  * the wing, right justified on a fixed-size semi-transparent black background with round corners (as the ribbons).
- * Editing: a 3 px line and the offset in bold black on solid cyan, as the boxes being edited. Not selected: nothing shows the offset (David). A long press
+ * Editing: a 3 px line and the offset in bold in a cyan outline with a dark teal fill, as the boxes
+ * being edited. Not selected: nothing shows the offset (David). A long press
  * while editing centres the symbol (sync).
  *
  * The offset is kept on the Pi (aircraft_settings.json, attitude group): the page sends each change and takes the
@@ -91,10 +93,11 @@ export class PitchOffset {
         this.labelBack.fill({ color: 0x000000, alpha: LABEL_BACK_ALPHA });
         this.labelBack.stroke({ color: 0x000000, alpha: LABEL_BACK_ALPHA, width: 1, alignment: 0 });
 
-        // solid cyan instead while editing
+        // the outline and fill of a box being edited instead while editing
         this.editingBack = new Graphics();
         this.editingBack.roundRect(boxLeft, this.label.y - boxHeight / 2, boxWidth, boxHeight, LABEL_CORNER);
-        this.editingBack.fill({ color: CYAN });
+        this.editingBack.fill({ color: EDITING_FILL });
+        this.editingBack.stroke({ color: CYAN, width: 2, alignment: 0 });       // outside, clear of the text
 
         this.container.addChild(this.labelBack, this.editingBack, this.label);
         app.stage.addChild(this.container);
@@ -116,7 +119,6 @@ export class PitchOffset {
         this.label.visible = this.selected;                     // selected or editing only (David)
         this.label.style.fontWeight = this.editing ? 'bold' : 'normal';
         this.label.text = PitchOffset.format(this.offset);
-        this.label.tint = this.editing ? 0x000000 : 0xFFFFFF;
         this.labelBack.visible = this.selected && !this.editing;
         this.editingBack.visible = this.editing;
     }
