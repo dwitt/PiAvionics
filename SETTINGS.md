@@ -65,15 +65,22 @@ Filled in after reading the Blaze 1.23 and Garmin manuals (the full list comes i
 
 ## 5. Keeping them in step
 
-- [ ] Each group carries a version number and a checksum.
-- [ ] Who may edit which group. Options: one owner per group (e.g. round display owns engine, Pi owns speeds), or any device edits any group.
-- [ ] When two copies differ, who wins. Options:
-  - newest version wins automatically (simple, but a stale bench edit could win);
-  - show a mismatch on both screens and let the pilot choose which to keep (safer, more work);
-  - the owner of the group always wins.
+Two kinds of shared setting (2026-12-20):
+
+- **Live values**, changed in flight: QNH, pitch offset, selected altitude, heading bug. Whoever changes one sends it and every screen follows at once, as QNH does now. No prompts, no notices.
+- **Setup groups**, changed on the ground: engine limits and bands, sender calibration, units, V-speeds, timers. Rules below.
+
+- [x] Each setup group carries a version number, the version it was edited from, a checksum and an aircraft ID.
+- [x] How a device treats a group it receives. **Decided 2026-12-20 (David):**
+  - edited from the version it has: take it quietly (a normal change, or one made on the bench and plugged back in);
+  - it is behind (older version) or has nothing: take the newer copy quietly;
+  - both copies were edited from the same version while apart: a mismatch. Both screens show it, and the pilot chooses which copy to keep on either screen. Nothing is overwritten silently;
+  - a different aircraft ID: ignored until the pilot tells the device to take it;
+  - fails its checksum or has a value out of range: ignored, keeps its own copy.
+- [x] A notice on the other screen when a setup group arrives from another device, e.g. "ENGINE SETTINGS UPDATED FROM ROUND DISPLAY" for a few seconds. **Decided 2026-12-20 (David): show it; clutter is fine on the ground while settings are being changed.**
+- [ ] Who may edit which setup group: any device, or one owner per group.
 - [ ] When the groups are sent: on a change, at start-up, on request, slowly in the background (as the speeds do).
-- [ ] What a device does with a received group that fails its checksum or has a value out of range: ignore it and keep its own copy.
-- [ ] Should a screen show where its settings came from, or that they differ? (For the speeds David chose no indication.)
+- [ ] The speeds today: Pi is the only editor and there is no version-from or aircraft ID. Move them to the new rules.
 
 ## 6. Storage on each device
 
