@@ -1,7 +1,7 @@
 /*global PIXI */
 'use strict';
 
-export const VERSION = '1.0.3';
+export const VERSION = '1.0.4';
 import { Container, Graphics } from './pixi.mjs';
 
 // Box drawn round the icon when it is selected or being edited
@@ -146,9 +146,14 @@ export class Brightness {
         let rayOffset = radius + 3;
         let rayEnd = radius + 6;
         let lineWidth = 2;
-        let lineColour = 0x00ffff; // Cyan
+        let boxColour = 0x00ffff; // Cyan
+        let lineColour = 0x000000; // Black, on the solid cyan box
 
         var graphics = new Graphics();
+
+        // A solid cyan box behind the icon and the slider, as the boxes being edited
+        graphics.roundRect(-BOX_HALF, -BOX_HALF, BOX_HALF + radius + 61, 2 * BOX_HALF, BOX_RADIUS);
+        graphics.fill({ color: boxColour });
 
         graphics.strokeStyle = {
             width: lineWidth,
@@ -166,11 +171,6 @@ export class Brightness {
 
         graphics.moveTo(radius + 10, 0);
         graphics.lineTo(radius + 54, 0);
-        graphics.stroke();
-
-        // A 3 px box around the icon and the slider, as the boxes being edited
-        graphics.strokeStyle = { width: 3, color: lineColour, alignment: 1 };   // inside
-        graphics.roundRect(-BOX_HALF, -BOX_HALF, BOX_HALF + radius + 61, 2 * BOX_HALF, BOX_RADIUS);
         graphics.stroke();
 
         this.brightnessSlider = new Graphics();

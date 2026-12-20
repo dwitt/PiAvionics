@@ -1,6 +1,6 @@
 'use strict';
 
-export const VERSION = '1.0.6';
+export const VERSION = '1.0.7';
 
 import { Container, Graphics, Text, TextStyle } from './pixi.mjs';
 
@@ -24,7 +24,7 @@ const LABEL_PAD_Y = 1;              // and above and below it
  *
  * Selected: a 2 px cyan line tight round the symbol's parts (wings and dot) and the offset ("+2.0°") in cyan right of
  * the wing, right justified on a fixed-size semi-transparent black background with round corners (as the ribbons).
- * Editing: a 3 px line and the same offset in bold. Not selected: nothing shows the offset (David). A long press
+ * Editing: a 3 px line and the offset in bold black on solid cyan, as the boxes being edited. Not selected: nothing shows the offset (David). A long press
  * while editing centres the symbol (sync).
  *
  * The offset is kept on the Pi (aircraft_settings.json, attitude group): the page sends each change and takes the
@@ -91,7 +91,12 @@ export class PitchOffset {
         this.labelBack.fill({ color: 0x000000, alpha: LABEL_BACK_ALPHA });
         this.labelBack.stroke({ color: 0x000000, alpha: LABEL_BACK_ALPHA, width: 1, alignment: 0 });
 
-        this.container.addChild(this.labelBack, this.label);
+        // solid cyan instead while editing
+        this.editingBack = new Graphics();
+        this.editingBack.roundRect(boxLeft, this.label.y - boxHeight / 2, boxWidth, boxHeight, LABEL_CORNER);
+        this.editingBack.fill({ color: CYAN });
+
+        this.container.addChild(this.labelBack, this.editingBack, this.label);
         app.stage.addChild(this.container);
         this.show();
     }
@@ -111,7 +116,9 @@ export class PitchOffset {
         this.label.visible = this.selected;                     // selected or editing only (David)
         this.label.style.fontWeight = this.editing ? 'bold' : 'normal';
         this.label.text = PitchOffset.format(this.offset);
-        this.labelBack.visible = this.selected;
+        this.label.tint = this.editing ? 0x000000 : 0xFFFFFF;
+        this.labelBack.visible = this.selected && !this.editing;
+        this.editingBack.visible = this.editing;
     }
 
     setOffset(offset) {

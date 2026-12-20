@@ -1,7 +1,7 @@
 // 1-June-2025 Update for PixiJS v8
 'use strict';
 
-export const VERSION = '1.0.5';
+export const VERSION = '1.0.6';
 
 import { drawSpecialRectangle } from './specialRectangle.mjs';
 import { calculateCharacterVerticalCentre } from './utilityFunctions.mjs';
@@ -55,7 +55,7 @@ export class DisplayRectangle {
         // set up class variables
         this.colour = 0xffffff;         // white - normal
         this.selectedColour = 0x00ffff  // cyan - when selected (thin outline; red is kept for warnings and failures)
-        this.changableColour = 0x00ffff // cyan - when changing (thick outline and a dark teal fill)
+        this.changableColour = 0x00ffff // cyan - when changing (solid cyan, black text)
 
         this.selected = false;          // not currently selected
         this.changable = false;         // not currently changable
@@ -253,13 +253,14 @@ export class DisplayRectangle {
         // changing rectangle
 
         // Update the strokeStyle and fillStyle for the changing rectangle
-        // Same cyan as selected, but a thicker outline, so editing can be told from selected whatever
-        // colour the text is (the QNH value is already cyan). The fill stays black.
+        // Solid cyan with black text (showEditing()), so editing can be told from selected at a glance
+        // (David, 2026-12-20; it was a thicker cyan outline).
         strokeStyle.color = 0x00FFFF;   // cyan
         strokeStyle.width = 3;          // 3 px, thicker ...
         strokeStyle.alignment = 2/3;    // ... 2 px inside, matching the selected outline, and 1 px outside,
                                         // so the text is not crowded
 
+        fillStyle.color = 0x00FFFF;     // cyan
         fillStyle.alpha = 1.0;          // 100%
 
         this.changingRectangle = this.rectangle(
@@ -317,6 +318,16 @@ export class DisplayRectangle {
     }
 
     //-------------------------------------------------------------------------
+    // Black text and symbols on the solid cyan box while editing. A tint, so
+    // the colours the page gives the text (amber, magenta) are kept under it.
+    //-------------------------------------------------------------------------
+    showEditing(editing) {
+        for (const item of this.container.children) {
+            if (item.zIndex === 10) item.tint = editing ? 0x000000 : 0xFFFFFF;
+        }
+    }
+
+    //-------------------------------------------------------------------------
     // Handle the call back from the main line to deal with selecting and 
     // changing the rectangle. We expect to be selected first then have the 
     // changable flag added to allow changes, The value should be in sequence
@@ -336,11 +347,13 @@ export class DisplayRectangle {
             this.changable = true;
             this.container.removeChild(this.selectedRectangle);
             this.container.addChild(this.changingRectangle);
+            this.showEditing(true);
         }
 
         if (!changable && this.changable) {
             this.changable = false;
             this.container.removeChild(this.changingRectangle);
+            this.showEditing(false);
             this.container.addChild(this.selectedRectangle);
         }
 
