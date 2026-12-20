@@ -1,11 +1,11 @@
 // 1-June-2025 Update for PixiJS v8
 'use strict';
 
-export const VERSION = '1.0.7';
+export const VERSION = '1.0.8';
 
 // The fill of an item being edited, inside its bright cyan outline (David, 2026-12-20). Dark enough that the text
 // keeps its own colour. Also used by the heading bug box, the brightness and the pitch offset.
-export const EDITING_FILL = 0x006070;     // dark teal
+export const EDITING_FILL = 0x003C48;     // very dark teal
 
 import { drawSpecialRectangle } from './specialRectangle.mjs';
 import { calculateCharacterVerticalCentre } from './utilityFunctions.mjs';
