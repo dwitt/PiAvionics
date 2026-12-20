@@ -30,8 +30,10 @@ Options:
 - **B. Share everything.** One set for the aircraft. Always agrees, but screen preferences (brightness, which page shows) would also be forced to match, which nobody wants.
 - **C. Share selected things.** Aircraft settings shared, screen preferences local. My suggestion.
 
-- [ ] Choose A, B or C.
-- [ ] If C: agree the rule for what is shared. Suggestion: *anything that describes the aircraft or engine is shared; anything about how one screen looks or behaves is local.*
+- [x] Choose A, B or C.
+  - **Decided 2026-12-20 (David): C, share selected things.**
+- [x] The rule for what is shared.
+  - **Decided 2026-12-20 (David): aircraft-specific data is shared; anything that only affects how one screen looks is not.**
 
 ## 3. Sort every setting into shared or local
 
