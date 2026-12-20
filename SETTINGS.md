@@ -45,16 +45,16 @@ Filled in after reading the Blaze 1.23 and Garmin manuals (the full list comes i
 | Engine: limits, colour bands, gauge ranges | shared | |
 | Engine: sender types and calibration | shared | |
 | Engine: pulses per rev, cylinders, fuel | shared | |
-| Engine hours | shared? | both screens count it today? |
-| Oil change interval and countdown | shared? | |
-| Flight timer | local? | |
-| Units (F/C, psi/bar) | ? | per screen or per aircraft |
+| Engine hours | shared | belongs to the engine; one count, not one per screen |
+| Oil change interval and countdown | shared | |
+| Flight timer | shared | both screens show the same time |
+| Units (F/C, psi/bar, knots) | shared | no mixed units in one cockpit |
 | QNH | shared | already |
-| Pitch offset | ? | PLAN 28 left it for later: changes in flight on either display |
-| Selected altitude, heading bug | ? | today Pi only |
-| Brightness, page shown, lean mode | local | |
+| Pitch offset | shared | David 2026-12-20: it corrects the AHRS against the aircraft's attitude, so it belongs to the aircraft, not the screen. Changed in flight from either screen, like QNH: the latest change is sent and both follow. |
+| Selected altitude, heading bug | shared | the pilot's target; the round display keeps it if the Pi fails |
+| Brightness, page shown, lean mode | local | only how one screen looks |
 
-- [ ] Go through the table.
+- [x] Go through the table. **Decided 2026-12-20 (David), as above.** The full list from the manuals is still to be sorted by the same rule.
 
 ## 4. Standing alone
 
