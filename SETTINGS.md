@@ -78,9 +78,9 @@ Two kinds of shared setting (2026-12-20):
   - a different aircraft ID: ignored until the pilot tells the device to take it;
   - fails its checksum or has a value out of range: ignored, keeps its own copy.
 - [x] A notice on the other screen when a setup group arrives from another device, e.g. "ENGINE SETTINGS UPDATED FROM ROUND DISPLAY" for a few seconds. **Decided 2026-12-20 (David): show it; clutter is fine on the ground while settings are being changed.**
-- [ ] Who may edit which setup group: any device, or one owner per group.
+- [x] Who may edit which setup group. **Decided 2026-12-20 (David): any device, any group** (each device must be configurable alone; the version rules handle edits from either side). The Pi's touchscreen suits long entries such as sender tables; the knob suits single values.
 - [ ] When the groups are sent: on a change, at start-up, on request, slowly in the background (as the speeds do).
-- [ ] The speeds today: Pi is the only editor and there is no version-from or aircraft ID. Move them to the new rules.
+- [ ] The speeds today: Pi is the only editor and there is no version-from or aircraft ID. Move them to the new rules (round display can then edit them too).
 
 ## 6. Storage on each device
 
