@@ -90,6 +90,8 @@ Two kinds of shared setting (2026-12-20):
 - [ ] Round display (ESP32): Preferences (flash, wear levelled). Already used for the pitch offset, speeds, engine hours, oil change.
 - [ ] Feather backup display (RP2040): two slots with a checksum (as the speeds).
 - [ ] Pi: one settings file, written atomically and only on a change. Later in the small writable partition (PLAN 30, read-only system).
+- [x] Engine time. **Decided 2026-12-20 (David):** it only goes up, so the highest copy wins: every device keeps a copy, sends it on the bus and takes any higher value it sees, so a dead or replaced unit loses nothing. Round display counts and saves every minute (its flash wear levels: a few hundred wear cycles in 2,000 h); Feather saves every minute spread over several flash areas; Pi saves every 0.1 h and when the engine stops. Worst case about a minute lost, only if every device loses power at once. The stored value (about 7.4 h) is a simulator value: set the real figure before use.
+- [ ] FRAM (Adafruit 1895, MB85RC256V, I2C 0x50, about 10^12 writes): left out for now (David 2026-12-20). Possibly later on the Pi to cut SD writes.
 - [ ] Backup: a USB or Pi command that saves all settings to a text file on the Mac, kept in git, and can load it back into a new or replaced unit.
 
 ## 7. On the bus
