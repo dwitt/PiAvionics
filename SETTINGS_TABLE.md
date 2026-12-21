@@ -1,6 +1,6 @@
 # Settings table
 
-Version 1.0.0, 2026-12-21. Step 1 of the plan in SETTINGS.md: every setting worth considering, for David to mark up.
+Version 1.0.1, 2026-12-21. Step 1 of the plan in SETTINGS.md: every setting worth considering, for David to mark up.
 
 Read from: Blaze EMS-2 manual 1.23 (chapters 3, 4 and 8), Garmin AXIS installation manual rev. 5 (sections 5.2, 5.4, 5.5, 5.9 and appendix E), Garmin G5 installation manual rev. 12 (8.2 to 8.4) and pilot's guide rev. N (1.5, 2.1.7). Not the whole manuals.
 
@@ -32,7 +32,7 @@ Read from: Blaze EMS-2 manual 1.23 (chapters 3, 4 and 8), Garmin AXIS installati
 | 12 | Oil pressure sender | VDO 5 bar | VDO 2, 5, 10 bar, or custom | yes | list or custom | Keep |
 | 13 | Oil temperature high caution | 230 F | 0 to 350, step 5, or off | yes | yes | Keep |
 | 14 | Oil temperature high alarm | 241 F (240 rounded through C) | same | yes | yes | Keep |
-| 15 | Oil temperature low caution | none | same | yes | yes | Keep, value needed (see question 3) |
+| 15 | Oil temperature low caution | none | same | yes | yes | Keep (off), see question 3 |
 | 16 | Oil temperature sender | VDO 150 C | VDO 120, VDO 150, or custom | yes | list or custom | Keep |
 | 17 | Gauge minimum, maximum | 0 to 80 psi, 100 to 260 F | | yes | yes | Later |
 
@@ -120,5 +120,5 @@ Read from: Blaze EMS-2 manual 1.23 (chapters 3, 4 and 8), Garmin AXIS installati
 
 1. Any rows to drop, add or change?
 2. Setup lock at 30 kt, as the Pi does now?
-3. Oil temperature low caution: our notes disagree about the AeroVee manual (EMS2_SETUP.md says 160 F minimum for take-off; engine_conversions.yaml says 160 F minimum, 80 F for take-off). To be checked in the manual before choosing.
+3. Oil temperature low caution (row 15): the AeroVee 2.1 manual gives a minimum of 160 F, and 80 F for take-off. Our sender's curve only covers 104 F and up, so 80 F cannot be shown reliably, and a caution at 160 F would be on through every warm-up. Suggest off: the green band already starts at 160 F.
 4. Fuel: is a quantity sender planned? If the round display replaces the Blaze, the fuel quantity needs another indicator.

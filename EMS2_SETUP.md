@@ -23,7 +23,7 @@ RDAC mapping: Channel 1 = RDAC OIL T, Channel 2 = RDAC OIL P, Channel 3 = RDAC A
 - [ ] Temp Unit = F
 - [ ] High Alarm on, 240 F
 - [ ] High Caution 230 F
-- [ ] Low Caution and Low Alarm: not set (the backup display has none). The AeroVee manual says 160 F minimum for take-off, so decide whether to add a low caution.
+- [ ] Low Caution and Low Alarm: not set (the backup display has none). The AeroVee manual says 160 F minimum, 80 F for take-off, so decide whether to add a low caution.
 - [ ] Display Min and Max: your choice
 - [ ] Data = RDAC, RDAC Address = 32
 
