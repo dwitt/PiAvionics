@@ -1,0 +1,124 @@
+# Settings table
+
+Version 1.0.0, 2026-12-21. Step 1 of the plan in SETTINGS.md: every setting worth considering, for David to mark up.
+
+Read from: Blaze EMS-2 manual 1.23 (chapters 3, 4 and 8), Garmin AXIS installation manual rev. 5 (sections 5.2, 5.4, 5.5, 5.9 and appendix E), Garmin G5 installation manual rev. 12 (8.2 to 8.4) and pilot's guide rev. N (1.5, 2.1.7). Not the whole manuals.
+
+**How to mark up:** by row number, e.g. "drop 12, 13 is 90 psi". "Ours now" is what the code uses today. Ranges are proposals.
+
+- **Keep** = suggested for the first version. **Later** = useful, not first. **Drop** = suggested to leave out.
+- All rows are shared between the devices unless marked *local*, and can be changed on the ground only unless marked *any time*.
+
+## A. Engine speed
+
+| # | Setting | Ours now | Range | Blaze | Garmin | Suggest |
+|---|---|---|---|---|---|---|
+| 1 | RPM 1 pulses per rev | 6 (stator) | 0.5 to 200, step 0.5 | yes | by sensor type | Keep |
+| 2 | RPM 2 pulses per rev | not used (Hall sensor, tooth count unknown) | 0 (off) to 200 | yes | yes | Keep |
+| 3 | Which RPM is shown | RPM 1 | RPM 1, RPM 2, highest valid | no | highest of the two | Later |
+| 4 | High caution | 3800 | 0 to 6000, step 50, or off | yes | yes | Keep |
+| 5 | High alarm | 4000 | same | yes | yes | Keep |
+| 6 | Low caution, low alarm | none | same | yes | yes | Later |
+| 7 | Green band starts | 800 | same | no | yes | Keep |
+| 8 | Gauge minimum, maximum | 0, 4400 | 0 to 6000 | yes | yes | Later |
+
+## B. Oil
+
+| # | Setting | Ours now | Range | Blaze | Garmin | Suggest |
+|---|---|---|---|---|---|---|
+| 9 | Oil pressure low alarm | 10 psi | 0 to 150, step 1, or off | yes | yes | Keep |
+| 10 | Oil pressure low caution | 20 psi | same | yes | yes | Keep |
+| 11 | Oil pressure high caution, high alarm | none | same | yes | yes | Keep (off): our 5 bar sender stops at 72.5 psi |
+| 12 | Oil pressure sender | VDO 5 bar | VDO 2, 5, 10 bar, or custom | yes | list or custom | Keep |
+| 13 | Oil temperature high caution | 230 F | 0 to 350, step 5, or off | yes | yes | Keep |
+| 14 | Oil temperature high alarm | 241 F (240 rounded through C) | same | yes | yes | Keep |
+| 15 | Oil temperature low caution | none | same | yes | yes | Keep, value needed (see question 3) |
+| 16 | Oil temperature sender | VDO 150 C | VDO 120, VDO 150, or custom | yes | list or custom | Keep |
+| 17 | Gauge minimum, maximum | 0 to 80 psi, 100 to 260 F | | yes | yes | Later |
+
+## C. Cylinders
+
+| # | Setting | Ours now | Range | Blaze | Garmin | Suggest |
+|---|---|---|---|---|---|---|
+| 18 | CHT high caution | 421 F (420) | 0 to 600, step 5, or off | yes | yes | Keep |
+| 19 | CHT high alarm | 450 F | same | yes | yes | Keep |
+| 20 | EGT high caution | none (your decision) | 0 to 1800, step 10, or off | yes | yes | Keep (off) |
+| 21 | EGT high alarm | 1400 F | same | yes | yes | Keep |
+| 22 | Number of EGT, CHT | 4 and 4 | 1 to 4 | yes | yes | Drop: the engine has 4 |
+| 23 | Thermocouple type | K | K, J, E | yes | yes | Drop: all yours are K |
+| 24 | Lean mode: rise, drop | 9 F, about 15 F | 5 to 30 F | fixed 15 F drop | 15 F rise, 7.2 F drop | Later |
+
+## D. Electrical and manifold pressure
+
+| # | Setting | Ours now | Range | Blaze | Garmin | Suggest |
+|---|---|---|---|---|---|---|
+| 25 | Volts low alarm, low caution | 11.0, 12.0 | 8 to 18, step 0.1, or off | yes | yes | Keep |
+| 26 | Volts high caution, high alarm | 14.8, 15.5 | same | yes | yes | Keep |
+| 27 | Volts calibration | fixed factor | +/- 1.0 V against a meter | yes | yes | Keep |
+| 28 | Amps limits (four) | none | -50 to 50, step 1, or off | yes | yes | Keep (off) |
+| 29 | Amps zero | not calibrated: dashes | "zero now" command | yes | yes | Keep |
+| 30 | Amps gain | not calibrated | adjust against a meter | yes | yes | Keep |
+| 31 | MAP calibration | not calibrated: dashes | adjust to the barometer, engine stopped | yes | custom curve | Keep |
+| 32 | MAP limits, gauge range | none, 10 to 32 inHg | | yes | yes | Later |
+
+## E. Times
+
+| # | Setting | Ours now | Range | Blaze | Garmin | Suggest |
+|---|---|---|---|---|---|---|
+| 33 | Set engine hours | USB command only | 0 to 9999.9 | yes, with a code | yes, extra key press | Keep, hold to confirm |
+| 34 | Engine hours count above | 500 rpm (or 5 psi without RPM) | 0 to 2000 rpm | yes | yes | Keep |
+| 35 | Oil change interval | 25 h | 5 to 100 h | 0 to 999 h countdown | no | Keep |
+| 36 | Tach time (hours that run slower at low RPM) | no | | no | yes | Drop |
+| 37 | UTC offset for local time | no | -12 to +14, step 0.5 | yes | not checked | Later |
+
+## F. Aircraft
+
+| # | Setting | Ours now | Range | Blaze | Garmin | Suggest |
+|---|---|---|---|---|---|---|
+| 38 | Vso, Vs1, Vfe, Vno, Vne | 35, 40, 87, 108, 171 kt | 1 to 255 kt, must be in order | n/a | yes | Keep (shared already) |
+| 39 | Vr, Vx, Vy, Vg | 52, 70, 74, 61 kt | 1 to 255 kt | n/a | yes | Keep (shared already) |
+| 40 | Units: engine temperature, pressure | F, psi | F or C, psi or bar | per channel | per kind | Keep |
+| 41 | Fuel level, fuel flow, tank size | none: no senders | | yes | yes | Later (see question 4) |
+
+## G. Local to each screen
+
+| # | Setting | Changed | Suggest |
+|---|---|---|---|
+| 42 | Brightness | any time | Keep (the Qualia's backlight is only on or off) |
+| 43 | EFIS or engine at start-up | any time | Keep, as now: it remembers the last one |
+| 44 | Upside down for the bezel | build switch | Later |
+
+**Live values** (any time, shared, not in the menus): QNH, pitch offset, selected altitude, heading bug.
+
+## Menu commands
+
+| # | Command | From | Suggest |
+|---|---|---|---|
+| 45 | Raw sender readings page | Blaze (ADC values) | Keep: needed for calibrating |
+| 46 | Undo the last change to a group | ours | Keep |
+| 47 | Reset to defaults, one group at a time | both | Keep, hold to confirm |
+| 48 | Information: version, settings versions, who is on the bus | both | Keep |
+| 49 | Password | Blaze | Drop |
+
+## What the manuals showed
+
+1. **Pitch offset:** Garmin does what David decided. The G5's offset is synchronised between the displays, +/- 5 degrees, changed in flight. The G5 also has a separate pitch and roll calibration in its ground-only configuration mode.
+2. **Getting into the setup:** both Garmins need a key held down at power-up. The Blaze opens its menu with a push at any time.
+3. **Saving:** the Blaze loses changes if power goes before you leave the menu. Garmin saves each change at once. Suggest Garmin's way.
+4. **Who edits:** a G5 connected to a larger Garmin takes its settings from it and hides those pages. We chose any device, any group, which is more flexible.
+5. **Restoring a backup:** Garmin's normal import leaves calibration alone; a separate "restore" loads calibration too, and only from the same aircraft. Worth copying for our backup file.
+6. **Limits that depend on conditions:** Garmin can limit RPM until the oil is warm. Useful for the AeroVee, but later.
+
+## Found in our own code
+
+1. The limits are typed separately into the round display, the Pi's server and the Pi's engine page. Shared settings fix this.
+2. Limits kept in C or bar come back slightly off (240 F becomes 241, 420 becomes 421). Suggest keeping them in F and psi, as the AeroVee manual gives them, and converting only for display.
+3. The Pi already refuses speed changes above **30 kt** airspeed or ground speed. The setup lock should use the same 30 kt, not the 40 suggested earlier.
+4. The round display saves engine hours every 6 minutes today; the plan is every minute.
+
+## Questions for David
+
+1. Any rows to drop, add or change?
+2. Setup lock at 30 kt, as the Pi does now?
+3. Oil temperature low caution: our notes disagree about the AeroVee manual (EMS2_SETUP.md says 160 F minimum for take-off; engine_conversions.yaml says 160 F minimum, 80 F for take-off). To be checked in the manual before choosing.
+4. Fuel: is a quantity sender planned? If the round display replaces the Blaze, the fuel quantity needs another indicator.

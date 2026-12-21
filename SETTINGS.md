@@ -112,8 +112,8 @@ Agreed 2026-12-20 (David).
 
 ## 9. Next steps after this list
 
-- [ ] Read the Blaze 1.23 setup chapters and the Garmin engine configuration (which Garmin manuals, where?).
-- [ ] Full settings table (name, units, range, default, shared or local, ground-only).
+- [x] Read the Blaze 1.23 setup chapters and the Garmin engine configuration (AXIS and G5 manuals, 2026-12-21).
+- [ ] Full settings table: drafted in SETTINGS_TABLE.md, waiting for David's mark-up.
 - [ ] Message layout and storage design.
 - [ ] Menu on the round display; first group end to end (pulses per rev and limits), Pi engine page using it.
 - [ ] The rest, one group at a time.
