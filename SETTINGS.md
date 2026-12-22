@@ -105,9 +105,9 @@ Agreed 2026-12-20 (David).
 
 ## 8. Safety
 
-- [ ] Engine and airframe settings can be changed on the ground only (engine stopped, as Garmin's configuration mode).
+- [x] Engine and airframe settings can be changed on the ground only.
   - [x] **Decided 2026-12-22 (David): changes are blocked above 30 kt airspeed or ground speed**, the same as the Pi's speed settings today.
-  - [ ] Still open: what to do when there is no airspeed or ground speed (suggested: allow only with the engine stopped).
+  - [x] **Decided 2026-12-22 (David): with neither airspeed nor ground speed, treat the aircraft as stopped and allow changes.** The lock is only there to stop fiddling with setup while flying; losing both speeds in the air is a major failure, and nobody would be changing settings then. No engine-stopped condition.
 - [ ] Risky items (alarm limits, calibration) need a hold to confirm.
 - [ ] A shared setting changed on one screen shows on the other at once, so nobody is surprised.
 - [ ] The aircraft build refuses test settings (as AIRCRAFT_BUILD does now).
