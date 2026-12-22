@@ -1,6 +1,6 @@
 # Settings table
 
-Version 1.0.5, 2026-12-22. Step 1 of the plan in SETTINGS.md: every setting worth considering, for David to mark up.
+Version 1.0.6, 2026-12-22. Step 1 of the plan in SETTINGS.md: every setting worth considering, for David to mark up.
 
 Read from: Blaze EMS-2 manual 1.23 (chapters 3, 4 and 8), Garmin AXIS installation manual rev. 5 (sections 5.2, 5.4, 5.5, 5.9 and appendix E), Garmin G5 installation manual rev. 12 (8.2 to 8.4) and pilot's guide rev. N (1.5, 2.1.7). Not the whole manuals.
 
@@ -11,18 +11,18 @@ Read from: Blaze EMS-2 manual 1.23 (chapters 3, 4 and 8), Garmin AXIS installati
 
 ## A. Engine speed
 
-**Agreed as suggested (David, 2026-12-22).**
+**Agreed, all eight Keep (David, 2026-12-22): build everything in the group now rather than come back for it.**
 
 | # | Setting | Ours now | Range | Blaze | Garmin | Suggest |
 |---|---|---|---|---|---|---|
 | 1 | RPM 1 pulses per rev | 6 (stator) | 0.5 to 200, step 0.5 | yes | by sensor type | Keep |
 | 2 | RPM 2 pulses per rev | not used (Hall sensor, tooth count unknown) | 0 (off) to 200 | yes | yes | Keep |
-| 3 | Which RPM is shown | RPM 1 | RPM 1, RPM 2, highest valid | no | highest of the two | Later |
+| 3 | Which RPM is shown | RPM 1 | RPM 1, RPM 2, highest valid | no | highest of the two | Keep |
 | 4 | High caution | 3800 | 0 to 6000, step 50, or off | yes | yes | Keep |
 | 5 | High alarm | 4000 | same | yes | yes | Keep |
-| 6 | Low caution, low alarm | none | same | yes | yes | Later |
+| 6 | Low caution, low alarm | none (off) | same | yes | yes | Keep |
 | 7 | Green band starts | 800 | same | no | yes | Keep |
-| 8 | Gauge minimum, maximum | 0, 4400 | 0 to 6000 | yes | yes | Later |
+| 8 | Gauge minimum, maximum | 0, 4400 | 0 to 6000 | yes | yes | Keep |
 
 ## B. Oil
 
