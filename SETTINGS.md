@@ -108,7 +108,10 @@ Agreed 2026-12-20 (David).
 - [x] Engine and airframe settings can be changed on the ground only.
   - [x] **Decided 2026-12-22 (David): changes are blocked above 30 kt airspeed or ground speed**, the same as the Pi's speed settings today.
   - [x] **Decided 2026-12-22 (David): with neither airspeed nor ground speed, treat the aircraft as stopped and allow changes.** The lock is only there to stop fiddling with setup while flying; losing both speeds in the air is a major failure, and nobody would be changing settings then. No engine-stopped condition.
-- [ ] Risky items (alarm limits, calibration) need a hold to confirm.
+- [x] Risky items (alarm limits, calibration) need a hold of about 1 s to confirm. **Decided 2026-12-22 (David).**
+- [x] Undo of the last change to each group. **Decided 2026-12-22 (David).**
+- [x] Temperatures in C (David's preference), stored in 0.5 C steps (David, 2026-12-22). A 0.5 C step is 0.9 F, so any whole-F limit stored to the nearest 0.5 C comes back as the same whole F (today's 116 C, typed as whole degrees, shows 240 F as 241). Pressures likewise in fine enough steps (0.01 bar is 0.15 psi).
+- [x] Fuel: no sender planned for now (David, 2026-12-22); might be added later to match the Blaze.
 - [ ] A shared setting changed on one screen shows on the other at once, so nobody is surprised.
 - [ ] The aircraft build refuses test settings (as AIRCRAFT_BUILD does now).
 

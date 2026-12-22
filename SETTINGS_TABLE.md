@@ -1,6 +1,6 @@
 # Settings table
 
-Version 1.0.2, 2026-12-22. Step 1 of the plan in SETTINGS.md: every setting worth considering, for David to mark up.
+Version 1.0.3, 2026-12-22. Step 1 of the plan in SETTINGS.md: every setting worth considering, for David to mark up.
 
 Read from: Blaze EMS-2 manual 1.23 (chapters 3, 4 and 8), Garmin AXIS installation manual rev. 5 (sections 5.2, 5.4, 5.5, 5.9 and appendix E), Garmin G5 installation manual rev. 12 (8.2 to 8.4) and pilot's guide rev. N (1.5, 2.1.7). Not the whole manuals.
 
@@ -32,7 +32,7 @@ Read from: Blaze EMS-2 manual 1.23 (chapters 3, 4 and 8), Garmin AXIS installati
 | 12 | Oil pressure sender | VDO 5 bar | VDO 2, 5, 10 bar, or custom | yes | list or custom | Keep |
 | 13 | Oil temperature high caution | 230 F | 0 to 350, step 5, or off | yes | yes | Keep |
 | 14 | Oil temperature high alarm | 241 F (240 rounded through C) | same | yes | yes | Keep |
-| 15 | Oil temperature low caution | none | same | yes | yes | Keep (off), see question 3 |
+| 15 | Oil temperature low caution | none | same | yes | yes | Open: David thinking about two cautions, see question 3 |
 | 16 | Oil temperature sender | VDO 150 C | VDO 120, VDO 150, or custom | yes | list or custom | Keep |
 | 17 | Gauge minimum, maximum | 0 to 80 psi, 100 to 260 F | | yes | yes | Later |
 
@@ -78,7 +78,7 @@ Read from: Blaze EMS-2 manual 1.23 (chapters 3, 4 and 8), Garmin AXIS installati
 | 38 | Vso, Vs1, Vfe, Vno, Vne | 35, 40, 87, 108, 171 kt | 1 to 255 kt, must be in order | n/a | yes | Keep (shared already) |
 | 39 | Vr, Vx, Vy, Vg | 52, 70, 74, 61 kt | 1 to 255 kt | n/a | yes | Keep (shared already) |
 | 40 | Units: engine temperature, pressure | F, psi | F or C, psi or bar | per channel | per kind | Keep |
-| 41 | Fuel level, fuel flow, tank size | none: no senders | | yes | yes | Later (see question 4) |
+| 41 | Fuel level, fuel flow, tank size | none: no senders | | yes | yes | Later: no sender planned for now (David) |
 
 ## G. Local to each screen
 
@@ -112,7 +112,7 @@ Read from: Blaze EMS-2 manual 1.23 (chapters 3, 4 and 8), Garmin AXIS installati
 ## Found in our own code
 
 1. The limits are typed separately into the round display, the Pi's server and the Pi's engine page. Shared settings fix this.
-2. Limits kept in C or bar come back slightly off (240 F becomes 241, 420 becomes 421). Suggest keeping them in F and psi, as the AeroVee manual gives them, and converting only for display.
+2. Limits kept in C or bar come back slightly off (240 F becomes 241, 420 becomes 421). **David (2026-12-22): keep C, stored in 0.5 C steps**, which brings any whole-F value back unchanged.
 3. The Pi already refuses speed changes above **30 kt** airspeed or ground speed. The setup lock should use the same 30 kt, not the 40 suggested earlier.
 4. The round display saves engine hours every 6 minutes today; the plan is every minute.
 
@@ -121,4 +121,4 @@ Read from: Blaze EMS-2 manual 1.23 (chapters 3, 4 and 8), Garmin AXIS installati
 1. Any rows to drop, add or change?
 2. Setup lock at 30 kt, as the Pi does now? **Yes (David, 2026-12-22).**
 3. Oil temperature low caution (row 15): the AeroVee 2.1 manual gives a minimum of 160 F, and 80 F for take-off. Our sender's curve only covers 104 F and up, so 80 F cannot be shown reliably, and a caution at 160 F would be on through every warm-up. Suggest off: the green band already starts at 160 F.
-4. Fuel: is a quantity sender planned? If the round display replaces the Blaze, the fuel quantity needs another indicator.
+4. Fuel: is a quantity sender planned? If the round display replaces the Blaze, the fuel quantity needs another indicator. **Not for now (David, 2026-12-22); maybe later to match the Blaze.**
