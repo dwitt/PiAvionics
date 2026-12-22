@@ -1,6 +1,6 @@
 # Settings table
 
-Version 1.0.10, 2026-12-22. Step 1 of the plan in SETTINGS.md: every setting worth considering, for David to mark up.
+Version 1.0.11, 2026-12-22. Step 1 of the plan in SETTINGS.md: every setting worth considering, for David to mark up.
 
 Read from: Blaze EMS-2 manual 1.23 (chapters 3, 4 and 8), Garmin AXIS installation manual rev. 5 (sections 5.2, 5.4, 5.5, 5.9 and appendix E), Garmin G5 installation manual rev. 12 (8.2 to 8.4) and pilot's guide rev. N (1.5, 2.1.7). Not the whole manuals.
 
@@ -85,12 +85,14 @@ Read from: Blaze EMS-2 manual 1.23 (chapters 3, 4 and 8), Garmin AXIS installati
 
 ## F. Aircraft
 
+**Agreed, all Keep (David, 2026-12-22). Pressure units not yet chosen.**
+
 | # | Setting | Ours now | Range | Blaze | Garmin | Suggest |
 |---|---|---|---|---|---|---|
 | 38 | Vso, Vs1, Vfe, Vno, Vne | 35, 40, 87, 108, 171 kt | 1 to 255 kt, must be in order | n/a | yes | Keep (shared already) |
 | 39 | Vr, Vx, Vy, Vg | 52, 70, 74, 61 kt | 1 to 255 kt | n/a | yes | Keep (shared already) |
 | 40 | Units: engine temperature, pressure | F, psi | F or C, psi or bar | per channel | per kind | Keep |
-| 41 | Fuel level, fuel flow, tank size | none: no senders | | yes | yes | Later: no sender planned for now (David) |
+| 41 | Fuel level, fuel flow, tank size | none: no senders | | yes | yes | Keep (David): built in, off until a sender is fitted |
 
 ## G. Local to each screen
 
