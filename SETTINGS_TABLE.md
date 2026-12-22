@@ -1,6 +1,6 @@
 # Settings table
 
-Version 1.0.6, 2026-12-22. Step 1 of the plan in SETTINGS.md: every setting worth considering, for David to mark up.
+Version 1.0.7, 2026-12-22. Step 1 of the plan in SETTINGS.md: every setting worth considering, for David to mark up.
 
 Read from: Blaze EMS-2 manual 1.23 (chapters 3, 4 and 8), Garmin AXIS installation manual rev. 5 (sections 5.2, 5.4, 5.5, 5.9 and appendix E), Garmin G5 installation manual rev. 12 (8.2 to 8.4) and pilot's guide rev. N (1.5, 2.1.7). Not the whole manuals.
 
@@ -26,6 +26,8 @@ Read from: Blaze EMS-2 manual 1.23 (chapters 3, 4 and 8), Garmin AXIS installati
 
 ## B. Oil
 
+**Agreed, all Keep (David, 2026-12-22).**
+
 | # | Setting | Ours now | Range | Blaze | Garmin | Suggest |
 |---|---|---|---|---|---|---|
 | 9 | Oil pressure low alarm | 10 psi | 0 to 150, step 1, or off | yes | yes | Keep |
@@ -38,7 +40,7 @@ Read from: Blaze EMS-2 manual 1.23 (chapters 3, 4 and 8), Garmin AXIS installati
 | 15a | Too cold for take-off: oil below the limit with RPM above the take-off RPM | 40 C (the sender reads from about 40 C; manual says 27 C), 2500 RPM | limit and RPM settable, or off | no | yes | Keep |
 | 15b | Running cold: oil below the limit after the engine has run this long | 71 C (160 F, manual minimum), 10 min | limit and time settable, or off | no | yes | Keep |
 | 16 | Oil temperature sender | VDO 150 C | VDO 120, VDO 150, or custom | yes | list or custom | Keep |
-| 17 | Gauge minimum, maximum | 0 to 80 psi, 100 to 260 F | | yes | yes | Later |
+| 17 | Gauge minimum, maximum | 0 to 80 psi, 100 to 260 F | | yes | yes | Keep |
 
 ## C. Cylinders
 
