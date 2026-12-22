@@ -24,5 +24,6 @@ to it as commands), and keep the port open while sending (open, write, close can
 ## ahrs_sim
 
 Runs on the Mac. Flies a simulated aircraft and compares the attitude filter in IMU_AHRS 1.0.19 (OLD) and
-`Libraries/AttitudeFilter` (NEW) with the truth. `./ahrs_sim/run.sh` runs every test; `./ahrs_sim/run.sh 48` runs NEW
-with 48 noise patterns. The field (53 uT, 69.5 degrees down) and the sensor errors are assumed, not measured.
+`Libraries/AttitudeFilter` (NEW) with the truth, next to the method of FlyONSPEED's OnSpeed-Gen2 (FOS: airspeed
+correction in front of a Madgwick filter, horizon only). `./ahrs_sim/run.sh` runs every test; `./ahrs_sim/run.sh 48` runs
+NEW and FOS with 48 noise patterns. The field (53 uT, 69.5 degrees down) and the sensor errors are assumed, not measured.

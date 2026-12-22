@@ -2,11 +2,13 @@
 //
 // OLD is the Adafruit NXP filter fed the way IMU_AHRS 1.0.19 does it (m/s^2, fixed 10 ms).
 // NEW is Sensors/Libraries/AttitudeFilter.
-// ./run.sh        every test, OLD and NEW
-// ./run.sh 24     NEW only, 24 different noise patterns, worst values
+// FOS is the method of FlyONSPEED (OnSpeed-Gen2, AHRS.ino): airspeed correction in front of a Madgwick filter. No heading.
+// ./run.sh        every test, OLD, NEW and FOS
+// ./run.sh 24     NEW and FOS, 24 different noise patterns, worst values
 // Exit code 1 if NEW misses a limit.
 
 #include "Arduino.h"
+#include "Adafruit_AHRS_Madgwick.h"
 #include "Adafruit_AHRS_NXPFusion.h"
 #include "AttitudeFilter.h"
 #include <functional>
@@ -16,7 +18,7 @@
 #include <string>
 #include <vector>
 
-#define VERSION "1.0.0"
+#define VERSION "1.0.1"
 
 static const double D2R = M_PI / 180, G = 9.80665, KT = 0.514444;
 static const double FIELD = 53.0, DIP = 69.5 * D2R;     // assumed: about southern Ontario, not measured
@@ -52,6 +54,36 @@ struct Test {
     bool knownWeak = false;                             // shown, but does not fail the run
 };
 
+// FlyONSPEED's processAHRS(), with its settings. It runs at 208 Hz; here at the module's rate, so its two smoothing
+// factors are kept as times. Its board sits level, so the installation angles are left out.
+class OnSpeedFilter {
+public:
+    void update(const double *gyro, const double *acc, double speed, double dt) {     // rad/s, m/s^2, m/s or NAN, s
+        const double tas = isnan(speed) ? 0 : speed;
+        if (!_started) {
+            const double n = sqrt(acc[0] * acc[0] + acc[1] * acc[1] + acc[2] * acc[2]), k = 1 / sqrt(2 * (1 + acc[2] / n));
+            _filter.setQuaternion(0.5 / k, acc[1] / n * k, -acc[0] / n * k, 0);
+            for (int i = 0; i < 3; i++) _acc[i] = acc[i];
+            _tas = tas;
+            _started = true;
+            return;                                     // the first step has no valid dt
+        }
+        _tasRate += (1 - exp(-dt / TAS_TIME)) * ((tas - _tas) / dt - _tasRate);
+        _tas = tas;
+        for (int i = 0; i < 3; i++) _acc[i] += (1 - exp(-dt / ACC_TIME)) * (acc[i] - _acc[i]);
+        _filter.updateIMU(gyro[0] / D2R, gyro[1] / D2R, gyro[2] / D2R, _acc[0] - _tasRate, _acc[1] - tas * gyro[2],
+                          _acc[2] + tas * gyro[1], dt);
+    }
+    double roll() { return _filter.getRoll(); }
+    double pitch() { return -_filter.getPitch(); }
+
+private:
+    static constexpr double ACC_TIME = 0.0765, TAS_TIME = 0.266;    // s, from accSmoothing 0.060899 and iasSmoothing 0.0179
+    Adafruit_Madgwick _filter{0.011617f};
+    double _acc[3] = {0, 0, 0}, _tas = 0, _tasRate = 0;
+    bool _started = false;
+};
+
 static double wrap(double d) { return remainder(d, 360); }
 
 struct Result { double tilt = 0, hdg = 0, hdgOut = 0, settle = 0, tiltAfter = 0; };
@@ -75,13 +107,14 @@ static double tiltError(double r1, double p1, double r2, double p2) {   // angle
     return acos(fmin(1, a[0] * b[0] + a[1] * b[1] + a[2] * b[2])) / D2R;
 }
 
-static void run(const Test &t, Result &o, Result &n, int seed, bool withOld, std::string *csv) {
+static void run(const Test &t, Result &o, Result &n, Result &f3, int seed, bool withOld, std::string *csv) {
     // the old filter relies on memory that starts at zero
     std::unique_ptr<Adafruit_NXPSensorFusion, void (*)(void *)> oldMem(
         new (calloc(1, sizeof(Adafruit_NXPSensorFusion))) Adafruit_NXPSensorFusion, free);
     Adafruit_NXPSensorFusion &old = *oldMem;
     old.begin(100);
     AttitudeFilter filter;
+    OnSpeedFilter fos;
     filter.setMagField(FIELD);
     std::mt19937 rng(seed);
     std::normal_distribution<double> N(0, 1);
@@ -157,6 +190,7 @@ static void run(const Test &t, Result &o, Result &n, int seed, bool withOld, std
         const float mf[3] = {(float)m[0], (float)m[1], (float)m[2]};
         const bool magOn = t.mag || time < T0;
         filter.update(g[0], g[1], g[2], f[0], f[1], f[2], magOn ? mf : NULL, speedNow, dt);
+        fos.update(g, f, speedNow, dt);
         // the old module code replaces a lost magnetometer with the filter's own prediction; not repeated here
         if (withOld) old.update(g[0] / D2R, g[1] / D2R, g[2] / D2R, f[0], f[1], f[2], mf[0], mf[1], mf[2]);
 
@@ -166,9 +200,10 @@ static void run(const Test &t, Result &o, Result &n, int seed, bool withOld, std
         const double nt = tiltError(filter.roll() * D2R, filter.pitch() * D2R, s.roll, s.pitch);
         score(o, time, T0, T1, ot, oh);
         score(n, time, T0, T1, nt, nh);
+        score(f3, time, T0, T1, tiltError(fos.roll() * D2R, fos.pitch() * D2R, s.roll, s.pitch), 0);
         char line[200];
-        if (csv && time > T0 - 10 && snprintf(line, sizeof(line), "%s,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f\n", t.name.c_str(), time - T0, hd, s.roll / D2R,
-                                           old.getRoll(), filter.roll(), oh, nh) > 0) *csv += line;
+        if (csv && time > T0 - 10 && snprintf(line, sizeof(line), "%s,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f\n", t.name.c_str(), time - T0, hd, s.roll / D2R,
+                                           old.getRoll(), filter.roll(), fos.roll(), oh, nh) > 0) *csv += line;
     }
 }
 
@@ -228,14 +263,16 @@ int main(int argc, char **argv) {
         {"pitot blocked (reads 0), standard 180", V, 63, turn(std3, 57), PITOT_BLOCKED, true, {}, 6, 10, 6},
     };
     // one thread per test; each result is written only by its own thread
-    struct Out { Result o, n; int misses = 0; std::string csv; };
+    struct Out { Result o, n, f; int misses = 0, fosMisses = 0; std::string csv; };
     std::vector<std::future<Out>> jobs;
     for (const Test &t : tests) jobs.push_back(std::async(std::launch::async, [&t, seeds] {
         Out out;
         for (int k = 0; k < (seeds ? seeds : 1); k++) {
-            Result o, n;
-            run(t, o, n, seeds ? k + 1 : 7, !seeds, seeds ? NULL : &out.csv);
+            Result o, n, f;
+            run(t, o, n, f, seeds ? k + 1 : 7, !seeds, seeds ? NULL : &out.csv);
             if (n.tilt > t.maxTilt || n.tiltAfter > t.maxTiltAfter || n.hdg > t.maxHdg) out.misses++;
+            if (f.tilt > t.maxTilt || f.tiltAfter > t.maxTiltAfter) out.fosMisses++;
+            out.f.tilt = fmax(out.f.tilt, f.tilt); out.f.tiltAfter = fmax(out.f.tiltAfter, f.tiltAfter);
             out.o = o;
             out.n.tilt = fmax(out.n.tilt, n.tilt); out.n.tiltAfter = fmax(out.n.tiltAfter, n.tiltAfter);
             out.n.hdg = fmax(out.n.hdg, n.hdg); out.n.settle = fmax(out.n.settle, n.settle);
@@ -246,12 +283,13 @@ int main(int argc, char **argv) {
 
     printf("ahrs_sim %s, AttitudeFilter %s, %s. Degrees.\n", VERSION, ATTITUDE_FILTER_VERSION, seeds ? "worst of all noise patterns" : "one noise pattern");
     printf("tilt = largest horizon error in the turn, after = largest in the 90 s after, hdg = largest heading error in the turn,\n");
-    printf("out = heading error at roll-out, settle = s until the heading stays within 2 deg\n\n");
-    if (!seeds) printf("%-38s | %-35s | %-35s |\n", "", "OLD", "NEW");
-    if (!seeds) printf("%-38s |  tilt  after   hdg    out settle  |  tilt  after   hdg    out settle  |\n", "");
-    else printf("%-38s |  tilt  after   hdg    out settle  |\n", "NEW");
+    printf("out = heading error at roll-out, settle = s until the heading stays within 2 deg\n"
+           "FOS = FlyONSPEED's method: horizon only, judged by the same horizon limits; it does not fail the run\n\n");
+    if (!seeds) printf("%-38s | %-35s | %-35s | %-13s |\n", "", "OLD", "NEW", "FOS");
+    if (!seeds) printf("%-38s |  tilt  after   hdg    out settle  |  tilt  after   hdg    out settle  |  tilt  after  |\n", "");
+    else printf("%-38s | %-35s | %-13s |\n%-38s |  tilt  after   hdg    out settle  |  tilt  after  |\n", "", "NEW", "FOS", "");
     FILE *csv = seeds ? NULL : fopen("ahrs_sim.csv", "w");
-    if (csv) fprintf(csv, "test,t,true_heading,true_roll,old_roll,new_roll,old_heading_error,new_heading_error\n");
+    if (csv) fprintf(csv, "test,t,true_heading,true_roll,old_roll,new_roll,fos_roll,old_heading_error,new_heading_error\n");
     int failed = 0;
     for (size_t i = 0; i < tests.size(); i++) {
         const Test &t = tests[i];
@@ -261,12 +299,13 @@ int main(int argc, char **argv) {
         printf("%-38s ", t.name.c_str());
         if (!seeds && t.mag) printf("| %5.1f %6.1f %5.1f %6.1f %5.0f   ", o.tilt, o.tiltAfter, o.hdg, o.hdgOut, o.settle);
         else if (!seeds) printf("| %-35s ", "not simulated");
-        printf("| %5.1f %6.1f %5.1f %6.1f %5.0f   | ", n.tilt, n.tiltAfter, n.hdg, n.hdgOut, n.settle);
-        if (!r.misses) printf("ok\n");
-        else printf("MISS %d of %d%s\n", r.misses, seeds ? seeds : 1, t.knownWeak ? " (known weak)" : "");
+        printf("| %5.1f %6.1f %5.1f %6.1f %5.0f   | %5.1f %6.1f  | ", n.tilt, n.tiltAfter, n.hdg, n.hdgOut, n.settle, r.f.tilt, r.f.tiltAfter);
+        if (r.fosMisses) printf("FOS MISS %d of %d, ", r.fosMisses, seeds ? seeds : 1);
+        if (!r.misses) printf("NEW ok\n");
+        else printf("NEW MISS %d of %d%s\n", r.misses, seeds ? seeds : 1, t.knownWeak ? " (known weak)" : "");
         if (csv) fputs(r.csv.c_str(), csv);
     }
     if (csv) fclose(csv);
-    printf("\n%s\n", failed ? "SOME LIMITS MISSED" : "ALL WITHIN LIMITS");
+    printf("\n%s\n", failed ? "NEW: SOME LIMITS MISSED" : "NEW: ALL WITHIN LIMITS");
     return failed ? 1 : 0;
 }
