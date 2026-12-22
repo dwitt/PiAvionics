@@ -1,6 +1,6 @@
 # Settings table
 
-Version 1.0.11, 2026-12-22. Step 1 of the plan in SETTINGS.md: every setting worth considering, for David to mark up.
+Version 1.0.12, 2026-12-22. **All groups agreed with David 2026-12-22.** Step 1 of the plan in SETTINGS.md: every setting worth considering, for David to mark up.
 
 Read from: Blaze EMS-2 manual 1.23 (chapters 3, 4 and 8), Garmin AXIS installation manual rev. 5 (sections 5.2, 5.4, 5.5, 5.9 and appendix E), Garmin G5 installation manual rev. 12 (8.2 to 8.4) and pilot's guide rev. N (1.5, 2.1.7). Not the whole manuals.
 
@@ -81,26 +81,28 @@ Read from: Blaze EMS-2 manual 1.23 (chapters 3, 4 and 8), Garmin AXIS installati
 | 34 | Engine hours count above | 500 rpm (or 5 psi without RPM) | 0 to 2000 rpm | yes | yes | Keep |
 | 35 | Oil change interval | 25 h | 5 to 100 h | 0 to 999 h countdown | no | Keep |
 | 36 | Tach time (hours that run slower at low RPM) | no | | no | yes | Drop (David) |
-| 37 | UTC offset for local time | no | -12 to +14, step 0.5 | yes | not checked | Keep; daylight-saving switch not decided |
+| 37 | UTC offset for local time, plus a daylight-saving on/off switch set by hand | no | -12 to +14, step 0.5 | yes | not checked | Keep (David); UTC still shown |
 
 ## F. Aircraft
 
-**Agreed, all Keep (David, 2026-12-22). Pressure units not yet chosen.**
+**Agreed, all Keep (David, 2026-12-22).**
 
 | # | Setting | Ours now | Range | Blaze | Garmin | Suggest |
 |---|---|---|---|---|---|---|
 | 38 | Vso, Vs1, Vfe, Vno, Vne | 35, 40, 87, 108, 171 kt | 1 to 255 kt, must be in order | n/a | yes | Keep (shared already) |
 | 39 | Vr, Vx, Vy, Vg | 52, 70, 74, 61 kt | 1 to 255 kt | n/a | yes | Keep (shared already) |
-| 40 | Units: engine temperature, pressure | F, psi | F or C, psi or bar | per channel | per kind | Keep |
+| 40 | Units, one switch per kind, shared | F, psi | temperature C or F; oil pressure psi or bar; manifold pressure inHg or hPa | per channel | per kind | Keep. **Defaults C, psi, inHg (David took the suggestion, 2026-12-22)** |
 | 41 | Fuel level, fuel flow, tank size | none: no senders | | yes | yes | Keep (David): built in, off until a sender is fitted |
 
 ## G. Local to each screen
+
+**Agreed, all Keep, and all menu commands including the password (David, 2026-12-22).**
 
 | # | Setting | Changed | Suggest |
 |---|---|---|---|
 | 42 | Brightness | any time | Keep (the Qualia's backlight is only on or off) |
 | 43 | EFIS or engine at start-up | any time | Keep, as now: it remembers the last one |
-| 44 | Upside down for the bezel | build switch | Later |
+| 44 | Upside down for the bezel | build switch | Keep |
 
 **Live values** (any time, shared, not in the menus): QNH, pitch offset, selected altitude, heading bug.
 
@@ -112,7 +114,7 @@ Read from: Blaze EMS-2 manual 1.23 (chapters 3, 4 and 8), Garmin AXIS installati
 | 46 | Undo the last change to a group | ours | Keep |
 | 47 | Reset to defaults, one group at a time | both | Keep, hold to confirm |
 | 48 | Information: version, settings versions, who is on the bus | both | Keep |
-| 49 | Password | Blaze | Drop |
+| 49 | Password | Blaze | Keep (David) |
 
 ## What the manuals showed
 

@@ -118,7 +118,7 @@ Agreed 2026-12-20 (David).
 ## 9. Next steps after this list
 
 - [x] Read the Blaze 1.23 setup chapters and the Garmin engine configuration (AXIS and G5 manuals, 2026-12-21).
-- [ ] Full settings table: drafted in SETTINGS_TABLE.md, waiting for David's mark-up.
+- [x] Full settings table: SETTINGS_TABLE.md, gone through group by group with David 2026-12-22. Everything Keep except tach time (dropped); fuel built in but off until a sender is fitted.
 - [ ] Message layout and storage design.
 - [ ] Menu on the round display; first group end to end (pulses per rev and limits), Pi engine page using it.
 - [ ] The rest, one group at a time.
