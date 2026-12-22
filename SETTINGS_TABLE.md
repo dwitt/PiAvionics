@@ -1,6 +1,6 @@
 # Settings table
 
-Version 1.0.3, 2026-12-22. Step 1 of the plan in SETTINGS.md: every setting worth considering, for David to mark up.
+Version 1.0.4, 2026-12-22. Step 1 of the plan in SETTINGS.md: every setting worth considering, for David to mark up.
 
 Read from: Blaze EMS-2 manual 1.23 (chapters 3, 4 and 8), Garmin AXIS installation manual rev. 5 (sections 5.2, 5.4, 5.5, 5.9 and appendix E), Garmin G5 installation manual rev. 12 (8.2 to 8.4) and pilot's guide rev. N (1.5, 2.1.7). Not the whole manuals.
 
@@ -32,7 +32,9 @@ Read from: Blaze EMS-2 manual 1.23 (chapters 3, 4 and 8), Garmin AXIS installati
 | 12 | Oil pressure sender | VDO 5 bar | VDO 2, 5, 10 bar, or custom | yes | list or custom | Keep |
 | 13 | Oil temperature high caution | 230 F | 0 to 350, step 5, or off | yes | yes | Keep |
 | 14 | Oil temperature high alarm | 241 F (240 rounded through C) | same | yes | yes | Keep |
-| 15 | Oil temperature low caution | none | same | yes | yes | Open: David thinking about two cautions, see question 3 |
+| 15 | Oil temperature low cautions (two, David 2026-12-22) | none | | one plain low limit | yes, conditional rules | Keep |
+| 15a | Too cold for take-off: oil below the limit with RPM above the take-off RPM | 40 C (the sender reads from about 40 C; manual says 27 C), 2500 RPM | limit and RPM settable, or off | no | yes | Keep |
+| 15b | Running cold: oil below the limit after the engine has run this long | 71 C (160 F, manual minimum), 10 min | limit and time settable, or off | no | yes | Keep |
 | 16 | Oil temperature sender | VDO 150 C | VDO 120, VDO 150, or custom | yes | list or custom | Keep |
 | 17 | Gauge minimum, maximum | 0 to 80 psi, 100 to 260 F | | yes | yes | Later |
 
@@ -120,5 +122,5 @@ Read from: Blaze EMS-2 manual 1.23 (chapters 3, 4 and 8), Garmin AXIS installati
 
 1. Any rows to drop, add or change?
 2. Setup lock at 30 kt, as the Pi does now? **Yes (David, 2026-12-22).**
-3. Oil temperature low caution (row 15): the AeroVee 2.1 manual gives a minimum of 160 F, and 80 F for take-off. Our sender's curve only covers 104 F and up, so 80 F cannot be shown reliably, and a caution at 160 F would be on through every warm-up. Suggest off: the green band already starts at 160 F.
+3. **Answered (David, 2026-12-22): both cautions, rows 15a and 15b.** Oil temperature low caution (row 15): the AeroVee 2.1 manual gives a minimum of 160 F, and 80 F for take-off. Our sender's curve only covers 104 F and up, so 80 F cannot be shown reliably, and a caution at 160 F would be on through every warm-up. Suggest off: the green band already starts at 160 F.
 4. Fuel: is a quantity sender planned? If the round display replaces the Blaze, the fuel quantity needs another indicator. **Not for now (David, 2026-12-22); maybe later to match the Blaze.**
