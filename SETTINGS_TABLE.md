@@ -1,6 +1,6 @@
 # Settings table
 
-Version 1.0.9, 2026-12-22. Step 1 of the plan in SETTINGS.md: every setting worth considering, for David to mark up.
+Version 1.0.10, 2026-12-22. Step 1 of the plan in SETTINGS.md: every setting worth considering, for David to mark up.
 
 Read from: Blaze EMS-2 manual 1.23 (chapters 3, 4 and 8), Garmin AXIS installation manual rev. 5 (sections 5.2, 5.4, 5.5, 5.9 and appendix E), Garmin G5 installation manual rev. 12 (8.2 to 8.4) and pilot's guide rev. N (1.5, 2.1.7). Not the whole manuals.
 
@@ -73,13 +73,15 @@ Read from: Blaze EMS-2 manual 1.23 (chapters 3, 4 and 8), Garmin AXIS installati
 
 ## E. Times
 
+**Agreed (David, 2026-12-22): 33 to 35 and 37 Keep, 36 tach time dropped.**
+
 | # | Setting | Ours now | Range | Blaze | Garmin | Suggest |
 |---|---|---|---|---|---|---|
 | 33 | Set engine hours | USB command only | 0 to 9999.9 | yes, with a code | yes, extra key press | Keep, hold to confirm |
 | 34 | Engine hours count above | 500 rpm (or 5 psi without RPM) | 0 to 2000 rpm | yes | yes | Keep |
 | 35 | Oil change interval | 25 h | 5 to 100 h | 0 to 999 h countdown | no | Keep |
-| 36 | Tach time (hours that run slower at low RPM) | no | | no | yes | Drop |
-| 37 | UTC offset for local time | no | -12 to +14, step 0.5 | yes | not checked | Later |
+| 36 | Tach time (hours that run slower at low RPM) | no | | no | yes | Drop (David) |
+| 37 | UTC offset for local time | no | -12 to +14, step 0.5 | yes | not checked | Keep; daylight-saving switch not decided |
 
 ## F. Aircraft
 
