@@ -1,0 +1,272 @@
+// ahrs_sim.cpp - flies a simulated aircraft and compares the attitude filters with the truth.
+//
+// OLD is the Adafruit NXP filter fed the way IMU_AHRS 1.0.19 does it (m/s^2, fixed 10 ms).
+// NEW is Sensors/Libraries/AttitudeFilter.
+// ./run.sh        every test, OLD and NEW
+// ./run.sh 24     NEW only, 24 different noise patterns, worst values
+// Exit code 1 if NEW misses a limit.
+
+#include "Arduino.h"
+#include "Adafruit_AHRS_NXPFusion.h"
+#include "AttitudeFilter.h"
+#include <functional>
+#include <future>
+#include <memory>
+#include <random>
+#include <string>
+#include <vector>
+
+#define VERSION "1.0.0"
+
+static const double D2R = M_PI / 180, G = 9.80665, KT = 0.514444;
+static const double FIELD = 53.0, DIP = 69.5 * D2R;     // assumed: about southern Ontario, not measured
+
+struct State { double hdg, roll, pitch, v; };           // rad, m/s
+struct Sensors {                                        // errors given to the simulated sensors
+    double gyroScale = 1.01, period = 0.0103;           // 1 % gyro scale error, loop 3 % slower than 10 ms
+    double gyroBias[3] = {0.05, -0.08, 0.10};           // deg/s, what is left after calibration
+    double vibration = 0.5;                             // m/s^2 rms
+    double parkedVibration = 0.02;                      // m/s^2 rms below 5 m/s (engine off)
+    double speedError = 1.05;                           // airspeed 5 % high
+    double noseUp = 0;                                  // deg, nose above the flight path (angle of attack)
+    double slip = 0;                                    // deg, steady sideslip while banked
+    double boardTilt = 0;                               // deg, board mounted rolled and pitched by this much
+    double gustSpeed = 0;                               // m/s rms, sideways and vertical gusts of about 4 s; the aircraft
+                                                        // follows them in about 1 s (4.5 m/s gives 0.2 g rms)
+    double push = 0;                                    // m/s^2 rms, a wandering push that never averages out. Harsher than
+                                                        // real air: the aircraft would drift sideways without limit
+};
+enum SpeedMode { AIRSPEED, GPS_WIND, NONE, PITOT_BLOCKED };
+struct Test {
+    std::string name;
+    double v;                                           // m/s at the start
+    double length;                                      // s of manoeuvre
+    std::function<void(double, State &, double)> fly;   // t, state, dt
+    SpeedMode speed = AIRSPEED;
+    bool mag = true;
+    Sensors s = {};
+    double maxTilt = 3, maxHdg = 5;                     // limits for NEW, degrees
+    double maxTiltAfter = 3;
+    bool restart = false;                               // the module starts in flight, 90 s before the manoeuvre
+    bool taxi = false;                                  // taxi with turns and braking right after power-up
+    bool knownWeak = false;                             // shown, but does not fail the run
+};
+
+static double wrap(double d) { return remainder(d, 360); }
+
+struct Result { double tilt = 0, hdg = 0, hdgOut = 0, settle = 0, tiltAfter = 0; };
+
+static void score(Result &r, double t, double T0, double T1, double tilt, double hdg) {
+    if (t < T0) return;
+    if (t < T1) { r.tilt = fmax(r.tilt, tilt); r.hdg = fmax(r.hdg, fabs(hdg)); r.hdgOut = hdg; }
+    else { r.tiltAfter = fmax(r.tiltAfter, tilt); if (fabs(hdg) > 2) r.settle = t - T1; }
+}
+
+static void bodyFromWorld(const State &s, const double *w, double *b) {
+    // world X north, Y west, Z up -> body X forward, Y left, Z up
+    const double ch = cos(s.hdg), sh = sin(s.hdg), cp = cos(s.pitch), sp = sin(s.pitch), cr = cos(s.roll), sr = sin(s.roll);
+    const double f = ch * w[0] - sh * w[1], l = sh * w[0] + ch * w[1];
+    const double x = cp * f + sp * w[2], z = -sp * f + cp * w[2];
+    b[0] = x; b[1] = cr * l + sr * z; b[2] = -sr * l + cr * z;
+}
+
+static double tiltError(double r1, double p1, double r2, double p2) {   // angle between the two "up" directions, deg
+    const double a[3] = {sin(p1), cos(p1) * sin(r1), cos(p1) * cos(r1)}, b[3] = {sin(p2), cos(p2) * sin(r2), cos(p2) * cos(r2)};
+    return acos(fmin(1, a[0] * b[0] + a[1] * b[1] + a[2] * b[2])) / D2R;
+}
+
+static void run(const Test &t, Result &o, Result &n, int seed, bool withOld, std::string *csv) {
+    // the old filter relies on memory that starts at zero
+    std::unique_ptr<Adafruit_NXPSensorFusion, void (*)(void *)> oldMem(
+        new (calloc(1, sizeof(Adafruit_NXPSensorFusion))) Adafruit_NXPSensorFusion, free);
+    Adafruit_NXPSensorFusion &old = *oldMem;
+    old.begin(100);
+    AttitudeFilter filter;
+    filter.setMagField(FIELD);
+    std::mt19937 rng(seed);
+    std::normal_distribution<double> N(0, 1);
+
+    const double h = 0.001, T0 = 180, T1 = T0 + t.length, end = T1 + 90;
+    const double power = t.restart ? T0 - 90 : 0;       // when the module is switched on
+    // 60 s standing still, take-off over 20 s, then cruise until the manoeuvre
+    State s = {0, 0, t.s.noseUp * D2R, 0}, p = s;
+    double gust[2] = {0, 0}, air[2] = {0, 0}, moved[2] = {0, 0}, push[2] = {0, 0};
+    double next = 0, last = 0, speedNext = 0, speedNow = NAN, speedLag = 0;
+    double vw[3] = {0, 0, 0}, acc[3] = {0, 0, 0}, rate[3] = {0, 0, 0};
+    for (double time = 0; time < end; time += h) {
+        p = s;
+        if (time >= 60 && time < T0) s.v = t.v * fmin(1, (time - 60) / 20);
+        if (t.taxi && time >= 5 && time < 57) {         // four times: speed up, turn 90 deg, brake
+            const double u = fmod(time - 5, 13);
+            s.v = 8 * (u < 4 ? u / 4 : u < 9 ? 1 : u < 12 ? (12 - u) / 3 : 0);
+            if (u >= 4 && u < 9) s.hdg += 18 * D2R * h;
+        }
+        if (time >= T0) t.fly(time - T0, s, h);
+        // body rates from the change of the Euler angles
+        const double dr = (s.roll - p.roll) / h, dp = (s.pitch - p.pitch) / h, dh = (s.hdg - p.hdg) / h;
+        const double cr = cos(s.roll), sr = sin(s.roll), cp = cos(s.pitch), sp = sin(s.pitch);
+        const double r[3] = {dr - dh * sp, -dp * cr - dh * cp * sr, dp * sr - dh * cp * cr};
+        // sideslip builds up with the bank
+        const double slip = t.s.slip * D2R * fmin(1, fabs(s.roll) / (10 * D2R));
+        for (int i = 0; i < 2; i++) {
+            air[i] += -air[i] * h / 4 + t.s.gustSpeed * sqrt(2 * h / 4) * N(rng);
+            push[i] += -push[i] * h / 2 + t.s.push * sqrt(2 * h / 2) * N(rng);
+            const double a = (air[i] - moved[i]) / 1.0;
+            moved[i] += a * h;
+            gust[i] = s.v > 20 ? a + push[i] : 0;      // in flight only
+        }
+        // the velocity lies along the heading; its change is the acceleration
+        const double nv[3] = {s.v * cos(s.hdg + slip), -s.v * sin(s.hdg + slip), 0};
+        for (int i = 0; i < 3; i++) {
+            const double k = h / 0.01;                  // sensor bandwidth
+            acc[i] += k * ((nv[i] - vw[i]) / h - acc[i]);
+            rate[i] += k * (r[i] - rate[i]);
+            vw[i] = nv[i];
+        }
+        speedLag += h / 0.4 * (s.v - speedLag);         // lag of the AIR module's smoothing
+        if (time >= speedNext) {
+            speedNext = time + (t.speed == GPS_WIND ? 1.0 : 0.1);
+            switch (t.speed) {
+                case AIRSPEED: speedNow = speedLag < 20 * KT ? 0 : round(speedLag * t.s.speedError / KT) * KT; break;     // whole knots, 0 below 20 kt
+                case PITOT_BLOCKED: speedNow = 0; break;
+                case NONE: speedNow = NAN; break;
+                case GPS_WIND: speedNow = s.v > 1 ? hypot(vw[0] - 20 * KT, vw[1]) : 0; break;     // 20 kt from the north
+            }
+        }
+        if (time < next || time < power) continue;
+        next = fmax(next, power) + t.s.period;
+        const double dt = time - last;
+        last = time;
+        if (dt <= 0) continue;
+
+        const double up[3] = {acc[0] - gust[0] * sin(s.hdg), acc[1] + gust[0] * cos(s.hdg), acc[2] + G + gust[1]}, field[3] = {FIELD * cos(DIP), 0, -FIELD * sin(DIP)};
+        double f[3], m[3], g[3];
+        bodyFromWorld(s, up, f);
+        bodyFromWorld(s, field, m);
+        const double bt = t.s.boardTilt * D2R;          // small angles are enough here
+        double tr[3] = {rate[0], rate[1], rate[2]};
+        for (double *v : {f, m, tr}) {
+            const double x = v[0], y = v[1], z = v[2];
+            v[0] = x + bt * z; v[1] = y + bt * z; v[2] = z - bt * x - bt * y;
+        }
+        for (int i = 0; i < 3; i++) {
+            g[i] = tr[i] * t.s.gyroScale + (t.s.gyroBias[i] + N(rng) * 0.07) * D2R;
+            f[i] += N(rng) * (s.v > 5 ? t.s.vibration : t.s.parkedVibration);
+            m[i] += N(rng) * 0.4;
+        }
+        const float mf[3] = {(float)m[0], (float)m[1], (float)m[2]};
+        const bool magOn = t.mag || time < T0;
+        filter.update(g[0], g[1], g[2], f[0], f[1], f[2], magOn ? mf : NULL, speedNow, dt);
+        // the old module code replaces a lost magnetometer with the filter's own prediction; not repeated here
+        if (withOld) old.update(g[0] / D2R, g[1] / D2R, g[2] / D2R, f[0], f[1], f[2], mf[0], mf[1], mf[2]);
+
+        const double hd = s.hdg / D2R;
+        const double oh = wrap(360 - old.getYaw() - hd), nh = wrap(filter.heading() - hd);
+        const double ot = tiltError(old.getRoll() * D2R, -old.getPitch() * D2R, s.roll, s.pitch);
+        const double nt = tiltError(filter.roll() * D2R, filter.pitch() * D2R, s.roll, s.pitch);
+        score(o, time, T0, T1, ot, oh);
+        score(n, time, T0, T1, nt, nh);
+        char line[200];
+        if (csv && time > T0 - 10 && snprintf(line, sizeof(line), "%s,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f\n", t.name.c_str(), time - T0, hd, s.roll / D2R,
+                                           old.getRoll(), filter.roll(), oh, nh) > 0) *csv += line;
+    }
+}
+
+// bank smoothly to an angle, hold the turn, roll out; the turn rate follows from the bank
+static std::function<void(double, State &, double)> turn(double bank, double hold, double rollTime = 3) {
+    return [=](double t, State &s, double dt) {
+        double k = t < rollTime ? t / rollTime : t < rollTime + hold ? 1 : fmax(0, 1 - (t - rollTime - hold) / rollTime);
+        s.roll = bank * D2R * (0.5 - 0.5 * cos(M_PI * k));
+        s.hdg += G * tan(s.roll) / s.v * dt;
+    };
+}
+
+int main(int argc, char **argv) {
+    const int seeds = argc > 1 ? atoi(argv[1]) : 0;
+    const double V = 90 * KT, std3 = atan(V * 3 * D2R / G) / D2R;      // bank for 3 deg/s
+    auto flat = [](double rate, double angle) {
+        return [=](double t, State &s, double dt) { if (t < angle / rate) s.hdg += rate * D2R * dt; };
+    };
+    Sensors bad; bad.gyroScale = 1.03; bad.speedError = 0.85; bad.vibration = 1.5;
+    Sensors engine; engine.parkedVibration = 0.5;
+    Sensors nose, slip, board, gusts;
+    nose.noseUp = 6; slip.slip = 5; board.boardTilt = 2; gusts.gustSpeed = 4.5;
+    Sensors pushed; pushed.push = 2;
+    std::vector<Test> tests = {
+        {"bench: 90 deg in 1 s, flat", 0, 1, flat(90, 90)},
+        {"bench: 90 deg in 3 s, flat", 0, 3, flat(30, 90)},
+        {"standard turn, 30 deg", V, 13, turn(std3, 7)},
+        {"standard turn, 90 deg", V, 33, turn(std3, 27)},
+        {"standard turn, 180 deg", V, 63, turn(std3, 57)},
+        {"standard turn, two circles", V, 243, turn(std3, 237)},
+        {"gentle turn, 5 deg bank", V, 66, turn(5, 60)},
+        {"left standard turn, 180 deg", V, 63, turn(-std3, 57)},
+        {"steep turn, 45 deg bank, 360", V, 35, turn(45, 29)},
+        {"S-turns, 30 deg bank", V, 60, [](double t, State &s, double dt) {
+            if (t > 60) return;
+            s.roll = 30 * D2R * sin(2 * M_PI * t / 20); s.hdg += G * tan(s.roll) / s.v * dt; }},
+        {"take-off roll, 0 to 60 kt in 12 s", 0, 12, [](double t, State &s, double dt) { if (t < 12) s.v += 60 * KT / 12 * dt; }},
+        {"slow down, 90 to 60 kt in 10 s", V, 10, [](double t, State &s, double dt) { if (t < 10) s.v -= 30 * KT / 10 * dt; }},
+        {"poor sensors, standard 180", V, 63, turn(std3, 57), AIRSPEED, true, bad, 5, 10, 5},
+        {"nose 6 deg up, standard 180", V, 63, turn(std3, 57), AIRSPEED, true, nose},
+        {"nose 6 deg up, steep 360", V, 35, turn(45, 29), AIRSPEED, true, nose, 6, 10, 6},
+        {"5 deg sideslip, standard 180", V, 63, turn(std3, 57), AIRSPEED, true, slip},
+        {"board 2 deg off, standard 180", V, 63, turn(std3, 57), AIRSPEED, true, board, 5, 10, 5},
+        {"gusts 0.2 g, standard 180", V, 63, turn(std3, 57), AIRSPEED, true, gusts, 5, 10, 5},
+        {"endless 0.2 g push, standard 180", V, 63, turn(std3, 57), AIRSPEED, true, pushed, 5, 10, 5, false, false, true},
+        {"taxi at once, then standard 180", V, 63, turn(std3, 57), AIRSPEED, true, {}, 3, 5, 3, false, true},
+        {"same, engine already running", V, 63, turn(std3, 57), AIRSPEED, true, engine, 3, 5, 3, false, true},
+        {"taxi, compass lost in the turn", V, 63, turn(std3, 57), AIRSPEED, false, {}, 3, 5, 3, false, true},
+        {"130 kt, standard 180", 130 * KT, 63, turn(atan(130 * KT * 3 * D2R / G) / D2R, 57)},
+        {"module restarts in flight", V, 63, turn(std3, 57), AIRSPEED, true, {}, 5, 10, 5, true},
+        {"restarts in flight, 130 kt, gusts", 130 * KT, 63, turn(atan(130 * KT * 3 * D2R / G) / D2R, 57), AIRSPEED, true, gusts, 6, 15, 6, true},
+        {"compass lost, standard 180", V, 63, turn(std3, 57), AIRSPEED, false},
+        {"airspeed lost, GPS speed, 20 kt wind", V, 63, turn(std3, 57), GPS_WIND, true, {}, 6, 10, 6},
+        {"no speed at all, standard 180", V, 63, turn(std3, 57), NONE, true, {}, 6, 10, 6},
+        {"no speed at all, 5 deg bank", V, 66, turn(5, 60), NONE, true, {}, 6, 10, 6},
+        {"no speed at all, 2.5 deg bank", V, 66, turn(2.5, 60), NONE, true, {}, 6, 10, 6},
+        {"pitot blocked (reads 0), standard 180", V, 63, turn(std3, 57), PITOT_BLOCKED, true, {}, 6, 10, 6},
+    };
+    // one thread per test; each result is written only by its own thread
+    struct Out { Result o, n; int misses = 0; std::string csv; };
+    std::vector<std::future<Out>> jobs;
+    for (const Test &t : tests) jobs.push_back(std::async(std::launch::async, [&t, seeds] {
+        Out out;
+        for (int k = 0; k < (seeds ? seeds : 1); k++) {
+            Result o, n;
+            run(t, o, n, seeds ? k + 1 : 7, !seeds, seeds ? NULL : &out.csv);
+            if (n.tilt > t.maxTilt || n.tiltAfter > t.maxTiltAfter || n.hdg > t.maxHdg) out.misses++;
+            out.o = o;
+            out.n.tilt = fmax(out.n.tilt, n.tilt); out.n.tiltAfter = fmax(out.n.tiltAfter, n.tiltAfter);
+            out.n.hdg = fmax(out.n.hdg, n.hdg); out.n.settle = fmax(out.n.settle, n.settle);
+            if (fabs(n.hdgOut) > fabs(out.n.hdgOut)) out.n.hdgOut = n.hdgOut;
+        }
+        return out;
+    }));
+
+    printf("ahrs_sim %s, AttitudeFilter %s, %s. Degrees.\n", VERSION, ATTITUDE_FILTER_VERSION, seeds ? "worst of all noise patterns" : "one noise pattern");
+    printf("tilt = largest horizon error in the turn, after = largest in the 90 s after, hdg = largest heading error in the turn,\n");
+    printf("out = heading error at roll-out, settle = s until the heading stays within 2 deg\n\n");
+    if (!seeds) printf("%-38s | %-35s | %-35s |\n", "", "OLD", "NEW");
+    if (!seeds) printf("%-38s |  tilt  after   hdg    out settle  |  tilt  after   hdg    out settle  |\n", "");
+    else printf("%-38s |  tilt  after   hdg    out settle  |\n", "NEW");
+    FILE *csv = seeds ? NULL : fopen("ahrs_sim.csv", "w");
+    if (csv) fprintf(csv, "test,t,true_heading,true_roll,old_roll,new_roll,old_heading_error,new_heading_error\n");
+    int failed = 0;
+    for (size_t i = 0; i < tests.size(); i++) {
+        const Test &t = tests[i];
+        const Out r = jobs[i].get();
+        const Result &o = r.o, &n = r.n;
+        if (r.misses && !t.knownWeak) failed++;
+        printf("%-38s ", t.name.c_str());
+        if (!seeds && t.mag) printf("| %5.1f %6.1f %5.1f %6.1f %5.0f   ", o.tilt, o.tiltAfter, o.hdg, o.hdgOut, o.settle);
+        else if (!seeds) printf("| %-35s ", "not simulated");
+        printf("| %5.1f %6.1f %5.1f %6.1f %5.0f   | ", n.tilt, n.tiltAfter, n.hdg, n.hdgOut, n.settle);
+        if (!r.misses) printf("ok\n");
+        else printf("MISS %d of %d%s\n", r.misses, seeds ? seeds : 1, t.knownWeak ? " (known weak)" : "");
+        if (csv) fputs(r.csv.c_str(), csv);
+    }
+    if (csv) fclose(csv);
+    printf("\n%s\n", failed ? "SOME LIMITS MISSED" : "ALL WITHIN LIMITS");
+    return failed ? 1 : 0;
+}

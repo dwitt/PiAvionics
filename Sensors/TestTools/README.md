@@ -20,3 +20,9 @@ all three `!h` hang the main loop on purpose (the watchdog should restart the mo
 
 Lessons built into them: set the tty to `raw -echo hupcl` first (with echo on, the Pi feeds the module's own report back
 to it as commands), and keep the port open while sending (open, write, close can lose the byte).
+
+## ahrs_sim
+
+Runs on the Mac. Flies a simulated aircraft and compares the attitude filter in IMU_AHRS 1.0.19 (OLD) and
+`Libraries/AttitudeFilter` (NEW) with the truth. `./ahrs_sim/run.sh` runs every test; `./ahrs_sim/run.sh 48` runs NEW
+with 48 noise patterns. The field (53 uT, 69.5 degrees down) and the sensor errors are assumed, not measured.
