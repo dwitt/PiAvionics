@@ -1,6 +1,6 @@
 # Settings table
 
-Version 1.0.8, 2026-12-22. Step 1 of the plan in SETTINGS.md: every setting worth considering, for David to mark up.
+Version 1.0.9, 2026-12-22. Step 1 of the plan in SETTINGS.md: every setting worth considering, for David to mark up.
 
 Read from: Blaze EMS-2 manual 1.23 (chapters 3, 4 and 8), Garmin AXIS installation manual rev. 5 (sections 5.2, 5.4, 5.5, 5.9 and appendix E), Garmin G5 installation manual rev. 12 (8.2 to 8.4) and pilot's guide rev. N (1.5, 2.1.7). Not the whole manuals.
 
@@ -58,6 +58,8 @@ Read from: Blaze EMS-2 manual 1.23 (chapters 3, 4 and 8), Garmin AXIS installati
 
 ## D. Electrical and manifold pressure
 
+**Agreed, all Keep (David, 2026-12-22).**
+
 | # | Setting | Ours now | Range | Blaze | Garmin | Suggest |
 |---|---|---|---|---|---|---|
 | 25 | Volts low alarm, low caution | 11.0, 12.0 | 8 to 18, step 0.1, or off | yes | yes | Keep |
@@ -67,7 +69,7 @@ Read from: Blaze EMS-2 manual 1.23 (chapters 3, 4 and 8), Garmin AXIS installati
 | 29 | Amps zero | not calibrated: dashes | "zero now" command | yes | yes | Keep |
 | 30 | Amps gain | not calibrated | adjust against a meter | yes | yes | Keep |
 | 31 | MAP calibration | not calibrated: dashes | adjust to the barometer, engine stopped | yes | custom curve | Keep |
-| 32 | MAP limits, gauge range | none, 10 to 32 inHg | | yes | yes | Later |
+| 32 | MAP limits, gauge range | none, 10 to 32 inHg | | yes | yes | Keep |
 
 ## E. Times
 
