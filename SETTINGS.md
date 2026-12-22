@@ -99,9 +99,116 @@ Agreed 2026-12-20 (David).
 
 ## 7. On the bus
 
-- [ ] Message layout for the new groups. Engine settings will need more than the two frames the speeds use; probably a multi-frame transfer (the same need as the route, PLAN 29).
-- [ ] Free CAN IDs for it (check Protocol/can_messages.yaml).
-- [ ] Bus load: only on change and slowly in the background, so small.
+Draft 2026-12-22 for David to check. Sending as decided in section 5 (David confirmed 2026-12-22: summary always, whole groups only on a change or a request; nothing stops when the engine runs).
+
+### 7.1 The one hard rule, and the IDs
+
+Two devices must never send the same CAN ID with different data at the same moment (the bus sees it as an error). So, as the QNH block already does, **every kind of message has four IDs, one per device**, in the same order as the QNH block:
+
+| Offset | Device |
+|---|---|
+| +0 | spare (a future panel, or a second round display) |
+| +1 | backup display (Feather) |
+| +2 | Pi EFIS |
+| +3 | round display |
+
+Each kind starts on a multiple of 4, so a receiver catches all four with one hardware filter (mask 0x7FC).
+
+| IDs | Kind | When |
+|---|---|---|
+| 0x468 to 0x46B | **Summary**: one group's version and checksum | one group a second, round and round (every group every ~10 s), and at start-up |
+| 0x46C to 0x46F | **Group data**: a whole group in pieces | on a change, or when asked |
+| 0x470 to 0x473 | **Request**: "send me these groups" | when a device is behind or empty |
+| 0x474 to 0x477 | **Live values**: pitch offset, selected altitude, heading bug | on a change, and on silence (the QNH rules) |
+| 0x478 to 0x47B | **Timers**: engine time, oil change, flight time | every 10 s, and at start-up |
+| 0x47C to 0x47F | spare | |
+
+All of them are just above the speeds (0x460 to 0x467) and above every MGL ID (0x200 and up), so they can never delay flight or engine data. QNH stays as it is (0x2C to 0x2F).
+
+### 7.2 Groups
+
+Each setup group is a small block of bytes with its own number. Shared, ground only (30 kt lock) unless marked.
+
+| No. | Group | Table rows |
+|---|---|---|
+| 1 | Engine speed | 1 to 8 |
+| 2 | Oil | 9 to 17 (custom sender tables may become their own group) |
+| 3 | Cylinders | 18 to 24 |
+| 4 | Electrical and MAP | 25 to 32 |
+| 5 | Engine timing rules | 34, 35 |
+| 6 | Airspeed limits | 38 (today 0x460) |
+| 7 | V-speeds | 39 (today 0x461) |
+| 8 | Units | 40 |
+| 9 | Fuel | 41 |
+| 10 | Clock: UTC offset, daylight saving | 37, **any time** (only changes the clock shown) |
+| 11 | Setup password | 49 |
+
+Temperatures in 0.5 C steps, pressures in 0.01 bar (or 0.1 psi) steps, as agreed.
+
+### 7.3 Summary (8 bytes)
+
+| Byte | Content |
+|---|---|
+| 0 | group number |
+| 1-2 | version: goes up by one on every edit |
+| 3-4 | base: the version this device last agreed with the others on |
+| 5-6 | checksum (CRC-16) of the group's bytes |
+| 7 | flags: has a copy / NOT SET UP, mismatch shown |
+
+A device that has only built-in defaults sends "NOT SET UP" and no version, so its defaults never spread.
+
+**How a device decides** (the section 5 rules, made exact; "edited" means its version is above its base):
+
+- same checksum: in step; both set base = version.
+- I have nothing: ask for it.
+- I have not edited, the other has a newer version: ask for it and take it quietly (the notice shows).
+- I edited, the other has not: do nothing; the other will take mine.
+- both edited since the same base: **mismatch**, both screens show it, the pilot picks one; the picked copy goes out as a new version.
+- anything else that does not fit: mismatch (never overwrite silently).
+
+A bench edit plugged back in counts as "I edited, the other has not", so it wins, as decided.
+
+### 7.4 Group data
+
+A group goes out as numbered pieces on the sender's own data ID:
+
+- piece 0: group number, 0, version (2 bytes), length in bytes, checksum (2 bytes), layout number;
+- pieces 1, 2, ...: group number, piece number, 6 bytes of the group.
+
+A typical group is 20 to 30 bytes, so 4 to 6 frames. The receiver collects the pieces per sender, checks the length, checksum and every value's range, and only then uses and saves it. A group not complete within 0.5 s is thrown away and asked for again. The layout number lets a device with older software ignore a group it does not understand (and say "update software") instead of misreading it.
+
+### 7.5 Request
+
+Bytes 0-1: a bit per wanted group. Any device holding the newest copy answers after a random 0 to 50 ms; two answers cannot collide because each uses its own ID.
+
+### 7.6 Live values (pitch offset, selected altitude, heading bug)
+
+Same rules as QNH: send on a change, adopt the last valid frame heard from any device, a device holding a set value speaks after 1 s of silence, never send a "not set" value. Bytes: pitch offset (0.1 degree), selected altitude (feet), heading bug (degrees), a "set" bit for each.
+
+### 7.7 Timers
+
+| Bytes | Content |
+|---|---|
+| 0-2 | engine time, minutes (to 279,000 h) |
+| 3 | set number: goes up when a person types in the engine hours |
+| 4-5 | oil changed at, engine time in 0.1 h |
+| 6-7 | flight time, seconds |
+
+Highest wins, as decided: a device takes engine time from any frame with a higher set number, or the same set number and more minutes. The set number is needed because typing in the logbook hours can lower the count, and plain "highest wins" would undo it. Oil change: the latest "changed at" wins. Flight time: a display that restarts in flight takes the running flight time back.
+
+### 7.8 Bus load
+
+Today the bus carries a few hundred frames a second. This adds, per device: 1 summary a second, 1 timers frame every 10 s, and a few frames when something changes. Under 1% of the bus.
+
+### 7.9 Moving the speeds over
+
+The speeds become groups 6 and 7. Until every device has the new software, the Pi keeps sending 0x460/0x461 as well; then the old IDs are retired.
+
+### Checklist
+
+- [ ] David checks 7.1 to 7.9.
+- [x] Free CAN IDs: 0x468 to 0x47F are unused (checked Protocol/can_messages.yaml and the code, 2026-12-22).
+- [ ] Add the messages to Protocol/can_messages.yaml once agreed.
 
 ## 8. Safety
 
