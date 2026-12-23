@@ -244,6 +244,28 @@ public:
 		return (float)(d / (third * third * third));
 	}
 
+	// The correction for a reading: this times (reading - centre) lies on a
+	// ball of radius 1. The square root of the ellipsoid's matrix, so nothing
+	// is turned round (Denman and Beavers' method). Needs FIT_ELLIPSOID.
+	void correction(float (&root)[3][3]) const {
+		float other[3][3] = { { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 } };
+		const float q[3][3] = { { shape[0], shape[3], shape[4] }, { shape[3], shape[1], shape[5] }, { shape[4], shape[5], shape[2] } };
+		for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) root[i][j] = q[i][j] * (float)(FIT_SCALE * FIT_SCALE);
+		// (scaled to be near 1, so it settles in a few steps)
+		float size = (root[0][0] + root[1][1] + root[2][2]) / 3;
+		for (auto &row : root) for (float &v : row) v /= size;
+		for (int step = 0; step < 12; step++) {
+			float a[3][3], b[3][3];
+			invert(other, a);
+			invert(root, b);
+			for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) {
+				root[i][j] = (root[i][j] + a[i][j]) / 2;
+				other[i][j] = (other[i][j] + b[i][j]) / 2;
+			}
+		}
+		for (auto &row : root) for (float &v : row) v *= sqrtf(size);
+	}
+
 	MagVector patch[MAG_PATCHES];					// the middle of each
 	MagVector corner[MAG_PATCHES][PATCH_CORNERS];
 	uint8_t count[MAG_PATCHES];
@@ -265,6 +287,15 @@ private:
 	float shape[6];									// the ellipsoid round the centre: xx, yy, zz, xy, xz, yz
 	double sphereSums[4][5];						// least squares, with the right hand side last
 	double ellipsoidSums[9][10];
+
+	static void invert(const float (&m)[3][3], float (&out)[3][3]) {
+		MagVector r0 = { m[0][0], m[0][1], m[0][2] }, r1 = { m[1][0], m[1][1], m[1][2] }, r2 = { m[2][0], m[2][1], m[2][2] };
+		MagVector c0 = cross(r1, r2), c1 = cross(r2, r0), c2 = cross(r0, r1);
+		float d = 1 / dot(r0, c0);
+		out[0][0] = c0.x * d; out[0][1] = c1.x * d; out[0][2] = c2.x * d;
+		out[1][0] = c0.y * d; out[1][1] = c1.y * d; out[1][2] = c2.y * d;
+		out[2][0] = c0.z * d; out[2][1] = c1.z * d; out[2][2] = c2.z * d;
+	}
 
 	// Solve N equations (Gauss, with pivoting). False if they do not say enough.
 	template <int N> static bool solve(const double (&sums)[N][N + 1], double (&answer)[N]) {

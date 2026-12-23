@@ -28,8 +28,14 @@
  * guides and measures: nothing in the IMU is changed. The recording
  * (CAN_LOGGER) has every reading, whatever page is shown.
  *
- * The knob: a turn turns the ball to see the other side (it comes back after
- * a few seconds); a long press, let go, starts again from nothing; the hold
+ * The turn test (TurnTest.h), after DONE: a push starts it. The screen asks
+ * for the IMU to be set down and left still while it counts down, then for a
+ * turn of about 90 degrees, four times, back to where it started. It then shows
+ * the compass's error as it is NOW and with the ball's correction (NEW).
+ *
+ * The knob: a push after DONE starts the turn test, and leaves its result; a turn turns the ball to see the other side (it comes back after
+ * a few seconds); a long press, let go, starts again from nothing (in the
+ * turn test, only that); the hold
  * goes back to the EFIS. Readings count only while this page is shown.
  *****************************************************************************/
 
@@ -50,6 +56,7 @@
 
 #define PATCH_EMPTY_COLOUR		0x34383F
 #define PATCH_DONE_COLOUR		0x08A040
+#define TURN_RULE_COLOUR		0x46464A
 
 static MagBall *magBall = NULL;				// in PSRAM (29 KB)
 static uint32_t timeMagReading = 0;			// when the last reading arrived
@@ -58,6 +65,8 @@ static MagVector viewRight = { 0, 1, 0 }, viewUp = { 1, 0, 0 }, viewOut = { 0, 0
 static float viewTurn = 0;					// degrees, from the knob
 static uint32_t viewTurnTime = 0;
 static uint32_t disturbedTime = 0;			// when a reading was last left out
+static TurnTest turnTest;
+static uint32_t timeGyroReading = 0;
 static uint32_t restartTime = 0;			// when it was started again
 static int targetPatch = -1;
 static uint32_t targetTime = 0;
@@ -83,12 +92,49 @@ void compassReading(const uint8_t *b) {
 		return;
 	}
 	timeMagReading = stampFor(true);
-	if (displayMode == MODE_COMPASS && magBall != NULL) {
+	if (turnTest.state != TURN_OFF) {
+		turnTest.mag({ x * 0.01f, y * 0.01f, z * 0.01f });
+	} else if (displayMode == MODE_COMPASS && magBall != NULL) {
 		magBall->add({ x * 0.01f, y * 0.01f, z * 0.01f });
 		if (magBall->disturbed) {
 			disturbedTime = millis();
 		}
 	}
+}
+
+// A 0x84 frame: the gyro, X, Y, Z in 0.01 deg/s, and when it was read
+void compassGyro(const uint8_t *b) {
+	if (turnTest.state == TURN_OFF) {
+		return;
+	}
+	timeGyroReading = stampFor(true);
+	TurnState before = turnTest.state;
+	turnTest.gyro({ int16At(b, 0) * 0.01f, int16At(b, 2) * 0.01f, int16At(b, 4) * 0.01f }, (uint16_t)int16At(b, 6));
+#ifdef DEBUG
+	if (turnTest.state == TURN_RESULT && before != TURN_RESULT) {
+		turnTestPrint();
+	}
+#endif
+}
+
+// A 0x85 frame: the accelerometer, X, Y, Z in 0.002 m/s^2
+void compassAccel(const uint8_t *b) {
+	if (turnTest.state != TURN_OFF) {
+		turnTest.accel({ int16At(b, 0) * 0.002f, int16At(b, 2) * 0.002f, int16At(b, 4) * 0.002f });
+	}
+}
+
+// Covered well enough for a calibration
+bool ballPoor() {
+	return magBall->fit == FIT_ELLIPSOID && (magBall->fitError > FIT_POOR_PERCENT || magBall->leftOutPercent() > LEFT_OUT_POOR_PERCENT);
+}
+bool ballDone() {
+	return magBall->percent() >= DONE_PERCENT && magBall->fit == FIT_ELLIPSOID && !ballPoor();
+}
+
+// The turn test does not carry on while another page is shown
+void leaveCompassPage() {
+	turnTest.stop();
 }
 
 /*****************************************************************************
@@ -99,7 +145,18 @@ void compassKnob(int event, int clicks) {
 		viewTurn = fmodf(viewTurn + clicks * VIEW_TURN_PER_CLICK, 360.0f);
 		viewTurnTime = millis();
 	}
-	if (event == BUTTON_LONG_RELEASE && magBall != NULL) {
+	if (magBall == NULL) {
+		return;
+	}
+	if (event == BUTTON_PUSH) {
+		if (turnTest.state == TURN_RESULT) {
+			turnTest.stop();						// back to the ball
+		} else if (turnTest.state == TURN_OFF && ballDone()) {
+			turnTest.begin(*magBall);
+		}
+	} else if (event == BUTTON_LONG_RELEASE && turnTest.state != TURN_OFF) {
+		turnTest.begin(*magBall);					// the turns again, with the same ball
+	} else if (event == BUTTON_LONG_RELEASE) {
 		magBall->clear();
 		targetPatch = -1;
 		disturbedTime = 0;
@@ -170,6 +227,10 @@ void drawCompassPage() {
 		textMidAt(&FreeSans12pt7b, CENTRE_X, CENTRE_Y, "NO MEMORY", rgb565(WARNING_COLOUR));
 		return;
 	}
+	if (turnTest.state != TURN_OFF) {
+		drawTurnTest();
+		return;
+	}
 	if (millis() - magFitTime >= COMPASS_FIT_MS) {
 		magFitTime = millis();
 		magBall->update();
@@ -185,9 +246,9 @@ void drawCompassPage() {
 	bool arriving = compassReadingsArriving();
 	int percent = magBall->percent();
 	bool enough = percent >= DONE_PERCENT;
-	bool poor = magBall->fit == FIT_ELLIPSOID && (magBall->fitError > FIT_POOR_PERCENT || magBall->leftOutPercent() > LEFT_OUT_POOR_PERCENT);
+	bool poor = ballPoor();
 	bool good = !poor && magBall->fitError <= FIT_GOOD_PERCENT && magBall->leftOutPercent() <= LEFT_OUT_FAIR_PERCENT;
-	bool done = enough && magBall->fit == FIT_ELLIPSOID && !poor;
+	bool done = ballDone();
 
 	// The patch to point to: the nearest, kept until it is done or for a while
 	if (targetPatch < 0 || magBall->isCovered(targetPatch) || millis() - targetTime > TARGET_MS) {
@@ -277,6 +338,7 @@ void drawCompassPage() {
 		big = "METAL NEARBY";
 		bigColour = rgb565(CAUTION_COLOUR);
 	} else if (done) {
+		small = "PUSH THE KNOB FOR THE TURN TEST";
 		big = "DONE";
 		bigColour = green;
 	} else if (enough && poor) {
@@ -300,13 +362,166 @@ void drawCompassPage() {
 	textMidAt(&FreeSans7pt7b, CENTRE_X, 454, fitText, fitColour);
 }
 
+/*****************************************************************************
+ * The turn test's screens (the whole frame, already black)
+ *****************************************************************************/
+// A number with a degree sign, its middle at x
+void degreesMidAt(const GFXfont *font, int x, int y, const char *text, uint16_t colour) {
+	textMidAt(font, x, y, text, colour);
+	int16_t bx, by;
+	uint16_t bw, bh;
+	canvas->getTextBounds(text, 0, 0, &bx, &by, &bw, &bh);
+	canvas->drawCircle(x + bw / 2 + 6, y - bh / 2 + 3, 3, colour);
+	canvas->drawCircle(x + bw / 2 + 6, y - bh / 2 + 3, 2, colour);
+}
+
+void drawTurnTest() {
+	uint16_t white = rgb565(LINE_COLOUR), grey = rgb565(TAPE_TEXT_COLOUR), green = rgb565(PATCH_DONE_COLOUR);
+	uint16_t cyan = rgb565(SETTING_COLOUR), yellow = rgb565(POINTER_COLOUR), amber = rgb565(CAUTION_COLOUR);
+	char text[40];
+	if (turnTest.state == TURN_RESULT) {
+		drawTurnResult();
+		return;
+	}
+	bool arriving = compassReadingsArriving() && (fresh(timeGyroReading, COMPASS_TIMEOUT_MS) || turnTest.stops == 0);
+	bool measuring = turnTest.state == TURN_MEASURING;
+	bool turning = turnTest.state == TURN_TURNING;
+
+	snprintf(text, sizeof(text), "TURN TEST  %d OF %d", min(turnTest.stops + 1, TURN_STOPS), TURN_STOPS);
+	textMidAt(&FreeSans12pt7b, CENTRE_X, 52, text, white);
+
+	//------------------------------------------------------------------------
+	// A ring seen from above, the start at the top: a green dot at each stop
+	// measured, a cyan ring where to stop next, and the nose now in yellow
+	//------------------------------------------------------------------------
+	const int ring = 128;
+	for (int i = 0; i < 3; i++) {
+		canvas->drawCircle(CENTRE_X, BALL_CENTRE_Y, ring - i, rgb565(PATCH_EMPTY_COLOUR));
+	}
+	auto place = [&](float degrees, float r, int &x, int &y) {
+		x = CENTRE_X + lroundf(r * sinf(degrees * DEG_TO_RAD));
+		y = BALL_CENTRE_Y - lroundf(r * cosf(degrees * DEG_TO_RAD));
+	};
+	int x, y;
+	float way = turnTest.total < 0 || (turnTest.stops == 1 && turnTest.turn < -20) ? -1 : 1;	// right, unless it is being turned left
+	for (int i = 0; i < turnTest.stops; i++) {
+		place(turnTest.stopAngle[i], ring - 1, x, y);
+		canvas->fillCircle(x, y, 9, green);
+	}
+	if (turnTest.stops > 0) {
+		place(turnTest.stops == TURN_STOPS - 1 ? 360 : turnTest.total + 90 * way, ring - 1, x, y);
+		for (int r = 13; r <= 15; r++) {
+			canvas->drawCircle(x, y, r, cyan);
+		}
+	}
+	float nose = turnTest.total + (turnTest.stops > 0 ? turnTest.turn : 0);
+	int tx, ty, lx, ly, rx, ry;
+	place(nose, 106, tx, ty);
+	place(nose - 11, 80, lx, ly);
+	place(nose + 11, 80, rx, ry);
+	canvas->fillTriangle(tx, ty, lx, ly, rx, ry, yellow);
+
+	//------------------------------------------------------------------------
+	// The middle: the countdown, or how far it has turned. Then what to do.
+	//------------------------------------------------------------------------
+	const char *small = "", *big;
+	uint16_t bigColour = white;
+	if (measuring) {
+		snprintf(text, sizeof(text), "%d", (int)ceilf(turnTest.secondsLeft()));
+		textMidAt(&FreeSansBold18pt7b, CENTRE_X, BALL_CENTRE_Y, text, green);
+		small = "MEASURING";
+		big = "KEEP IT STILL";
+		bigColour = green;
+	} else if (turning) {
+		snprintf(text, sizeof(text), "%d", (int)lroundf(fabsf(turnTest.turn)));
+		degreesMidAt(&FreeSansBold18pt7b, CENTRE_X, BALL_CENTRE_Y, text, yellow);
+		float turned = fabsf(turnTest.turn);
+		if (turned < TURN_MIN) {
+			small = "ABOUT 90 DEGREES, TO THE CYAN RING";
+			big = way > 0 ? "TURN IT RIGHT" : "TURN IT LEFT";
+		} else if (turned > TURN_MAX) {
+			big = "TOO FAR, TURN BACK";
+			bigColour = amber;
+		} else {
+			small = turnTest.stops == TURN_STOPS - 1 ? "BACK TO THE START, THEN" : "AT THE CYAN RING";
+			big = "SET IT DOWN";
+		}
+	} else {
+		small = turnTest.problem == PROBLEM_TOO_FAST ? "TURNED TOO FAST. FROM THE START:"
+			: turnTest.problem == PROBLEM_LOST ? "READINGS LOST. FROM THE START:"
+			: turnTest.problem == PROBLEM_TILTED ? "TOO TILTED. FROM THE START:" : "FLAT, AWAY FROM METAL";
+		big = "SET IT DOWN";
+	}
+	if (!arriving) {
+		small = "CHECK THE IMU AND ITS CABLE";
+		big = "NO COMPASS DATA";
+		bigColour = rgb565(WARNING_COLOUR);
+	}
+	textMidAt(&FreeSans7pt7b, CENTRE_X, 408, small, turnTest.problem != PROBLEM_NONE && turnTest.stops == 0 && !measuring ? amber : grey);
+	textMidAt(&FreeSansBold12pt7b, CENTRE_X, 429, big, bigColour);
+}
+
+void drawTurnResult() {
+	uint16_t white = rgb565(LINE_COLOUR), grey = rgb565(TAPE_TEXT_COLOUR), rule = rgb565(TURN_RULE_COLOUR);
+	uint16_t bright = rgb565(STANDARD_RATE_COLOUR), amber = rgb565(CAUTION_COLOUR);
+	const int left = 150, middle = 240, right = 330;
+	char text[48];
+	bool sure = turnTest.steady() && turnTest.goodSpot();
+	bool better = turnTest.spreadNew < turnTest.spreadNow - 1;
+
+	textMidAt(&FreeSans12pt7b, CENTRE_X, 52, "COMPASS ERROR", white);
+	textMidAt(&FreeSans12pt7b, CENTRE_X - 70, 88, "NOW", grey);
+	textMidAt(&FreeSans12pt7b, CENTRE_X + 70, 88, "NEW", grey);
+	snprintf(text, sizeof(text), "%.1f", turnTest.spreadNow);
+	degreesMidAt(&FreeSansBold18pt7b, CENTRE_X - 70, 124, text, white);
+	snprintf(text, sizeof(text), "%.1f", turnTest.spreadNew);
+	degreesMidAt(&FreeSansBold18pt7b, CENTRE_X + 70, 124, text, better ? bright : amber);
+
+	// Each stop: where it was by the gyro, and the compass's error there
+	canvas->drawFastHLine(90, 156, 300, rule);
+	textMidAt(&FreeSans7pt7b, left, 172, "TURNED", grey);
+	textMidAt(&FreeSans7pt7b, middle, 172, "NOW", grey);
+	textMidAt(&FreeSans7pt7b, right, 172, "NEW", grey);
+	for (int i = 0; i < TURN_STOPS; i++) {
+		int y = 200 + i * 32;
+		snprintf(text, sizeof(text), "%d", abs((int)lroundf(turnTest.stopAngle[i])));
+		textMidAt(&FreeSans12pt7b, left, y, text, white);
+		snprintf(text, sizeof(text), "%+.1f", turnTest.errorNow[i]);
+		textMidAt(&FreeSans12pt7b, middle, y, text, white);
+		snprintf(text, sizeof(text), "%+.1f", turnTest.errorNew[i]);
+		textMidAt(&FreeSans12pt7b, right, y, text, white);
+	}
+	canvas->drawFastHLine(90, 350, 300, rule);
+
+	const char *verdict = !turnTest.steady() ? "NOT SURE: TURN IT SLOWER" : !turnTest.goodSpot() ? "NOT SURE: UNEVEN SPOT" : better ? "NEW IS BETTER" : "NO BETTER";
+	textMidAt(&FreeSansBold12pt7b, CENTRE_X, 376, verdict, sure && better ? bright : amber);
+	snprintf(text, sizeof(text), "REPEATS TO %.1f   FIELD VARIES %.0f%%", turnTest.repeats, turnTest.spotVaries);
+	textMidAt(&FreeSans7pt7b, CENTRE_X, 402, text, grey);
+	textMidAt(&FreeSans7pt7b, CENTRE_X, 424, "PUSH: BACK TO THE BALL", grey);
+	textMidAt(&FreeSans7pt7b, CENTRE_X, 442, "HOLD 1.5 S: TURNS AGAIN", grey);
+}
+
 #ifdef DEBUG
+// The turn test's result, over USB
+void turnTestPrint() {
+	Serial.printf("%.1f s: turn test: compass error now +/-%.1f, new +/-%.1f degrees, repeats to %.1f, field varies %.1f%%\n",
+		millis() / 1000.0, turnTest.spreadNow, turnTest.spreadNew, turnTest.repeats, turnTest.spotVaries);
+	for (int i = 0; i < TURN_STOPS; i++) {
+		Serial.printf("   turned %.1f: now %+.1f, new %+.1f\n", turnTest.stopAngle[i], turnTest.errorNow[i], turnTest.errorNew[i]);
+	}
+}
+
 // For the 5 second debug print
 void compassStatusPrint() {
 	if (magBall != NULL && displayMode == MODE_COMPASS) {
 		Serial.printf("Compass %d%% covered, %d readings kept, %.0f%% left out, fit %.1f%%, centre %.1f %.1f %.1f uT, field %.1f uT, %s\n",
 			magBall->percent(), magBall->points, magBall->leftOutPercent(), magBall->fitError, magBall->centre.x, magBall->centre.y, magBall->centre.z,
 			magBall->radius, compassReadingsArriving() ? "readings arriving" : "NO READINGS");
+		if (turnTest.state == TURN_RESULT) {
+			turnTestPrint();
+		} else if (turnTest.state != TURN_OFF) {
+			Serial.printf("Turn test: %d stops measured, turned %.1f since the last\n", turnTest.stops, turnTest.turn);
+		}
 	}
 }
 #endif

@@ -79,9 +79,10 @@
 #include <driver/twai.h>			// the ESP32's CAN controller (CanInput.ino)
 #include <Preferences.h>				// settings kept in the ESP32's flash (the pitch offset)
 #include "MagBall.h"				// the sums for the compass calibration page (CompassCal.ino)
+#include "TurnTest.h"				// and for its turn test
 #include "EngineTypes.h"			// types for the engine pages (EngineData.ino, EngineDisplay.ino)		// the rotary encoder (Adafruit seesaw encoder on the STEMMA QT port)
 
-#define VERSION "1.0.129"
+#define VERSION "1.0.130"
 
 /*****************************************************************************
  * The board: the Waveshare ESP32-S3-LCD-2.8C with this on, the Qualia

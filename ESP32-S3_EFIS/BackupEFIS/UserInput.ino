@@ -178,6 +178,7 @@ int buttonEvent(bool pressed, uint32_t now) {
  * which is left out unless the IMU sends what it needs)
  *****************************************************************************/
 void switchDisplayMode() {
+	leaveCompassPage();
 	if (displayMode == MODE_EFIS) {
 		displayMode = MODE_ENGINE;
 	} else if (displayMode == MODE_ENGINE && compassReadingsArriving()) {

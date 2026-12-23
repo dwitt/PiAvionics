@@ -45,7 +45,9 @@ const uint16_t ID_AHRS_ACCEL = 0x49;		// acceleration X, Y, Z (m/s^2 x 100)
 const uint16_t ID_GPS_SPEED_TRACK = 0x64;	// ground speed (kt), GPS altitude (ft), true and magnetic track (degrees)
 const uint16_t ID_GPS_STATUS = 0x65;		// fix quality, fix 3D, satellites, HDOP, VDOP
 const uint16_t ID_TIME_SYNC = 0x66;			// year, month, day, hour, minute, second (UTC)
-const uint16_t ID_RAW_MAG = 0x86;			// magnetometer X, Y, Z (uT x 100), only from an IMU built with RAW_DATA
+const uint16_t ID_RAW_GYRO = 0x84;			// gyro X, Y, Z (deg/s x 100) and the time, only from an IMU built with RAW_DATA
+const uint16_t ID_RAW_ACCEL = 0x85;			// accelerometer X, Y, Z (0.002 m/s^2), the same
+const uint16_t ID_RAW_MAG = 0x86;			// magnetometer X, Y, Z (uT x 100), the same
 const uint16_t ID_HEARTBEAT_IMU = 0x701;	// module heartbeats 0x701 IMU, 0x702 AIR, 0x703 GPS
 const uint16_t ID_HEARTBEAT_GPS = 0x703;
 
@@ -191,6 +193,12 @@ void handleCanFrame(uint16_t id, const uint8_t *b) {
 		utcHour = b[3];
 		utcMinute = b[4];
 		timeUtc = stampFor(true);
+
+	} else if (id == ID_RAW_GYRO) {
+		compassGyro(b);							// the turn test on the compass page (CompassCal.ino)
+
+	} else if (id == ID_RAW_ACCEL) {
+		compassAccel(b);
 
 	} else if (id == ID_RAW_MAG) {
 		compassReading(b);						// the compass calibration page (CompassCal.ino)
