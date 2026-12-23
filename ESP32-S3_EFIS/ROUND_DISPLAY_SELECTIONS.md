@@ -59,7 +59,7 @@ Turn to look round the ball, push for the menu, hold 1 second to start again. Du
 
 A green dot marks the calibration in use.
 
-## 6. GPS status (being discussed)
+## 6. GPS status
 
 David, 2026-12-23: wants to see whether the GPS data is good.
 
@@ -71,17 +71,16 @@ satellites, HDOP and VDOP.
 
 | No. | Idea | Suggestion | David |
 |---|---|---|---|
-| 22 | A small box on the EFIS screen, always there, with the Pi's words: 3D FIX, 2D FIX or NO FIX | **Add.** Place still to be chosen from drawings | |
+| 22 | A small box on the EFIS screen, always there, for reference: 3D, 2D or NO (the Pi's words, shortened) | **Add** | **Yes**, at the lower right beside the slip ball (2026-12-23) |
 | 23 | The rest under Setup, Information (no. 14): WAAS, VAR, satellites, HDOP, VDOP | **Add** | **Yes** for WAAS there (2026-12-23), if it is needed at all |
 
-Three places to choose from, drawn by the display's own code. Left to right: **A** on top of the ground speed box, **B** on top of the
-altitude box, **C** at the lower right beside the slip ball (the Pi's corner). Suggested: A.
+As it will look: 3D in green, white and amber, then 2D, then no fix.
 
-![Positions A, B and C](gps_box_positions.png)
+![The box in each colour](gps_box_colours.png)
 
-Position A in green, white and amber, and with no fix. The green will be made brighter than in these pictures.
+The other places drawn were on top of the ground speed box (A) and on top of the altitude box (B). David chose C.
 
-![The colours](gps_box_colours.png)
+![Positions A, B and C, with the longer words](gps_box_positions.png)
 
 The first ideas, signal bars and an amber message, are dropped: the words say the same.
 
@@ -89,12 +88,12 @@ Colours, with the Pi's limits:
 
 | Words | HDOP | Pi | Round display |
 |---|---|---|---|
-| 3D FIX, excellent | below 1.5 | Green | Green |
-| 3D FIX, good | 1.5 to 3 | Cyan | White (**David: yes**): cyan here means selected with the knob, and two greens are hard to tell apart |
-| 3D FIX, moderate | 3 to 5 | Yellow | Amber |
-| 3D FIX, poor | 5 or more | Red | Red |
-| 2D FIX | | Yellow | Amber |
-| NO FIX, or no GPS | | Red | Red |
+| 3D, excellent | below 1.5 | Green | Green |
+| 3D, good | 1.5 to 3 | Cyan | White (**David: yes**): cyan here means selected with the knob, and two greens are hard to tell apart |
+| 3D, moderate | 3 to 5 | Yellow | Amber |
+| 3D, poor | 5 or more | Red | Red |
+| 2D | | Yellow | Amber |
+| NO: no fix, or no GPS | | Red | Red |
 
 ## 7. Questions
 
