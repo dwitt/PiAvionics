@@ -74,14 +74,23 @@ satellites, HDOP and VDOP.
 | 22 | A small box on the EFIS screen, always there, with the Pi's words: 3D FIX, 2D FIX or NO FIX | **Add.** Place still to be chosen from drawings | |
 | 23 | The rest under Setup, Information (no. 14): WAAS, VAR, satellites, HDOP, VDOP | **Add** | **Yes** for WAAS there (2026-12-23), if it is needed at all |
 
+Three places to choose from, drawn by the display's own code. Left to right: **A** on top of the ground speed box, **B** on top of the
+altitude box, **C** at the lower right beside the slip ball (the Pi's corner). Suggested: A.
+
+![Positions A, B and C](gps_box_positions.png)
+
+Position A in green, white and amber, and with no fix. The green will be made brighter than in these pictures.
+
+![The colours](gps_box_colours.png)
+
 The first ideas, signal bars and an amber message, are dropped: the words say the same.
 
 Colours, with the Pi's limits:
 
-| Words | HDOP | Pi | Round display (suggested) |
+| Words | HDOP | Pi | Round display |
 |---|---|---|---|
 | 3D FIX, excellent | below 1.5 | Green | Green |
-| 3D FIX, good | 1.5 to 3 | Cyan | White: cyan here means selected with the knob, and two greens are hard to tell apart |
+| 3D FIX, good | 1.5 to 3 | Cyan | White (**David: yes**): cyan here means selected with the knob, and two greens are hard to tell apart |
 | 3D FIX, moderate | 3 to 5 | Yellow | Amber |
 | 3D FIX, poor | 5 or more | Red | Red |
 | 2D FIX | | Yellow | Amber |
