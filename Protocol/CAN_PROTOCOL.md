@@ -2,7 +2,7 @@
 
 > **Generated file. Do not edit.** Edit `Protocol/can_messages.yaml` and run `Protocol/.venv/bin/python Protocol/generate_can_docs.py`.
 
-Version 0.3.4 · reviewed 2026-10-21
+Version 0.3.5 · reviewed 2026-12-23
 
 Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares the QNH with the AIR module and the other displays, and sends its own heartbeat (0x700). There are no addressed commands yet (see ISSUES.md issue 9).
 
@@ -17,7 +17,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 | Termination | 120 ohm at each end of the bus |
 | Hardware | MCP2515 controller, 250 kbit/s (Pi uses can0 via SocketCAN) |
 
-- Lower IDs win bus arbitration. All PiAvionics IDs (0x23 to 0x83) are lower than every MGL device ID (0x200 and up).
+- Lower IDs win bus arbitration. All PiAvionics IDs (0x23 to 0x86) are lower than every MGL device ID (0x200 and up).
 - Modules send each message on a timer (period_ms). Each interval varies by a flat +/- 20 ms about the period, drawn once per send (SendTimer library; AIR_Module 1.0.37, IMU_AHRS 1.0.17, GPS_Module 1.0.10, measured on the bus 2026-10-20: means within 1 ms of the period, minimum period - 20 ms; about 1.5% of frames are later than period + 25 ms because the module's loop was busy). Before that the random number was drawn again on every pass of loop(), so the jitter was only 1 to 3 ms and the mean 2 to 3 ms over the period. The jitter is not needed for collision handling, because CAN arbitration never drops a frame.
 - Invalid-data markers (protocol 0.2.0). A field that cannot be trusted is sent as the largest positive value of its type: 0x7FFF for a 16-bit field, 0x7FFFFFFF for a 32-bit field. No real value can reach it (see the Invalid marker column). A receiver must show such a field as failed and never as a number. The EFIS server understands the markers (1.6.0 onward); the module firmware sends them from AIR_Module 1.0.35 and IMU_AHRS 1.0.16 (2026-10-18); the GPS module sends none (its frames stop instead). A module's heartbeat (0x701 to 0x703) also says which sensor is lost.
 - Timeouts (decided 2026-10-17, not yet implemented in the EFIS). The EFIS treats data as lost after: 0.5 s without 0x28, 0x48 or 0x49; 1.5 s without 0x2A or 0x2B; 3.5 s without 0x63, 0x64 or 0x65; 3 s without a module heartbeat (the module is shown as missing). Today the EFIS times out only 0x48 and 0x49, after 0.2 s.
@@ -56,6 +56,9 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 | `0x081` | [MAG_X](#0x081-mag_x) | IMU / AHRS module | Pi EFIS | — | 4 | 🔘 Reserved |
 | `0x082` | [MAG_Y](#0x082-mag_y) | IMU / AHRS module | Pi EFIS | — | 4 | 🔘 Reserved |
 | `0x083` | [MAG_Z](#0x083-mag_z) | IMU / AHRS module | Pi EFIS | — | 4 | 🔘 Reserved |
+| `0x084` | [RAW_GYRO](#0x084-raw_gyro) | IMU / AHRS module | Round backup EFIS | 10 ms | 8 | ✅ Active |
+| `0x085` | [RAW_ACCEL](#0x085-raw_accel) | IMU / AHRS module | Round backup EFIS | 10 ms | 8 | ✅ Active |
+| `0x086` | [RAW_MAG](#0x086-raw_mag) | IMU / AHRS module | Round backup EFIS | 50 ms | 8 | ✅ Active |
 | `0x460` | [SPEEDS_LIMITS](#0x460-speeds_limits) | Pi EFIS | Round backup EFIS, Backup display | 10 s | 8 | ✅ Active |
 | `0x461` | [SPEEDS_VSPEEDS](#0x461-speeds_vspeeds) | Pi EFIS | Round backup EFIS, Backup display | 10 s | 8 | ✅ Active |
 | `0x462` | [SPEEDS_REQUEST](#0x462-speeds_request) | Pi EFIS | Round backup EFIS, Backup display | 5 s | 8 | ✅ Active |
@@ -777,6 +780,93 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 **Notes**
 
 - See 0x81.
+
+### 0x084 RAW_GYRO
+
+**Gyro readings (IMU test build)**
+
+| | |
+|---|---|
+| Sent by | IMU / AHRS module |
+| Received by | Round backup EFIS |
+| Rate | 10 ms |
+| Data length | 8 bytes |
+| Status | ✅ Active |
+
+| Bytes | Field | Type | Unit | Description |
+|:-----:|-------|------|------|-------------|
+| 0-1 | `gyro_x` | int16 | deg/s (raw × 0.01) | Sensor X (forward), calibrated |
+| 2-3 | `gyro_y` | int16 | deg/s (raw × 0.01) | Sensor Y (left), calibrated |
+| 4-5 | `gyro_z` | int16 | deg/s (raw × 0.01) | Sensor Z (up), calibrated |
+| 6-7 | `sample_time` | uint16 | s (raw × 6.4e-05) | When the sample was read; wraps every 4.19 s |
+
+**Byte layout**
+
+| Byte | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+|------|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| Field | `gyro_x` (1/2) | `gyro_x` (2/2) | `gyro_y` (1/2) | `gyro_y` (2/2) | `gyro_z` (1/2) | `gyro_z` (2/2) | `sample_time` (1/2) | `sample_time` (2/2) |
+
+**Notes**
+
+- Only from an IMU_AHRS built with RAW_DATA (1.0.20-RAW), a test build. Sent every filter update, to be recorded on the round backup EFIS's SD card (CAN_LOGGER) and used to try other attitude filters.
+
+### 0x085 RAW_ACCEL
+
+**Accelerometer readings (IMU test build)**
+
+| | |
+|---|---|
+| Sent by | IMU / AHRS module |
+| Received by | Round backup EFIS |
+| Rate | 10 ms |
+| Data length | 8 bytes |
+| Status | ✅ Active |
+
+| Bytes | Field | Type | Unit | Description |
+|:-----:|-------|------|------|-------------|
+| 0-1 | `accel_x` | int16 | m/s2 (raw × 0.002) | Sensor X (forward), calibrated |
+| 2-3 | `accel_y` | int16 | m/s2 (raw × 0.002) | Sensor Y (left), calibrated |
+| 4-5 | `accel_z` | int16 | m/s2 (raw × 0.002) | Sensor Z (up), calibrated |
+| 6-7 | `sample_number` | uint16 |  | Counts up by 1; a gap means a lost sample |
+
+**Byte layout**
+
+| Byte | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+|------|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| Field | `accel_x` (1/2) | `accel_x` (2/2) | `accel_y` (1/2) | `accel_y` (2/2) | `accel_z` (1/2) | `accel_z` (2/2) | `sample_number` (1/2) | `sample_number` (2/2) |
+
+**Notes**
+
+- See 0x84.
+
+### 0x086 RAW_MAG
+
+**Magnetometer readings (IMU test build)**
+
+| | |
+|---|---|
+| Sent by | IMU / AHRS module |
+| Received by | Round backup EFIS |
+| Rate | 50 ms |
+| Data length | 8 bytes |
+| Status | ✅ Active |
+
+| Bytes | Field | Type | Unit | Description |
+|:-----:|-------|------|------|-------------|
+| 0-1 | `mag_x` | int16 | uT (raw × 0.01) | Sensor X (forward), calibrated |
+| 2-3 | `mag_y` | int16 | uT (raw × 0.01) | Sensor Y (left), calibrated |
+| 4-5 | `mag_z` | int16 | uT (raw × 0.01) | Sensor Z (up), calibrated |
+| 6-7 | `sample_number` | uint16 |  | The 0x85 sample it belongs to |
+
+**Byte layout**
+
+| Byte | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+|------|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| Field | `mag_x` (1/2) | `mag_x` (2/2) | `mag_y` (1/2) | `mag_y` (2/2) | `mag_z` (1/2) | `mag_z` (2/2) | `sample_number` (1/2) | `sample_number` (2/2) |
+
+**Notes**
+
+- See 0x84. With every 5th sample, and only while the magnetometer works.
 
 ### 0x460 SPEEDS_LIMITS
 

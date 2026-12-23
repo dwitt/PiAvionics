@@ -22,8 +22,8 @@ schema_version: 1
 
 protocol:
   name: PiAvionics CAN
-  version: 0.3.4
-  last_reviewed: 2026-10-21
+  version: 0.3.5
+  last_reviewed: 2026-12-23
   bitrate: 250000
   identifier: Standard 11-bit
   byte_order: Little-endian
@@ -36,7 +36,7 @@ protocol:
     no addressed commands yet (see ISSUES.md issue 9).
   notes:
     - >
-      Lower IDs win bus arbitration. All PiAvionics IDs (0x23 to 0x83) are lower
+      Lower IDs win bus arbitration. All PiAvionics IDs (0x23 to 0x86) are lower
       than every MGL device ID (0x200 and up).
     - >
       Modules send each message on a timer (period_ms). Each interval varies by a flat +/- 20 ms about the period, drawn
@@ -582,6 +582,54 @@ messages:
       - {bytes: "0-3", name: mag_z, type: float32, desc: "Units not confirmed (probably uT)"}
     notes:
       - See 0x81.
+
+  - id: 0x84
+    name: RAW_GYRO
+    title: Gyro readings (IMU test build)
+    sender: imu
+    receivers: [round_efis]
+    period_ms: 10
+    dlc: 8
+    status: active
+    fields:
+      - {bytes: "0-1", name: gyro_x, type: int16, unit: deg/s, scale: 0.01, desc: "Sensor X (forward), calibrated"}
+      - {bytes: "2-3", name: gyro_y, type: int16, unit: deg/s, scale: 0.01, desc: "Sensor Y (left), calibrated"}
+      - {bytes: "4-5", name: gyro_z, type: int16, unit: deg/s, scale: 0.01, desc: "Sensor Z (up), calibrated"}
+      - {bytes: "6-7", name: sample_time, type: uint16, unit: s, scale: 0.000064, desc: "When the sample was read; wraps every 4.19 s"}
+    notes:
+      - "Only from an IMU_AHRS built with RAW_DATA (1.0.20-RAW), a test build. Sent every filter update, to be recorded on the round backup EFIS's SD card (CAN_LOGGER) and used to try other attitude filters."
+
+  - id: 0x85
+    name: RAW_ACCEL
+    title: Accelerometer readings (IMU test build)
+    sender: imu
+    receivers: [round_efis]
+    period_ms: 10
+    dlc: 8
+    status: active
+    fields:
+      - {bytes: "0-1", name: accel_x, type: int16, unit: m/s2, scale: 0.002, desc: "Sensor X (forward), calibrated"}
+      - {bytes: "2-3", name: accel_y, type: int16, unit: m/s2, scale: 0.002, desc: "Sensor Y (left), calibrated"}
+      - {bytes: "4-5", name: accel_z, type: int16, unit: m/s2, scale: 0.002, desc: "Sensor Z (up), calibrated"}
+      - {bytes: "6-7", name: sample_number, type: uint16, desc: "Counts up by 1; a gap means a lost sample"}
+    notes:
+      - See 0x84.
+
+  - id: 0x86
+    name: RAW_MAG
+    title: Magnetometer readings (IMU test build)
+    sender: imu
+    receivers: [round_efis]
+    period_ms: 50
+    dlc: 8
+    status: active
+    fields:
+      - {bytes: "0-1", name: mag_x, type: int16, unit: uT, scale: 0.01, desc: "Sensor X (forward), calibrated"}
+      - {bytes: "2-3", name: mag_y, type: int16, unit: uT, scale: 0.01, desc: "Sensor Y (left), calibrated"}
+      - {bytes: "4-5", name: mag_z, type: int16, unit: uT, scale: 0.01, desc: "Sensor Z (up), calibrated"}
+      - {bytes: "6-7", name: sample_number, type: uint16, desc: "The 0x85 sample it belongs to"}
+    notes:
+      - See 0x84. With every 5th sample, and only while the magnetometer works.
 
   # ---------------------------------------------------------------------------
   # HEARTBEATS (ISSUES.md issues 9 and 13). One ID per node, 0x700 + module number,

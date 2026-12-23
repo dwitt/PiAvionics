@@ -54,9 +54,25 @@
 /*****************************************************************************
  * Firmware version - increment the patch number on every change
  *****************************************************************************/
-#define VERSION "1.0.19"
+#define VERSION "1.0.20"
 
-ModuleInfo moduleInfo("IMU_AHRS", VERSION, __DATE__, __TIME__);
+/*****************************************************************************
+ * RAW_DATA: a test build that also sends the sensor readings the filter gets
+ * (calibrated) on the CAN bus, 0x84 to 0x86, every filter update, to record a
+ * drive or flight and run other filters on it later. Off for normal use. The
+ * filter and the normal messages are the same. The build calls itself
+ * v1.0.20-RAW on USB. Turn it on here or with
+ *    --build-property "compiler.cpp.extra_flags=-DRAW_DATA"
+ *****************************************************************************/
+//#define RAW_DATA
+
+#if defined(RAW_DATA)
+#define VERSION_NAME VERSION "-RAW"
+#else
+#define VERSION_NAME VERSION
+#endif
+
+ModuleInfo moduleInfo("IMU_AHRS", VERSION_NAME, __DATE__, __TIME__);
 
 /*****************************************************************************
  * Defines to help with debugging
@@ -176,6 +192,12 @@ static void printHealth(Print &out, const char *name, const SensorHealth &h) {
   out.print(" tries, last: "); out.print(h.lastAttempt); out.println(")");
 }
 
+#if defined(RAW_DATA)
+static uint16_t rawSample = 0;			// sample number, sent with the readings: a gap means a lost sample
+static uint32_t rawSendFailures = 0;
+static uint32_t rawLongestUpdate = 0;	// longest filter update with its sends, us (since the last '?')
+#endif
+
 static void canReport(Print &out) {
   printHealth(out, "ISM330DHCX accel/gyro", ismHealth);
   printHealth(out, "LIS3MDL magnetometer", magHealth);
@@ -183,6 +205,12 @@ static void canReport(Print &out) {
   #if FAULT_INJECT
   out.print("Test build: injected ISM fail "); out.print(injectIsmFail); out.print(", mag fail "); out.print(injectMagFail);
   out.print(", stray USB bytes '"); out.print(strayChars); out.println("'");
+  #endif
+  #if defined(RAW_DATA)
+  out.print("TEST BUILD: raw data on CAN 0x84-0x86, sample "); out.print(rawSample);
+  out.print(", send failures "); out.print(rawSendFailures);
+  out.print(", longest update "); out.print(rawLongestUpdate); out.println(" us");
+  rawLongestUpdate = 0;
   #endif
   out.print("Mag prediction error (uT): "); out.println(magSynthErr, 1);
   if (!canUp) { out.println("CAN not running"); return; }
@@ -228,6 +256,12 @@ StatusLED led;
 #define CAN_MAGX_MSG_ID		0x81
 #define CAN_MAGY_MSG_ID		0x82
 #define CAN_MAGZ_MSG_ID		0x83
+#if defined(RAW_DATA)
+#define CAN_RAW_GYRO_MSG_ID		0x84	// X, Y, Z in 0.01 deg/s, then the time of the sample (64 us steps)
+#define CAN_RAW_ACCEL_MSG_ID	0x85	// X, Y, Z in 0.002 m/s^2, then the sample number
+#define CAN_RAW_MAG_MSG_ID		0x86	// X, Y, Z in 0.01 uT, then the number of the sample it belongs to
+#define RAW_MAG_EVERY			5		// the magnetometer with every 5th sample
+#endif
 
 #define CAN_EULER_PERIOD	100		// milliseconds
 #define CAN_ACC_PERIOD		100		// milliseconds
@@ -396,6 +430,27 @@ static void magPredicted(float *m) {
 	filter.getGeomagneticVector(&e[0], &e[1], &e[2]);
 	for (int i = 0; i < 3; i++) m[i] = R[0][i] * e[0] + R[1][i] * e[1] + R[2][i] * e[2];
 }
+
+#if defined(RAW_DATA)
+//----------------------------------------------------------------------------
+// Send three readings and a number as one CAN frame. A reading too big for the
+// field is sent as the largest value (one below the invalid marker).
+//----------------------------------------------------------------------------
+static void sendRaw(uint16_t id, float x, float y, float z, float perUnit, uint16_t number) {
+	const float v[3] = {x, y, z};
+	uint8_t frame[8];
+	for (int i = 0; i < 3; i++) {
+		int16_t n = (int16_t)lroundf(constrain(v[i] * perUnit, -32766.0f, 32766.0f));
+		frame[2 * i] = n & 0xFF;
+		frame[2 * i + 1] = (n >> 8) & 0xFF;
+	}
+	frame[6] = number & 0xFF;
+	frame[7] = number >> 8;
+	can.beginPacket(id);
+	can.write(frame, 8);
+	if (!can.endPacket()) rawSendFailures++;
+}
+#endif
 
 // Magnetometer is working: track how well the prediction matches it.
 static void magCheck(const float *m) {
@@ -722,6 +777,9 @@ void loop() {
 	// Read the motion sensors
 	// ------------------------------------------------------------------------
 	sensors_event_t accel, gyro, mag;	// declare variables to store the data
+	#if defined(RAW_DATA)
+	uint32_t rawTime = micros();		// when this sample was read
+	#endif
 
 										// UNITS
 	bool ismOk = accelerometer->getEvent(&accel) && gyroscope->getEvent(&gyro);	// m/s^2, rads/s
@@ -901,6 +959,22 @@ void loop() {
 	accelX = round(accel.acceleration.x * 100.0);
 	accelY = round(accel.acceleration.y * 100.0);
 	accelZ = round(accel.acceleration.z * 100.0);
+
+	// ------------------------------------------------------------------------
+	// Test build: send the readings the filter was just given (the same units
+	// and sensor frame: X=forward, Y=left, Z=up). After the update, so they do
+	// not delay it. The magnetometer only when this sample had a real one.
+	// ------------------------------------------------------------------------
+	#if defined(RAW_DATA)
+	rawSample++;
+	sendRaw(CAN_RAW_GYRO_MSG_ID, gx, gy, gz, 100.0f, (uint16_t)(rawTime >> 6));
+	sendRaw(CAN_RAW_ACCEL_MSG_ID, accel.acceleration.x, accel.acceleration.y, accel.acceleration.z, 500.0f, rawSample);
+	if (rawSample % RAW_MAG_EVERY == 0 && magOk && magHealth.valid()) {
+		sendRaw(CAN_RAW_MAG_MSG_ID, magField[0], magField[1], magField[2], 100.0f, rawSample);
+	}
+	uint32_t rawTook = micros() - rawTime;
+	if (rawTook > rawLongestUpdate) rawLongestUpdate = rawTook;
+	#endif
 
 	#if defined(AHRS_DEBUG_OUTPUT)
 	if (Serial) Serial.print("Additional Calculations took "); Serial.print(millis()-timestamp); Serial.println(" ms");
