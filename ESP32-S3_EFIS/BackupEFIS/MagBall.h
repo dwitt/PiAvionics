@@ -8,8 +8,9 @@
  *
  * A magnetometer turned every way in a steady field gives readings that lie
  * on a ball, moved off centre by magnetism that turns with it (hard iron) and
- * squashed by soft iron. The ball is divided into MAG_PATCHES equal patches;
- * each needs PATCH_NEEDED readings. Every reading kept goes into the sums for
+ * squashed by soft iron. The ball is divided into MAG_PATCHES patches of about
+ * the same size, 110 hexagons and 12 pentagons (a ball cannot be covered with
+ * hexagons alone); each needs PATCH_NEEDED readings, a little apart. Every reading kept goes into the sums for
  * two fits, a sphere (needs less of the ball) and an ellipsoid (once half of
  * it is covered). Patches are counted from the fitted centre, so a sensor
  * that is a long way off centre still fills them properly. The ellipsoid's
@@ -31,12 +32,13 @@
 #include <stdint.h>
 #include <string.h>
 
-#define MAG_PATCHES			100
+#define MAG_PATCHES			122
 #define PATCH_NEEDED		3		// readings for a patch to count as covered
-#define PATCH_MAX			20		// no more are kept from one patch: sitting still must not outweigh the rest
+#define PATCH_MAX			20		// no more are kept from one patch: one place must not outweigh the rest
 #define MAG_POINTS_MAX		(MAG_PATCHES * PATCH_MAX)
-#define MAG_MIN_STEP		1.0f	// uT: a reading closer than this to the last one kept is the same place
-#define PATCH_CORNERS		12		// the outline of a patch, for drawing it
+#define MAG_SPACING			2.5f	// uT: a reading closer than this to any one kept is not kept, so they spread over a patch
+#define MAG_MIN_STEP		1.0f	// uT: a reading closer than this to the last one is the same place (for leftOutPercent())
+#define PATCH_CORNERS		6		// the most corners a patch has
 #define SPHERE_MIN_SPREAD	0.20f	// how much of a ball the readings must span for each fit (see spread())
 #define ELLIPSOID_MIN_SPREAD 0.40f
 #define ELLIPSOID_MIN_PATCHES (MAG_PATCHES / 2)
@@ -44,7 +46,7 @@
 #define OFF_LIMIT			6.0f	//   the same once MAG_ENOUGH patches are covered (undisturbed readings: 1.4% rms)
 #define WARN_ON				15.0f	// %: far enough off, for about half a second, to say so (a room varies by 6 to 9%
 #define WARN_OFF			10.0f	//   from place to place, which came and went at random as a warning)
-#define MAG_ENOUGH			(MAG_PATCHES * 9 / 10)
+#define MAG_ENOUGH			((MAG_PATCHES * 9 + 9) / 10)
 #define FIELD_MIN			20.0f	// uT: a fit must be about the size of the Earth's field (25 to 65).
 #define FIELD_MAX			90.0f	//   Sitting still, the noise alone looks like a tiny ball
 #define BASE_MOVES			10.0f	// uT: the ellipsoid's sums are made again when the sphere's centre is this far from base
@@ -64,31 +66,76 @@ enum MagFit { FIT_NONE, FIT_SPHERE, FIT_ELLIPSOID };
 
 class MagBall {
 public:
-	// The patches: evenly spread directions, and the outline of the area
-	// nearest to each. Call once (about 1.5 million sums).
+	// The patches and their outlines. Call once.
+	// The middles come from a 20-sided ball (an icosahedron): its 12 corners
+	// (the pentagons), the middles of its 30 edges, and, with each face cut
+	// into 4 triangles by those, the middles of the 80 triangles. Then they are
+	// pushed apart a little, so the patches are nearly the same size.
 	void begin() {
-		for (int i = 0; i < MAG_PATCHES; i++) {
-			float z = 1 - (2 * i + 1.0f) / MAG_PATCHES;
-			float r = sqrtf(1 - z * z), angle = i * 2.39996323f;	// the golden angle
-			patch[i] = { r * cosf(angle), r * sinf(angle), z };
+		const float g = 1.6180340f;						// the golden ratio
+		int n = 0;
+		for (int i = 0; i < 4; i++) {
+			float a = i & 1 ? -1 : 1, b = i & 2 ? -g : g;
+			patch[n++] = unit({ 0, a, b });
+			patch[n++] = unit({ a, b, 0 });
+			patch[n++] = unit({ b, 0, a });
 		}
-		for (int i = 0; i < MAG_PATCHES; i++) {
-			MagVector side = unit(cross(patch[i], fabsf(patch[i].z) < 0.9f ? MagVector{ 0, 0, 1 } : MagVector{ 1, 0, 0 }));
-			MagVector up = cross(side, patch[i]);
-			for (int c = 0; c < PATCH_CORNERS; c++) {
-				float a = c * 2 * (float)M_PI / PATCH_CORNERS;
-				MagVector way = side * cosf(a) + up * sinf(a);
-				// out from the middle until another patch is nearer
-				float low = 0, high = 0.6f;
-				for (int step = 0; step < 8; step++) {
-					float middle = (low + high) / 2;
-					if (nearest(patch[i] * cosf(middle) + way * sinf(middle)) == i) low = middle; else high = middle;
-				}
-				low *= 0.93f;							// a thin gap between patches
-				corner[i][c] = patch[i] * cosf(low) + way * sinf(low);
+		// (corners next to each other are 63 degrees apart, the others 117 or more)
+		for (int i = 0; i < 12; i++) for (int j = i + 1; j < 12; j++) {
+			if (dot(patch[i], patch[j]) < 0) continue;
+			patch[n++] = unit(patch[i] + patch[j]);
+			for (int k = j + 1; k < 12; k++) {
+				if (dot(patch[i], patch[k]) < 0 || dot(patch[j], patch[k]) < 0) continue;
+				MagVector ij = unit(patch[i] + patch[j]), jk = unit(patch[j] + patch[k]), ki = unit(patch[k] + patch[i]);
+				patch[n++] = unit(ij + jk + ki);
+				patch[n++] = unit(patch[i] + ij + ki);
+				patch[n++] = unit(patch[j] + ij + jk);
+				patch[n++] = unit(patch[k] + jk + ki);
 			}
 		}
+		for (int step = 0; step < 30; step++) {
+			for (int i = 0; i < MAG_PATCHES; i++) {
+				MagVector push = { 0, 0, 0 };
+				for (int j = 0; j < MAG_PATCHES; j++) {
+					if (j == i) continue;
+					MagVector away = patch[i] - patch[j];
+					float d = length(away);
+					push = push + away * (1 / (d * d * d));
+				}
+				corner[i][0] = push - patch[i] * dot(push, patch[i]);
+			}
+			for (int i = 0; i < MAG_PATCHES; i++) patch[i] = unit(patch[i] + corner[i][0] * 0.002f);
+		}
+		for (int i = 0; i < MAG_PATCHES; i++) outline(i);
 		clear();
+	}
+
+	// The corners of a patch: where it and two others are equally near, and no
+	// other is nearer
+	void outline(int p) {
+		MagVector side = unit(cross(patch[p], fabsf(patch[p].z) < 0.9f ? MagVector{ 0, 0, 1 } : MagVector{ 1, 0, 0 }));
+		MagVector up = cross(side, patch[p]);
+		float angle[PATCH_CORNERS];
+		int n = 0;
+		for (int j = 0; j < MAG_PATCHES; j++) for (int k = j + 1; k < MAG_PATCHES; k++) {
+			if (j == p || k == p || dot(patch[p], patch[j]) < 0.75f || dot(patch[p], patch[k]) < 0.75f) continue;
+			MagVector v = unit(cross(patch[j] - patch[p], patch[k] - patch[p]));
+			float near = dot(v, patch[p]);
+			if (near < 0) { v = v * -1; near = -near; }
+			bool ours = n < PATCH_CORNERS;
+			for (int o = 0; o < MAG_PATCHES && ours; o++) if (dot(v, patch[o]) > near + 1e-5f) ours = false;
+			if (!ours) continue;
+			// in order round the patch
+			float a = atan2f(dot(v, up), dot(v, side));
+			int at = n++;
+			for (; at > 0 && angle[at - 1] > a; at--) {
+				angle[at] = angle[at - 1];
+				corner[p][at] = corner[p][at - 1];
+			}
+			angle[at] = a;
+			corner[p][at] = unit(patch[p] * 0.07f + v * 0.93f);		// a thin gap between patches
+		}
+		corners[p] = n;
 	}
 
 	void clear() {
@@ -104,7 +151,9 @@ public:
 		now = { 0, 0, -1 };
 		disturbed = false;
 		smoothOff = 0;
-		leftOut = 0;
+		leftOut = seen = 0;
+		memset(seenCount, 0, sizeof(seenCount));
+		lastSeen = { 0, 0, 0 };
 		lastLeftOut = { 0, 0, 0 };
 	}
 
@@ -121,8 +170,12 @@ public:
 			lastLeftOut = m;
 			return false;
 		}
-		if (points > 0 && length(m - point[points - 1]) < MAG_MIN_STEP) return false;
 		int p = nearest(now);
+		if (length(m - lastSeen) >= MAG_MIN_STEP) {
+			lastSeen = m;
+			if (seenCount[p] < PATCH_MAX) { seenCount[p]++; seen++; }
+		}
+		for (int i = 0; i < points; i++) if (length(m - point[i]) < MAG_SPACING) return false;
 		if (points >= MAG_POINTS_MAX || count[p] >= PATCH_MAX) return false;
 		point[points++] = m;
 		if (++count[p] == PATCH_NEEDED) covered++;
@@ -137,9 +190,10 @@ public:
 			+ 2 * (shape[3] * m.x * m.y + shape[4] * m.x * m.z + shape[5] * m.y * m.z);
 		return 100 * (sqrtf(fmaxf(v, 0)) - 1);
 	}
-	// The readings left out while covering the ball, % of all of them: many
-	// means the place is bad, however well the rest fit
-	float leftOutPercent() const { return points > 0 ? 100.0f * leftOut / (points + leftOut) : 0; }
+	// The readings left out while covering the ball, % of all that were not the
+	// same place as the last (kept or not): many means the place is bad,
+	// however well the rest fit
+	float leftOutPercent() const { return seen > 0 ? 100.0f * leftOut / (seen + leftOut) : 0; }
 	float offLimit() const { return covered >= MAG_ENOUGH ? OFF_LIMIT : OFF_LIMIT_EARLY; }
 
 	void addToSums(MagVector m) {
@@ -210,7 +264,7 @@ public:
 			if (fabsf(offBall(point[i])) <= OFF_LIMIT) point[kept++] = point[i];
 		}
 		if (kept == points) return false;
-		leftOut += points - kept;
+		leftOut += (points - kept) * seen / points;		// (each stands for the readings close to it)
 		points = kept;
 		memset(sphereSums, 0, sizeof(sphereSums));
 		memset(ellipsoidSums, 0, sizeof(ellipsoidSums));
@@ -282,6 +336,7 @@ public:
 
 	MagVector patch[MAG_PATCHES];					// the middle of each
 	MagVector corner[MAG_PATCHES][PATCH_CORNERS];
+	uint8_t corners[MAG_PATCHES];					// how many: 6, or 5
 	uint8_t count[MAG_PATCHES];
 	int covered;									// patches with enough readings
 	MagVector point[MAG_POINTS_MAX];				// the readings kept
@@ -293,6 +348,9 @@ public:
 	MagVector now;									// the direction of the last reading
 	int leftOut;									// readings left out while covering the ball
 	MagVector lastLeftOut;
+	int seen;										// good readings that were not the same place as the last, up to PATCH_MAX a patch
+	uint8_t seenCount[MAG_PATCHES];
+	MagVector lastSeen;
 	float smoothOff;								// how far the readings are off the ellipsoid now, %, over about 0.3 s
 	bool disturbed;									// they are far off: something magnetic is near
 

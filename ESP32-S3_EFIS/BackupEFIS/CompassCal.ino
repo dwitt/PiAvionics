@@ -10,8 +10,9 @@
  * The sums are in MagBall.h.
  *
  * The ball is every direction the Earth's field can come from, as seen by the
- * IMU, in 100 patches: dark until the IMU has been turned that way, then
- * green. The white dots are the readings themselves: they lie on the surface
+ * IMU, in 122 patches (hexagons, and the 12 pentagons a ball needs): dark until the IMU has been turned that way, then
+ * green. The white dots are the readings themselves, kept a little apart
+ * and up to 20 a patch: they lie on the surface
  * of the ball when the sensor is good and nothing magnetic is near. The ball
  * turns with the IMU, so the middle (the cyan ring) is always the direction
  * it reads now. The arrow points to the nearest patch still to do (yellow
@@ -53,8 +54,8 @@
 #define DISTURBED_MESSAGE_MS	1000	// METAL NEARBY stays this long after the last such reading
 #define FIT_GOOD_PERCENT		3.0f
 #define FIT_POOR_PERCENT		5.0f
-#define LEFT_OUT_FAIR_PERCENT	3.0f	// this many readings left out is only a fair fit, however well the rest fit
-#define LEFT_OUT_POOR_PERCENT	10.0f	// and this many a poor one: the place is bad
+#define LEFT_OUT_FAIR_PERCENT	2.5f	// this many readings left out is only a fair fit, however well the rest fit
+#define LEFT_OUT_POOR_PERCENT	8.0f	// and this many a poor one: the place is bad
 #define VIEW_TURN_PER_CLICK		15.0f	// degrees
 #define VIEW_TURN_TIMEOUT_MS	5000
 #define RESTART_MESSAGE_MS		2000
@@ -64,7 +65,7 @@
 #define PATCH_DONE_COLOUR		0x08A040
 #define TURN_RULE_COLOUR		0x46464A
 
-static MagBall *magBall = NULL;				// in PSRAM (29 KB)
+static MagBall *magBall = NULL;				// in PSRAM (35 KB)
 static uint32_t timeMagReading = 0;			// when the last reading arrived
 static uint32_t magFitTime = 0;
 static MagVector viewRight = { 0, 1, 0 }, viewUp = { 1, 0, 0 }, viewOut = { 0, 0, -1 };	// the screen's directions, on the ball
@@ -347,7 +348,7 @@ void turnView() {
 // The outline of a patch on the screen. Corners round the back are moved to
 // the ball's edge.
 void patchOutline(int p, MagVector right, MagVector up, MagVector out, int16_t *x, int16_t *y) {
-	for (int c = 0; c < PATCH_CORNERS; c++) {
+	for (int c = 0; c < magBall->corners[p]; c++) {
 		MagVector v = magBall->corner[p][c];
 		float px = dot(v, right), py = dot(v, up);
 		if (dot(v, out) < 0) {
@@ -440,7 +441,7 @@ void drawCompassPage() {
 		float light = 0.5f + 0.5f * max(facing, 0.0f);
 		uint16_t colour = rgb565(((uint32_t)((c >> 16) * light) << 16) | ((uint32_t)(((c >> 8) & 0xFF) * light) << 8) | (uint32_t)((c & 0xFF) * light));
 		patchOutline(p, right, up, out, x, y);
-		for (int i = 1; i < PATCH_CORNERS - 1; i++) {
+		for (int i = 1; i < magBall->corners[p] - 1; i++) {
 			canvas->fillTriangle(x[0], y[0], x[i], y[i], x[i + 1], y[i + 1], colour);
 		}
 	}
@@ -461,8 +462,8 @@ void drawCompassPage() {
 		MagVector t = magBall->patch[targetPatch];
 		if (dot(t, out) > 0) {
 			patchOutline(targetPatch, right, up, out, x, y);
-			for (int i = 0; i < PATCH_CORNERS; i++) {
-				int j = (i + 1) % PATCH_CORNERS;
+			for (int i = 0; i < magBall->corners[targetPatch]; i++) {
+				int j = (i + 1) % magBall->corners[targetPatch];
 				canvas->drawLine(x[i], y[i], x[j], y[j], yellow);
 				canvas->drawLine(x[i] + 1, y[i], x[j] + 1, y[j], yellow);
 			}
