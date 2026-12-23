@@ -55,7 +55,7 @@ MGL splits an ID into a device address (upper 7 bits) and a message type (lower 
 
 - ⚠️ 28 PiAvionics messages (`0x023`, `0x024`, `0x028`, `0x029`, `0x02A`, `0x02B`, `0x02C`, `0x02D`, `0x02E`, `0x02F`, `0x032`, `0x048`, `0x049`, `0x051`, `0x052`, `0x053`, `0x063`, `0x064`, `0x065`, `0x066`, `0x081`, `0x082`, `0x083`, `0x084`, `0x085`, `0x086`, `0x087`, `0x088`) sit in MGL's reserved host address space (addresses 2 to 15). No current MGL device uses them, but MGL may in future.
 - ✅ No PiAvionics message overlaps an MGL **device** block (RDAC, compass, AHRS and the rest).
-- ℹ️ Lower IDs win arbitration, so every PiAvionics ID (0x23 to 0x83) outranks all MGL device data (0x100 and up). That is harmless at this bus load.
+- ℹ️ Lower IDs win arbitration, so every PiAvionics data ID (0x23 to 0x88) outranks all MGL device data (0x100 and up). That is harmless at this bus load.
 
 ## Address space
 
