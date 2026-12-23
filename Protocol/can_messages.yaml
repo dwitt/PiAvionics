@@ -22,7 +22,7 @@ schema_version: 1
 
 protocol:
   name: PiAvionics CAN
-  version: 0.3.7
+  version: 0.3.8
   last_reviewed: 2026-12-23
   bitrate: 250000
   identifier: Standard 11-bit
@@ -32,12 +32,14 @@ protocol:
   hardware: MCP2515 controller, 250 kbit/s (Pi uses can0 via SocketCAN)
   summary: >
     Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens,
-    shares the QNH with the AIR module and the other displays, and sends its own heartbeat (0x700). There are
-    no addressed commands yet (see ISSUES.md issue 9).
+    shares the QNH with the AIR module and the other displays, and sends its own heartbeat (0x700). The only
+    command to a module is the compass calibration from the round EFIS to a test build of the IMU (0x24); there is no
+    general way to address a module yet (see ISSUES.md issue 9).
   notes:
     - >
-      Lower IDs win bus arbitration. All PiAvionics IDs (0x23 to 0x86) are lower
-      than every MGL device ID (0x200 and up).
+      Lower IDs win bus arbitration. The PiAvionics data IDs (0x23 to 0x88) are lower
+      than every MGL device ID (0x200 and up). The speed settings (0x460 to 0x467) and the heartbeats (0x700 to 0x704)
+      are not: they are sent rarely and can wait.
     - >
       Modules send each message on a timer (period_ms). Each interval varies by a flat +/- 20 ms about the period, drawn
       once per send (SendTimer library; AIR_Module 1.0.37, IMU_AHRS 1.0.17, GPS_Module 1.0.10, measured on the bus
