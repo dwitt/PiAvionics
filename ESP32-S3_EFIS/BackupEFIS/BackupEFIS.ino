@@ -76,7 +76,7 @@
 #include <Preferences.h>				// settings kept in the ESP32's flash (the pitch offset)
 #include "EngineTypes.h"			// types for the engine pages (EngineData.ino, EngineDisplay.ino)		// the rotary encoder (Adafruit seesaw encoder on the STEMMA QT port)
 
-#define VERSION "1.0.125"
+#define VERSION "1.0.126"
 
 /*****************************************************************************
  * The board: the Waveshare ESP32-S3-LCD-2.8C with this on, the Qualia
@@ -123,6 +123,8 @@
 //#define SKY_CHECK_TEST		// At start up, draw the sky and ground at fixed attitudes: a checksum of each picture and the time (to check a faster drawSkyAndGround() draws the same pixels)
 //#define GSL_5_DIGIT_TEST		// Hold the GPS altitude at 12500 feet (to see the GSL box with 5 digits)
 
+//#define CAN_LOGGER			// Record every CAN frame on the microSD card (the Waveshare board only, without SIMULATE; CanLogger.ino)
+
 //#define AIRCRAFT_BUILD		// Uncomment for the build that goes in the aircraft (see below)
 
 /*****************************************************************************
@@ -132,11 +134,15 @@
  * With AIRCRAFT_BUILD the compile stops if any of them is on.
  *****************************************************************************/
 #if defined(DEBUG) || defined(SIMULATE) || defined(SERIAL_CAN_BRIDGE) || defined(STATIC_TEST) || \
-	defined(STRIP_WIDEST_TEST) || defined(MEMORY_SPEED_TEST) || defined(GSL_5_DIGIT_TEST) || defined(SKY_CHECK_TEST)
+	defined(STRIP_WIDEST_TEST) || defined(MEMORY_SPEED_TEST) || defined(GSL_5_DIGIT_TEST) || defined(SKY_CHECK_TEST) || \
+	defined(CAN_LOGGER)
 #define BENCH_BUILD
 #endif
+#if defined(CAN_LOGGER) && (!defined(BOARD_WAVESHARE_2_8C) || defined(SIMULATE) || defined(SERIAL_CAN_BRIDGE))
+#error "CAN_LOGGER: only for the Waveshare board, without SIMULATE and SERIAL_CAN_BRIDGE"
+#endif
 #if defined(AIRCRAFT_BUILD) && defined(BENCH_BUILD)
-#error "AIRCRAFT_BUILD: comment out DEBUG, SIMULATE, SERIAL_CAN_BRIDGE and every _TEST switch"
+#error "AIRCRAFT_BUILD: comment out DEBUG, SIMULATE, SERIAL_CAN_BRIDGE, CAN_LOGGER and every _TEST switch"
 #endif
 //----------------------------------------------------------------------------
 // Sent after the display's set up commands when DISPLAY_UPSIDE_DOWN is on:
@@ -969,6 +975,9 @@ void setup() {
 #ifndef SERIAL_CAN_BRIDGE
 	canSetup();					// the CAN controller (CanInput.ino)
 #endif
+#ifdef CAN_LOGGER
+	logSetup();					// record the CAN bus on the card (CanLogger.ino)
+#endif
 
 	// The pitch ladder labels, drawn once with their outlines (see
 	// preparePitchLabels()), and the shaded slip ball
@@ -1138,6 +1147,9 @@ void printFrameRate() {
 			altTapeMicros / 1000.0 / frameCount, headingMicros / 1000.0 / frameCount,
 			waitMicros / 1000.0 / frameCount, longestFrameMicros / 1000.0, lastPrintMicros / 1000.0,
 			encoderFound ? "found" : "not found", (unsigned long)knobBadReads, (unsigned long)canFrameCount, canText);
+#ifdef CAN_LOGGER
+		logStatusPrint();
+#endif
 		lastPrintMicros = micros() - printStart;
 		longestFrameMicros = 0;
 		speedTapeMicros = 0;
@@ -3785,10 +3797,19 @@ void drawEdgeBoxOutline(bool leftSide, int top, int height, int inner, uint16_t 
  *****************************************************************************/
 void drawBenchMark() {
 	const char *text = "BENCH " VERSION;
+	uint32_t colour = LINE_COLOUR;
+#ifdef CAN_LOGGER
+	// The version for the first 10 seconds, then the recording
+	char logText[24];
+	if (millis() > 10000) {
+		colour = logMarkText(logText, sizeof(logText));
+		text = logText;
+	}
+#endif
 	int halfWidth = (textAdvance(&FreeSans7pt7b, text) + 14) / 2;
 	canvas->fillRoundRect(CENTRE_X - halfWidth, BENCH_MARK_TOP, 2 * halfWidth, BENCH_MARK_HEIGHT, 4, rgb565(OUTLINE_COLOUR));
 	canvas->drawRoundRect(CENTRE_X - halfWidth, BENCH_MARK_TOP, 2 * halfWidth, BENCH_MARK_HEIGHT, 4, rgb565(VS_OUTLINE_COLOUR));
-	textMidAt(&FreeSans7pt7b, CENTRE_X, BENCH_MARK_TOP + BENCH_MARK_HEIGHT / 2, text, rgb565(LINE_COLOUR));
+	textMidAt(&FreeSans7pt7b, CENTRE_X, BENCH_MARK_TOP + BENCH_MARK_HEIGHT / 2, text, rgb565(colour));
 }
 #endif
 

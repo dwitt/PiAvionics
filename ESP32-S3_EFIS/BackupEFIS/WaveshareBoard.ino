@@ -227,4 +227,16 @@ void wsSetBacklight(int percent) {
 	ledcWrite(WS_BACKLIGHT_PIN, (uint32_t)percent * ((1 << WS_BACKLIGHT_BITS) - 1) / 100);
 }
 
+/*****************************************************************************
+ * Let go of the display's set up wires (SPI2: GPIO1 and 2), once the display
+ * has started: the microSD slot uses the same two (CanLogger.ino)
+ *****************************************************************************/
+void wsReleasePanelBus() {
+	if (wsPanelSpi != NULL) {
+		spi_bus_remove_device(wsPanelSpi);
+		spi_bus_free(SPI2_HOST);
+		wsPanelSpi = NULL;
+	}
+}
+
 #endif

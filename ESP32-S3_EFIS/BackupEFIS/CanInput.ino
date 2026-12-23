@@ -247,7 +247,11 @@ void readCanFrames() {
 		return;
 	}
 	twai_message_t message;
+#ifdef CAN_LOGGER
+	while (logNextFrame(message)) {		// the logger takes them from the controller (CanLogger.ino)
+#else
 	while (twai_receive(&message, 0) == ESP_OK) {
+#endif
 		// Only the bus's own frames: 11 bit IDs with data
 		if (message.extd || message.rtr) {
 			continue;
