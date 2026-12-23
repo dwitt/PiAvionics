@@ -27,3 +27,16 @@ Runs on the Mac. Flies a simulated aircraft and compares the attitude filter in 
 `Libraries/AttitudeFilter` (NEW) with the truth, next to the method of FlyONSPEED's OnSpeed-Gen2 (FOS: airspeed
 correction in front of a Madgwick filter, horizon only). `./ahrs_sim/run.sh` runs every test; `./ahrs_sim/run.sh 48` runs
 NEW and FOS with 48 noise patterns. The field (53 uT, 69.5 degrees down) and the sensor errors are assumed, not measured.
+
+## ahrs_replay
+
+Runs on the Mac. Runs the attitude filters on a real recording: a CAN log from the round backup EFIS (BackupEFIS with
+`CAN_LOGGER`, `/LOGS/LOGnnnn.TXT` on the Waveshare's card) with an IMU built with `RAW_DATA`.
+
+    ./ahrs_replay/run.sh /Volumes/<card>/LOGS/LOG0001.TXT 60-85=25 150-175=25
+
+The optional `start-end=km/h` gives the new filter a speed for those seconds of the recording, when neither the AIR nor the GPS
+module was on the bus. It prints lost samples, whether the old filter run here (OLD) follows what the module sent (REC), and
+how OLD and `Libraries/AttitudeFilter` (NEW) settle each time the IMU was left still. Everything goes to
+`ahrs_replay/build/replay.csv`. `AttitudeFilter::MIN_SPEED` (15 m/s) must be lowered for a drive.
+Bank is shown as sent in 0x48: left wing down is positive (AttitudeFilter itself has right wing down positive).
