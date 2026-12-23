@@ -67,21 +67,25 @@ David, 2026-12-23: wants to see whether the GPS data is good.
 failed. A poor or 2D fix looks the same as a good one. The GPS already sends all that is needed, once a second (0x65): fix type,
 satellites, HDOP and VDOP.
 
+**Match the Pi** (its box at the lower right of the HSI: 3D FIX, 2D FIX or NO FIX, WAAS, VAR; a touch adds satellites, HDOP and VDOP).
+
 | No. | Idea | Suggestion | David |
 |---|---|---|---|
-| 22 | A small four-bar signal symbol on the EFIS screen, always there | **Add** | |
-| 23 | An amber message when it is not good: GPS NO FIX, GPS 2D or GPS POOR | **Add** | |
-| 24 | The details (fix, satellites, HDOP, VDOP) under Setup, Information (no. 14) | **Add** | |
+| 22 | A small box on the EFIS screen, always there, with the Pi's words: 3D FIX, 2D FIX or NO FIX | **Add.** Place still to be chosen from drawings | |
+| 23 | The rest under Setup, Information (no. 14): WAAS, VAR, satellites, HDOP, VDOP | **Add** | **Yes** for WAAS there (2026-12-23), if it is needed at all |
 
-Levels, the same limits as the Pi's GPS box:
+The first ideas, signal bars and an amber message, are dropped: the words say the same.
 
-| Bars | Colour | Fix | HDOP |
+Colours, with the Pi's limits:
+
+| Words | HDOP | Pi | Round display (suggested) |
 |---|---|---|---|
-| 4 | Green | 3D | below 1.5 |
-| 3 | Green | 3D | 1.5 to 3 |
-| 2 | Amber | 3D | 3 to 5 |
-| 1 | Amber | 2D, or 3D with HDOP 5 or more | |
-| None, crossed out | Red | No fix, or no GPS | |
+| 3D FIX, excellent | below 1.5 | Green | Green |
+| 3D FIX, good | 1.5 to 3 | Cyan | White: cyan here means selected with the knob, and two greens are hard to tell apart |
+| 3D FIX, moderate | 3 to 5 | Yellow | Amber |
+| 3D FIX, poor | 5 or more | Red | Red |
+| 2D FIX | | Yellow | Amber |
+| NO FIX, or no GPS | | Red | Red |
 
 ## 7. Questions
 
