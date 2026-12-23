@@ -18,7 +18,7 @@
 #include <string>
 #include <vector>
 
-#define VERSION "1.0.2"
+#define VERSION "1.0.3"
 
 static const double D2R = M_PI / 180, G = 9.80665, KT = 0.514444;
 static const double FIELD = 53.0, DIP = 69.5 * D2R;     // assumed: about southern Ontario, not measured
@@ -27,6 +27,8 @@ struct State { double hdg, roll, pitch, v; };           // rad, m/s
 struct Sensors {                                        // errors given to the simulated sensors
     double gyroScale = 1.01, period = 0.0103;           // 1 % gyro scale error, loop 3 % slower than 10 ms
     double gyroBias[3] = {0.05, -0.08, 0.10};           // deg/s, what is left after calibration
+    double zeroShift = 0;                               // deg/s, the yaw zero moves by this between 60 and 120 s (warming up)
+    double hardIron[3] = {0, 0, 0};                     // uT, a wrong compass: a magnet fixed to the board
     double vibration = 0.5;                             // m/s^2 rms
     double parkedVibration = 0.02;                      // m/s^2 rms below 5 m/s (engine off)
     double speedError = 1.05;                           // airspeed 5 % high
@@ -115,7 +117,7 @@ static void run(const Test &t, Result &o, Result &n, Result &f3, int seed, bool 
     old.begin(100);
     AttitudeFilter filter;
     OnSpeedFilter fos;
-    filter.setMagField(FIELD);
+    filter.setMagField(0);              // as in the module: any strength
     std::mt19937 rng(seed);
     std::normal_distribution<double> N(0, 1);
 
@@ -183,9 +185,10 @@ static void run(const Test &t, Result &o, Result &n, Result &f3, int seed, bool 
             v[0] = x + bt * z; v[1] = y + bt * z; v[2] = z - bt * x - bt * y;
         }
         for (int i = 0; i < 3; i++) {
-            g[i] = tr[i] * t.s.gyroScale + (t.s.gyroBias[i] + N(rng) * 0.07) * D2R;
+            const double shift = i == 2 ? t.s.zeroShift * fmin(1, fmax(0, (time - 60) / 60)) : 0;
+            g[i] = tr[i] * t.s.gyroScale + (t.s.gyroBias[i] + shift + N(rng) * 0.07) * D2R;
             f[i] += N(rng) * (s.v > 5 ? t.s.vibration : t.s.parkedVibration);
-            m[i] += N(rng) * 0.4;
+            m[i] += t.s.hardIron[i] + N(rng) * 0.4;
         }
         const float mf[3] = {(float)m[0], (float)m[1], (float)m[2]};
         const bool magOn = t.mag || time < T0;
@@ -227,6 +230,9 @@ int main(int argc, char **argv) {
     Sensors nose, slip, board, gusts;
     nose.noseUp = 6; slip.slip = 5; board.boardTilt = 2; gusts.gustSpeed = 4.5;
     Sensors pushed; pushed.push = 2;
+    Sensors magnet, warm, offZero;
+    magnet.hardIron[0] = 10; magnet.hardIron[1] = -5;
+    warm.zeroShift = 0.2; offZero.gyroBias[2] = -0.4;
     std::vector<Test> tests = {
         {"bench: 90 deg in 1 s, flat", 0, 1, flat(90, 90)},
         {"bench: 90 deg in 3 s, flat", 0, 3, flat(30, 90)},
@@ -261,6 +267,17 @@ int main(int argc, char **argv) {
         {"no speed at all, 5 deg bank", V, 66, turn(5, 60), NONE, true, {}, 6, 10, 6},
         {"no speed at all, 2.5 deg bank", V, 66, turn(2.5, 60), NONE, true, {}, 6, 10, 6},
         {"pitot blocked (reads 0), standard 180", V, 63, turn(std3, 57), PITOT_BLOCKED, true, {}, 6, 10, 6},
+        // a wrong compass must not move the horizon; its heading error is not judged
+        {"wrong compass, standard 180", V, 63, turn(std3, 57), AIRSPEED, true, magnet, 3, 999},
+        {"wrong compass, two circles", V, 243, turn(std3, 237), AIRSPEED, true, magnet, 3, 999},
+        {"wrong compass, 130 kt, 180", 130 * KT, 63, turn(atan(130 * KT * 3 * D2R / G) / D2R, 57), AIRSPEED, true, magnet, 3, 999},
+        {"wrong compass, four turns of 90", V, 240, [](double t, State &s, double dt) {
+            const double k = fmod(t, 60);       // 30 s of turn, 30 s straight
+            s.roll = (t < 240 && k < 30) ? atan(s.v * 3 * D2R / G) * (0.5 - 0.5 * cos(M_PI * fmin(1, fmin(k, 30 - k) / 3))) : 0;
+            s.hdg += G * tan(s.roll) / s.v * dt; }, AIRSPEED, true, magnet, 3, 999},
+        {"gyro zero moves 0.2 deg/s, 180", V, 63, turn(std3, 57), AIRSPEED, true, warm, 3, 10},
+        // horizon only: the heading is up to 20 deg off, it takes minutes to learn the zero without a standstill
+        {"restart in flight, zero 0.4 deg/s off", V, 63, turn(std3, 57), AIRSPEED, true, offZero, 5, 999, 5, true},
     };
     // one thread per test; each result is written only by its own thread
     struct Out { Result o, n, f; int misses = 0, fosMisses = 0; std::string csv; };

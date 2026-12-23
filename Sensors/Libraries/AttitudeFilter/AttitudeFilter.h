@@ -1,7 +1,7 @@
 // AttitudeFilter.h - attitude and heading from gyro, accelerometer, magnetometer and speed.
 //
 // The gyro carries the attitude. The accelerometer slowly corrects pitch and roll, and the magnetometer slowly
-// corrects the heading only (it can never move the horizon).
+// corrects the heading only. It may change the gyro zero only a little (see MAG_BIAS_REST), so it cannot move the horizon.
 //
 // In a turn the accelerometer does not point at the ground: it points through the cabin floor. The turning force is
 // (rotation rate) x (speed), so with a speed it is taken out before the accelerometer is used. Without a usable speed
@@ -20,7 +20,7 @@
 #include <math.h>
 #include <stddef.h>
 
-#define ATTITUDE_FILTER_VERSION "1.0.1"
+#define ATTITUDE_FILTER_VERSION "1.0.2"
 
 class AttitudeFilter {
 public:
@@ -66,6 +66,13 @@ public:
     static constexpr float STILL_GYRO = 0.0105f;    // rad/s (0.6 deg/s) away from its own average
     static constexpr float STILL_ACC = 0.15f;       // m/s^2 away from its own average
     static constexpr float BIAS_LIMIT = 0.035f;     // rad/s (2 deg/s)
+
+    // How far the magnetometer may move the yaw bias from the last one learned standing still. A wrong compass (steel
+    // nearby, poor calibration) looks the same as a gyro bias, and speed x that false turn tilts the horizon: 1.4 deg/s
+    // and 2 deg of bank in the car test of 2026-12-23, when this had no limit. If the module has never stood still (it
+    // restarted in flight) the bias is not known at all, and it may move further.
+    static constexpr float MAG_BIAS_REST = 0.00087f;    // rad/s (0.05 deg/s)
+    static constexpr float MAG_BIAS_NO_REST = 0.0087f;  // rad/s (0.5 deg/s)
     static constexpr float MIN_AIRSPEED = 10.0f;    // m/s (about 20 kt): below this the airspeed is mostly wind and noise. At 15
                                                     // the take-off roll tilts the horizon too much (ahrs_sim)
     static constexpr float MIN_SPEED = 4.0f;        // m/s (about 8 kt, 14 km/h): below this the speed does not correct a turn
@@ -83,6 +90,8 @@ private:
 
     float _q[4];                    // body to world. World: X magnetic north, Y west, Z up
     float _bias[3];                 // gyro bias, rad/s
+    float _magBias;                 // what the magnetometer added to it since the last standstill, about the vertical, rad/s
+    bool _rested;                   // the bias was learned standing still at least once
     float _turnRate;                // about the vertical, right +, rad/s, smoothed over 0.3 s
     float _speedLag, _speedRate, _speedLast;    // for the forward acceleration
     float _gyroAvg[3], _accAvg[3], _still;      // stillness: averages, and how long, s

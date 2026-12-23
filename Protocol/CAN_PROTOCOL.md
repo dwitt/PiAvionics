@@ -2,7 +2,7 @@
 
 > **Generated file. Do not edit.** Edit `Protocol/can_messages.yaml` and run `Protocol/.venv/bin/python Protocol/generate_can_docs.py`.
 
-Version 0.3.6 · reviewed 2026-12-23
+Version 0.3.7 · reviewed 2026-12-23
 
 Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares the QNH with the AIR module and the other displays, and sends its own heartbeat (0x700). There are no addressed commands yet (see ISSUES.md issue 9).
 
@@ -464,6 +464,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 
 - Invalid markers (IMU_AHRS 1.0.16 onward, 2026-10-18): the three accelerations are 0x7FFF when the accelerometer is lost. Before 1.0.16 the last values were held.
 - Calibrated values in the sensor's native frame, not converted to aircraft axes.
+- From IMU_AHRS 1.0.23 (2026-12-23) a low pass over 0.3 s of every sample. Before that, one sample as it was: vibration made the slip ball jump.
 - Today the EFIS treats this message as stale after 0.2 s; the new timeout is 0.5 s.
 
 **Code**

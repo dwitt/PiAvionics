@@ -63,7 +63,7 @@
 /*****************************************************************************
  * Firmware version - increment the patch number on every change
  *****************************************************************************/
-#define VERSION "1.0.22"
+#define VERSION "1.0.23"
 
 /*****************************************************************************
  * RAW_DATA: a test build that also sends the sensor readings the filter gets
@@ -298,6 +298,9 @@ StatusLED led;
 
 #define CAN_EULER_PERIOD	100		// milliseconds
 #define CAN_ACC_PERIOD		100		// milliseconds
+// The accelerations sent (0x49: slip ball, G) are smoothed over this time, a low pass of every sample. Before 1.0.23 one
+// sample in ten was sent as it was, and vibration made the slip ball jump (20 to 30 degrees on a straight road).
+#define ACC_SEND_SMOOTHING	0.3f	// seconds
 #define CAN_MAG_PERIOD		250		// milliseconds
 
 //----------------------------------------------------------------------------
@@ -1073,9 +1076,15 @@ void loop() {
 	turnRateScaled = fabsf(turnRate) < 0.5f ? 0 : round(turnRate * 10.0f);
 	#endif
 
-	accelX = round(accel.acceleration.x * 100.0);
-	accelY = round(accel.acceleration.y * 100.0);
-	accelZ = round(accel.acceleration.z * 100.0);
+	static float accelSmooth[3];
+	const float accelNow[3] = {accel.acceleration.x, accel.acceleration.y, accel.acceleration.z};
+	for (int i = 0; i < 3; i++) {
+		if (filterUpdates <= 1) accelSmooth[i] = accelNow[i];		// just started
+		else accelSmooth[i] += (accelNow[i] - accelSmooth[i]) / (ACC_SEND_SMOOTHING * FILTER_UPDATE_RATE_HZ);
+	}
+	accelX = round(accelSmooth[0] * 100.0f);
+	accelY = round(accelSmooth[1] * 100.0f);
+	accelZ = round(accelSmooth[2] * 100.0f);
 
 	// ------------------------------------------------------------------------
 	// Test build: send the readings the filter was just given (the same units

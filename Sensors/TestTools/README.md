@@ -38,5 +38,5 @@ Runs on the Mac. Runs the attitude filters on a real recording: a CAN log from t
 The optional `start-end=km/h` gives the new filter a speed for those seconds of the recording, when neither the AIR nor the GPS
 module was on the bus. It prints lost samples, whether the old filter run here (OLD) follows what the module sent (REC), and
 how OLD and `Libraries/AttitudeFilter` (NEW) settle each time the IMU was left still. Everything goes to
-`ahrs_replay/build/replay.csv`. `AttitudeFilter::MIN_SPEED` (15 m/s) must be lowered for a drive.
+`ahrs_replay/build/replay.csv`. Below `AttitudeFilter::MIN_SPEED` (4 m/s, 14 km/h) the speed is not used in turns.
 Bank is shown as sent in 0x48: left wing down is positive (AttitudeFilter itself has right wing down positive).

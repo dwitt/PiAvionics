@@ -9,7 +9,8 @@ void AttitudeFilter::begin() {
     _bias[0] = _bias[1] = _bias[2] = 0;
     _turnRate = _speedLag = _speedRate = _speedLast = _age = 0;
     for (int i = 0; i < 3; i++) _gyroAvg[i] = _accAvg[i] = 0;
-    _still = 0;
+    _still = _magBias = 0;
+    _rested = false;
     _started = _haveSpeed = _magUsed = false;
     _magField = 0;
 }
@@ -82,6 +83,8 @@ void AttitudeFilter::update(float gx, float gy, float gz, float ax, float ay, fl
     _still = quiet ? _still + dt : 0;
     if (_still > STILL_WAIT) {
         for (int i = 0; i < 3; i++) _bias[i] += clampf(dt / STILL_TIME, 0, 1) * (_gyroAvg[i] - _bias[i]);
+        _magBias = 0;
+        _rested = true;
     }
 
     // --- Gyro
@@ -144,9 +147,12 @@ void AttitudeFilter::update(float gx, float gy, float gz, float ax, float ay, fl
             _magUsed = true;
             const float k = ((turning && !starting) ? MAG_TURNING : 1.0f) / magTime;
             const float e = -atan2f(my, mx) * k;
-            for (int i = 0; i < 3; i++) {
-                fix[i] += up[i] * e * dt;
-                if (!starting && !turning) _bias[i] -= up[i] * e * (magTime / MAG_TIME) * dt / (4 * MAG_TIME);
+            for (int i = 0; i < 3; i++) fix[i] += up[i] * e * dt;
+            if (!starting && !turning) {
+                const float limit = _rested ? MAG_BIAS_REST : MAG_BIAS_NO_REST;
+                const float wanted = clampf(_magBias - e * (magTime / MAG_TIME) * dt / (4 * MAG_TIME), -limit, limit);
+                for (int i = 0; i < 3; i++) _bias[i] += up[i] * (wanted - _magBias);
+                _magBias = wanted;
             }
         }
     }
