@@ -1,11 +1,16 @@
 # Directories not tracked in this repo
 3D Printing Files/
-CAN Reference/
 Crowbar_OVP/
 Electronics/
 Legacy/
 Reference/
 *.numbers
+
+# CAN Reference: only our own CAN documents are tracked
+CAN Reference/*
+!CAN Reference/Can Docs.md
+!CAN Reference/Superseded/
+!CAN Reference/Superseded/*.numbers
 
 # Python cache files
 __pycache__/
