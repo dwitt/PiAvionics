@@ -68,7 +68,10 @@ arduino-cli monitor --port /dev/tty.usbmodem101 --config baudrate=115200
   airspeed (0x28) from 20 kt up, else the GPS ground speed (0x64). Without a speed the gyro carries a turn alone.
   `-DOLD_FILTER` builds the Adafruit NXP filter used before (the version then ends in `-OLD`); it shows a false bank in turns.
 - **CAN Bus Communication**: Sends attitude and acceleration data via CAN bus
-- **Sensor Calibration**: Supports calibration via MotionCal and stores in EEPROM
+- **Compass calibration**: made on the round display and stored in the EEPROM in one of two slots, with its date, fit and number.
+  A new one goes in the slot that is not in use, so the one before it is always there to go back to. The MotionCal
+  calibration was copied to slot 1 by 1.0.25; running MotionCal again changes nothing in the slots
+  (`Sensors/Libraries/CompassStore`)
 - **Real-time Processing**: 100Hz update rate for sensor fusion
 
 ## CAN Bus Messages
@@ -83,10 +86,12 @@ Sent:
 Received:
 - **0x28** airspeed and **0x64** GPS ground speed, for the attitude filter
 
-Only when built with `RAW_DATA` (a test build; the version then ends in `-RAW`):
-- **0x84** gyro and **0x85** accelerometer, 100 a second; **0x86** magnetometer as used and **0x87** without
-  calibration, 20 a second; **0x88** which compass calibration is in use, every second
-- receives **0x24**, compass calibration commands from the round display
+- **0x24**, from the round display: compass calibrations, and asking for the extra data. Calibrations are refused above 30 kt
+
+Extra, only while a display keeps asking for it (once a second; it stops 3 s after the last time):
+- compass group: **0x86** magnetometer as used and **0x87** without calibration, 20 a second; **0x88** which calibration is in
+  use and what is in the slots, every second
+- motion group: **0x84** gyro and **0x85** accelerometer, 100 a second
 
 0x81 to 0x83 (magnetometer) and 0x23 are named in the code but never sent or read.
 

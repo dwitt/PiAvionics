@@ -75,7 +75,7 @@ Status: **Open**, **Monitoring** (fix applied, watching), **Fixed**.
   detect a sensor that stops answering while running (issue 13); the command messages
   (steps 2 to 4 above).
 - 2026-12-23: the heartbeats (0x700 to 0x704) and sensor failure detection are done (issue 13). The first command to a module
-  exists: the round display sends the IMU a compass calibration (0x24, answered with 0x88, test build only). The zero and
+  exists: the round display sends the IMU a compass calibration (0x24, answered with 0x88). The zero and
   reset commands are still to do. The IDs in use are listed in `Protocol/CAN_BUS_MAP.md`.
 
 ### 13. Sensor failure detection while running

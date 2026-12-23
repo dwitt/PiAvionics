@@ -31,7 +31,7 @@ NEW and FOS with 48 noise patterns. The field (53 uT, 69.5 degrees down) and the
 ## ahrs_replay
 
 Runs on the Mac. Runs the attitude filters on a real recording: a CAN log from the round backup EFIS (BackupEFIS with
-`CAN_LOGGER`, `/LOGS/LOGnnnn.TXT` on the Waveshare's card) with an IMU built with `RAW_DATA`.
+`CAN_LOGGER`, `/LOGS/LOGnnnn.TXT` on the Waveshare's card) with an IMU sending its extra data (`RAW_DATA` builds up to IMU_AHRS 1.0.24, asked for with 0x24 since).
 
     ./ahrs_replay/run.sh /Volumes/<card>/LOGS/LOG0001.TXT 60-85=25 150-175=25
 

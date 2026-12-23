@@ -80,7 +80,7 @@ PiAvionics IDs currently in use: `0x023`, `0x024`, `0x028`, `0x029`, `0x02A`, `0
 
 ## Estimated bus load
 
-Worst case (every frame at maximum bit stuffing) at 250 kbit/s. Only messages that are sent today (Active or Partial) are counted for PiAvionics. The IMU test build's extra messages have their own row and are not in the totals. The MGL rows are one unit of each device.
+Worst case (every frame at maximum bit stuffing) at 250 kbit/s. Only messages that are sent today (Active or Partial) are counted for PiAvionics. The IMU's extra messages, sent only while a display asks for them, have their own row and are not in the totals. The MGL rows are one unit of each device.
 
 | Source | Frames/s | Bus load |
 |--------|---------:|---------:|
@@ -98,6 +98,6 @@ Worst case (every frame at maximum bit stuffing) at 250 kbit/s. Only messages th
 | MGL: ECB electronic breakers | 0.5 | 0.0 % |
 | MGL: iEFIS extender | 24.0 | 1.2 % |
 | **All of the above on one bus** | **181.7** | **9.7 %** |
-| Extra with the IMU test build (RAW_DATA) | 241.0 | 13.0 % |
+| Extra from the IMU while a display asks for all of it (0x24) | 241.0 | 13.0 % |
 
 A healthy CAN bus stays below about 30 to 40 % load.

@@ -22,7 +22,7 @@ from pathlib import Path
 
 import yaml
 
-VERSION = "1.3.3"
+VERSION = "1.3.4"
 
 HERE = Path(__file__).resolve().parent
 PI_YAML = HERE / "can_messages.yaml"
@@ -444,7 +444,7 @@ def render_map(pi, mgl):
     # ---- bus load
     out += ["## Estimated bus load", "",
             "Worst case (every frame at maximum bit stuffing) at 250 kbit/s. Only messages that are sent today "
-            "(Active or Partial) are counted for PiAvionics. The IMU test build's extra messages have their own row and are "
+            "(Active or Partial) are counted for PiAvionics. The IMU's extra messages, sent only while a display asks for them, have their own row and are "
             "not in the totals. The MGL rows are one unit of each device.", "",
             "| Source | Frames/s | Bus load |", "|--------|---------:|---------:|"]
     pi_frames = pi_load = test_frames = test_load = 0.0
@@ -453,7 +453,7 @@ def render_map(pi, mgl):
         for m in pi["messages"]:
             if m["sender"] == key and m["status"] in ("active", "partial") and m.get("period_ms"):
                 rate = 1000.0 / m["period_ms"]
-                if m.get("test_build"):
+                if m.get("on_request"):
                     test_frames += rate
                     test_load += rate * frame_bits(m["dlc"])
                     continue
@@ -479,7 +479,7 @@ def render_map(pi, mgl):
             total_frames += frames
             total_load += load
     out.append(f"| **All of the above on one bus** | **{total_frames:.1f}** | **{100 * total_load / pi['protocol']['bitrate']:.1f} %** |")
-    out.append(f"| Extra with the IMU test build (RAW_DATA) | {test_frames:.1f} | {100 * test_load / pi['protocol']['bitrate']:.1f} % |")
+    out.append(f"| Extra from the IMU while a display asks for all of it (0x24) | {test_frames:.1f} | {100 * test_load / pi['protocol']['bitrate']:.1f} % |")
     out += ["", "A healthy CAN bus stays below about 30 to 40 % load.", ""]
     return "\n".join(out).rstrip() + "\n"
 
@@ -509,9 +509,9 @@ def render_quick(pi):
            "A field that cannot be trusted is sent as the largest value of its type (0x7FFF, or 0x7FFFFFFF for 32 bits), "
            "where `CAN_PROTOCOL.md` lists an invalid marker for it.", ""]
     groups = [
-        ("In use", lambda m: m["status"] in ("active", "partial") and not m.get("test_build")),
-        ("Only with the IMU test build (RAW_DATA)", lambda m: m.get("test_build")),
-        ("Planned or reserved, not sent", lambda m: m["status"] in ("planned", "reserved") and not m.get("test_build")),
+        ("In use", lambda m: m["status"] in ("active", "partial") and not m.get("on_request")),
+        ("Only while a display asks for it (0x24)", lambda m: m.get("on_request")),
+        ("Planned or reserved, not sent", lambda m: m["status"] in ("planned", "reserved") and not m.get("on_request")),
     ]
     for title, wanted in groups:
         out += [f"## {title}", "", "| ID | Message | From | To | Every | Contents |", "|:--:|---------|------|----|-------|----------|"]

@@ -1,6 +1,7 @@
 # Plan: extra IMU data only when asked for
 
-Draft 2026-12-23, for David to read. **Nothing here is built yet**, except where it says "already works".
+2026-12-23. David agreed to this plan the same day, with two changes: the speed limit is 30 knots, and the calibrations are kept in
+two slots. **The IMU part (sections 1 to 4) is built**, IMU_AHRS 1.0.25. The round display part (section 5) is next.
 
 ## The idea
 
@@ -9,7 +10,7 @@ Today there are two versions of the IMU software:
 - the **normal** one, which sends attitude, acceleration and its heartbeat, and cannot be calibrated over CAN
 - the **test** one (`RAW_DATA`), which also sends the raw sensor readings all the time, and can be calibrated
 
-This plan makes them one. The IMU always starts as the normal one. It sends the extra data only while a display keeps
+This plan makes them one, and keeps two calibrations to choose from. The IMU always starts as the normal one. It sends the extra data only while a display keeps
 asking for it, and goes back to normal by itself when the asking stops.
 
 ## 1. What the IMU sends
@@ -28,7 +29,7 @@ asking for it, and goes back to normal by itself when the asking stops.
 |---|---|---|---|---|
 | **Compass** | 0x87 | Magnetometer with no calibration: what a new calibration is made from | 20 a second | 1.1% |
 | | 0x86 | Magnetometer as the IMU uses it now: for the "NOW" half of the turn test | 20 a second | 1.1% |
-| | 0x88 | Which calibration is in use, and which ones are stored | 1 a second | 0.1% |
+| | 0x88 | Which calibration is in use, and what is in each slot | 3 a second | 0.1% |
 | **Motion** | 0x84 | Gyro | 100 a second | 5.4% |
 | | 0x85 | Accelerometer | 100 a second | 5.4% |
 
@@ -39,8 +40,8 @@ asking for it, and goes back to normal by itself when the asking stops.
 | Turn test | Compass + Motion | 13% |
 | Recording raw data | Compass + Motion | 13% |
 
-These messages and their contents stay exactly as they are today. Only *when* they are sent changes. (One spare byte of 0x88
-will say which groups are on.)
+The sensor readings stay exactly as they were. Only *when* they are sent changes. 0x88 now also says which groups are on, and what
+is in the slots.
 
 ## 2. How the display asks
 
@@ -48,9 +49,9 @@ The display already sends commands to the IMU on ID **0x24**. The first byte say
 
 | Command | Meaning | |
 |---|---|---|
-| 1 | Here is one number of a calibration | already works |
-| 2 | Store the ten numbers and use them | already works |
-| 3 | Use the NEW, OLD or no calibration | already works |
+| 1 | Here is one part of a calibration | as before, now also the date and the fit |
+| 2 | Store it in slot 1 or 2, and use it | now names the slot |
+| 3 | Use slot 1, slot 2 or no calibration | now by slot |
 | **4** | **Keep sending the extra data** | **new** |
 
 Command 4 says which groups are wanted, and carries a fixed key number, so a stray message cannot switch anything on.
@@ -63,34 +64,49 @@ Command 4 says which groups are wanted, and carries a fixed key number, so a str
 
 ## 3. How a calibration is stored
 
-This part **already works** and was tested on your IMU today. The plan adds only the speed check (step 4).
+**Two slots, one in use.** The other one is your backup. Each slot holds:
 
-A calibration is **ten numbers**: the centre (3), the shape correction (6) and the field strength (1).
+- the **ten numbers**: the centre (3), the shape correction (6) and the field strength (1)
+- **when** it was made: date and hour (UTC). The IMU has no clock, so the display takes it from the GPS. Without a GPS it is "not known"
+- **how good the fit was**
+- **its number**, one more with every save, which tells the newer from the older even without a date
 
-1. **You choose SAVE** in the compass page's menu.
-2. **The display sends the ten numbers**, one in each message (command 1). The IMU keeps them in its working memory. Nothing is
-   stored yet.
-3. **The display sends "store them"** (command 2) with a checksum worked out from all ten.
+**A new calibration always goes in the slot that is not in use.** The IMU refuses to write over the one it is using. So the two
+alternate by themselves, and the one before is always there to go back to. To keep the other slot instead, first switch to it.
+
+**The steps:**
+
+1. **You choose SAVE** in the compass page's menu. It says which slot it will go in, and what it replaces.
+2. **The display sends the twelve parts** (the ten numbers, the date and the fit), one in each message (command 1). The IMU keeps
+   them in its working memory. Nothing is stored yet.
+3. **The display sends "store them in slot 1"** (command 2) with a checksum worked out from all of them.
 4. **The IMU checks them.** It refuses if:
-   - any number is missing, or the checksum does not match
+   - any part is missing, or the checksum does not match
    - the numbers could not be a real calibration (for example a field strength the Earth does not have)
-   - **new: it is moving**, above 20 knots by airspeed or by GPS
+   - that slot is in use
+   - it is moving, above 30 knots by airspeed or by GPS (the same 30 knots as the Pi's settings)
 5. **The IMU writes them** to its memory chip (EEPROM), then **reads them back** to make sure they are really there.
-6. **It records the choice "use NEW"**, starts using it, and restarts the attitude filter so the heading goes straight to the
+6. **It records the choice "use slot 1"**, starts using it, and restarts the attitude filter so the heading goes straight to the
    right value.
-7. **It answers** (0x88): done, or why not. The display shows SAVED AND IN USE, or NOT DONE with the reason. If numbers were
-   lost on the way, or no answer comes, the display sends everything again, up to three times.
+7. **It answers** (0x88): done, or why not. If parts were lost on the way, or no answer comes, the display sends everything again.
 
-**Where it is kept.** The memory chip has three separate places, and it keeps them with the power off:
+**Where it is kept.** The memory chip keeps these with the power off:
 
-| Place | Contents | Written by a save? |
+| Place | Contents | Written? |
 |---|---|---|
-| Bytes 60 to 127 | OLD: your MotionCal calibration (compass, gyro and accelerometer) | **Never** |
-| Bytes 256 to 299 | NEW: the ten numbers and their checksum | Yes, replaces the last NEW one |
-| Bytes 320 to 323 | The choice: NEW, OLD or none | Yes |
+| Bytes 60 to 147 | The MotionCal calibration, as it always was | Never |
+| Bytes 256 to 323 | Today's calibration from the display and the old choice | Never again |
+| Bytes 352 to 355 | The choice: slot 1, slot 2 or none | By a save or a choice |
+| Bytes 384 to 437 | Slot 1 | By a save |
+| Bytes 448 to 501 | Slot 2 | By a save |
 
-**At power-up** the IMU reads the choice and checks the NEW calibration's checksum. If NEW is damaged or missing it uses OLD. The
-gyro and accelerometer corrections always come from OLD, whichever compass calibration is chosen.
+**The first start** copies MotionCal to slot 1 and today's calibration to slot 2, which stays in use. If the power fails while
+it copies, the next start finishes it.
+
+**At every power-up** the IMU reads the choice and checks both slots. If the one in use is damaged it uses the other one.
+
+**MotionCal is not used any more** after the copy. Its gyro and accelerometer corrections are still read, but on this IMU they are all
+zero, so they do nothing.
 
 ## 4. What changes in the IMU software
 
@@ -104,10 +120,10 @@ File: `IMU_AHRS.ino`, 1.0.24 to 1.0.25.
 5. **Report it on USB:** the `?` report will say which groups are on, the speed used for the check, and how long the slowest loop took.
 6. **Documents:** the message list, the IMU README and the bus load table.
 
-File: `CompassStore.h`, 1.0.0 to 1.0.1: the new "not while moving" answer.
+File: `CompassStore.h`, 1.0.0 to 1.0.1: the two slots, and the new answers "not while moving" and "that slot is in use". New file:
+`ExtraData.h`, which groups are asked for.
 
-**What does not change:** the attitude filter, the sensor readings, the normal messages, where calibrations are stored, and the OLD
-calibration.
+**What does not change:** the attitude filter, the sensor readings and the normal messages.
 
 ## 5. What changes in the round display
 
@@ -117,6 +133,7 @@ calibration.
    display remembers it, so a short loss of power in flight does not stop the recording.
 4. **RAW appears beside REC** on the EFIS page, only while the extra data is really arriving.
 5. **A new message, NOT WHILE MOVING,** when the IMU refuses for that reason.
+6. **The menu shows the two slots,** with date, fit and which one is in use, and says which one a save replaces.
 
 ## 6. What could go wrong
 
@@ -125,9 +142,9 @@ calibration.
 | The display fails or is unplugged | The IMU is back to normal in 3 seconds |
 | The IMU restarts in flight | It starts in normal mode, and sends the extra data again at the next request, within a second or so |
 | Some messages are lost while saving | The checksum does not match, nothing is stored, and the display tries again |
-| Power fails while saving | The checksum is wrong at the next power-up, so the IMU uses OLD |
+| Power fails while saving | The slot in use was not touched, so the IMU carries on with it |
 | RECORD RAW DATA is left on | The bus carries 13% more, which is well within its limits. The display shows RAW |
-| Someone saves in flight | Refused above 20 knots, **if** the IMU is getting a speed |
+| Someone saves in flight | Refused above 30 knots, **if** the IMU is getting a speed |
 | Someone saves in flight with no airspeed and no GPS | **Not caught.** The IMU cannot tell that it is moving. The horizon would restart, and could be wrong for a while, longer in a turn |
 
 The last one needs three things at once: both speeds lost, the compass page open, and SAVE or USE chosen in the menu. I do not
@@ -138,19 +155,20 @@ want to refuse when there is no speed, because then you could not calibrate on t
 **On the Mac, with both ends' real code**
 - Asking, stopping and lost messages: each group goes on and off when it should.
 - 200,000 random messages: nothing is stored and nothing is switched on.
-- Saving with lost messages, failing memory, and airspeed or GPS above 20 knots.
+- Saving with lost messages, failing memory, and airspeed or GPS above 30 knots.
 
 **On the bench**
 - Normal mode: count the messages, to show it is the same as today's normal version.
 - Pull the display's plug while it is asking: normal again within 3 seconds.
 - A whole calibration: ball, turn test, save, power off and on.
-- Simulated airspeed above 20 knots: the save is refused.
+- Simulated airspeed above 30 knots: the save is refused.
 - The slowest loop with everything on: it must stay under the 10 ms it has (4.8 ms today in the test version).
 
 **Loading:** the IMU and the round display need loading together. An old display with the new IMU would not show the compass page.
 
-## 8. For David to decide
+## 8. Decided (David, 2026-12-23)
 
-1. **Speed limit for saving:** 20 knots? It is above taxi speed and below flying speed. *Suggested: yes.*
-2. **No speed at all:** still allow saving, so the bench works? *Suggested: yes.*
-3. **RECORD RAW DATA:** should the display remember it after a power-off? *Suggested: yes, with RAW on the screen as the reminder.*
+1. **Speed limit for saving:** 30 knots, as everywhere else (screen orientation, airspeed limits, setup lock).
+2. **No speed at all:** saving is allowed, so the bench works.
+3. **RECORD RAW DATA:** the display remembers it after a power-off, with RAW on the screen as the reminder.
+4. **Two slots** instead of old and new, with the date, the fit and a running number.

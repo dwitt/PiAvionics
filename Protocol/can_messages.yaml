@@ -22,7 +22,7 @@ schema_version: 1
 
 protocol:
   name: PiAvionics CAN
-  version: 0.3.9
+  version: 0.4.0
   last_reviewed: 2026-12-23
   bitrate: 250000
   identifier: Standard 11-bit
@@ -33,7 +33,7 @@ protocol:
   summary: >
     Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens,
     shares the QNH with the AIR module and the other displays, and sends its own heartbeat (0x700). The only
-    command to a module is the compass calibration from the round EFIS to a test build of the IMU (0x24); there is no
+    command to a module is the 0x24 from the round EFIS to the IMU: compass calibrations, and asking for its extra data; there is no
     general way to address a module yet (see ISSUES.md issue 9).
   notes:
     - >
@@ -125,24 +125,30 @@ messages:
 
   - id: 0x24
     name: COMPASS_COMMAND
-    test_build: true
-    title: Compass calibration to the IMU (IMU test build)
+    on_request: true
+    title: Compass calibration to the IMU, and asking for its extra data
     sender: round_efis
     receivers: [imu]
     period_ms: null
     dlc: 8
     status: active
     fields:
-      - {bytes: "0", name: command, type: uint8, desc: "1 = one number of a calibration, 2 = save the ten numbers and use them, 3 = choose which calibration to use"}
-      - {bytes: "1", name: index, type: uint8, desc: "Command 1: which number, 0 to 9. Command 3: 0 = none, 1 = old (MotionCal), 2 = new"}
-      - {bytes: "2-3", name: key, type: uint16, desc: "Command 2: CRC-16 (0xA001, from 0xFFFF) of the ten numbers. Command 3: 0xCA1B"}
-      - {bytes: "4-7", name: number, type: float32, desc: "Command 1: the number"}
+      - {bytes: "0", name: command, type: uint8, desc: "1 = one part of a calibration, 2 = save the twelve parts in a slot and use it, 3 = choose which slot to use, 4 = keep sending extra data"}
+      - {bytes: "1", name: index, type: uint8, desc: "Command 1: which part, 0 to 11. Command 2: slot 1 or 2. Command 3: 0 = none, 1 = slot 1, 2 = slot 2. Command 4: bit 0 = compass (0x86, 0x87, 0x88), bit 1 = motion (0x84, 0x85)"}
+      - {bytes: "2-3", name: key, type: uint16, desc: "Command 2: CRC-16 (0xA001, from 0xFFFF) of the twelve parts, 48 bytes. Commands 3 and 4: 0xCA1B"}
+      - {bytes: "4-7", name: part, type: bytes, desc: "Command 1: the part"}
     notes:
       - >
-        Only an IMU_AHRS built with RAW_DATA (1.0.24-RAW onward) listens to it; the normal build uses what was stored.
-        The numbers are the centre X, Y, Z (uT), the matrix xx, yy, zz, xy, xz, yz, and the field strength (uT);
-        calibrated = matrix x (reading - centre). The IMU answers commands 2 and 3 with 0x88. The MotionCal calibration
-        in the EEPROM is never overwritten (Sensors/Libraries/CompassStore).
+        Parts 0 to 9 are numbers (float32): the centre X, Y, Z (uT), the matrix xx, yy, zz, xy, xz, yz, and the field
+        strength (uT); calibrated = matrix x (reading - centre). Part 10 is when it was made: year - 2000, month, day, hour
+        (UTC, one byte each, all 0 if not known). Part 11 is the fit in 0.1 % (1 to 254), then three zeros.
+      - >
+        The IMU answers commands 2 and 3 with 0x88. It refuses them above 30 kt airspeed (0x28) or ground speed (0x64), and
+        refuses to save in the slot that is in use: a new calibration goes in the other one. Without any speed it allows them.
+      - >
+        Command 4 is sent once a second for as long as the data is wanted. A group stops 3 s after it was last asked for.
+        The IMU starts with none and never stores this. IMU_AHRS 1.0.25 onward (1.0.24-RAW took ten numbers, commands 1 to
+        3 with other meanings, and sent the extra data all the time). Sensors/Libraries/CompassStore.
 
   # ---------------------------------------------------------------------------
   - id: 0x28
@@ -614,8 +620,8 @@ messages:
 
   - id: 0x84
     name: RAW_GYRO
-    test_build: true
-    title: Gyro readings (IMU test build)
+    on_request: true
+    title: Gyro readings
     sender: imu
     receivers: [round_efis]
     period_ms: 10
@@ -627,12 +633,12 @@ messages:
       - {bytes: "4-5", name: gyro_z, type: int16, unit: deg/s, scale: 0.01, desc: "Sensor Z (up), calibrated"}
       - {bytes: "6-7", name: sample_time, type: uint16, unit: s, scale: 0.000064, desc: "When the sample was read; wraps every 4.19 s"}
     notes:
-      - "Only from an IMU_AHRS built with RAW_DATA (1.0.20-RAW), a test build. Sent every filter update, to be recorded on the round backup EFIS's SD card (CAN_LOGGER) and used to try other attitude filters."
+      - "Only while a display asks for the motion group (0x24, command 4; IMU_AHRS 1.0.25 onward). Sent every filter update, for the turn test on the round EFIS, or to be recorded on its SD card (CAN_LOGGER) and used to try other attitude filters."
 
   - id: 0x85
     name: RAW_ACCEL
-    test_build: true
-    title: Accelerometer readings (IMU test build)
+    on_request: true
+    title: Accelerometer readings
     sender: imu
     receivers: [round_efis]
     period_ms: 10
@@ -648,8 +654,8 @@ messages:
 
   - id: 0x86
     name: RAW_MAG
-    test_build: true
-    title: Magnetometer readings (IMU test build)
+    on_request: true
+    title: Magnetometer readings
     sender: imu
     receivers: [round_efis]
     period_ms: 50
@@ -661,12 +667,12 @@ messages:
       - {bytes: "4-5", name: mag_z, type: int16, unit: uT, scale: 0.01, desc: "Sensor Z (up), calibrated"}
       - {bytes: "6-7", name: sample_number, type: uint16, desc: "The 0x85 sample it belongs to"}
     notes:
-      - See 0x84. With every 5th sample, and only while the magnetometer works.
+      - Only while a display asks for the compass group (0x24, command 4). With every 5th sample, and only while the magnetometer works.
 
   - id: 0x87
     name: CLEAN_MAG
-    test_build: true
-    title: Magnetometer readings without calibration (IMU test build)
+    on_request: true
+    title: Magnetometer readings without calibration
     sender: imu
     receivers: [round_efis]
     period_ms: 50
@@ -678,26 +684,33 @@ messages:
       - {bytes: "4-5", name: mag_z, type: int16, unit: uT, scale: 0.01, desc: "Sensor Z (up), not calibrated"}
       - {bytes: "6-7", name: sample_number, type: uint16, desc: "The 0x85 sample it belongs to"}
     notes:
-      - "The same reading as 0x86 (sent just before it), as the sensor gave it. The round EFIS's compass page makes a new calibration from these, so it is never made on top of an old one. IMU_AHRS 1.0.24-RAW onward."
+      - "The same reading as 0x86 (sent just before it), as the sensor gave it. The round EFIS's compass page makes a new calibration from these, so it is never made on top of an old one."
 
   - id: 0x88
     name: COMPASS_ANSWER
-    test_build: true
-    title: Compass calibration in use, and answers to 0x24 (IMU test build)
+    on_request: true
+    title: Compass calibration in use, and answers to 0x24
     sender: imu
     receivers: [round_efis]
     period_ms: 1000
     dlc: 8
     status: active
     fields:
-      - {bytes: "0", name: command, type: uint8, desc: "The command answered (0x24 byte 0); 0 = the status sent every second"}
-      - {bytes: "1", name: result, type: uint8, desc: "0 = done, 1 = numbers missing or CRC wrong, 2 = not a sensible calibration, 3 = could not be stored, 4 = there is no such calibration"}
-      - {bytes: "2", name: in_use, type: uint8, desc: "0 = none, 1 = old (MotionCal), 2 = new (from the round EFIS)"}
-      - {bytes: "3", name: stored, type: uint8, desc: "Bit 0 = there is an old one, bit 1 = there is a new one"}
-      - {bytes: "4-5", name: crc, type: uint16, desc: "CRC of the new one's ten numbers, 0 if there is none"}
-      - {bytes: "6-7", name: reserved, type: uint8}
+      - {bytes: "0", name: command, type: uint8, desc: "The command answered (0x24 byte 0); 0 = status; 5 and 6 = what is in slot 1 and slot 2 (see the notes)"}
+      - {bytes: "1", name: result, type: uint8, desc: "0 = done, 1 = parts missing or CRC wrong, 2 = not a sensible calibration, 3 = could not be stored, 4 = nothing in that slot, 5 = not while moving, 6 = that slot is in use"}
+      - {bytes: "2", name: in_use, type: uint8, desc: "0 = none, 1 = slot 1, 2 = slot 2"}
+      - {bytes: "3", name: stored, type: uint8, desc: "Bit 0 = there is a calibration in slot 1, bit 1 = in slot 2"}
+      - {bytes: "4-5", name: crc, type: uint16, desc: "CRC of the calibration in use, as in the save; 0 if none is used"}
+      - {bytes: "6", name: sending, type: uint8, desc: "The groups of extra data being sent, bits as in 0x24 command 4"}
+      - {bytes: "7", name: reserved, type: uint8}
     notes:
-      - "See 0x24."
+      - >
+        The status and both slots are sent every second while a display asks for the compass group (0x24, command 4); an answer
+        to a save or a choice is always sent.
+      - >
+        With command 5 or 6: byte 1 year - 2000, 2 month, 3 day, 4 hour (UTC; all 0 = not known), 5 the fit in 0.1 % (0 = not
+        known, 255 = made with MotionCal), 6-7 the number of the calibration (1 for the first, one more with every save). All 0 =
+        the slot is empty.
 
   # ---------------------------------------------------------------------------
   # HEARTBEATS (ISSUES.md issues 9 and 13). One ID per node, 0x700 + module number,

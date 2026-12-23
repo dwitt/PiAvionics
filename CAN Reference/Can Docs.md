@@ -2,7 +2,7 @@
 
 > **Generated file. Do not edit.** Edit `Protocol/can_messages.yaml` and run `Protocol/.venv/bin/python Protocol/generate_can_docs.py`.
 
-Version 0.3.9. 250 kbit/s, standard 11-bit IDs, numbers low byte first. The full description of each message is in `Protocol/CAN_PROTOCOL.md`, the engine unit's messages (MGL RDAC) are in `Protocol/MGL_CAN_PROTOCOL.md`, and the ID map and bus load are in `Protocol/CAN_BUS_MAP.md`.
+Version 0.4.0. 250 kbit/s, standard 11-bit IDs, numbers low byte first. The full description of each message is in `Protocol/CAN_PROTOCOL.md`, the engine unit's messages (MGL RDAC) are in `Protocol/MGL_CAN_PROTOCOL.md`, and the ID map and bus load are in `Protocol/CAN_BUS_MAP.md`.
 
 The old lists (the Numbers spreadsheets and `CAN Messages.txt`) are in the `Superseded` folder, kept as history. They are not up to date.
 
@@ -38,16 +38,16 @@ A field that cannot be trusted is sent as the largest value of its type (0x7FFF,
 | `0x703` | GPS module heartbeat, version and health | GPS module | Pi EFIS, Backup display, Round backup EFIS | 1 s | `module` byte 0, uint8<br/>`version_major` byte 1, uint8<br/>`version_minor` byte 2, uint8<br/>`version_patch` byte 3, uint8<br/>`state` byte 4, uint8<br/>`sensors` byte 5, uint8<br/>`uptime` bytes 6-7, uint16, s |
 | `0x704` | Backup display heartbeat, version and health | Backup display | Pi EFIS | 1 s | `module` byte 0, uint8<br/>`version_major` byte 1, uint8<br/>`version_minor` byte 2, uint8<br/>`version_patch` byte 3, uint8<br/>`state` byte 4, uint8<br/>`sensors` byte 5, uint8<br/>`uptime` bytes 6-7, uint16, s |
 
-## Only with the IMU test build (RAW_DATA)
+## Only while a display asks for it (0x24)
 
 | ID | Message | From | To | Every | Contents |
 |:--:|---------|------|----|-------|----------|
-| `0x024` | Compass calibration to the IMU (IMU test build) | Round backup EFIS | IMU / AHRS module | — | `command` byte 0, uint8<br/>`index` byte 1, uint8<br/>`key` bytes 2-3, uint16<br/>`number` bytes 4-7, float32 |
-| `0x084` | Gyro readings (IMU test build) | IMU / AHRS module | Round backup EFIS | 10 ms | `gyro_x` bytes 0-1, int16, deg/s (raw × 0.01)<br/>`gyro_y` bytes 2-3, int16, deg/s (raw × 0.01)<br/>`gyro_z` bytes 4-5, int16, deg/s (raw × 0.01)<br/>`sample_time` bytes 6-7, uint16, s (raw × 6.4e-05) |
-| `0x085` | Accelerometer readings (IMU test build) | IMU / AHRS module | Round backup EFIS | 10 ms | `accel_x` bytes 0-1, int16, m/s2 (raw × 0.002)<br/>`accel_y` bytes 2-3, int16, m/s2 (raw × 0.002)<br/>`accel_z` bytes 4-5, int16, m/s2 (raw × 0.002)<br/>`sample_number` bytes 6-7, uint16 |
-| `0x086` | Magnetometer readings (IMU test build) | IMU / AHRS module | Round backup EFIS | 50 ms | `mag_x` bytes 0-1, int16, uT (raw × 0.01)<br/>`mag_y` bytes 2-3, int16, uT (raw × 0.01)<br/>`mag_z` bytes 4-5, int16, uT (raw × 0.01)<br/>`sample_number` bytes 6-7, uint16 |
-| `0x087` | Magnetometer readings without calibration (IMU test build) | IMU / AHRS module | Round backup EFIS | 50 ms | `mag_x` bytes 0-1, int16, uT (raw × 0.01)<br/>`mag_y` bytes 2-3, int16, uT (raw × 0.01)<br/>`mag_z` bytes 4-5, int16, uT (raw × 0.01)<br/>`sample_number` bytes 6-7, uint16 |
-| `0x088` | Compass calibration in use, and answers to 0x24 (IMU test build) | IMU / AHRS module | Round backup EFIS | 1 s | `command` byte 0, uint8<br/>`result` byte 1, uint8<br/>`in_use` byte 2, uint8<br/>`stored` byte 3, uint8<br/>`crc` bytes 4-5, uint16 |
+| `0x024` | Compass calibration to the IMU, and asking for its extra data | Round backup EFIS | IMU / AHRS module | — | `command` byte 0, uint8<br/>`index` byte 1, uint8<br/>`key` bytes 2-3, uint16<br/>`part` bytes 4-7, bytes |
+| `0x084` | Gyro readings | IMU / AHRS module | Round backup EFIS | 10 ms | `gyro_x` bytes 0-1, int16, deg/s (raw × 0.01)<br/>`gyro_y` bytes 2-3, int16, deg/s (raw × 0.01)<br/>`gyro_z` bytes 4-5, int16, deg/s (raw × 0.01)<br/>`sample_time` bytes 6-7, uint16, s (raw × 6.4e-05) |
+| `0x085` | Accelerometer readings | IMU / AHRS module | Round backup EFIS | 10 ms | `accel_x` bytes 0-1, int16, m/s2 (raw × 0.002)<br/>`accel_y` bytes 2-3, int16, m/s2 (raw × 0.002)<br/>`accel_z` bytes 4-5, int16, m/s2 (raw × 0.002)<br/>`sample_number` bytes 6-7, uint16 |
+| `0x086` | Magnetometer readings | IMU / AHRS module | Round backup EFIS | 50 ms | `mag_x` bytes 0-1, int16, uT (raw × 0.01)<br/>`mag_y` bytes 2-3, int16, uT (raw × 0.01)<br/>`mag_z` bytes 4-5, int16, uT (raw × 0.01)<br/>`sample_number` bytes 6-7, uint16 |
+| `0x087` | Magnetometer readings without calibration | IMU / AHRS module | Round backup EFIS | 50 ms | `mag_x` bytes 0-1, int16, uT (raw × 0.01)<br/>`mag_y` bytes 2-3, int16, uT (raw × 0.01)<br/>`mag_z` bytes 4-5, int16, uT (raw × 0.01)<br/>`sample_number` bytes 6-7, uint16 |
+| `0x088` | Compass calibration in use, and answers to 0x24 | IMU / AHRS module | Round backup EFIS | 1 s | `command` byte 0, uint8<br/>`result` byte 1, uint8<br/>`in_use` byte 2, uint8<br/>`stored` byte 3, uint8<br/>`crc` bytes 4-5, uint16<br/>`sending` byte 6, uint8 |
 
 ## Planned or reserved, not sent
 

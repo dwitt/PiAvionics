@@ -117,7 +117,6 @@ Two independent loggers, so one failure mode does not lose everything. The tail 
     - First: check the mounting spot before drilling (live field readings while the controls are moved and the electrics switched; needs a small screen). Then tumble outdoors, away from the airplane, fully assembled with its own plug.
     - To build: an airplane mode on the round display's compass page, eight stops, that works out the airplane's part and saves it in the IMU with the tumble calibration. The turn test already measures the error, but does not correct it.
     - Doing it: level ground away from hangars, vehicles and concrete with steel in it; canopy closed, radios on, engine running or at least a few headings checked that way; start on one known direction (a compass rose), which also shows whether the IMU is mounted slightly turned.
-    - Before flight: the normal build of the IMU (not RAW_DATA), which uses the saved calibration but takes no commands.
 
 ## Dropped
 

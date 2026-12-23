@@ -2,9 +2,9 @@
 
 > **Generated file. Do not edit.** Edit `Protocol/can_messages.yaml` and run `Protocol/.venv/bin/python Protocol/generate_can_docs.py`.
 
-Version 0.3.9 · reviewed 2026-12-23
+Version 0.4.0 · reviewed 2026-12-23
 
-Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares the QNH with the AIR module and the other displays, and sends its own heartbeat (0x700). The only command to a module is the compass calibration from the round EFIS to a test build of the IMU (0x24); there is no general way to address a module yet (see ISSUES.md issue 9).
+Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares the QNH with the AIR module and the other displays, and sends its own heartbeat (0x700). The only command to a module is the 0x24 from the round EFIS to the IMU: compass calibrations, and asking for its extra data; there is no general way to address a module yet (see ISSUES.md issue 9).
 
 ## Bus at a glance
 
@@ -106,7 +106,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 
 ### 0x024 COMPASS_COMMAND
 
-**Compass calibration to the IMU (IMU test build)**
+**Compass calibration to the IMU, and asking for its extra data**
 
 | | |
 |---|---|
@@ -118,20 +118,22 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 
 | Bytes | Field | Type | Unit | Description |
 |:-----:|-------|------|------|-------------|
-| 0 | `command` | uint8 |  | 1 = one number of a calibration, 2 = save the ten numbers and use them, 3 = choose which calibration to use |
-| 1 | `index` | uint8 |  | Command 1: which number, 0 to 9. Command 3: 0 = none, 1 = old (MotionCal), 2 = new |
-| 2-3 | `key` | uint16 |  | Command 2: CRC-16 (0xA001, from 0xFFFF) of the ten numbers. Command 3: 0xCA1B |
-| 4-7 | `number` | float32 |  | Command 1: the number |
+| 0 | `command` | uint8 |  | 1 = one part of a calibration, 2 = save the twelve parts in a slot and use it, 3 = choose which slot to use, 4 = keep sending extra data |
+| 1 | `index` | uint8 |  | Command 1: which part, 0 to 11. Command 2: slot 1 or 2. Command 3: 0 = none, 1 = slot 1, 2 = slot 2. Command 4: bit 0 = compass (0x86, 0x87, 0x88), bit 1 = motion (0x84, 0x85) |
+| 2-3 | `key` | uint16 |  | Command 2: CRC-16 (0xA001, from 0xFFFF) of the twelve parts, 48 bytes. Commands 3 and 4: 0xCA1B |
+| 4-7 | `part` | bytes |  | Command 1: the part |
 
 **Byte layout**
 
 | Byte | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
 |------|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
-| Field | `command` | `index` | `key` (1/2) | `key` (2/2) | `number` (1/4) | `number` (2/4) | `number` (3/4) | `number` (4/4) |
+| Field | `command` | `index` | `key` (1/2) | `key` (2/2) | `part` (1/4) | `part` (2/4) | `part` (3/4) | `part` (4/4) |
 
 **Notes**
 
-- Only an IMU_AHRS built with RAW_DATA (1.0.24-RAW onward) listens to it; the normal build uses what was stored. The numbers are the centre X, Y, Z (uT), the matrix xx, yy, zz, xy, xz, yz, and the field strength (uT); calibrated = matrix x (reading - centre). The IMU answers commands 2 and 3 with 0x88. The MotionCal calibration in the EEPROM is never overwritten (Sensors/Libraries/CompassStore).
+- Parts 0 to 9 are numbers (float32): the centre X, Y, Z (uT), the matrix xx, yy, zz, xy, xz, yz, and the field strength (uT); calibrated = matrix x (reading - centre). Part 10 is when it was made: year - 2000, month, day, hour (UTC, one byte each, all 0 if not known). Part 11 is the fit in 0.1 % (1 to 254), then three zeros.
+- The IMU answers commands 2 and 3 with 0x88. It refuses them above 30 kt airspeed (0x28) or ground speed (0x64), and refuses to save in the slot that is in use: a new calibration goes in the other one. Without any speed it allows them.
+- Command 4 is sent once a second for as long as the data is wanted. A group stops 3 s after it was last asked for. The IMU starts with none and never stores this. IMU_AHRS 1.0.25 onward (1.0.24-RAW took ten numbers, commands 1 to 3 with other meanings, and sent the extra data all the time). Sensors/Libraries/CompassStore.
 
 ### 0x028 AIR_DATA
 
@@ -815,7 +817,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 
 ### 0x084 RAW_GYRO
 
-**Gyro readings (IMU test build)**
+**Gyro readings**
 
 | | |
 |---|---|
@@ -840,11 +842,11 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 
 **Notes**
 
-- Only from an IMU_AHRS built with RAW_DATA (1.0.20-RAW), a test build. Sent every filter update, to be recorded on the round backup EFIS's SD card (CAN_LOGGER) and used to try other attitude filters.
+- Only while a display asks for the motion group (0x24, command 4; IMU_AHRS 1.0.25 onward). Sent every filter update, for the turn test on the round EFIS, or to be recorded on its SD card (CAN_LOGGER) and used to try other attitude filters.
 
 ### 0x085 RAW_ACCEL
 
-**Accelerometer readings (IMU test build)**
+**Accelerometer readings**
 
 | | |
 |---|---|
@@ -873,7 +875,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 
 ### 0x086 RAW_MAG
 
-**Magnetometer readings (IMU test build)**
+**Magnetometer readings**
 
 | | |
 |---|---|
@@ -898,11 +900,11 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 
 **Notes**
 
-- See 0x84. With every 5th sample, and only while the magnetometer works.
+- Only while a display asks for the compass group (0x24, command 4). With every 5th sample, and only while the magnetometer works.
 
 ### 0x087 CLEAN_MAG
 
-**Magnetometer readings without calibration (IMU test build)**
+**Magnetometer readings without calibration**
 
 | | |
 |---|---|
@@ -927,11 +929,11 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 
 **Notes**
 
-- The same reading as 0x86 (sent just before it), as the sensor gave it. The round EFIS's compass page makes a new calibration from these, so it is never made on top of an old one. IMU_AHRS 1.0.24-RAW onward.
+- The same reading as 0x86 (sent just before it), as the sensor gave it. The round EFIS's compass page makes a new calibration from these, so it is never made on top of an old one.
 
 ### 0x088 COMPASS_ANSWER
 
-**Compass calibration in use, and answers to 0x24 (IMU test build)**
+**Compass calibration in use, and answers to 0x24**
 
 | | |
 |---|---|
@@ -943,22 +945,24 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 
 | Bytes | Field | Type | Unit | Description |
 |:-----:|-------|------|------|-------------|
-| 0 | `command` | uint8 |  | The command answered (0x24 byte 0); 0 = the status sent every second |
-| 1 | `result` | uint8 |  | 0 = done, 1 = numbers missing or CRC wrong, 2 = not a sensible calibration, 3 = could not be stored, 4 = there is no such calibration |
-| 2 | `in_use` | uint8 |  | 0 = none, 1 = old (MotionCal), 2 = new (from the round EFIS) |
-| 3 | `stored` | uint8 |  | Bit 0 = there is an old one, bit 1 = there is a new one |
-| 4-5 | `crc` | uint16 |  | CRC of the new one's ten numbers, 0 if there is none |
-| 6-7 | `reserved` | uint8 |  |  |
+| 0 | `command` | uint8 |  | The command answered (0x24 byte 0); 0 = status; 5 and 6 = what is in slot 1 and slot 2 (see the notes) |
+| 1 | `result` | uint8 |  | 0 = done, 1 = parts missing or CRC wrong, 2 = not a sensible calibration, 3 = could not be stored, 4 = nothing in that slot, 5 = not while moving, 6 = that slot is in use |
+| 2 | `in_use` | uint8 |  | 0 = none, 1 = slot 1, 2 = slot 2 |
+| 3 | `stored` | uint8 |  | Bit 0 = there is a calibration in slot 1, bit 1 = in slot 2 |
+| 4-5 | `crc` | uint16 |  | CRC of the calibration in use, as in the save; 0 if none is used |
+| 6 | `sending` | uint8 |  | The groups of extra data being sent, bits as in 0x24 command 4 |
+| 7 | `reserved` | uint8 |  |  |
 
 **Byte layout**
 
 | Byte | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
 |------|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
-| Field | `command` | `result` | `in_use` | `stored` | `crc` (1/2) | `crc` (2/2) | `reserved` (1/2) | `reserved` (2/2) |
+| Field | `command` | `result` | `in_use` | `stored` | `crc` (1/2) | `crc` (2/2) | `sending` | `reserved` |
 
 **Notes**
 
-- See 0x24.
+- The status and both slots are sent every second while a display asks for the compass group (0x24, command 4); an answer to a save or a choice is always sent.
+- With command 5 or 6: byte 1 year - 2000, 2 month, 3 day, 4 hour (UTC; all 0 = not known), 5 the fit in 0.1 % (0 = not known, 255 = made with MotionCal), 6-7 the number of the calibration (1 for the first, one more with every save). All 0 = the slot is empty.
 
 ### 0x460 SPEEDS_LIMITS
 
