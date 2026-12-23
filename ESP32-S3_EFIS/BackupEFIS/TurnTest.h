@@ -16,7 +16,8 @@
  * The compass's error at each stop is its heading less the gyro's. North
  * itself is not known, so only the differences between the directions count:
  * the result is half the spread of the errors (+/- so many degrees). It is
- * worked out for the readings as they are now and with the ball's correction.
+ * worked out for the compass as the IMU uses it now, and for its readings
+ * without any calibration with the ball's correction (new).
  *
  * Readings are in the sensor's axes: X forward, Y left, Z up.
  *****************************************************************************/
@@ -106,12 +107,13 @@ public:
 			if (stillFor >= STILL_TIME + MEASURE_TIME) finishStop();
 		} else if (stillFor >= STILL_TIME && (stops == 0 || (fabsf(turn) >= TURN_MIN && fabsf(turn) <= TURN_MAX))) {
 			state = TURN_MEASURING;
-			gyroSum = accelSum = magSum = { 0, 0, 0 };
-			gyroCount = accelCount = magCount = 0;
+			gyroSum = accelSum = nowSum = cleanSum = { 0, 0, 0 };
+			gyroCount = accelCount = nowCount = cleanCount = 0;
 		}
 	}
 	void accel(MagVector a) { if (state == TURN_MEASURING) { accelSum = accelSum + a; accelCount++; } }
-	void mag(MagVector m) { if (state == TURN_MEASURING) { magSum = magSum + m; magCount++; } }
+	void magNow(MagVector m) { if (state == TURN_MEASURING) { nowSum = nowSum + m; nowCount++; } }			// as the IMU uses it
+	void magClean(MagVector m) { if (state == TURN_MEASURING) { cleanSum = cleanSum + m; cleanCount++; } }	// with no calibration
 
 	float secondsLeft() const { return fmaxf(STILL_TIME + MEASURE_TIME - stillFor, 0); }
 	// The angle from the start, + to the right
@@ -136,8 +138,8 @@ private:
 	MagVector centre;
 	float correct[3][3];
 	MagVector reference, up, gyroZero;
-	MagVector gyroSum, accelSum, magSum;
-	int gyroCount, accelCount, magCount;
+	MagVector gyroSum, accelSum, nowSum, cleanSum;
+	int gyroCount, accelCount, nowCount, cleanCount;
 	float headingNow[TURN_STOPS], headingNew[TURN_STOPS], strength[TURN_STOPS];
 	float tooFast;					// s since the last stop
 	float stillFor, low[3], high[3];
@@ -166,15 +168,15 @@ private:
 	}
 
 	void finishStop() {
-		if (accelCount == 0 || magCount == 0) return fail(PROBLEM_LOST);
-		MagVector a = unit(accelSum), m = magSum * (1.0f / magCount), c = m - centre;
+		if (accelCount == 0 || nowCount == 0 || cleanCount == 0) return fail(PROBLEM_LOST);
+		MagVector a = unit(accelSum), c = cleanSum * (1.0f / cleanCount) - centre;
 		if (a.z < cosf(TILT_MAX / 57.29578f)) return fail(PROBLEM_TILTED);
 		MagVector n = { correct[0][0] * c.x + correct[0][1] * c.y + correct[0][2] * c.z,
 			correct[1][0] * c.x + correct[1][1] * c.y + correct[1][2] * c.z,
 			correct[2][0] * c.x + correct[2][1] * c.y + correct[2][2] * c.z };
 		if (stops > 0) total += turn;
 		stopAngle[stops] = total;
-		headingNow[stops] = headingFrom(m, a);
+		headingNow[stops] = headingFrom(nowSum, a);
 		headingNew[stops] = headingFrom(n, a);
 		strength[stops] = length(n);
 		// from here on: the nose at this stop, and the gyro's zero here

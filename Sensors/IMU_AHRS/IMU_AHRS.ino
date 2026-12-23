@@ -38,6 +38,7 @@
 // board
 //----------------------------------------------------------------------------
 #include <Sensor_Calibration.h>
+#include "src/CompassStore/CompassStore.h"	// the compass calibration made on the round display, and which one is used
 
 //----------------------------------------------------------------------------
 // The attitude filter: ours, or (OLD_FILTER) the Adafruit NXP filter used up to
@@ -63,13 +64,16 @@
 /*****************************************************************************
  * Firmware version - increment the patch number on every change
  *****************************************************************************/
-#define VERSION "1.0.23"
+#define VERSION "1.0.24"
 
 /*****************************************************************************
  * RAW_DATA: a test build that also sends the sensor readings the filter gets
- * (calibrated) on the CAN bus, 0x84 to 0x86, every filter update, to record a
+ * (calibrated, and the magnetometer also without any calibration) on the CAN
+ * bus, 0x84 to 0x87, every filter update, to record a
  * drive or flight and run other filters on it later. Off for normal use. The
- * filter and the normal messages are the same. The build calls itself
+ * filter and the normal messages are the same. Only this build takes a compass
+ * calibration from the round display (0x24, answered with 0x88); the normal one
+ * uses what was stored and cannot be changed in flight. The build calls itself
  * v<version>-RAW on USB (-OLD with OLD_FILTER). Turn it on here or with
  *    --build-property "compiler.cpp.extra_flags=-DRAW_DATA"
  *****************************************************************************/
@@ -219,6 +223,8 @@ static uint32_t rawLongestUpdate = 0;	// longest filter update with its sends, u
 static void filterReport(Print &out);
 #endif
 
+static void compassReport(Print &out);
+
 static void canReport(Print &out) {
   printHealth(out, "ISM330DHCX accel/gyro", ismHealth);
   printHealth(out, "LIS3MDL magnetometer", magHealth);
@@ -228,7 +234,7 @@ static void canReport(Print &out) {
   out.print(", stray USB bytes '"); out.print(strayChars); out.println("'");
   #endif
   #if defined(RAW_DATA)
-  out.print("TEST BUILD: raw data on CAN 0x84-0x86, sample "); out.print(rawSample);
+  out.print("TEST BUILD: raw data on CAN 0x84-0x87, sample "); out.print(rawSample);
   out.print(", send failures "); out.print(rawSendFailures);
   out.print(", longest update "); out.print(rawLongestUpdate); out.println(" us");
   rawLongestUpdate = 0;
@@ -238,6 +244,7 @@ static void canReport(Print &out) {
   #else
   filterReport(out);
   #endif
+  compassReport(out);
   if (!canUp) { out.println("CAN not running"); return; }
   out.print("CAN tx: ");
   out.print(can.txDown() ? "DOWN (no acknowledge)" : "ok");
@@ -285,6 +292,10 @@ StatusLED led;
 #define CAN_RAW_GYRO_MSG_ID		0x84	// X, Y, Z in 0.01 deg/s, then the time of the sample (64 us steps)
 #define CAN_RAW_ACCEL_MSG_ID	0x85	// X, Y, Z in 0.002 m/s^2, then the sample number
 #define CAN_RAW_MAG_MSG_ID		0x86	// X, Y, Z in 0.01 uT, then the number of the sample it belongs to
+#define CAN_CLEAN_MAG_MSG_ID	0x87	// the same reading with no calibration at all, to make a new one from
+#define CAN_COMPASS_ANSWER_ID	0x88	// which calibration is used, and the answer to a command
+#define CAN_COMPASS_COMMAND_ID	0x24	// from the round display: a new calibration, or which one to use
+#define COMPASS_STATUS_PERIOD	1000	// milliseconds
 #define RAW_MAG_EVERY			5		// the magnetometer with every 5th sample
 #endif
 
@@ -311,6 +322,27 @@ StatusLED led;
 #define EEPROM_I2C_ADDRESS	(0X50)
 
 Sensor_Calibration_EEPROM cal(EEPROM_I2C_ADDRESS, &Wire);	// Wire speed set at end of setup
+
+// The new compass calibration and the choice (CompassStore) are in the same EEPROM, at other addresses
+static Adafruit_EEPROM_I2C compassMemory;
+static CompassStore<Adafruit_EEPROM_I2C> compassStore(compassMemory);
+static float magClean[3];				// the last magnetometer reading with no calibration, uT
+
+static void compassReport(Print &out) {
+	static const char *const names[] = {"OFF", "OLD (MotionCal)", "NEW (round display)"};
+	out.print("Compass calibration in use: "); out.println(names[compassStore.inUse()]);
+	out.print("  old:"); if (!compassStore.haveOld()) out.print(" none");
+	else {
+		for (int i = 0; i < 3; i++) { out.print(' '); out.print(cal.mag_hardiron[i], 3); }
+		out.print(" /"); for (int i = 0; i < 9; i++) { out.print(' '); out.print(cal.mag_softiron[i], 4); }
+	}
+	out.println();
+	out.print("  new:"); if (!compassStore.haveNew()) out.print(" none");
+	else for (int i = 0; i < COMPASS_NUMBERS; i++) { out.print(' '); out.print(compassStore.numbers()[i], 4); }
+	out.println();
+	out.print("  last reading, no calibration (uT):"); for (int i = 0; i < 3; i++) { out.print(' '); out.print(magClean[i], 1); }
+	out.println();
+}
 
 //----------------------------------------------------------------------------
 // Create Adafruit Sensor object pointers
@@ -378,9 +410,38 @@ static bool resyncTurnRate = false;		// the AHRS was restarted: skip the jump in
 static float airspeed = NAN, groundSpeed = NAN;
 static uint32_t airspeedMs = 0, groundSpeedMs = 0;		// when they came in
 
+#if defined(RAW_DATA)
+static void sendCompassAnswer(bool status) {
+	uint8_t frame[8];
+	compassStore.answer(frame, status);
+	can.beginPacket(CAN_COMPASS_ANSWER_ID);
+	can.write(frame, 8);
+	can.endPacket();
+}
+
+// A command from the round display's compass page. When the compass changed, the filter starts over: otherwise the
+// heading would creep to the new one for a minute.
+static void compassCommand() {
+	uint8_t b[8];
+	for (int i = 0; i < 8; i++) b[i] = can.read();
+	bool changed;
+	const bool answer = compassStore.command(b, changed);
+	if (changed) {
+		filterStart();
+		filterUpdates = 0;
+		calibrationLoaded = compassStore.inUse() != COMPASS_OFF;
+		publishHealth();
+	}
+	if (answer) sendCompassAnswer(false);
+}
+#endif
+
 static void receiveSpeed() {
 	while (can.parsePacket()) {
 		const long id = can.packetId();
+		#if defined(RAW_DATA)
+		if (id == CAN_COMPASS_COMMAND_ID && !can.packetExtended() && can.available() == 8) { compassCommand(); continue; }
+		#endif
 		if ((id != CAN_AIR_MSG_ID && id != CAN_GPS_SPEED_MSG_ID) || can.packetExtended() || can.available() < 2) continue;
 		const uint8_t low = can.read(), high = can.read();
 		const int16_t knots = (int16_t)(low | (high << 8));
@@ -560,6 +621,7 @@ static void sendRaw(uint16_t id, float x, float y, float z, float perUnit, uint1
 //   !z  reset the ISM330DHCX chip (like a power loss: it then returns zeros)
 //   !x  reset the LIS3MDL chip (it then stops updating its data)
 //   !h  hang the main loop (the watchdog should restart the module)
+//   !e  print the first 512 bytes of the EEPROM (both compass calibrations), to keep a copy
 // While a read failure is injected the sensor is not re-initialised either.
 //----------------------------------------------------------------------------
 #if FAULT_INJECT
@@ -581,6 +643,13 @@ static void faultCommand(char c) {
 		case 'z': ism330dhcx.reset(); break;
 		case 'x': lis3mdl.reset(); break;
 		case 'h': while (true) {}
+		case 'e':
+			for (int i = 0; i < 512; i++) {
+				if (i % 16 == 0) { rp2040.wdt_reset(); Serial.printf("\nEEPROM %03X:", i); }
+				Serial.printf(" %02X", compassMemory.read(i));
+			}
+			Serial.println();
+			break;
 	}
 }
 #endif
@@ -696,13 +765,17 @@ void setup() {
 		led.postCode(POST_EEPROM);  // never returns
 	}
 
-	if (cal.loadCalibration()) {
+	const bool old_loaded = cal.loadCalibration();		// MotionCal: compass, gyro and accelerometer
+	if (old_loaded) {
 		moduleInfo.log("Calibration loaded");
-		hbSensors |= HB_CALIBRATION;
-		calibrationLoaded = true;
 	} else {
 		moduleInfo.log("**WARNING** No calibration loaded/found");
 	}
+	compassMemory.begin(EEPROM_I2C_ADDRESS, &Wire);
+	compassStore.load(old_loaded);
+	calibrationLoaded = compassStore.inUse() != COMPASS_OFF;
+	if (calibrationLoaded) hbSensors |= HB_CALIBRATION;
+	else moduleInfo.log("**WARNING** The compass runs without a calibration");
 
 	cal.printSavedCalibration();
 
@@ -963,10 +1036,14 @@ void loop() {
 	static float magField[3];			// the field given to the filter, uT
 	static bool haveMag = false;
 	if (magOk) {
-		cal.calibrate(mag);
+		magClean[0] = mag.magnetic.x;
+		magClean[1] = mag.magnetic.y;
+		magClean[2] = mag.magnetic.z;
+		if (compassStore.inUse() == COMPASS_OLD) cal.calibrate(mag);
 		magField[0] = mag.magnetic.x;
 		magField[1] = mag.magnetic.y;
 		magField[2] = mag.magnetic.z;
+		if (compassStore.inUse() == COMPASS_NEW) compassStore.apply(magField);
 		haveMag = true;
 	}
 	cal.calibrate(accel);
@@ -1097,7 +1174,15 @@ void loop() {
 	sendRaw(CAN_RAW_ACCEL_MSG_ID, accel.acceleration.x, accel.acceleration.y, accel.acceleration.z, 500.0f, rawSample);
 	if (rawSample % RAW_MAG_EVERY == 0 && magOk && magHealth.valid()) {
 		sendRaw(CAN_RAW_MAG_MSG_ID, magField[0], magField[1], magField[2], 100.0f, rawSample);
+		sendRaw(CAN_CLEAN_MAG_MSG_ID, magClean[0], magClean[1], magClean[2], 100.0f, rawSample);
 	}
+	#if !defined(OLD_FILTER)
+	static uint32_t compassStatusTime = 0;
+	if (millis() - compassStatusTime >= COMPASS_STATUS_PERIOD) {
+		compassStatusTime = millis();
+		sendCompassAnswer(true);
+	}
+	#endif
 	uint32_t rawTook = micros() - sampleTime;
 	if (rawTook > rawLongestUpdate) rawLongestUpdate = rawTook;
 	#endif

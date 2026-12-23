@@ -12,7 +12,10 @@
  * each needs PATCH_NEEDED readings. Every reading kept goes into the sums for
  * two fits, a sphere (needs less of the ball) and an ellipsoid (once half of
  * it is covered). Patches are counted from the fitted centre, so a sensor
- * that is a long way off centre still fills them properly.
+ * that is a long way off centre still fills them properly. The ellipsoid's
+ * sums are kept about a point near the centre (base): its equation breaks
+ * down when zero lies on its surface, and readings with no calibration can be
+ * that far off.
  *
  * Once there is an ellipsoid, a reading far off it is not kept: the IMU was
  * near something magnetic just then (put down on a desk that read 81 uT
@@ -44,6 +47,7 @@
 #define MAG_ENOUGH			(MAG_PATCHES * 9 / 10)
 #define FIELD_MIN			20.0f	// uT: a fit must be about the size of the Earth's field (25 to 65).
 #define FIELD_MAX			90.0f	//   Sitting still, the noise alone looks like a tiny ball
+#define BASE_MOVES			10.0f	// uT: the ellipsoid's sums are made again when the sphere's centre is this far from base
 #define FIT_SCALE			0.02	// readings are divided by 50 uT in the sums, so they stay near 1
 
 struct MagVector { float x, y, z; };
@@ -93,7 +97,7 @@ public:
 		memset(count, 0, sizeof(count));
 		memset(sphereSums, 0, sizeof(sphereSums));
 		memset(ellipsoidSums, 0, sizeof(ellipsoidSums));
-		centre = counted = { 0, 0, 0 };
+		centre = counted = base = { 0, 0, 0 };
 		radius = 50;
 		fit = FIT_NONE;
 		fitError = NAN;
@@ -142,6 +146,10 @@ public:
 		double x = m.x * FIT_SCALE, y = m.y * FIT_SCALE, z = m.z * FIT_SCALE;
 		const double s[5] = { x, y, z, 1, x * x + y * y + z * z };
 		for (int i = 0; i < 4; i++) for (int j = 0; j < 5; j++) sphereSums[i][j] += s[i] * s[j];
+		addToEllipsoid(m);
+	}
+	void addToEllipsoid(MagVector m) {
+		double x = (m.x - base.x) * FIT_SCALE, y = (m.y - base.y) * FIT_SCALE, z = (m.z - base.z) * FIT_SCALE;
 		const double e[10] = { x * x, y * y, z * z, 2 * x * y, 2 * x * z, 2 * y * z, 2 * x, 2 * y, 2 * z, 1 };
 		for (int i = 0; i < 9; i++) for (int j = 0; j < 10; j++) ellipsoidSums[i][j] += e[i] * e[j];
 	}
@@ -157,10 +165,16 @@ public:
 		float spreadNow = spread();
 		fit = FIT_NONE;
 		fitError = NAN;
+		if (points >= 20 && spreadNow > SPHERE_MIN_SPREAD && fitSphere(newCentre)) {
+			fit = FIT_SPHERE;
+			if (length(newCentre - base) > BASE_MOVES) {
+				base = newCentre;
+				memset(ellipsoidSums, 0, sizeof(ellipsoidSums));
+				for (int i = 0; i < points; i++) addToEllipsoid(point[i]);
+			}
+		}
 		if (covered >= ELLIPSOID_MIN_PATCHES && spreadNow > ELLIPSOID_MIN_SPREAD && fitEllipsoid(newCentre)) {
 			fit = FIT_ELLIPSOID;
-		} else if (points >= 20 && spreadNow > SPHERE_MIN_SPREAD && fitSphere(newCentre)) {
-			fit = FIT_SPHERE;
 		}
 		// The patches count from the centre: count them again when it moves
 		if (fit != FIT_NONE) {
@@ -284,6 +298,7 @@ public:
 
 private:
 	MagVector counted = { 0, 0, 0 };				// the centre the patches were counted from
+	MagVector base = { 0, 0, 0 };					// uT, what the ellipsoid's sums are measured from
 	float shape[6];									// the ellipsoid round the centre: xx, yy, zz, xy, xz, yz
 	double sphereSums[4][5];						// least squares, with the right hand side last
 	double ellipsoidSums[9][10];
@@ -349,7 +364,7 @@ private:
 		if (size < 0) { size = -size; det = -det; for (int i = 0; i < 9; i++) s[i] = -s[i]; }
 		if (s[0] <= 0 || minor <= 0 || det <= 0) return false;
 		if (!fieldSize(sqrt(size) / pow(det, 1.0 / 6) / FIT_SCALE)) return false;
-		newCentre = { (float)(c[0] / FIT_SCALE), (float)(c[1] / FIT_SCALE), (float)(c[2] / FIT_SCALE) };
+		newCentre = base + MagVector{ (float)(c[0] / FIT_SCALE), (float)(c[1] / FIT_SCALE), (float)(c[2] / FIT_SCALE) };
 
 		for (int i = 0; i < 6; i++) shape[i] = (float)(s[i] / size);
 		return true;

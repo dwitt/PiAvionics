@@ -3,8 +3,10 @@
  *
  * The compass calibration page: shows which ways the IMU has been turned
  * while its magnetometer is recorded, so nothing is missed. The readings come
- * from an IMU_AHRS built with RAW_DATA (0x86, 20 a second); the page can only
+ * from an IMU_AHRS built with RAW_DATA (0x87, 20 a second); the page can only
  * be reached (a hold of the knob, after the engine pages) while they arrive.
+ * They have no calibration at all, so a new one is never made on top of an old
+ * one, whichever the IMU uses meanwhile.
  * The sums are in MagBall.h.
  *
  * The ball is every direction the Earth's field can come from, as seen by the
@@ -24,19 +26,23 @@
  *
  * FIT is how far the readings are from a true ellipsoid; a poor one means
  * something magnetic is near, or moving against the IMU. DONE needs
- * DONE_PERCENT of the patches and a fit that is not poor. The page only
- * guides and measures: nothing in the IMU is changed. The recording
+ * DONE_PERCENT of the patches and a fit that is not poor. The recording
  * (CAN_LOGGER) has every reading, whatever page is shown.
  *
- * The turn test (TurnTest.h), after DONE: a push starts it. The screen asks
+ * The turn test (TurnTest.h), after DONE. The screen asks
  * for the IMU to be set down and left still while it counts down, then for a
  * turn of about 90 degrees, four times, back to where it started. It then shows
  * the compass's error as it is NOW and with the ball's correction (NEW).
  *
- * The knob: a push after DONE starts the turn test, and leaves its result; a turn turns the ball to see the other side (it comes back after
- * a few seconds); a long press, let go, starts again from nothing (in the
- * turn test, only that); the hold
- * goes back to the EFIS. Readings count only while this page is shown.
+ * A push opens a menu (a turn moves, a push does it): the turn test; after it,
+ * SAVE, which sends the calibration to the IMU (CompassLink.h), to be stored
+ * and used from then on; and which calibration the IMU is to use: the NEW one,
+ * the OLD one (MotionCal, never overwritten) or NONE. CAL at the top of the
+ * ball says which it uses now.
+ *
+ * The knob on the ball: a turn turns it to see the other side (it comes back
+ * after a few seconds); a long press, let go, starts again from nothing (in
+ * the turn test, only that); the hold goes back to the EFIS. Readings count only while this page is shown.
  *****************************************************************************/
 
 #define BALL_RADIUS				138
@@ -66,10 +72,21 @@ static float viewTurn = 0;					// degrees, from the knob
 static uint32_t viewTurnTime = 0;
 static uint32_t disturbedTime = 0;			// when a reading was last left out
 static TurnTest turnTest;
+static CompassLink compassLink;				// to the IMU
 static uint32_t timeGyroReading = 0;
 static uint32_t restartTime = 0;			// when it was started again
 static int targetPatch = -1;
 static uint32_t targetTime = 0;
+
+// The menu. Its rows are worked out when it opens and when something changes.
+const uint16_t ID_COMPASS_COMMAND = 0x24;
+#define MENU_TIMEOUT_MS			30000	// untouched for this long: closed
+enum CompassMenuRow { ROW_SAVE, ROW_TURN_TEST, ROW_USE_NEW, ROW_USE_OLD, ROW_USE_NONE, ROW_BACK };
+#define MENU_ROWS_MAX			6
+static bool menuOpen = false;
+static CompassMenuRow menuRow[MENU_ROWS_MAX];
+static int menuRows = 0, menuSelected = 0;
+static uint32_t menuTime = 0;
 
 void compassSetup() {
 	magBall = (MagBall *)ps_malloc(sizeof(MagBall));
@@ -85,7 +102,14 @@ bool compassReadingsArriving() {
 	return magBall != NULL && fresh(timeMagReading, COMPASS_TIMEOUT_MS);
 }
 
-// A 0x86 frame (from handleCanFrame()): X, Y, Z in 0.01 uT
+// A 0x86 frame: the reading as the IMU uses it now, X, Y, Z in 0.01 uT
+void compassNowReading(const uint8_t *b) {
+	if (turnTest.state != TURN_OFF && int16At(b, 0) != NO_VALUE) {
+		turnTest.magNow({ int16At(b, 0) * 0.01f, int16At(b, 2) * 0.01f, int16At(b, 4) * 0.01f });
+	}
+}
+
+// A 0x87 frame (from handleCanFrame()): the same with no calibration
 void compassReading(const uint8_t *b) {
 	int16_t x = int16At(b, 0), y = int16At(b, 2), z = int16At(b, 4);
 	if (x == NO_VALUE || y == NO_VALUE || z == NO_VALUE) {
@@ -93,13 +117,18 @@ void compassReading(const uint8_t *b) {
 	}
 	timeMagReading = stampFor(true);
 	if (turnTest.state != TURN_OFF) {
-		turnTest.mag({ x * 0.01f, y * 0.01f, z * 0.01f });
+		turnTest.magClean({ x * 0.01f, y * 0.01f, z * 0.01f });
 	} else if (displayMode == MODE_COMPASS && magBall != NULL) {
 		magBall->add({ x * 0.01f, y * 0.01f, z * 0.01f });
 		if (magBall->disturbed) {
 			disturbedTime = millis();
 		}
 	}
+}
+
+// A 0x88 frame: which calibration the IMU uses, or its answer to a command
+void compassAnswer(const uint8_t *b) {
+	compassLink.heard(b, millis());
 }
 
 // A 0x84 frame: the gyro, X, Y, Z in 0.01 deg/s, and when it was read
@@ -135,12 +164,18 @@ bool ballDone() {
 // The turn test does not carry on while another page is shown
 void leaveCompassPage() {
 	turnTest.stop();
+	menuOpen = false;
+	compassLink.state = LINK_IDLE;
 }
 
 /*****************************************************************************
  * The knob on this page (from readKnob(), UserInput.ino)
  *****************************************************************************/
 void compassKnob(int event, int clicks) {
+	if (menuOpen) {
+		menuKnob(event, clicks);
+		return;
+	}
 	if (clicks != 0) {
 		viewTurn = fmodf(viewTurn + clicks * VIEW_TURN_PER_CLICK, 360.0f);
 		viewTurnTime = millis();
@@ -149,10 +184,8 @@ void compassKnob(int event, int clicks) {
 		return;
 	}
 	if (event == BUTTON_PUSH) {
-		if (turnTest.state == TURN_RESULT) {
-			turnTest.stop();						// back to the ball
-		} else if (turnTest.state == TURN_OFF && ballDone()) {
-			turnTest.begin(*magBall);
+		if (turnTest.state == TURN_RESULT || turnTest.state == TURN_OFF) {
+			openMenu();
 		}
 	} else if (event == BUTTON_LONG_RELEASE && turnTest.state != TURN_OFF) {
 		turnTest.begin(*magBall);					// the turns again, with the same ball
@@ -166,6 +199,135 @@ void compassKnob(int event, int clicks) {
 		Serial.printf("%.1f s: compass page started again\n", millis() / 1000.0);
 #endif
 	}
+}
+
+/*****************************************************************************
+ * The menu
+ *****************************************************************************/
+bool newIsSure() {
+	return turnTest.steady() && turnTest.goodSpot();
+}
+bool newIsBetter() {
+	return turnTest.spreadNew < turnTest.spreadNow - 1;
+}
+
+void fillMenu() {
+	bool known = compassLink.known(millis());
+	menuRows = 0;
+	if (turnTest.state == TURN_RESULT && known) menuRow[menuRows++] = ROW_SAVE;
+	if (ballDone()) menuRow[menuRows++] = ROW_TURN_TEST;
+	if (known && compassLink.haveNew) menuRow[menuRows++] = ROW_USE_NEW;
+	if (known && compassLink.haveOld) menuRow[menuRows++] = ROW_USE_OLD;
+	if (known) menuRow[menuRows++] = ROW_USE_NONE;
+	menuRow[menuRows++] = ROW_BACK;
+	menuSelected = min(menuSelected, menuRows - 1);
+}
+
+void openMenu() {
+	menuOpen = true;
+	menuTime = millis();
+	if (compassLink.state != LINK_BUSY) {
+		compassLink.state = LINK_IDLE;					// no message from the last time
+	}
+	menuSelected = 0;
+	fillMenu();
+	// BACK first, unless there is something to go on with
+	if (menuRow[0] != ROW_SAVE && menuRow[0] != ROW_TURN_TEST) {
+		menuSelected = menuRows - 1;
+	}
+}
+
+void menuKnob(int event, int clicks) {
+	if (clicks != 0 || event != BUTTON_NONE) {
+		menuTime = millis();
+	}
+	if (compassLink.state == LINK_BUSY) {
+		return;											// wait for the IMU
+	}
+	menuSelected = constrain(menuSelected + clicks, 0, menuRows - 1);
+	if (event != BUTTON_PUSH) {
+		return;
+	}
+	switch (menuRow[menuSelected]) {
+		case ROW_SAVE:      compassLink.save(*magBall); break;
+		case ROW_USE_NEW:   compassLink.choose(CAL_NEW); break;
+		case ROW_USE_OLD:   compassLink.choose(CAL_OLD); break;
+		case ROW_USE_NONE:  compassLink.choose(CAL_OFF); break;
+		case ROW_TURN_TEST: menuOpen = false; turnTest.begin(*magBall); break;
+		case ROW_BACK:      menuOpen = false; turnTest.stop(); break;
+	}
+}
+
+// Send what is waiting for the IMU, one frame at a time. Called once a frame.
+void serviceCompassLink() {
+	uint8_t frame[8];
+	if (compassLink.next(frame, millis())) {
+		canSend(ID_COMPASS_COMMAND, frame);
+	}
+	static LinkState shown = LINK_IDLE;
+	if (compassLink.state != shown) {
+		shown = compassLink.state;
+		// saved: the turn test is next, to see that it worked
+		if (shown == LINK_DONE && compassLink.saving && menuOpen) {
+			turnTest.stop();
+			menuSelected = 0;
+		}
+#ifdef DEBUG
+		const char *const names[] = { "idle", "sending", "done", "FAILED" };
+		Serial.printf("%.1f s: compass calibration to the IMU: %s (%s %d, problem %d)\n", millis() / 1000.0, names[shown],
+			compassLink.saving ? "save" : "use", compassLink.wanted, compassLink.problem);
+#endif
+	}
+}
+
+void drawCompassMenu() {
+	uint16_t white = rgb565(LINE_COLOUR), grey = rgb565(TAPE_TEXT_COLOUR), cyan = rgb565(SETTING_COLOUR);
+	uint16_t green = rgb565(STANDARD_RATE_COLOUR), amber = rgb565(CAUTION_COLOUR);
+	fillMenu();
+	bool known = compassLink.known(millis());
+	textMidAt(&FreeSans12pt7b, CENTRE_X, 60, "COMPASS CALIBRATION", white);
+	const int spacing = 42, top = 226 - (menuRows - 1) * spacing / 2;
+	for (int i = 0; i < menuRows; i++) {
+		const char *text = "BACK TO THE BALL";
+		int use = -1;									// the calibration this row is about
+		switch (menuRow[i]) {
+			case ROW_SAVE:      text = newIsSure() && newIsBetter() ? "SAVE THE NEW ONE" : "SAVE IT ANYWAY"; break;
+			case ROW_TURN_TEST: text = turnTest.state == TURN_RESULT ? "TURN TEST AGAIN" : "TURN TEST"; break;
+			case ROW_USE_NEW:   text = "USE NEW"; use = CAL_NEW; break;
+			case ROW_USE_OLD:   text = "USE OLD"; use = CAL_OLD; break;
+			case ROW_USE_NONE:  text = "USE NONE"; use = CAL_OFF; break;
+			default: break;
+		}
+		int y = top + i * spacing;
+		textMidAt(&FreeSans12pt7b, CENTRE_X, y, text, white);
+		if (use == compassLink.inUse && known) {
+			canvas->fillCircle(CENTRE_X - 84, y, 6, green);
+		}
+		if (i == menuSelected) {
+			canvas->drawRect(CENTRE_X - 135, y - 18, 270, 36, cyan);
+			canvas->drawRect(CENTRE_X - 134, y - 17, 268, 34, cyan);
+		}
+	}
+
+	const char *small = "THE GREEN DOT IS THE ONE IN USE", *big = "";
+	uint16_t bigColour = green;
+	if (compassLink.state == LINK_BUSY) {
+		small = "";
+		big = compassLink.saving ? "SAVING..." : "ASKING THE IMU...";
+		bigColour = white;
+	} else if (compassLink.state == LINK_DONE) {
+		small = compassLink.saving ? "TURN TEST AGAIN TO CHECK IT" : small;
+		big = compassLink.saving ? "SAVED AND IN USE" : "CHANGED";
+	} else if (compassLink.state == LINK_FAILED) {
+		small = compassLink.problem == 0 ? "NO ANSWER FROM THE IMU" : compassLink.problem == 2 ? "THE IMU DID NOT ACCEPT IT"
+			: compassLink.problem == 3 ? "THE IMU COULD NOT STORE IT" : "THE IMU DOES NOT HAVE IT";
+		big = "NOT DONE";
+		bigColour = amber;
+	} else if (!known) {
+		small = "NO WORD FROM THE IMU";
+	}
+	textMidAt(&FreeSans7pt7b, CENTRE_X, 392, small, grey);
+	textMidAt(&FreeSansBold12pt7b, CENTRE_X, 420, big, bigColour);
 }
 
 /*****************************************************************************
@@ -225,6 +387,14 @@ void drawCompassPage() {
 	}
 	if (magBall == NULL) {
 		textMidAt(&FreeSans12pt7b, CENTRE_X, CENTRE_Y, "NO MEMORY", rgb565(WARNING_COLOUR));
+		return;
+	}
+	serviceCompassLink();
+	if (menuOpen && millis() - menuTime > MENU_TIMEOUT_MS) {
+		menuOpen = false;
+	}
+	if (menuOpen) {
+		drawCompassMenu();
 		return;
 	}
 	if (turnTest.state != TURN_OFF) {
@@ -323,6 +493,10 @@ void drawCompassPage() {
 	char text[32];
 	snprintf(text, sizeof(text), "%d%%", percent);
 	textMidAt(&FreeSansBold18pt7b, CENTRE_X, 52, text, done ? green : white);
+
+	// Which calibration the IMU uses (the ball's readings have none)
+	const char *const inUse[] = { "CAL: NONE", "CAL: OLD", "CAL: NEW" };
+	textMidAt(&FreeSans7pt7b, CENTRE_X, 25, compassLink.known(millis()) ? inUse[min((int)compassLink.inUse, 2)] : "CAL: --", grey);
 
 	const char *small = "", *big = text;
 	uint16_t bigColour = white;
@@ -466,8 +640,8 @@ void drawTurnResult() {
 	uint16_t bright = rgb565(STANDARD_RATE_COLOUR), amber = rgb565(CAUTION_COLOUR);
 	const int left = 150, middle = 240, right = 330;
 	char text[48];
-	bool sure = turnTest.steady() && turnTest.goodSpot();
-	bool better = turnTest.spreadNew < turnTest.spreadNow - 1;
+	bool sure = newIsSure(), better = newIsBetter();
+	bool same = !better && fabsf(turnTest.spreadNew - turnTest.spreadNow) <= 1 && compassLink.inUse == CAL_NEW;	// (just saved)
 
 	textMidAt(&FreeSans12pt7b, CENTRE_X, 52, "COMPASS ERROR", white);
 	textMidAt(&FreeSans12pt7b, CENTRE_X - 70, 88, "NOW", grey);
@@ -475,7 +649,7 @@ void drawTurnResult() {
 	snprintf(text, sizeof(text), "%.1f", turnTest.spreadNow);
 	degreesMidAt(&FreeSansBold18pt7b, CENTRE_X - 70, 124, text, white);
 	snprintf(text, sizeof(text), "%.1f", turnTest.spreadNew);
-	degreesMidAt(&FreeSansBold18pt7b, CENTRE_X + 70, 124, text, better ? bright : amber);
+	degreesMidAt(&FreeSansBold18pt7b, CENTRE_X + 70, 124, text, better || same ? bright : amber);
 
 	// Each stop: where it was by the gyro, and the compass's error there
 	canvas->drawFastHLine(90, 156, 300, rule);
@@ -493,11 +667,11 @@ void drawTurnResult() {
 	}
 	canvas->drawFastHLine(90, 350, 300, rule);
 
-	const char *verdict = !turnTest.steady() ? "NOT SURE: TURN IT SLOWER" : !turnTest.goodSpot() ? "NOT SURE: UNEVEN SPOT" : better ? "NEW IS BETTER" : "NO BETTER";
-	textMidAt(&FreeSansBold12pt7b, CENTRE_X, 376, verdict, sure && better ? bright : amber);
+	const char *verdict = !turnTest.steady() ? "NOT SURE: TURN IT SLOWER" : !turnTest.goodSpot() ? "NOT SURE: UNEVEN SPOT" : better ? "NEW IS BETTER" : same ? "THE NEW ONE IS IN USE" : "NO BETTER";
+	textMidAt(&FreeSansBold12pt7b, CENTRE_X, 376, verdict, sure && (better || same) ? bright : amber);
 	snprintf(text, sizeof(text), "REPEATS TO %.1f   FIELD VARIES %.0f%%", turnTest.repeats, turnTest.spotVaries);
 	textMidAt(&FreeSans7pt7b, CENTRE_X, 402, text, grey);
-	textMidAt(&FreeSans7pt7b, CENTRE_X, 424, "PUSH: BACK TO THE BALL", grey);
+	textMidAt(&FreeSans7pt7b, CENTRE_X, 424, "PUSH: SAVE, OR MORE", grey);
 	textMidAt(&FreeSans7pt7b, CENTRE_X, 442, "HOLD 1.5 S: TURNS AGAIN", grey);
 }
 

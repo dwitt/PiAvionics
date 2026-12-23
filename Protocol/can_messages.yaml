@@ -120,6 +120,26 @@ messages:
         IMU_AHRS.ino defines CAN_CALIB_MSG_ID as 0x23, but nothing sends or
         receives it. See Sensors/IMU_AHRS/IMU_Calibration_Design.md.
 
+  - id: 0x24
+    name: COMPASS_COMMAND
+    title: Compass calibration to the IMU (IMU test build)
+    sender: round_efis
+    receivers: [imu]
+    period_ms: null
+    dlc: 8
+    status: active
+    fields:
+      - {bytes: "0", name: command, type: uint8, desc: "1 = one number of a calibration, 2 = save the ten numbers and use them, 3 = choose which calibration to use"}
+      - {bytes: "1", name: index, type: uint8, desc: "Command 1: which number, 0 to 9. Command 3: 0 = none, 1 = old (MotionCal), 2 = new"}
+      - {bytes: "2-3", name: key, type: uint16, desc: "Command 2: CRC-16 (0xA001, from 0xFFFF) of the ten numbers. Command 3: 0xCA1B"}
+      - {bytes: "4-7", name: number, type: float32, desc: "Command 1: the number"}
+    notes:
+      - >
+        Only an IMU_AHRS built with RAW_DATA (1.0.24-RAW onward) listens to it; the normal build uses what was stored.
+        The numbers are the centre X, Y, Z (uT), the matrix xx, yy, zz, xy, xz, yz, and the field strength (uT);
+        calibrated = matrix x (reading - centre). The IMU answers commands 2 and 3 with 0x88. The MotionCal calibration
+        in the EEPROM is never overwritten (Sensors/Libraries/CompassStore).
+
   # ---------------------------------------------------------------------------
   - id: 0x28
     name: AIR_DATA
@@ -637,6 +657,40 @@ messages:
       - {bytes: "6-7", name: sample_number, type: uint16, desc: "The 0x85 sample it belongs to"}
     notes:
       - See 0x84. With every 5th sample, and only while the magnetometer works.
+
+  - id: 0x87
+    name: CLEAN_MAG
+    title: Magnetometer readings without calibration (IMU test build)
+    sender: imu
+    receivers: [round_efis]
+    period_ms: 50
+    dlc: 8
+    status: active
+    fields:
+      - {bytes: "0-1", name: mag_x, type: int16, unit: uT, scale: 0.01, desc: "Sensor X (forward), not calibrated"}
+      - {bytes: "2-3", name: mag_y, type: int16, unit: uT, scale: 0.01, desc: "Sensor Y (left), not calibrated"}
+      - {bytes: "4-5", name: mag_z, type: int16, unit: uT, scale: 0.01, desc: "Sensor Z (up), not calibrated"}
+      - {bytes: "6-7", name: sample_number, type: uint16, desc: "The 0x85 sample it belongs to"}
+    notes:
+      - "The same reading as 0x86 (sent just before it), as the sensor gave it. The round EFIS's compass page makes a new calibration from these, so it is never made on top of an old one. IMU_AHRS 1.0.24-RAW onward."
+
+  - id: 0x88
+    name: COMPASS_ANSWER
+    title: Compass calibration in use, and answers to 0x24 (IMU test build)
+    sender: imu
+    receivers: [round_efis]
+    period_ms: 1000
+    dlc: 8
+    status: active
+    fields:
+      - {bytes: "0", name: command, type: uint8, desc: "The command answered (0x24 byte 0); 0 = the status sent every second"}
+      - {bytes: "1", name: result, type: uint8, desc: "0 = done, 1 = numbers missing or CRC wrong, 2 = not a sensible calibration, 3 = could not be stored, 4 = there is no such calibration"}
+      - {bytes: "2", name: in_use, type: uint8, desc: "0 = none, 1 = old (MotionCal), 2 = new (from the round EFIS)"}
+      - {bytes: "3", name: stored, type: uint8, desc: "Bit 0 = there is an old one, bit 1 = there is a new one"}
+      - {bytes: "4-5", name: crc, type: uint16, desc: "CRC of the new one's ten numbers, 0 if there is none"}
+      - {bytes: "6-7", name: reserved, type: uint8}
+    notes:
+      - "See 0x24."
 
   # ---------------------------------------------------------------------------
   # HEARTBEATS (ISSUES.md issues 9 and 13). One ID per node, 0x700 + module number,

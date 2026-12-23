@@ -35,6 +35,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 | ID | Name | Sent by | Received by | Rate | Bytes | Status |
 |:--:|------|---------|-------------|------|:-----:|--------|
 | `0x023` | [AHRS_CONTROL](#0x023-ahrs_control) | Pi EFIS | IMU / AHRS module | — | 8 | ⚪ Planned |
+| `0x024` | [COMPASS_COMMAND](#0x024-compass_command) | Round backup EFIS | IMU / AHRS module | — | 8 | ✅ Active |
 | `0x028` | [AIR_DATA](#0x028-air_data) | AIR module | Pi EFIS, Backup display, IMU / AHRS module | 100 ms | 8 | ✅ Active |
 | `0x029` | [AOA](#0x029-aoa) | AIR module | — | 200 ms | 8 | 🟡 Partial |
 | `0x02A` | [OAT](#0x02a-oat) | AIR module | Pi EFIS, Backup display | 200 ms | 8 | ✅ Active |
@@ -59,6 +60,8 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 | `0x084` | [RAW_GYRO](#0x084-raw_gyro) | IMU / AHRS module | Round backup EFIS | 10 ms | 8 | ✅ Active |
 | `0x085` | [RAW_ACCEL](#0x085-raw_accel) | IMU / AHRS module | Round backup EFIS | 10 ms | 8 | ✅ Active |
 | `0x086` | [RAW_MAG](#0x086-raw_mag) | IMU / AHRS module | Round backup EFIS | 50 ms | 8 | ✅ Active |
+| `0x087` | [CLEAN_MAG](#0x087-clean_mag) | IMU / AHRS module | Round backup EFIS | 50 ms | 8 | ✅ Active |
+| `0x088` | [COMPASS_ANSWER](#0x088-compass_answer) | IMU / AHRS module | Round backup EFIS | 1 s | 8 | ✅ Active |
 | `0x460` | [SPEEDS_LIMITS](#0x460-speeds_limits) | Pi EFIS | Round backup EFIS, Backup display | 10 s | 8 | ✅ Active |
 | `0x461` | [SPEEDS_VSPEEDS](#0x461-speeds_vspeeds) | Pi EFIS | Round backup EFIS, Backup display | 10 s | 8 | ✅ Active |
 | `0x462` | [SPEEDS_REQUEST](#0x462-speeds_request) | Pi EFIS | Round backup EFIS, Backup display | 5 s | 8 | ✅ Active |
@@ -100,6 +103,35 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 **Notes**
 
 - IMU_AHRS.ino defines CAN_CALIB_MSG_ID as 0x23, but nothing sends or receives it. See Sensors/IMU_AHRS/IMU_Calibration_Design.md.
+
+### 0x024 COMPASS_COMMAND
+
+**Compass calibration to the IMU (IMU test build)**
+
+| | |
+|---|---|
+| Sent by | Round backup EFIS |
+| Received by | IMU / AHRS module |
+| Rate | — |
+| Data length | 8 bytes |
+| Status | ✅ Active |
+
+| Bytes | Field | Type | Unit | Description |
+|:-----:|-------|------|------|-------------|
+| 0 | `command` | uint8 |  | 1 = one number of a calibration, 2 = save the ten numbers and use them, 3 = choose which calibration to use |
+| 1 | `index` | uint8 |  | Command 1: which number, 0 to 9. Command 3: 0 = none, 1 = old (MotionCal), 2 = new |
+| 2-3 | `key` | uint16 |  | Command 2: CRC-16 (0xA001, from 0xFFFF) of the ten numbers. Command 3: 0xCA1B |
+| 4-7 | `number` | float32 |  | Command 1: the number |
+
+**Byte layout**
+
+| Byte | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+|------|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| Field | `command` | `index` | `key` (1/2) | `key` (2/2) | `number` (1/4) | `number` (2/4) | `number` (3/4) | `number` (4/4) |
+
+**Notes**
+
+- Only an IMU_AHRS built with RAW_DATA (1.0.24-RAW onward) listens to it; the normal build uses what was stored. The numbers are the centre X, Y, Z (uT), the matrix xx, yy, zz, xy, xz, yz, and the field strength (uT); calibrated = matrix x (reading - centre). The IMU answers commands 2 and 3 with 0x88. The MotionCal calibration in the EEPROM is never overwritten (Sensors/Libraries/CompassStore).
 
 ### 0x028 AIR_DATA
 
@@ -869,6 +901,66 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 **Notes**
 
 - See 0x84. With every 5th sample, and only while the magnetometer works.
+
+### 0x087 CLEAN_MAG
+
+**Magnetometer readings without calibration (IMU test build)**
+
+| | |
+|---|---|
+| Sent by | IMU / AHRS module |
+| Received by | Round backup EFIS |
+| Rate | 50 ms |
+| Data length | 8 bytes |
+| Status | ✅ Active |
+
+| Bytes | Field | Type | Unit | Description |
+|:-----:|-------|------|------|-------------|
+| 0-1 | `mag_x` | int16 | uT (raw × 0.01) | Sensor X (forward), not calibrated |
+| 2-3 | `mag_y` | int16 | uT (raw × 0.01) | Sensor Y (left), not calibrated |
+| 4-5 | `mag_z` | int16 | uT (raw × 0.01) | Sensor Z (up), not calibrated |
+| 6-7 | `sample_number` | uint16 |  | The 0x85 sample it belongs to |
+
+**Byte layout**
+
+| Byte | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+|------|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| Field | `mag_x` (1/2) | `mag_x` (2/2) | `mag_y` (1/2) | `mag_y` (2/2) | `mag_z` (1/2) | `mag_z` (2/2) | `sample_number` (1/2) | `sample_number` (2/2) |
+
+**Notes**
+
+- The same reading as 0x86 (sent just before it), as the sensor gave it. The round EFIS's compass page makes a new calibration from these, so it is never made on top of an old one. IMU_AHRS 1.0.24-RAW onward.
+
+### 0x088 COMPASS_ANSWER
+
+**Compass calibration in use, and answers to 0x24 (IMU test build)**
+
+| | |
+|---|---|
+| Sent by | IMU / AHRS module |
+| Received by | Round backup EFIS |
+| Rate | 1 s |
+| Data length | 8 bytes |
+| Status | ✅ Active |
+
+| Bytes | Field | Type | Unit | Description |
+|:-----:|-------|------|------|-------------|
+| 0 | `command` | uint8 |  | The command answered (0x24 byte 0); 0 = the status sent every second |
+| 1 | `result` | uint8 |  | 0 = done, 1 = numbers missing or CRC wrong, 2 = not a sensible calibration, 3 = could not be stored, 4 = there is no such calibration |
+| 2 | `in_use` | uint8 |  | 0 = none, 1 = old (MotionCal), 2 = new (from the round EFIS) |
+| 3 | `stored` | uint8 |  | Bit 0 = there is an old one, bit 1 = there is a new one |
+| 4-5 | `crc` | uint16 |  | CRC of the new one's ten numbers, 0 if there is none |
+| 6-7 | `reserved` | uint8 |  |  |
+
+**Byte layout**
+
+| Byte | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+|------|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| Field | `command` | `result` | `in_use` | `stored` | `crc` (1/2) | `crc` (2/2) | `reserved` (1/2) | `reserved` (2/2) |
+
+**Notes**
+
+- See 0x24.
 
 ### 0x460 SPEEDS_LIMITS
 

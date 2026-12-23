@@ -48,6 +48,8 @@ const uint16_t ID_TIME_SYNC = 0x66;			// year, month, day, hour, minute, second 
 const uint16_t ID_RAW_GYRO = 0x84;			// gyro X, Y, Z (deg/s x 100) and the time, only from an IMU built with RAW_DATA
 const uint16_t ID_RAW_ACCEL = 0x85;			// accelerometer X, Y, Z (0.002 m/s^2), the same
 const uint16_t ID_RAW_MAG = 0x86;			// magnetometer X, Y, Z (uT x 100), the same
+const uint16_t ID_CLEAN_MAG = 0x87;			// the same with no calibration at all
+const uint16_t ID_COMPASS_ANSWER = 0x88;	// which compass calibration the IMU uses, and its answers
 const uint16_t ID_HEARTBEAT_IMU = 0x701;	// module heartbeats 0x701 IMU, 0x702 AIR, 0x703 GPS
 const uint16_t ID_HEARTBEAT_GPS = 0x703;
 
@@ -201,7 +203,13 @@ void handleCanFrame(uint16_t id, const uint8_t *b) {
 		compassAccel(b);
 
 	} else if (id == ID_RAW_MAG) {
+		compassNowReading(b);
+
+	} else if (id == ID_CLEAN_MAG) {
 		compassReading(b);						// the compass calibration page (CompassCal.ino)
+
+	} else if (id == ID_COMPASS_ANSWER) {
+		compassAnswer(b);
 
 	} else if (id >= ID_HEARTBEAT_IMU && id <= ID_HEARTBEAT_GPS) {
 		heartbeatHeard(id - 0x700, b);			// see InstrumentStatus.ino

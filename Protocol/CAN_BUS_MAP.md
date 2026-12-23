@@ -11,6 +11,7 @@ MGL splits an ID into a device address (upper 7 bits) and a message type (lower 
 | PiAvionics ID | Name | MGL address | MGL type | What MGL says about it |
 |:-------------:|------|:-----------:|:--------:|------------------------|
 | `0x023` | AHRS_CONTROL | 2 | 3 | ⚠️ Reserved: Host / EFIS address space, no current use |
+| `0x024` | COMPASS_COMMAND | 2 | 4 | ⚠️ Reserved: Host / EFIS address space, no current use |
 | `0x028` | AIR_DATA | 2 | 8 | ⚠️ Reserved: Host / EFIS address space, no current use |
 | `0x029` | AOA | 2 | 9 | ⚠️ Reserved: Host / EFIS address space, no current use |
 | `0x02A` | OAT | 2 | 10 | ⚠️ Reserved: Host / EFIS address space, no current use |
@@ -35,6 +36,8 @@ MGL splits an ID into a device address (upper 7 bits) and a message type (lower 
 | `0x084` | RAW_GYRO | 8 | 4 | ⚠️ Reserved: Host / EFIS address space, no current use |
 | `0x085` | RAW_ACCEL | 8 | 5 | ⚠️ Reserved: Host / EFIS address space, no current use |
 | `0x086` | RAW_MAG | 8 | 6 | ⚠️ Reserved: Host / EFIS address space, no current use |
+| `0x087` | CLEAN_MAG | 8 | 7 | ⚠️ Reserved: Host / EFIS address space, no current use |
+| `0x088` | COMPASS_ANSWER | 8 | 8 | ⚠️ Reserved: Host / EFIS address space, no current use |
 | `0x460` | SPEEDS_LIMITS | 70 | 0 | ✅ Not used by MGL |
 | `0x461` | SPEEDS_VSPEEDS | 70 | 1 | ✅ Not used by MGL |
 | `0x462` | SPEEDS_REQUEST | 70 | 2 | ✅ Not used by MGL |
@@ -50,7 +53,7 @@ MGL splits an ID into a device address (upper 7 bits) and a message type (lower 
 
 ## Findings
 
-- ⚠️ 25 PiAvionics messages (`0x023`, `0x028`, `0x029`, `0x02A`, `0x02B`, `0x02C`, `0x02D`, `0x02E`, `0x02F`, `0x032`, `0x048`, `0x049`, `0x051`, `0x052`, `0x053`, `0x063`, `0x064`, `0x065`, `0x066`, `0x081`, `0x082`, `0x083`, `0x084`, `0x085`, `0x086`) sit in MGL's reserved host address space (addresses 2 to 15). No current MGL device uses them, but MGL may in future.
+- ⚠️ 28 PiAvionics messages (`0x023`, `0x024`, `0x028`, `0x029`, `0x02A`, `0x02B`, `0x02C`, `0x02D`, `0x02E`, `0x02F`, `0x032`, `0x048`, `0x049`, `0x051`, `0x052`, `0x053`, `0x063`, `0x064`, `0x065`, `0x066`, `0x081`, `0x082`, `0x083`, `0x084`, `0x085`, `0x086`, `0x087`, `0x088`) sit in MGL's reserved host address space (addresses 2 to 15). No current MGL device uses them, but MGL may in future.
 - ✅ No PiAvionics message overlaps an MGL **device** block (RDAC, compass, AHRS and the rest).
 - ℹ️ Lower IDs win arbitration, so every PiAvionics ID (0x23 to 0x83) outranks all MGL device data (0x100 and up). That is harmless at this bus load.
 
@@ -73,7 +76,7 @@ MGL splits an ID into a device address (upper 7 bits) and a message type (lower 
 | `0x440`–`0x45F` | 68–69 | External MGL autopilot |
 | `0x460`–`0x7FF` | 70–127 | **Free.** Not used by MGL |
 
-PiAvionics IDs currently in use: `0x023`, `0x028`, `0x029`, `0x02A`, `0x02B`, `0x02C`, `0x02D`, `0x02E`, `0x02F`, `0x032`, `0x048`, `0x049`, `0x051`, `0x052`, `0x053`, `0x063`, `0x064`, `0x065`, `0x066`, `0x081`, `0x082`, `0x083`, `0x084`, `0x085`, `0x086`, `0x460`, `0x461`, `0x462`, `0x464`, `0x465`, `0x466`, `0x467`, `0x700`, `0x701`, `0x702`, `0x703`, `0x704`.
+PiAvionics IDs currently in use: `0x023`, `0x024`, `0x028`, `0x029`, `0x02A`, `0x02B`, `0x02C`, `0x02D`, `0x02E`, `0x02F`, `0x032`, `0x048`, `0x049`, `0x051`, `0x052`, `0x053`, `0x063`, `0x064`, `0x065`, `0x066`, `0x081`, `0x082`, `0x083`, `0x084`, `0x085`, `0x086`, `0x087`, `0x088`, `0x460`, `0x461`, `0x462`, `0x464`, `0x465`, `0x466`, `0x467`, `0x700`, `0x701`, `0x702`, `0x703`, `0x704`.
 
 ## Estimated bus load
 
@@ -82,11 +85,11 @@ Worst case (every frame at maximum bit stuffing) at 250 kbit/s. Only messages th
 | Source | Frames/s | Bus load |
 |--------|---------:|---------:|
 | PiAvionics: AIR module | 26.0 | 1.4 % |
-| PiAvionics: IMU / AHRS module | 241.0 | 13.0 % |
+| PiAvionics: IMU / AHRS module | 262.0 | 14.1 % |
 | PiAvionics: GPS module | 5.0 | 0.3 % |
 | PiAvionics: Pi EFIS | 2.4 | 0.1 % |
 | PiAvionics: Backup display | 2.0 | 0.1 % |
-| **PiAvionics total** | **276.4** | **14.9 %** |
+| **PiAvionics total** | **297.4** | **16.1 %** |
 | MGL: RDAC XF engine unit | 17.2 | 0.9 % |
 | MGL: SP-6 compass | 20.0 | 1.1 % |
 | MGL: SP-7 / SP-9 AHRS | 60.0 | 3.2 % |
@@ -94,6 +97,6 @@ Worst case (every frame at maximum bit stuffing) at 250 kbit/s. Only messages th
 | MGL: SP-10 flap/trim/motor controller | 3.0 | 0.1 % |
 | MGL: ECB electronic breakers | 0.5 | 0.0 % |
 | MGL: iEFIS extender | 24.0 | 1.2 % |
-| **All of the above on one bus** | **401.6** | **21.5 %** |
+| **All of the above on one bus** | **422.6** | **22.7 %** |
 
 A healthy CAN bus stays below about 30 to 40 % load.
