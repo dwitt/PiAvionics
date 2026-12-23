@@ -2,6 +2,8 @@
 
 2026-12-23. David agreed to this plan the same day, with two changes: the speed limit is 30 knots, and the calibrations are kept in
 two slots. **The IMU part (sections 1 to 4) is built**, IMU_AHRS 1.0.25. The round display part (section 5) is next.
+Loaded and checked on the bench the same day: slowest update 4.9 ms with everything on, back to normal 2.8 s after the last request.
+Not yet done with the real IMU: saving a new calibration in a slot, which needs the display part.
 
 ## The idea
 
