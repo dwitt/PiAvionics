@@ -20,7 +20,7 @@
 #include <math.h>
 #include <stddef.h>
 
-#define ATTITUDE_FILTER_VERSION "1.0.0"
+#define ATTITUDE_FILTER_VERSION "1.0.1"
 
 class AttitudeFilter {
 public:
@@ -34,6 +34,12 @@ public:
     void setMagField(float uT) { _magField = uT; }
 
     void update(float gx, float gy, float gz, float ax, float ay, float az, const float *mag, float speed, float dt);
+
+    // The speed to give update(), m/s: the airspeed (it is the right one in wind) from MIN_AIRSPEED up, else the GPS
+    // ground speed, else none. Either may be NAN. A blocked pitot (reads 0) therefore falls back to the GPS.
+    static float chooseSpeed(float airspeed, float groundSpeed) {
+        return airspeed >= MIN_AIRSPEED ? airspeed : groundSpeed;       // a comparison with NAN is false
+    }
 
     float roll() const;             // degrees
     float pitch() const;            // degrees
@@ -60,7 +66,10 @@ public:
     static constexpr float STILL_GYRO = 0.0105f;    // rad/s (0.6 deg/s) away from its own average
     static constexpr float STILL_ACC = 0.15f;       // m/s^2 away from its own average
     static constexpr float BIAS_LIMIT = 0.035f;     // rad/s (2 deg/s)
-    static constexpr float MIN_SPEED = 15.0f;       // m/s (about 30 kt): below this the speed does not correct a turn
+    static constexpr float MIN_AIRSPEED = 10.0f;    // m/s (about 20 kt): below this the airspeed is mostly wind and noise. At 15
+                                                    // the take-off roll tilts the horizon too much (ahrs_sim)
+    static constexpr float MIN_SPEED = 4.0f;        // m/s (about 8 kt, 14 km/h): below this the speed does not correct a turn
+    static constexpr float SPEED_JUMP = 3.0f;       // m/s between two updates: another source, not an acceleration
     static constexpr float TURNING = 0.0140f;       // rad/s (0.8 deg/s): "turning" when there is no usable speed
     static constexpr float MAG_TURNING = 0.2f;      // magnetometer weight in a turn (a tilt error becomes a heading error)
     static constexpr float MAG_TOLERANCE = 0.25f;
@@ -75,7 +84,7 @@ private:
     float _q[4];                    // body to world. World: X magnetic north, Y west, Z up
     float _bias[3];                 // gyro bias, rad/s
     float _turnRate;                // about the vertical, right +, rad/s, smoothed over 0.3 s
-    float _speedLag, _speedRate;    // for the forward acceleration
+    float _speedLag, _speedRate, _speedLast;    // for the forward acceleration
     float _gyroAvg[3], _accAvg[3], _still;      // stillness: averages, and how long, s
     float _age;                     // s since the start
     float _magField;

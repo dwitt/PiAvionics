@@ -40,9 +40,18 @@
 #include <Sensor_Calibration.h>
 
 //----------------------------------------------------------------------------
-// Use the Adafruit AHRS library
+// The attitude filter: ours, or (OLD_FILTER) the Adafruit NXP filter used up to
+// 1.0.21. The old one takes the turning force for a tilt: in the car test of
+// 2026-12-23 it showed up to 23 degrees of bank in a flat circle. Turn it on here
+// or with --build-property "compiler.cpp.extra_flags=-DOLD_FILTER"
 // ---------------------------------------------------------------------------
+//#define OLD_FILTER
+
+#if defined(OLD_FILTER)
 #include <Adafruit_AHRS.h>
+#else
+#include "src/AttitudeFilter/AttitudeFilter.h"
+#endif
 
 //----------------------------------------------------------------------------
 // Status LED for startup diagnostics and runtime heartbeat
@@ -54,23 +63,29 @@
 /*****************************************************************************
  * Firmware version - increment the patch number on every change
  *****************************************************************************/
-#define VERSION "1.0.21"
+#define VERSION "1.0.22"
 
 /*****************************************************************************
  * RAW_DATA: a test build that also sends the sensor readings the filter gets
  * (calibrated) on the CAN bus, 0x84 to 0x86, every filter update, to record a
  * drive or flight and run other filters on it later. Off for normal use. The
  * filter and the normal messages are the same. The build calls itself
- * v<version>-RAW on USB. Turn it on here or with
+ * v<version>-RAW on USB (-OLD with OLD_FILTER). Turn it on here or with
  *    --build-property "compiler.cpp.extra_flags=-DRAW_DATA"
  *****************************************************************************/
 //#define RAW_DATA
 
 #if defined(RAW_DATA)
-#define VERSION_NAME VERSION "-RAW"
+#define RAW_NAME "-RAW"
 #else
-#define VERSION_NAME VERSION
+#define RAW_NAME ""
 #endif
+#if defined(OLD_FILTER)
+#define FILTER_NAME "-OLD"
+#else
+#define FILTER_NAME ""
+#endif
+#define VERSION_NAME VERSION FILTER_NAME RAW_NAME
 
 ModuleInfo moduleInfo("IMU_AHRS", VERSION_NAME, __DATE__, __TIME__);
 
@@ -166,7 +181,9 @@ static uint32_t ismOutageMs = 0;	// length of the last accel/gyro outage
 #define FILTER_READY_UPDATES 10
 static uint16_t filterUpdates = 0;
 static bool filterReady() { return filterUpdates >= FILTER_READY_UPDATES; }
+#if defined(OLD_FILTER)
 static float magSynthErr = 0;		// average difference real - predicted field, uT (shown in '?')
+#endif
 
 // Publish the sensor health in the heartbeat.
 static void publishHealth() {
@@ -198,6 +215,10 @@ static uint32_t rawSendFailures = 0;
 static uint32_t rawLongestUpdate = 0;	// longest filter update with its sends, us (since the last '?')
 #endif
 
+#if !defined(OLD_FILTER)
+static void filterReport(Print &out);
+#endif
+
 static void canReport(Print &out) {
   printHealth(out, "ISM330DHCX accel/gyro", ismHealth);
   printHealth(out, "LIS3MDL magnetometer", magHealth);
@@ -212,7 +233,11 @@ static void canReport(Print &out) {
   out.print(", longest update "); out.print(rawLongestUpdate); out.println(" us");
   rawLongestUpdate = 0;
   #endif
-  out.print("Mag prediction error (uT): "); out.println(magSynthErr, 1);
+  #if defined(OLD_FILTER)
+  out.print("OLD FILTER (Adafruit NXP). Mag prediction error (uT): "); out.println(magSynthErr, 1);
+  #else
+  filterReport(out);
+  #endif
   if (!canUp) { out.println("CAN not running"); return; }
   out.print("CAN tx: ");
   out.print(can.txDown() ? "DOWN (no acknowledge)" : "ok");
@@ -263,6 +288,14 @@ StatusLED led;
 #define RAW_MAG_EVERY			5		// the magnetometer with every 5th sample
 #endif
 
+// Received: the speed, for the filter to take the turning force out of the accelerometer
+#define CAN_AIR_MSG_ID			0x28	// airspeed, whole knots (AIR module, 10 a second)
+#define CAN_GPS_SPEED_MSG_ID	0x64	// ground speed, whole knots (GPS module, 1 a second, only with a fix)
+#define CAN_SPEED_FILTER_ID		0x20	// hardware filter that passes both (and 0x20, 0x24, 0x2C, 0x60, 0x68, 0x6C)
+#define CAN_SPEED_FILTER_MASK	0x7B3
+#define AIRSPEED_TIMEOUT_MS		500		// as in Protocol/can_messages.yaml
+#define GPS_SPEED_TIMEOUT_MS	3500
+
 #define CAN_EULER_PERIOD	100		// milliseconds
 #define CAN_ACC_PERIOD		100		// milliseconds
 #define CAN_MAG_PERIOD		250		// milliseconds
@@ -291,9 +324,21 @@ Adafruit_Sensor *accelerometer, *gyroscope;
 
 //#define AHRS_DEBUG_OUTPUT			// Enable to print AHRS debug info
 
+#if defined(OLD_FILTER)
 Adafruit_NXPSensorFusion filter; 	// slowest
 //Adafruit_Madgwick filter;  		// faster than NXP
 //Adafruit_Mahony filter;  			// fastest/smalleset
+#else
+AttitudeFilter filter;
+#endif
+
+static void filterStart() {
+	#if defined(OLD_FILTER)
+	filter.begin(FILTER_UPDATE_RATE_HZ);
+	#else
+	filter.begin();		// accepts any magnetic field strength (setMagField is not used): the compass needs calibrating first
+	#endif
+}
 
 //----------------------------------------------------------------------------
 // Define locally global variables and functions
@@ -318,9 +363,50 @@ static int16_t accelX = 0;
 static int16_t accelY = 0;
 static int16_t accelZ = 0;
 
+#if defined(OLD_FILTER)
 static float previousYaw = 0;			// for the turn rate
 static unsigned long previousTime = 0;
 static bool resyncTurnRate = false;		// the AHRS was restarted: skip the jump in yaw
+#else
+//----------------------------------------------------------------------------
+// Speed from the CAN bus, m/s. NAN = the sender says it has none.
+//----------------------------------------------------------------------------
+#define KNOT_MS 0.514444f
+static float airspeed = NAN, groundSpeed = NAN;
+static uint32_t airspeedMs = 0, groundSpeedMs = 0;		// when they came in
+
+static void receiveSpeed() {
+	while (can.parsePacket()) {
+		const long id = can.packetId();
+		if ((id != CAN_AIR_MSG_ID && id != CAN_GPS_SPEED_MSG_ID) || can.packetExtended() || can.available() < 2) continue;
+		const uint8_t low = can.read(), high = can.read();
+		const int16_t knots = (int16_t)(low | (high << 8));
+		const float speed = (knots == CAN_MARKER_INT16 || knots < 0) ? NAN : knots * KNOT_MS;
+		if (id == CAN_AIR_MSG_ID) { airspeed = speed; airspeedMs = millis(); }
+		else { groundSpeed = speed; groundSpeedMs = millis(); }
+	}
+}
+
+// The speed for the filter: airspeed, else GPS, else NAN (the gyro then carries a turn alone)
+static float airspeedNow() { return millis() - airspeedMs < AIRSPEED_TIMEOUT_MS ? airspeed : NAN; }
+static float groundSpeedNow() { return millis() - groundSpeedMs < GPS_SPEED_TIMEOUT_MS ? groundSpeed : NAN; }
+
+static void filterReport(Print &out) {
+	float bias[3];
+	filter.bias(bias);
+	const float air = airspeedNow(), gps = groundSpeedNow(), used = AttitudeFilter::chooseSpeed(air, gps);
+	out.print("AttitudeFilter " ATTITUDE_FILTER_VERSION ": bank "); out.print(-filter.roll(), 1);
+	out.print(", pitch "); out.print(filter.pitch(), 1);
+	out.print(", heading "); out.print(filter.heading(), 1);
+	out.print(", gyro zero (deg/s)");
+	for (int i = 0; i < 3; i++) { out.print(' '); out.print(bias[i] * SENSORS_RADS_TO_DPS, 2); }
+	out.println();
+	out.print("Speed (kt): airspeed "); if (isnan(air)) out.print("none"); else out.print(air / KNOT_MS, 0);
+	out.print(", GPS "); if (isnan(gps)) out.print("none"); else out.print(gps / KNOT_MS, 0);
+	out.print(", using ");
+	out.println(isnan(used) ? "none" : (air >= AttitudeFilter::MIN_AIRSPEED ? "airspeed" : "GPS"));
+}
+#endif
 
 
 //----------------------------------------------------------------------------
@@ -414,7 +500,9 @@ static bool magRead(float &x, float &y, float &z, int16_t raw[3]) {
 // the small difference between the two made the heading drift faster and faster.
 // magSynthErr in the '?' report shows how well the prediction matches the real field
 // while the magnetometer works.
+// (OLD_FILTER only. AttitudeFilter runs without a magnetic field by itself.)
 //----------------------------------------------------------------------------
+#if defined(OLD_FILTER)
 static void quatMatrix(float R[3][3]) {
 	float w, x, y, z;
 	filter.getQuaternion(&w, &x, &y, &z);
@@ -430,6 +518,15 @@ static void magPredicted(float *m) {
 	filter.getGeomagneticVector(&e[0], &e[1], &e[2]);
 	for (int i = 0; i < 3; i++) m[i] = R[0][i] * e[0] + R[1][i] * e[1] + R[2][i] * e[2];
 }
+
+// Magnetometer is working: track how well the prediction matches it.
+static void magCheck(const float *m) {
+	float pred[3];
+	magPredicted(pred);
+	float dx = m[0] - pred[0], dy = m[1] - pred[1], dz = m[2] - pred[2];
+	magSynthErr += 0.05f * (sqrtf(dx * dx + dy * dy + dz * dz) - magSynthErr);
+}
+#endif
 
 #if defined(RAW_DATA)
 //----------------------------------------------------------------------------
@@ -451,14 +548,6 @@ static void sendRaw(uint16_t id, float x, float y, float z, float perUnit, uint1
 	if (!can.endPacket()) rawSendFailures++;
 }
 #endif
-
-// Magnetometer is working: track how well the prediction matches it.
-static void magCheck(const float *m) {
-	float pred[3];
-	magPredicted(pred);
-	float dx = m[0] - pred[0], dy = m[1] - pred[1], dz = m[2] - pred[2];
-	magSynthErr += 0.05f * (sqrtf(dx * dx + dy * dy + dz * dz) - magSynthErr);
-}
 
 //----------------------------------------------------------------------------
 // Fault injection for tests (USB serial commands, see ModuleInfo setCommandHook).
@@ -537,6 +626,9 @@ void setup() {
 		led.initOK();
 		moduleInfo.log("CAN bus OK");
 		canUp = true;
+		#if !defined(OLD_FILTER)
+		if (!can.filter(CAN_SPEED_FILTER_ID, CAN_SPEED_FILTER_MASK)) moduleInfo.log("**WARNING** CAN receive filter not set");
+		#endif
 	} else {
 		led.initFail();
 		moduleInfo.fatal("CAN bus FAILED");
@@ -661,7 +753,7 @@ void setup() {
 	 * Setup the SensorFusion filter
 	 *************************************************************************/
 
-	filter.begin(FILTER_UPDATE_RATE_HZ);
+	filterStart();
 	timestamp = millis();
 
 	/*************************************************************************
@@ -717,6 +809,10 @@ void loop() {
 	else if (moduleState == MODULE_STATE_DEGRADED) ledHealth = STATUS_LED_SENSOR_FAULT;	// amber
 	led.setHealth(ledHealth);
 	led.heartbeat();
+
+	#if !defined(OLD_FILTER)
+	receiveSpeed();
+	#endif
 
 	// ------------------------------------------------------------------------
 	// --- Send CAN data
@@ -777,9 +873,7 @@ void loop() {
 	// Read the motion sensors
 	// ------------------------------------------------------------------------
 	sensors_event_t accel, gyro, mag;	// declare variables to store the data
-	#if defined(RAW_DATA)
-	uint32_t rawTime = micros();		// when this sample was read
-	#endif
+	uint32_t sampleTime = micros();		// when this sample was read
 
 										// UNITS
 	bool ismOk = accelerometer->getEvent(&accel) && gyroscope->getEvent(&gyro);	// m/s^2, rads/s
@@ -822,9 +916,11 @@ void loop() {
 	if (ismChanged && ismHealth.valid()) {
 		ismOutageMs = ismHealth.outageMs();
 		if (ismOutageMs > LONG_OUTAGE_MS) {
-			filter.begin(FILTER_UPDATE_RATE_HZ);	// the old attitude is not to be trusted
+			filterStart();							// the old attitude is not to be trusted
 			filterUpdates = 0;						// markers and STARTING until it has run again
+			#if defined(OLD_FILTER)
 			resyncTurnRate = true;
+			#endif
 		}
 	}
 	if (ismChanged || magChanged) publishHealth();
@@ -873,11 +969,13 @@ void loop() {
 	cal.calibrate(accel);
 	cal.calibrate(gyro);
 
+	#if defined(OLD_FILTER)
 	if (magHealth.valid() && haveMag) {
 		if (magOk) magCheck(magField);		// otherwise this cycle's sample was bad: use the last one
 	} else {
 		magPredicted(magField);				// 6-axis: the field the filter expects
 	}
+	#endif
 
 	// ------------------------------------------------------------------------
 	// NO sensor frame conversion - let filter work in native sensor frame
@@ -904,9 +1002,19 @@ void loop() {
 	// ------------------------------------------------------------------------
 	// Update the SensorFusion filter
 	// ------------------------------------------------------------------------
+	#if defined(OLD_FILTER)
 	filter.update(gx, gy, gz, 
 				  accel.acceleration.x, accel.acceleration.y, accel.acceleration.z, 
 				  magField[0], magField[1], magField[2]);
+	#else
+	static uint32_t lastSampleTime = 0;
+	const float sampleDt = (sampleTime - lastSampleTime) * 1e-6f;	// measured, not assumed. The filter limits a long gap
+	lastSampleTime = sampleTime;
+	filter.update(gyro.gyro.x, gyro.gyro.y, gyro.gyro.z,
+				  accel.acceleration.x, accel.acceleration.y, accel.acceleration.z,
+				  (magHealth.valid() && haveMag) ? magField : NULL,		// without it the gyro carries the heading
+				  AttitudeFilter::chooseSpeed(airspeedNow(), groundSpeedNow()), sampleDt);
+	#endif
 	if (!filterReady() && ++filterUpdates == FILTER_READY_UPDATES) publishHealth();	// now OK (or DEGRADED)
 
 	#if defined(AHRS_DEBUG_OUTPUT)
@@ -921,6 +1029,7 @@ void loop() {
 	// Values are scaled by 10 for integer CAN transmission.
 	// ------------------------------------------------------------------------
 
+	#if defined(OLD_FILTER)
 	roll = round(-filter.getRoll() * 10.0);           // Negate: NWU→NED roll sign
 	pitch = round(-filter.getPitch() * 10.0);          // Negate: NWU→NED pitch sign
 	yaw = round((360.0 - filter.getYaw()) * 10.0);    // Invert: NWU CCW→NED CW positive
@@ -955,6 +1064,14 @@ void loop() {
 		previousYaw = currentYaw;
 		previousTime = currentTime;
 	}
+	#else
+	roll = round(-filter.roll() * 10.0f);			// the signs of 0x48 have not changed: left wing down +,
+	pitch = round(filter.pitch() * 10.0f);			// nose up +, heading clockwise
+	yaw = round(filter.heading() * 10.0f);
+	// About the vertical, from the gyro with its zero taken off, smoothed over 0.3 s. The same dead band as before.
+	const float turnRate = filter.turnRate();
+	turnRateScaled = fabsf(turnRate) < 0.5f ? 0 : round(turnRate * 10.0f);
+	#endif
 
 	accelX = round(accel.acceleration.x * 100.0);
 	accelY = round(accel.acceleration.y * 100.0);
@@ -967,12 +1084,12 @@ void loop() {
 	// ------------------------------------------------------------------------
 	#if defined(RAW_DATA)
 	rawSample++;
-	sendRaw(CAN_RAW_GYRO_MSG_ID, gx, gy, gz, 100.0f, (uint16_t)(rawTime >> 6));
+	sendRaw(CAN_RAW_GYRO_MSG_ID, gx, gy, gz, 100.0f, (uint16_t)(sampleTime >> 6));
 	sendRaw(CAN_RAW_ACCEL_MSG_ID, accel.acceleration.x, accel.acceleration.y, accel.acceleration.z, 500.0f, rawSample);
 	if (rawSample % RAW_MAG_EVERY == 0 && magOk && magHealth.valid()) {
 		sendRaw(CAN_RAW_MAG_MSG_ID, magField[0], magField[1], magField[2], 100.0f, rawSample);
 	}
-	uint32_t rawTook = micros() - rawTime;
+	uint32_t rawTook = micros() - sampleTime;
 	if (rawTook > rawLongestUpdate) rawLongestUpdate = rawTook;
 	#endif
 

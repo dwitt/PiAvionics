@@ -7,8 +7,8 @@
 // OLD is the same Adafruit NXP filter run here on the recorded readings, as IMU_AHRS does it (each sample counts as 10 ms).
 //     If it follows REC, the recording holds what a filter needs.
 // NEW is Sensors/Libraries/AttitudeFilter, with the measured time of each sample.
-// The speed for NEW: the one given for that time (start-end=km/h, seconds into the recording), else the airspeed (0x28), else
-// the GPS ground speed (0x64), else none.
+// The speed for NEW: the one given for that time (start-end=km/h, seconds into the recording), else the airspeed (0x28) or
+// the GPS ground speed (0x64) as the module chooses them (AttitudeFilter::chooseSpeed), else none.
 //
 // It prints how each settles whenever the IMU was put down and left still: there the accelerometer gives the true bank and
 // pitch and the magnetometer the heading. All values go to build/replay.csv, 10 a second.
@@ -19,7 +19,7 @@
 #include <memory>
 #include <vector>
 
-#define VERSION "1.0.0"
+#define VERSION "1.0.1"
 
 static const float RAD = 57.2957795f;
 static const float KT = 0.514444f;
@@ -95,13 +95,11 @@ int main(int argc, char **argv) {
         samples++;
         t = at;
 
-        // the field strength, for NEW, from the first 10 s of readings
+        // the field strength, for the report, from the first 15 s of readings
         if (newMag && t < 15) { fieldSum += sqrtf(mag[0] * mag[0] + mag[1] * mag[1] + mag[2] * mag[2]); fieldCount++; }
-        filter.setMagField(fieldCount ? fieldSum / fieldCount : 0);
+        filter.setMagField(0);              // as in the module: any strength
 
-        float speed = NAN;
-        if (at - gpsTime < 3.5) speed = gps;
-        if (at - airTime < 0.5 && !isnan(air)) speed = air;
+        float speed = AttitudeFilter::chooseSpeed(at - airTime < 0.5 ? air : NAN, at - gpsTime < 3.5 ? gps : NAN);
         for (const Given &g : given) if (t >= g.from && t < g.to) speed = g.speed;
 
         if (haveMag) old.update(gyro[0], gyro[1], gyro[2], acc[0], acc[1], acc[2], mag[0], mag[1], mag[2]);

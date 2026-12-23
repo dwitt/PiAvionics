@@ -2,7 +2,7 @@
 
 > **Generated file. Do not edit.** Edit `Protocol/can_messages.yaml` and run `Protocol/.venv/bin/python Protocol/generate_can_docs.py`.
 
-Version 0.3.5 · reviewed 2026-12-23
+Version 0.3.6 · reviewed 2026-12-23
 
 Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares the QNH with the AIR module and the other displays, and sends its own heartbeat (0x700). There are no addressed commands yet (see ISSUES.md issue 9).
 
@@ -35,7 +35,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 | ID | Name | Sent by | Received by | Rate | Bytes | Status |
 |:--:|------|---------|-------------|------|:-----:|--------|
 | `0x023` | [AHRS_CONTROL](#0x023-ahrs_control) | Pi EFIS | IMU / AHRS module | — | 8 | ⚪ Planned |
-| `0x028` | [AIR_DATA](#0x028-air_data) | AIR module | Pi EFIS, Backup display | 100 ms | 8 | ✅ Active |
+| `0x028` | [AIR_DATA](#0x028-air_data) | AIR module | Pi EFIS, Backup display, IMU / AHRS module | 100 ms | 8 | ✅ Active |
 | `0x029` | [AOA](#0x029-aoa) | AIR module | — | 200 ms | 8 | 🟡 Partial |
 | `0x02A` | [OAT](#0x02a-oat) | AIR module | Pi EFIS, Backup display | 200 ms | 8 | ✅ Active |
 | `0x02B` | [STATIC_PRESSURE](#0x02b-static_pressure) | AIR module | Pi EFIS, Backup display | 200 ms | 8 | ✅ Active |
@@ -50,7 +50,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 | `0x052` | [EMS_EGT_CHT_12](#0x052-ems_egt_cht_12) | EMS module | — | — | 8 | ⚪ Planned |
 | `0x053` | [EMS_EGT_CHT_34](#0x053-ems_egt_cht_34) | EMS module | — | — | 8 | ⚪ Planned |
 | `0x063` | [GPS_POSITION](#0x063-gps_position) | GPS module | Pi EFIS, Backup display | 1 s | 8 | ✅ Active |
-| `0x064` | [GPS_SPEED_TRACK](#0x064-gps_speed_track) | GPS module | Pi EFIS, Backup display | 1 s | 8 | ✅ Active |
+| `0x064` | [GPS_SPEED_TRACK](#0x064-gps_speed_track) | GPS module | Pi EFIS, Backup display, IMU / AHRS module | 1 s | 8 | ✅ Active |
 | `0x065` | [GPS_STATUS](#0x065-gps_status) | GPS module | Pi EFIS, Backup display | 1 s | 8 | ✅ Active |
 | `0x066` | [TIME_SYNC](#0x066-time_sync) | GPS module | Pi EFIS, Backup display | 1 s | 8 | ✅ Active |
 | `0x081` | [MAG_X](#0x081-mag_x) | IMU / AHRS module | Pi EFIS | — | 4 | 🔘 Reserved |
@@ -108,7 +108,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 | | |
 |---|---|
 | Sent by | AIR module |
-| Received by | Pi EFIS, Backup display |
+| Received by | Pi EFIS, Backup display, IMU / AHRS module |
 | Rate | 100 ms |
 | Data length | 8 bytes |
 | Status | ✅ Active |
@@ -414,7 +414,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 | 0-1 | `heading` | int16 | deg (raw × 0.1) | Fused yaw, clockwise positive (NED), 0 to 360 | `0x7FFF` |
 | 2-3 | `pitch` | int16 | deg (raw × 0.1) | Aircraft (NED) convention | `0x7FFF` |
 | 4-5 | `roll` | int16 | deg (raw × 0.1) | Aircraft (NED) convention | `0x7FFF` |
-| 6-7 | `turn_rate` | int16 | deg/s (raw × 0.1) | Derived from yaw; 0.5 deg/s deadband | `0x7FFF` |
+| 6-7 | `turn_rate` | int16 | deg/s (raw × 0.1) | About the vertical, right positive; 0.5 deg/s deadband. From the gyro (IMU_AHRS 1.0.22), before that derived from yaw | `0x7FFF` |
 
 **Byte layout**
 
@@ -426,6 +426,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 
 - Invalid markers (IMU_AHRS 1.0.16 onward, 2026-10-18): all four fields (heading, pitch, roll, turn rate) are 0x7FFF when the accelerometer/gyro (ISM330DHCX) is lost. Before 1.0.16 the last attitude was held and kept being sent. When only the magnetometer is lost the IMU keeps running as a 6-axis AHRS: pitch and roll stay correct and the heading continues from the gyro alone, drifting about 0.1 deg/s. That heading is NOT marked invalid; the EFIS learns of it from heartbeat 0x701 (sensors bit 1 clear) and shows it under a red X for 5 minutes (decision 1 in EFIS/docs/MODULE_STATUS_PLAN.md).
 - The IMU converts its native frame (NWU) to aircraft NED before sending. The EFIS only divides by 10.
+- From IMU_AHRS 1.0.22 (2026-12-23) the attitude comes from our AttitudeFilter, which uses the airspeed (0x28, from 20 kt up) or else the GPS ground speed (0x64) to take the turning force out of the accelerometer. The Adafruit NXP filter before it showed a false bank in turns (up to 23 deg in a flat circle in the car).
 - Today the EFIS treats this message as stale after 0.2 s and blanks the values; the new timeout is 0.5 s.
 
 **Code**
@@ -597,7 +598,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 | | |
 |---|---|
 | Sent by | GPS module |
-| Received by | Pi EFIS, Backup display |
+| Received by | Pi EFIS, Backup display, IMU / AHRS module |
 | Rate | 1 s |
 | Data length | 8 bytes |
 | Status | ✅ Active |

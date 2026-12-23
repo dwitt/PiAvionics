@@ -64,7 +64,9 @@ arduino-cli monitor --port /dev/tty.usbmodem101 --config baudrate=115200
 
 ## Features
 
-- **Sensor Fusion**: Uses Adafruit AHRS library with NXP SensorFusion algorithm
+- **Sensor Fusion**: our `AttitudeFilter` (from 1.0.22). It takes the turning force out of the accelerometer, using the
+  airspeed (0x28) from 20 kt up, else the GPS ground speed (0x64). Without a speed the gyro carries a turn alone.
+  `-DOLD_FILTER` builds the Adafruit NXP filter used before (the version then ends in `-OLD`); it shows a false bank in turns.
 - **CAN Bus Communication**: Sends attitude and acceleration data via CAN bus
 - **Sensor Calibration**: Supports calibration via MotionCal and stores in EEPROM
 - **Real-time Processing**: 100Hz update rate for sensor fusion

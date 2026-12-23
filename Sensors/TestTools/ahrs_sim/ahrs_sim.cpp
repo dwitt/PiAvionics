@@ -18,7 +18,7 @@
 #include <string>
 #include <vector>
 
-#define VERSION "1.0.1"
+#define VERSION "1.0.2"
 
 static const double D2R = M_PI / 180, G = 9.80665, KT = 0.514444;
 static const double FIELD = 53.0, DIP = 69.5 * D2R;     // assumed: about southern Ontario, not measured
@@ -189,7 +189,7 @@ static void run(const Test &t, Result &o, Result &n, Result &f3, int seed, bool 
         }
         const float mf[3] = {(float)m[0], (float)m[1], (float)m[2]};
         const bool magOn = t.mag || time < T0;
-        filter.update(g[0], g[1], g[2], f[0], f[1], f[2], magOn ? mf : NULL, speedNow, dt);
+        filter.update(g[0], g[1], g[2], f[0], f[1], f[2], magOn ? mf : NULL, t.speed == GPS_WIND ? AttitudeFilter::chooseSpeed(NAN, speedNow) : AttitudeFilter::chooseSpeed(speedNow, NAN), dt);     // as in the module
         fos.update(g, f, speedNow, dt);
         // the old module code replaces a lost magnetometer with the filter's own prediction; not repeated here
         if (withOld) old.update(g[0] / D2R, g[1] / D2R, g[2] / D2R, f[0], f[1], f[2], mf[0], mf[1], mf[2]);

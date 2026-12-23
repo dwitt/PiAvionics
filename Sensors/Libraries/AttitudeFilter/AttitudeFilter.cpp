@@ -7,7 +7,7 @@ static float clampf(float v, float lo, float hi) { return v < lo ? lo : (v > hi 
 void AttitudeFilter::begin() {
     _q[0] = 1; _q[1] = _q[2] = _q[3] = 0;
     _bias[0] = _bias[1] = _bias[2] = 0;
-    _turnRate = _speedLag = _speedRate = _age = 0;
+    _turnRate = _speedLag = _speedRate = _speedLast = _age = 0;
     for (int i = 0; i < 3; i++) _gyroAvg[i] = _accAvg[i] = 0;
     _still = 0;
     _started = _haveSpeed = _magUsed = false;
@@ -98,7 +98,7 @@ void AttitudeFilter::update(float gx, float gy, float gz, float ax, float ay, fl
 
     // --- Speed and forward acceleration
     const bool speedOk = !isnan(speed);
-    if (speedOk && _haveSpeed) {
+    if (speedOk && _haveSpeed && fabsf(speed - _speedLast) < SPEED_JUMP) {
         const float lag = clampf(dt / 1.0f, 0, 1);
         _speedRate = clampf((speed - _speedLag) / 1.0f, -8, 8);
         _speedLag += lag * (speed - _speedLag);
@@ -107,6 +107,7 @@ void AttitudeFilter::update(float gx, float gy, float gz, float ax, float ay, fl
         _speedLag = speedOk ? speed : 0;
     }
     _haveSpeed = speedOk;
+    _speedLast = speed;
 
     // --- Accelerometer: take out what the movement adds, the rest is "up"
     float a[3] = {ax, ay, az};

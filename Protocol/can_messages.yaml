@@ -22,7 +22,7 @@ schema_version: 1
 
 protocol:
   name: PiAvionics CAN
-  version: 0.3.5
+  version: 0.3.6
   last_reviewed: 2026-12-23
   bitrate: 250000
   identifier: Standard 11-bit
@@ -125,7 +125,7 @@ messages:
     name: AIR_DATA
     title: Airspeed, altitude and vertical speed
     sender: air
-    receivers: [efis, backup]
+    receivers: [efis, backup, imu]
     period_ms: 100
     dlc: 8
     status: active
@@ -356,7 +356,7 @@ messages:
       - {bytes: "0-1", name: heading,   type: int16, unit: deg,   scale: 0.1, invalid: 0x7FFF, desc: "Fused yaw, clockwise positive (NED), 0 to 360"}
       - {bytes: "2-3", name: pitch,     type: int16, unit: deg,   scale: 0.1, invalid: 0x7FFF, desc: "Aircraft (NED) convention"}
       - {bytes: "4-5", name: roll,      type: int16, unit: deg,   scale: 0.1, invalid: 0x7FFF, desc: "Aircraft (NED) convention"}
-      - {bytes: "6-7", name: turn_rate, type: int16, unit: deg/s, scale: 0.1, invalid: 0x7FFF, desc: "Derived from yaw; 0.5 deg/s deadband"}
+      - {bytes: "6-7", name: turn_rate, type: int16, unit: deg/s, scale: 0.1, invalid: 0x7FFF, desc: "About the vertical, right positive; 0.5 deg/s deadband. From the gyro (IMU_AHRS 1.0.22), before that derived from yaw"}
     timeout_ms: 500
     notes:
       - >
@@ -370,6 +370,10 @@ messages:
       - >
         The IMU converts its native frame (NWU) to aircraft NED before sending.
         The EFIS only divides by 10.
+      - >
+        From IMU_AHRS 1.0.22 (2026-12-23) the attitude comes from our AttitudeFilter, which uses the airspeed (0x28, from
+        20 kt up) or else the GPS ground speed (0x64) to take the turning force out of the accelerometer. The Adafruit NXP
+        filter before it showed a false bank in turns (up to 23 deg in a flat circle in the car).
       - Today the EFIS treats this message as stale after 0.2 s and blanks the values; the new timeout is 0.5 s.
     code:
       sender: "IMU_AHRS.ino (CAN_EULER_MSG_ID)"
@@ -473,7 +477,7 @@ messages:
     name: GPS_SPEED_TRACK
     title: GPS ground speed, altitude and track
     sender: gps
-    receivers: [efis, backup]
+    receivers: [efis, backup, imu]
     period_ms: 1000
     dlc: 8
     timeout_ms: 3500
