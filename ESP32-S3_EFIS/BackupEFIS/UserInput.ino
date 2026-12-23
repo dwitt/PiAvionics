@@ -19,8 +19,10 @@
  *      altitude bug to the current altitude, the heading bug to the current
  *      heading, ...) and editing carries on.
  *    - Long hold: held LONG_HOLD_MS, nothing is synced, and the display
- *      switches between the EFIS and the engine pages (EngineDisplay.ino),
- *      which have their own use of the turn and push. (On the Pi EFIS the
+ *      goes from the EFIS to the engine pages (EngineDisplay.ino) and back,
+ *      with the compass calibration page (CompassCal.ino) after the engine
+ *      while the IMU sends its magnetometer readings (a test build). Both
+ *      have their own use of the turn and push. (On the Pi EFIS the
  *      hold goes to the brightness; this display's backlight can only be
  *      switched on or off, so it has no brightness item.)
  *    - A turn of more than MAX_CLICKS_PER_FRAME clicks between two frames
@@ -32,7 +34,7 @@
  * With DEBUG, the knob can also be worked from the Mac over the USB serial
  * port (to test it), by lines mixed in with the CAN frames:
  *    !k3   turn 3 clicks clockwise (!k-3 anticlockwise)
- *    !p    press        !r    let go        !m    switch EFIS / engine
+ *    !p    press        !r    let go        !m    switch EFIS / engine / compass
  *****************************************************************************/
 
 #define HOME_TIMEOUT_MS			10000	// back to the QNH, selected, after this long untouched
@@ -171,19 +173,28 @@ int buttonEvent(bool pressed, uint32_t now) {
 }
 
 /*****************************************************************************
- * Switch between the EFIS and the engine pages (the hold), and remember which
- * for the next power-up
+ * Go to the next of the EFIS, the engine pages and the compass page (the
+ * hold), and remember which for the next power-up (never the compass page,
+ * which is left out unless the IMU sends what it needs)
  *****************************************************************************/
 void switchDisplayMode() {
-	displayMode = (displayMode == MODE_EFIS) ? MODE_ENGINE : MODE_EFIS;
-	preferences.putUChar("displayMode", (uint8_t)displayMode);
+	if (displayMode == MODE_EFIS) {
+		displayMode = MODE_ENGINE;
+	} else if (displayMode == MODE_ENGINE && compassReadingsArriving()) {
+		displayMode = MODE_COMPASS;
+	} else {
+		displayMode = MODE_EFIS;
+	}
+	if (displayMode != MODE_COMPASS) {
+		preferences.putUChar("displayMode", (uint8_t)displayMode);
+	}
 	// the EFIS starts again at home, the engine at its main page
 	ringIndex = 0;
 	knobEditing = false;
 	syncPending = false;
 	engineAlertArrived();
 #ifdef DEBUG
-	Serial.printf("%.1f s: display mode %s\n", millis() / 1000.0, displayMode == MODE_ENGINE ? "engine" : "EFIS");
+	Serial.printf("%.1f s: display mode %s\n", millis() / 1000.0, displayMode == MODE_ENGINE ? "engine" : displayMode == MODE_COMPASS ? "compass" : "EFIS");
 #endif
 }
 
@@ -239,7 +250,7 @@ void readKnob() {
 	}
 	int event = buttonEvent(pressed, now);
 
-	// The hold switches between the EFIS and the engine pages, in either
+	// The hold goes to the next of the EFIS, the engine and the compass page
 	if (event == BUTTON_HOLD) {
 		if (displayMode == MODE_ENGINE) {
 			engineKnob(event, 0);
@@ -255,6 +266,11 @@ void readKnob() {
 		if (!pressed) {
 			engineKnobIdle(now - lastActivity);
 		}
+		return;
+	}
+	// And the compass calibration page (CompassCal.ino)
+	if (displayMode == MODE_COMPASS) {
+		compassKnob(event, pressed ? 0 : clicks);
 		return;
 	}
 	KnobItem item = KNOB_RING[ringIndex];

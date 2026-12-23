@@ -31,6 +31,10 @@
  * ESP32-S3_EFIS/EngineDisplayProposal). The EFIS alone is kept at the git tag
  * backupefis-efis-only.
  *
+ * Compass calibration page (1.0.127): a ball that fills in as the IMU is
+ * turned every way (CompassCal.ino, MagBall.h). It is only there while the
+ * IMU sends its magnetometer readings (IMU_AHRS built with RAW_DATA).
+ *
  * How it draws (triple buffering, 1.0.122): there are three picture buffers
  * in PSRAM, used in turn. The display shows one; a finished frame can wait in
  * the second for the display's next refresh while the next frame is already
@@ -74,9 +78,10 @@
 #include <Adafruit_seesaw.h>
 #include <driver/twai.h>			// the ESP32's CAN controller (CanInput.ino)
 #include <Preferences.h>				// settings kept in the ESP32's flash (the pitch offset)
+#include "MagBall.h"				// the sums for the compass calibration page (CompassCal.ino)
 #include "EngineTypes.h"			// types for the engine pages (EngineData.ino, EngineDisplay.ino)		// the rotary encoder (Adafruit seesaw encoder on the STEMMA QT port)
 
-#define VERSION "1.0.126"
+#define VERSION "1.0.127"
 
 /*****************************************************************************
  * The board: the Waveshare ESP32-S3-LCD-2.8C with this on, the Qualia
@@ -825,8 +830,9 @@ static AltitudeSource altitudeSource = SOURCE_GPS;
 static uint32_t pitchOffsetChanged = 0;
 static Preferences preferences;
 
-// What the display shows: the EFIS or the engine pages (switched by a hold
-// of the knob, kept in flash for the next power-up)
+// What the display shows: the EFIS, the engine pages or the compass page
+// (switched by a hold of the knob; the first two are kept in flash for the
+// next power-up)
 static DisplayMode displayMode = MODE_EFIS;
 
 //----------------------------------------------------------------------------
@@ -969,6 +975,7 @@ void setup() {
 	// The display mode shown last, and the engine hours (EngineData.ino)
 	displayMode = preferences.getUChar("displayMode", MODE_EFIS) == MODE_ENGINE ? MODE_ENGINE : MODE_EFIS;
 	loadEngineTimers();
+	compassSetup();				// the compass calibration page (CompassCal.ino)
 	// The speeds last received from the EFIS, if any (Speeds.ino)
 	loadSpeeds();
 
@@ -1046,6 +1053,8 @@ void loop() {
 
 	if (displayMode == MODE_ENGINE) {
 		drawEnginePage();			// the engine pages instead (EngineDisplay.ino)
+	} else if (displayMode == MODE_COMPASS) {
+		drawCompassPage();			// the compass calibration page (CompassCal.ino)
 	} else {
 		drawEfis();
 	}
@@ -1150,6 +1159,7 @@ void printFrameRate() {
 #ifdef CAN_LOGGER
 		logStatusPrint();
 #endif
+		compassStatusPrint();
 		lastPrintMicros = micros() - printStart;
 		longestFrameMicros = 0;
 		speedTapeMicros = 0;
