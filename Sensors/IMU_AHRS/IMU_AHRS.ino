@@ -54,14 +54,14 @@
 /*****************************************************************************
  * Firmware version - increment the patch number on every change
  *****************************************************************************/
-#define VERSION "1.0.20"
+#define VERSION "1.0.21"
 
 /*****************************************************************************
  * RAW_DATA: a test build that also sends the sensor readings the filter gets
  * (calibrated) on the CAN bus, 0x84 to 0x86, every filter update, to record a
  * drive or flight and run other filters on it later. Off for normal use. The
  * filter and the normal messages are the same. The build calls itself
- * v1.0.20-RAW on USB. Turn it on here or with
+ * v<version>-RAW on USB. Turn it on here or with
  *    --build-property "compiler.cpp.extra_flags=-DRAW_DATA"
  *****************************************************************************/
 //#define RAW_DATA

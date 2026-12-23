@@ -12,7 +12,7 @@
 #include <Adafruit_NeoPixel.h>
 
 // Version
-#define STATUS_LED_VERSION "1.2.0"
+#define STATUS_LED_VERSION "1.2.1"
 
 // Default hardware config (Feather RP2040 onboard NeoPixel)
 #define STATUS_LED_DEFAULT_PIN        16
@@ -65,7 +65,7 @@ public:
   void configFail(uint8_t n); // n amber flashes, pause, repeat forever (never returns)
 
   // --- Runtime phase ---
-  void heartbeat();         // call every loop — handles timing internally
+  void heartbeat();         // call every loop — handles timing internally, never waits
   void setHealth(StatusLEDHealth state);
 
 private:
@@ -73,6 +73,7 @@ private:
   uint8_t _brightness;
   StatusLEDHealth _health;
   unsigned long _lastHeartbeat;
+  bool _heartbeatOn;              // the heartbeat flash is lit
   StatusLEDServiceFn _service;
 
   void _wait(unsigned long ms);   // delay() that keeps calling the service callback

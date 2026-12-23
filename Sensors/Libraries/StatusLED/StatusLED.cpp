@@ -11,6 +11,7 @@ StatusLED::StatusLED(uint8_t pin, uint8_t brightness)
     _brightness(brightness),
     _health(STATUS_LED_HEALTHY),
     _lastHeartbeat(0),
+    _heartbeatOn(false),
     _service(nullptr)
 {
 }
@@ -84,8 +85,14 @@ void StatusLED::setHealth(StatusLEDHealth state) {
   _health = state;
 }
 
+// Switches the LED on, and off again in a later call: it used to wait for the 80 ms of the flash, which stopped the
+// module's loop (the IMU lost 90 ms of samples every 4 s, and the turning in them; seen in a recording 2026-12-23).
 void StatusLED::heartbeat() {
   unsigned long now = millis();
+  if (_heartbeatOn && now - _lastHeartbeat >= STATUS_LED_HEARTBEAT_ON_MS) {
+    _heartbeatOn = false;
+    _off();
+  }
   bool fault = (_health == STATUS_LED_SENSOR_FAULT || _health == STATUS_LED_CAN_FAULT ||
                 _health == STATUS_LED_FAILED);
   if (now - _lastHeartbeat >= (fault ? STATUS_LED_FAULT_PERIOD_MS : STATUS_LED_HEARTBEAT_PERIOD_MS)) {
@@ -94,7 +101,8 @@ void StatusLED::heartbeat() {
     uint8_t r = (color >> 16) & 0xFF;
     uint8_t g = (color >> 8) & 0xFF;
     uint8_t b = color & 0xFF;
-    _flash(r, g, b, STATUS_LED_HEARTBEAT_ON_MS);
+    _setColor(r, g, b);
+    _heartbeatOn = true;
   }
 }
 

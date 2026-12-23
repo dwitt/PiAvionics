@@ -73,13 +73,16 @@ Post-go configuration failures (e.g., sensor range read-back mismatch) use **amb
 
 ## Runtime LED States
 
-During normal operation the LED shows a heartbeat -- a brief flash every ~2 seconds.
+During normal operation the LED shows a heartbeat -- a brief flash every 4 seconds.
 
 | State | LED Color | Meaning |
 |-------|-----------|---------|
 | Healthy + active | **Green** heartbeat | Loop running, CAN transmitting |
 | Sensor fault (recoverable) | **Amber** heartbeat | A sensor read failed but module continues |
 | CAN failure | **Red** heartbeat | CAN transmit error |
+
+Since 1.2.1 `heartbeat()` never waits: it lights the LED and a later call switches it off, so call it in every
+pass of `loop()`. Before, each flash stopped the loop for 80 ms.
 
 Since 1.2.0 the heartbeat flashes once a second (not every 4 s) while the colour is amber or red, so a
 fault is noticed. Modules map their heartbeat state to the colour: state 1 OK = green, state 2 degraded
