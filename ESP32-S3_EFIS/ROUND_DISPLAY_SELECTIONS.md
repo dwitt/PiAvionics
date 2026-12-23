@@ -1,6 +1,7 @@
 # Round display: every screen, choice and knob action
 
-For David to go through. Written 2026-12-23 from BackupEFIS 1.0.132. **Nothing here has been changed yet.**
+For David to go through. Written 2026-12-23 from BackupEFIS 1.0.132. **Nothing here has been changed yet:** the document is settled
+first, then it is built.
 
 Write in the **David** column: keep, change, drop, or a note.
 
@@ -21,7 +22,7 @@ Turn to pick an item, push to edit it, turn to change it, push to finish. After 
 | 4 | Altitude box | GPS, pressure or density altitude | Nothing | Keep | |
 | 5 | Altitude bug | 25 ft, 100 when turned fast | Sets it to the current altitude | Keep | |
 | 6 | Pitch offset | 0.5 degree, up to 5 either way | Back to zero | Keep | |
-| 7 | Brightness | | | **Add:** the Waveshare can dim, but nothing on the knob does it yet | |
+| 7 | Brightness | | | **Add:** the Waveshare can dim, but nothing on the knob does it yet | **Yes** (2026-12-23) |
 
 ## 3. Engine screen
 
@@ -58,7 +59,31 @@ Turn to look round the ball, push for the menu, hold 1 second to start again. Du
 
 A green dot marks the calibration in use.
 
-## 6. Questions
+## 6. GPS status (being discussed)
+
+David, 2026-12-23: wants to see whether the GPS data is good.
+
+**Now:** without a fix, ground speed, GPS altitude and track turn to dashes. GPS NO DATA shows only when the GPS module or its chip has
+failed. A poor or 2D fix looks the same as a good one. The GPS already sends all that is needed, once a second (0x65): fix type,
+satellites, HDOP and VDOP.
+
+| No. | Idea | Suggestion | David |
+|---|---|---|---|
+| 22 | A small four-bar signal symbol on the EFIS screen, always there | **Add** | |
+| 23 | An amber message when it is not good: GPS NO FIX, GPS 2D or GPS POOR | **Add** | |
+| 24 | The details (fix, satellites, HDOP, VDOP) under Setup, Information (no. 14) | **Add** | |
+
+Levels, the same limits as the Pi's GPS box:
+
+| Bars | Colour | Fix | HDOP |
+|---|---|---|---|
+| 4 | Green | 3D | below 1.5 |
+| 3 | Green | 3D | 1.5 to 3 |
+| 2 | Amber | 3D | 3 to 5 |
+| 1 | Amber | 2D, or 3D with HDOP 5 or more | |
+| None, crossed out | Red | No fix, or no GPS | |
+
+## 7. Questions
 
 1. **Setup as a fourth engine page (no. 11): is that a good place?** You get there with a hold and a few clicks, and there is no new knob action to remember.
 
@@ -66,7 +91,7 @@ A green dot marks the calibration in use.
 
 2. **Brightness (no. 7): do you want it on the knob?**
 
-   David:
+   David: Yes, on the EFIS screen (2026-12-23).
 
 3. **Is there anything you never use that could be dropped?**
 
