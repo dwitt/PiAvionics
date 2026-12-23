@@ -19,7 +19,8 @@
  * down and turning it round covers the patches about there.)
  *
  * A reading made near something magnetic is not counted once half the ball is
- * covered, and the page says so (METAL NEARBY).
+ * covered. The page says METAL NEARBY only when the field is far off for a
+ * moment. At 100% the ball is complete and nothing changes it any more.
  *
  * FIT is how far the readings are from a true ellipsoid; a poor one means
  * something magnetic is near, or moving against the IMU. DONE needs
@@ -40,7 +41,8 @@
 #define DISTURBED_MESSAGE_MS	1000	// METAL NEARBY stays this long after the last such reading
 #define FIT_GOOD_PERCENT		3.0f
 #define FIT_POOR_PERCENT		5.0f
-#define LEFT_OUT_POOR_PERCENT	10.0f	// this many readings left out is a poor fit too: the place is bad
+#define LEFT_OUT_FAIR_PERCENT	3.0f	// this many readings left out is only a fair fit, however well the rest fit
+#define LEFT_OUT_POOR_PERCENT	10.0f	// and this many a poor one: the place is bad
 #define VIEW_TURN_PER_CLICK		15.0f	// degrees
 #define VIEW_TURN_TIMEOUT_MS	5000
 #define RESTART_MESSAGE_MS		2000
@@ -184,6 +186,7 @@ void drawCompassPage() {
 	int percent = magBall->percent();
 	bool enough = percent >= DONE_PERCENT;
 	bool poor = magBall->fit == FIT_ELLIPSOID && (magBall->fitError > FIT_POOR_PERCENT || magBall->leftOutPercent() > LEFT_OUT_POOR_PERCENT);
+	bool good = !poor && magBall->fitError <= FIT_GOOD_PERCENT && magBall->leftOutPercent() <= LEFT_OUT_FAIR_PERCENT;
 	bool done = enough && magBall->fit == FIT_ELLIPSOID && !poor;
 
 	// The patch to point to: the nearest, kept until it is done or for a while
@@ -270,7 +273,7 @@ void drawCompassPage() {
 		big = "STARTED AGAIN";
 		bigColour = cyan;
 	} else if (disturbedTime != 0 && millis() - disturbedTime < DISTURBED_MESSAGE_MS) {
-		small = done ? "DONE. NOT COUNTED HERE" : "NOT COUNTED HERE";
+		small = done ? "DONE. THIS SPOT IS NOT GOOD" : "NOT COUNTED HERE";
 		big = "METAL NEARBY";
 		bigColour = rgb565(CAUTION_COLOUR);
 	} else if (done) {
@@ -291,8 +294,8 @@ void drawCompassPage() {
 	uint16_t fitColour = grey;
 	if (magBall->fit == FIT_ELLIPSOID) {
 		snprintf(fitText, sizeof(fitText), "FIT %.1f%% %s", magBall->fitError,
-			poor ? "POOR" : magBall->fitError <= FIT_GOOD_PERCENT ? "GOOD" : "FAIR");
-		fitColour = rgb565(poor ? CAUTION_COLOUR : magBall->fitError <= FIT_GOOD_PERCENT ? STANDARD_RATE_COLOUR : LINE_COLOUR);
+			poor ? "POOR" : good ? "GOOD" : "FAIR");
+		fitColour = rgb565(poor ? CAUTION_COLOUR : good ? STANDARD_RATE_COLOUR : LINE_COLOUR);
 	}
 	textMidAt(&FreeSans7pt7b, CENTRE_X, 454, fitText, fitColour);
 }

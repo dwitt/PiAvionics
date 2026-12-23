@@ -39,6 +39,8 @@
 #define ELLIPSOID_MIN_PATCHES (MAG_PATCHES / 2)
 #define OFF_LIMIT_EARLY		15.0f	// %: a reading further off the ellipsoid than this is not kept
 #define OFF_LIMIT			6.0f	//   the same once MAG_ENOUGH patches are covered (undisturbed readings: 1.4% rms)
+#define WARN_ON				15.0f	// %: far enough off, for about half a second, to say so (a room varies by 6 to 9%
+#define WARN_OFF			10.0f	//   from place to place, which came and went at random as a warning)
 #define MAG_ENOUGH			(MAG_PATCHES * 9 / 10)
 #define FIELD_MIN			20.0f	// uT: a fit must be about the size of the Earth's field (25 to 65).
 #define FIELD_MAX			90.0f	//   Sitting still, the noise alone looks like a tiny ball
@@ -97,6 +99,7 @@ public:
 		fitError = NAN;
 		now = { 0, 0, -1 };
 		disturbed = false;
+		smoothOff = 0;
 		leftOut = 0;
 		lastLeftOut = { 0, 0, 0 };
 	}
@@ -104,8 +107,11 @@ public:
 	// A new reading. Returns true if it was kept.
 	bool add(MagVector m) {
 		now = unit(m - centre);
-		disturbed = fit == FIT_ELLIPSOID && fabsf(offBall(m)) > offLimit();
-		if (disturbed) {
+		float off = fit == FIT_ELLIPSOID ? fabsf(offBall(m)) : 0;
+		smoothOff += (fminf(off, 50) - smoothOff) * 0.15f;
+		disturbed = smoothOff > (disturbed ? WARN_OFF : WARN_ON);
+		if (covered >= MAG_PATCHES) return false;		// complete: nothing changes it any more
+		if (off > offLimit() && fit == FIT_ELLIPSOID) {
 			// (after most of the ball is covered it does not matter where the IMU is put down)
 			if (covered < MAG_ENOUGH && length(m - lastLeftOut) >= MAG_MIN_STEP) leftOut++;
 			lastLeftOut = m;
@@ -251,7 +257,8 @@ public:
 	MagVector now;									// the direction of the last reading
 	int leftOut;									// readings left out while covering the ball
 	MagVector lastLeftOut;
-	bool disturbed;									// the last reading was too far off the ellipsoid to keep
+	float smoothOff;								// how far the readings are off the ellipsoid now, %, over about 0.3 s
+	bool disturbed;									// they are far off: something magnetic is near
 
 private:
 	MagVector counted = { 0, 0, 0 };				// the centre the patches were counted from
