@@ -22,7 +22,7 @@ from pathlib import Path
 
 import yaml
 
-VERSION = "1.3.1"
+VERSION = "1.3.2"
 
 HERE = Path(__file__).resolve().parent
 PI_YAML = HERE / "can_messages.yaml"
@@ -504,7 +504,7 @@ def render_quick(pi):
            "numbers low byte first. The full description of each message is in `Protocol/CAN_PROTOCOL.md`, the engine "
            "unit's messages (MGL RDAC) are in `Protocol/MGL_CAN_PROTOCOL.md`, and the ID map and bus load are in "
            "`Protocol/CAN_BUS_MAP.md`.", "",
-           "The other files in this folder (the Numbers spreadsheets and `CAN Messages.txt`) are the old lists, kept as "
+           "The old lists (the Numbers spreadsheets and `CAN Messages.txt`) are in the `Superseded` folder, kept as "
            "history. They are not up to date.", "",
            "A field that cannot be trusted is sent as the largest value of its type (0x7FFF, or 0x7FFFFFFF for 32 bits), "
            "where `CAN_PROTOCOL.md` lists an invalid marker for it.", ""]
