@@ -19,7 +19,7 @@ Arduino GPS sensor module for the PiAvionics system. Reads an Adafruit Ultimate 
 
 ## CAN Bus Messages
 
-All data is little-endian.
+All data is little-endian. 0x63 and 0x64 are sent only with a fix. The full layouts are in `Protocol/CAN_PROTOCOL.md`.
 
 ### 0x63 - GPS Coordinates (1 Hz)
 
@@ -33,11 +33,21 @@ All data is little-endian.
 |----------|----------|----------|----------|
 | Ground Speed (int16, knots) | Altitude (int16, feet) | True Track (int16, degrees) | Magnetic Track (int16, degrees) |
 
+### 0x65 - GPS Status (1 Hz, with or without a fix)
+
+| Byte 0 | Byte 1 | Byte 2 | Byte 3 | Byte 4-5 | Byte 6-7 |
+|--------|--------|--------|--------|----------|----------|
+| Fix quality (0 none, 1 GPS, 2 DGPS) | Fix type (1 none, 2 2D, 3 3D) | Satellites | Declination (int8, degrees, East positive; 0x7F = not known) | HDOP (int16, x 100) | VDOP (int16, x 100) |
+
 ### 0x66 - Time Sync (was 0x19 before GPS_Module 1.0.12) (1 Hz, only when valid date received)
 
 | Byte 0 | Byte 1 | Byte 2 | Byte 3 | Byte 4 | Byte 5 | Byte 6 | Byte 7 |
 |--------|--------|--------|--------|--------|--------|--------|--------|
 | Year (since 2000) | Month | Day | Hour | Minute | Second | 0 | 0 |
+
+### 0x703 - Heartbeat (1 Hz)
+
+Module number, version, state, sensors and uptime, the same layout for every module (`Sensors/Libraries/ModuleInfo/ModuleInfo.md`).
 
 ## Arduino Library Dependencies
 

@@ -2,7 +2,7 @@
 
 > **Generated file. Do not edit.** Edit `Protocol/can_messages.yaml` and run `Protocol/.venv/bin/python Protocol/generate_can_docs.py`.
 
-Version 0.3.8 · reviewed 2026-12-23
+Version 0.3.9 · reviewed 2026-12-23
 
 Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares the QNH with the AIR module and the other displays, and sends its own heartbeat (0x700). The only command to a module is the compass calibration from the round EFIS to a test build of the IMU (0x24); there is no general way to address a module yet (see ISSUES.md issue 9).
 
@@ -20,7 +20,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 - Lower IDs win bus arbitration. The PiAvionics data IDs (0x23 to 0x88) are lower than every MGL device ID (0x200 and up). The speed settings (0x460 to 0x467) and the heartbeats (0x700 to 0x704) are not: they are sent rarely and can wait.
 - Modules send each message on a timer (period_ms). Each interval varies by a flat +/- 20 ms about the period, drawn once per send (SendTimer library; AIR_Module 1.0.37, IMU_AHRS 1.0.17, GPS_Module 1.0.10, measured on the bus 2026-10-20: means within 1 ms of the period, minimum period - 20 ms; about 1.5% of frames are later than period + 25 ms because the module's loop was busy). Before that the random number was drawn again on every pass of loop(), so the jitter was only 1 to 3 ms and the mean 2 to 3 ms over the period. The jitter is not needed for collision handling, because CAN arbitration never drops a frame.
 - Invalid-data markers (protocol 0.2.0). A field that cannot be trusted is sent as the largest positive value of its type: 0x7FFF for a 16-bit field, 0x7FFFFFFF for a 32-bit field. No real value can reach it (see the Invalid marker column). A receiver must show such a field as failed and never as a number. The EFIS server understands the markers (1.6.0 onward); the module firmware sends them from AIR_Module 1.0.35 and IMU_AHRS 1.0.16 (2026-10-18); the GPS module sends none (its frames stop instead). A module's heartbeat (0x701 to 0x703) also says which sensor is lost.
-- Timeouts (decided 2026-10-17, not yet implemented in the EFIS). The EFIS treats data as lost after: 0.5 s without 0x28, 0x48 or 0x49; 1.5 s without 0x2A or 0x2B; 3.5 s without 0x63, 0x64 or 0x65; 3 s without a module heartbeat (the module is shown as missing). Today the EFIS times out only 0x48 and 0x49, after 0.2 s.
+- Timeouts (decided 2026-10-17; in the EFIS since October 2026, EFIS/module_status.py, and in both backup displays). Data is treated as lost after: 0.5 s without 0x28, 0x48 or 0x49; 1.5 s without 0x2A or 0x2B; 3.5 s without 0x63, 0x64 or 0x65; 3 s without a module heartbeat (the module is shown as missing).
 - Three things make a value invalid on the EFIS: the marker, a heartbeat that says the sensor is lost, or the message not arriving within its timeout. All three look the same on the display.
 
 ## Status key
@@ -36,24 +36,24 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 |:--:|------|---------|-------------|------|:-----:|--------|
 | `0x023` | [AHRS_CONTROL](#0x023-ahrs_control) | Pi EFIS | IMU / AHRS module | — | 8 | ⚪ Planned |
 | `0x024` | [COMPASS_COMMAND](#0x024-compass_command) | Round backup EFIS | IMU / AHRS module | — | 8 | ✅ Active |
-| `0x028` | [AIR_DATA](#0x028-air_data) | AIR module | Pi EFIS, Backup display, IMU / AHRS module | 100 ms | 8 | ✅ Active |
+| `0x028` | [AIR_DATA](#0x028-air_data) | AIR module | Pi EFIS, Backup display, IMU / AHRS module, Round backup EFIS | 100 ms | 8 | ✅ Active |
 | `0x029` | [AOA](#0x029-aoa) | AIR module | — | 200 ms | 8 | 🟡 Partial |
-| `0x02A` | [OAT](#0x02a-oat) | AIR module | Pi EFIS, Backup display | 200 ms | 8 | ✅ Active |
-| `0x02B` | [STATIC_PRESSURE](#0x02b-static_pressure) | AIR module | Pi EFIS, Backup display | 200 ms | 8 | ✅ Active |
-| `0x02C` | [QNH_SPARE_2C](#0x02c-qnh_spare_2c) | Future panel | AIR module, Pi EFIS, Backup display | — | 8 | 🔘 Reserved |
-| `0x02D` | [QNH_BACKUP](#0x02d-qnh_backup) | Backup display | AIR module, Pi EFIS | 1 s | 8 | ✅ Active |
-| `0x02E` | [QNH](#0x02e-qnh) | Pi EFIS | AIR module, Backup display | 1 s | 8 | ✅ Active |
-| `0x02F` | [QNH_ROUND_EFIS](#0x02f-qnh_round_efis) | Round backup EFIS | AIR module, Pi EFIS, Backup display | — | 8 | 🟡 Partial |
+| `0x02A` | [OAT](#0x02a-oat) | AIR module | Pi EFIS, Backup display, Round backup EFIS | 200 ms | 8 | ✅ Active |
+| `0x02B` | [STATIC_PRESSURE](#0x02b-static_pressure) | AIR module | Pi EFIS, Backup display, Round backup EFIS | 200 ms | 8 | ✅ Active |
+| `0x02C` | [QNH_SPARE_2C](#0x02c-qnh_spare_2c) | Future panel | AIR module, Pi EFIS, Backup display, Round backup EFIS | — | 8 | 🔘 Reserved |
+| `0x02D` | [QNH_BACKUP](#0x02d-qnh_backup) | Backup display | AIR module, Pi EFIS, Round backup EFIS | 1 s | 8 | ✅ Active |
+| `0x02E` | [QNH](#0x02e-qnh) | Pi EFIS | AIR module, Backup display, Round backup EFIS | 1 s | 8 | ✅ Active |
+| `0x02F` | [QNH_ROUND_EFIS](#0x02f-qnh_round_efis) | Round backup EFIS | AIR module, Pi EFIS, Backup display | — | 8 | ✅ Active |
 | `0x032` | [EMS_RPM](#0x032-ems_rpm) | EMS module | — | — | 8 | ⚪ Planned |
-| `0x048` | [AHRS_ORIENT](#0x048-ahrs_orient) | IMU / AHRS module | Pi EFIS, Backup display | 100 ms | 8 | ✅ Active |
-| `0x049` | [AHRS_ACCEL](#0x049-ahrs_accel) | IMU / AHRS module | Pi EFIS, Backup display | 100 ms | 8 | ✅ Active |
+| `0x048` | [AHRS_ORIENT](#0x048-ahrs_orient) | IMU / AHRS module | Pi EFIS, Backup display, Round backup EFIS | 100 ms | 8 | ✅ Active |
+| `0x049` | [AHRS_ACCEL](#0x049-ahrs_accel) | IMU / AHRS module | Pi EFIS, Backup display, Round backup EFIS | 100 ms | 8 | ✅ Active |
 | `0x051` | [EMS_OIL](#0x051-ems_oil) | EMS module | — | — | 8 | ⚪ Planned |
 | `0x052` | [EMS_EGT_CHT_12](#0x052-ems_egt_cht_12) | EMS module | — | — | 8 | ⚪ Planned |
 | `0x053` | [EMS_EGT_CHT_34](#0x053-ems_egt_cht_34) | EMS module | — | — | 8 | ⚪ Planned |
 | `0x063` | [GPS_POSITION](#0x063-gps_position) | GPS module | Pi EFIS, Backup display | 1 s | 8 | ✅ Active |
-| `0x064` | [GPS_SPEED_TRACK](#0x064-gps_speed_track) | GPS module | Pi EFIS, Backup display, IMU / AHRS module | 1 s | 8 | ✅ Active |
-| `0x065` | [GPS_STATUS](#0x065-gps_status) | GPS module | Pi EFIS, Backup display | 1 s | 8 | ✅ Active |
-| `0x066` | [TIME_SYNC](#0x066-time_sync) | GPS module | Pi EFIS, Backup display | 1 s | 8 | ✅ Active |
+| `0x064` | [GPS_SPEED_TRACK](#0x064-gps_speed_track) | GPS module | Pi EFIS, Backup display, IMU / AHRS module, Round backup EFIS | 1 s | 8 | ✅ Active |
+| `0x065` | [GPS_STATUS](#0x065-gps_status) | GPS module | Pi EFIS, Backup display, Round backup EFIS | 1 s | 8 | ✅ Active |
+| `0x066` | [TIME_SYNC](#0x066-time_sync) | GPS module | Pi EFIS, Backup display, Round backup EFIS | 1 s | 8 | ✅ Active |
 | `0x081` | [MAG_X](#0x081-mag_x) | IMU / AHRS module | Pi EFIS | — | 4 | 🔘 Reserved |
 | `0x082` | [MAG_Y](#0x082-mag_y) | IMU / AHRS module | Pi EFIS | — | 4 | 🔘 Reserved |
 | `0x083` | [MAG_Z](#0x083-mag_z) | IMU / AHRS module | Pi EFIS | — | 4 | 🔘 Reserved |
@@ -70,9 +70,9 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 | `0x466` | [SPEEDS_LIMITS_BACKUP](#0x466-speeds_limits_backup) | Backup display | Pi EFIS | — | 8 | ✅ Active |
 | `0x467` | [SPEEDS_VSPEEDS_BACKUP](#0x467-speeds_vspeeds_backup) | Backup display | Pi EFIS | — | 8 | ✅ Active |
 | `0x700` | [EFIS_HEARTBEAT](#0x700-efis_heartbeat) | Pi EFIS | Backup display | 1 s | 8 | ✅ Active |
-| `0x701` | [IMU_HEARTBEAT](#0x701-imu_heartbeat) | IMU / AHRS module | Pi EFIS, Backup display | 1 s | 8 | 🟡 Partial |
-| `0x702` | [AIR_HEARTBEAT](#0x702-air_heartbeat) | AIR module | Pi EFIS, Backup display | 1 s | 8 | 🟡 Partial |
-| `0x703` | [GPS_HEARTBEAT](#0x703-gps_heartbeat) | GPS module | Pi EFIS, Backup display | 1 s | 8 | 🟡 Partial |
+| `0x701` | [IMU_HEARTBEAT](#0x701-imu_heartbeat) | IMU / AHRS module | Pi EFIS, Backup display, Round backup EFIS | 1 s | 8 | ✅ Active |
+| `0x702` | [AIR_HEARTBEAT](#0x702-air_heartbeat) | AIR module | Pi EFIS, Backup display, Round backup EFIS | 1 s | 8 | ✅ Active |
+| `0x703` | [GPS_HEARTBEAT](#0x703-gps_heartbeat) | GPS module | Pi EFIS, Backup display, Round backup EFIS | 1 s | 8 | ✅ Active |
 | `0x704` | [BACKUP_HEARTBEAT](#0x704-backup_heartbeat) | Backup display | Pi EFIS | 1 s | 8 | ✅ Active |
 
 ## Messages
@@ -140,7 +140,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 | | |
 |---|---|
 | Sent by | AIR module |
-| Received by | Pi EFIS, Backup display, IMU / AHRS module |
+| Received by | Pi EFIS, Backup display, IMU / AHRS module, Round backup EFIS |
 | Rate | 100 ms |
 | Data length | 8 bytes |
 | Status | ✅ Active |
@@ -209,7 +209,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 | | |
 |---|---|
 | Sent by | AIR module |
-| Received by | Pi EFIS, Backup display |
+| Received by | Pi EFIS, Backup display, Round backup EFIS |
 | Rate | 200 ms |
 | Data length | 8 bytes |
 | Status | ✅ Active |
@@ -243,7 +243,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 | | |
 |---|---|
 | Sent by | AIR module |
-| Received by | Pi EFIS, Backup display |
+| Received by | Pi EFIS, Backup display, Round backup EFIS |
 | Rate | 200 ms |
 | Data length | 8 bytes |
 | Status | ✅ Active |
@@ -281,7 +281,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 | | |
 |---|---|
 | Sent by | Future panel |
-| Received by | AIR module, Pi EFIS, Backup display |
+| Received by | AIR module, Pi EFIS, Backup display, Round backup EFIS |
 | Rate | Same rules as 0x2E. Nothing sends it yet |
 | Data length | 8 bytes |
 | Status | 🔘 Reserved |
@@ -309,7 +309,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 | | |
 |---|---|
 | Sent by | Backup display |
-| Received by | AIR module, Pi EFIS |
+| Received by | AIR module, Pi EFIS, Round backup EFIS |
 | Rate | 1 s (Sent when a person changes the setting, and after 1000 ms +/- 20 ms of silence on the QNH block while the display holds a set value) |
 | Data length | 8 bytes |
 | Status | ✅ Active |
@@ -342,7 +342,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 | | |
 |---|---|
 | Sent by | Pi EFIS |
-| Received by | AIR module, Backup display |
+| Received by | AIR module, Backup display, Round backup EFIS |
 | Rate | 1 s (Sent when a person changes the setting, and after 1000 ms +/- 20 ms of silence on the QNH block while the EFIS holds a set value) |
 | Data length | 8 bytes |
 | Status | ✅ Active |
@@ -382,7 +382,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 | Received by | AIR module, Pi EFIS, Backup display |
 | Rate | Same rules as 0x2E |
 | Data length | 8 bytes |
-| Status | 🟡 Partial |
+| Status | ✅ Active |
 
 | Bytes | Field | Type | Unit | Description |
 |:-----:|-------|------|------|-------------|
@@ -399,7 +399,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 **Notes**
 
 - Part of the QNH block 0x2C to 0x2F. See 0x2E for the rules.
-- Sent by the round backup EFIS (BackupEFIS 1.0.82, Qnh.ino). Until it has its own CAN transceiver its frames reach the bus through ESP32-S3_EFIS/can_bridge.sh (cansend on the Pi).
+- Sent by the round backup EFIS (BackupEFIS 1.0.82 onward, Qnh.ino) from its own CAN controller. A copy built with SIMULATE sends nothing; one built with SERIAL_CAN_BRIDGE sends through ESP32-S3_EFIS/can_bridge.sh instead.
 
 ### 0x032 EMS_RPM
 
@@ -435,7 +435,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 | | |
 |---|---|
 | Sent by | IMU / AHRS module |
-| Received by | Pi EFIS, Backup display |
+| Received by | Pi EFIS, Backup display, Round backup EFIS |
 | Rate | 100 ms |
 | Data length | 8 bytes |
 | Status | ✅ Active |
@@ -459,7 +459,6 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 - Invalid markers (IMU_AHRS 1.0.16 onward, 2026-10-18): all four fields (heading, pitch, roll, turn rate) are 0x7FFF when the accelerometer/gyro (ISM330DHCX) is lost. Before 1.0.16 the last attitude was held and kept being sent. When only the magnetometer is lost the IMU keeps running as a 6-axis AHRS: pitch and roll stay correct and the heading continues from the gyro alone, drifting about 0.1 deg/s. That heading is NOT marked invalid; the EFIS learns of it from heartbeat 0x701 (sensors bit 1 clear) and shows it under a red X for 5 minutes (decision 1 in EFIS/docs/MODULE_STATUS_PLAN.md).
 - The IMU converts its native frame (NWU) to aircraft NED before sending. The EFIS only divides by 10.
 - From IMU_AHRS 1.0.22 (2026-12-23) the attitude comes from our AttitudeFilter, which uses the airspeed (0x28, from 20 kt up) or else the GPS ground speed (0x64) to take the turning force out of the accelerometer. The Adafruit NXP filter before it showed a false bank in turns (up to 23 deg in a flat circle in the car).
-- Today the EFIS treats this message as stale after 0.2 s and blanks the values; the new timeout is 0.5 s.
 
 **Code**
 
@@ -473,7 +472,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 | | |
 |---|---|
 | Sent by | IMU / AHRS module |
-| Received by | Pi EFIS, Backup display |
+| Received by | Pi EFIS, Backup display, Round backup EFIS |
 | Rate | 100 ms |
 | Data length | 8 bytes |
 | Status | ✅ Active |
@@ -497,7 +496,6 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 - Invalid markers (IMU_AHRS 1.0.16 onward, 2026-10-18): the three accelerations are 0x7FFF when the accelerometer is lost. Before 1.0.16 the last values were held.
 - Calibrated values in the sensor's native frame, not converted to aircraft axes.
 - From IMU_AHRS 1.0.23 (2026-12-23) a low pass over 0.3 s of every sample. Before that, one sample as it was: vibration made the slip ball jump.
-- Today the EFIS treats this message as stale after 0.2 s; the new timeout is 0.5 s.
 
 **Code**
 
@@ -617,7 +615,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 
 **Notes**
 
-- Sent only while the GPS has a fix. Decided 2026-10-17: no invalid markers on the GPS messages; when the GPS has no data or no fix the frames simply stop. Today the EFIS keeps the last position forever; it will time the data out after 3.5 s. 0x65 and the GPS heartbeat (0x703) say why.
+- Sent only while the GPS has a fix. Decided 2026-10-17: no invalid markers on the GPS messages; when the GPS has no data or no fix the frames simply stop, and the EFIS times the data out after 3.5 s. 0x65 and the GPS heartbeat (0x703) say why.
 
 **Code**
 
@@ -631,7 +629,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 | | |
 |---|---|
 | Sent by | GPS module |
-| Received by | Pi EFIS, Backup display, IMU / AHRS module |
+| Received by | Pi EFIS, Backup display, IMU / AHRS module, Round backup EFIS |
 | Rate | 1 s |
 | Data length | 8 bytes |
 | Status | ✅ Active |
@@ -666,7 +664,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 | | |
 |---|---|
 | Sent by | GPS module |
-| Received by | Pi EFIS, Backup display |
+| Received by | Pi EFIS, Backup display, Round backup EFIS |
 | Rate | 1 s |
 | Data length | 8 bytes |
 | Status | ✅ Active |
@@ -705,7 +703,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 | | |
 |---|---|
 | Sent by | GPS module |
-| Received by | Pi EFIS, Backup display |
+| Received by | Pi EFIS, Backup display, Round backup EFIS |
 | Rate | 1 s |
 | Data length | 8 bytes |
 | Status | ✅ Active |
@@ -1194,7 +1192,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 
 | Bytes | Field | Type | Unit | Description |
 |:-----:|-------|------|------|-------------|
-| 0 | `module` | uint8 |  | Node number (0 EFIS, 1 IMU, 2 AIR, 3 GPS). Always equals the ID minus 0x700 |
+| 0 | `module` | uint8 |  | Node number (0 EFIS, 1 IMU, 2 AIR, 3 GPS, 4 backup display). Always equals the ID minus 0x700 |
 | 1 | `version_major` | uint8 |  | Firmware version |
 | 2 | `version_minor` | uint8 |  | Firmware version |
 | 3 | `version_patch` | uint8 |  | Firmware version |
@@ -1210,10 +1208,10 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 
 **Notes**
 
-- Planned (decided 2026-10-17, EFIS/docs/MODULE_STATUS_PLAN.md). Same layout as the module heartbeats (0x701 and the rules there), module number 0. Sent by a task in aio_server.py every second, so it stops if the EFIS software stops. The backup display (Sensors/Backup_Display) uses it to tell "the Pi is alive but a module is missing" from "the Pi is dead".
-- Version bytes: the EFIS software version (to be defined). Uptime: seconds since the EFIS server started.
+- Decided 2026-10-17 (EFIS/docs/MODULE_STATUS_PLAN.md). Same layout as the module heartbeats (0x701 and the rules there), module number 0. Sent by a task in aio_server.py every second, so it stops if the EFIS software stops. The backup display (Sensors/Backup_Display) uses it to tell "the Pi is alive but a module is missing" from "the Pi is dead".
+- Version bytes: the EFIS server's version. Uptime: seconds since the EFIS server started.
 - Sensors mask for the EFIS: bit 0 the AIR module is seen healthy (heartbeat state 1 and arriving), bit 1 the IMU module, bit 2 the GPS module, bit 3 a display (browser) client is connected. Bits 4 to 7 are 0.
-- State: 1 all three modules healthy, 2 a module is degraded, failed or missing, 3 the EFIS cannot produce a display (for example no display client for a while after start-up, to be defined with the implementation).
+- State: 1 all three modules healthy, 2 a module is degraded, failed or missing, 3 no display page has been connected for 30 s.
 
 **Code**
 
@@ -1227,15 +1225,15 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 | | |
 |---|---|
 | Sent by | IMU / AHRS module |
-| Received by | Pi EFIS, Backup display |
+| Received by | Pi EFIS, Backup display, Round backup EFIS |
 | Rate | 1 s |
 | Data length | 8 bytes |
-| Status | 🟡 Partial |
+| Status | ✅ Active |
 | Treated as lost after | 3 s without a message |
 
 | Bytes | Field | Type | Unit | Description |
 |:-----:|-------|------|------|-------------|
-| 0 | `module` | uint8 |  | Node number (0 EFIS, 1 IMU, 2 AIR, 3 GPS). Always equals the ID minus 0x700 |
+| 0 | `module` | uint8 |  | Node number (0 EFIS, 1 IMU, 2 AIR, 3 GPS, 4 backup display). Always equals the ID minus 0x700 |
 | 1 | `version_major` | uint8 |  | Firmware version |
 | 2 | `version_minor` | uint8 |  | Firmware version |
 | 3 | `version_patch` | uint8 |  | Firmware version |
@@ -1251,7 +1249,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 
 **Notes**
 
-- Heartbeat, same layout for every module. It is sent once as soon as the CAN bus is up (state 0 while starting, or 3 if start-up failed), then every second. Firmware: IMU_AHRS 1.0.15, AIR_Module 1.0.34, GPS_Module 1.0.8 (ModuleInfo library 1.3.0). The EFIS does not read it yet (planned: EFIS/docs/MODULE_STATUS_PLAN.md). The sensors mask follows the live health of each sensor, not just what was found at start-up. A sensor is invalid after a short run of bad samples (IMU and AIR pressure: 20 samples, 0.2 s; AIR temperature: 2 s) and valid again after a few good ones. The status LED shows the same: green state 1, amber state 2, red state 3 (also red when CAN frames are not acknowledged).
+- Heartbeat, same layout for every module. It is sent once as soon as the CAN bus is up (state 0 while starting, or 3 if start-up failed), then every second. Firmware: IMU_AHRS 1.0.15, AIR_Module 1.0.34, GPS_Module 1.0.8 (ModuleInfo library 1.3.0). The EFIS shows it on its Modules page (EFIS/module_status.py). The sensors mask follows the live health of each sensor, not just what was found at start-up. A sensor is invalid after a short run of bad samples (IMU and AIR pressure: 20 samples, 0.2 s; AIR temperature: 2 s) and valid again after a few good ones. The status LED shows the same: green state 1, amber state 2, red state 3 (also red when CAN frames are not acknowledged).
 - The EFIS records the time each heartbeat arrived, the version, the state and the sensors mask. A module is shown as missing when no heartbeat has arrived for 3 s (three missed). Which modules the EFIS expects is EFIS configuration.
 - Sensors mask for the IMU: bit 0 ISM330DHCX (gyro and accelerometer), bit 1 LIS3MDL (magnetometer), bit 2 calibration loaded. State 2 (degraded) when the magnetometer is lost (the AHRS keeps running on gyro and accelerometer only) or calibration is missing. State 3 (failed) when the accelerometer/gyro is lost: there is no attitude. A missing magnetometer at start-up is no longer fatal; a missing ISM330DHCX still halts start-up with state 3.
 - The version bytes are the VERSION string of the sketch ("1.0.3" is 1, 0, 3). The same text is in the USB product string and the '?' report (ModuleInfo library).
@@ -1259,7 +1257,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 **Code**
 
 - Sender: IMU_AHRS.ino (sendHeartbeat), ModuleInfo library
-- Receiver: not written yet (aio_server.py); Backup_Display.ino canHandleFrame
+- Receiver: aio_server.py process_heartbeat_message; Backup_Display.ino canHandleFrame; BackupEFIS InstrumentStatus.ino
 
 ### 0x702 AIR_HEARTBEAT
 
@@ -1268,15 +1266,15 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 | | |
 |---|---|
 | Sent by | AIR module |
-| Received by | Pi EFIS, Backup display |
+| Received by | Pi EFIS, Backup display, Round backup EFIS |
 | Rate | 1 s |
 | Data length | 8 bytes |
-| Status | 🟡 Partial |
+| Status | ✅ Active |
 | Treated as lost after | 3 s without a message |
 
 | Bytes | Field | Type | Unit | Description |
 |:-----:|-------|------|------|-------------|
-| 0 | `module` | uint8 |  | Node number (0 EFIS, 1 IMU, 2 AIR, 3 GPS). Always equals the ID minus 0x700 |
+| 0 | `module` | uint8 |  | Node number (0 EFIS, 1 IMU, 2 AIR, 3 GPS, 4 backup display). Always equals the ID minus 0x700 |
 | 1 | `version_major` | uint8 |  | Firmware version |
 | 2 | `version_minor` | uint8 |  | Firmware version |
 | 3 | `version_patch` | uint8 |  | Firmware version |
@@ -1298,7 +1296,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 **Code**
 
 - Sender: AIR_Module.ino (sendHeartbeat), ModuleInfo library
-- Receiver: not written yet (aio_server.py); Backup_Display.ino canHandleFrame
+- Receiver: aio_server.py process_heartbeat_message; Backup_Display.ino canHandleFrame; BackupEFIS InstrumentStatus.ino
 
 ### 0x703 GPS_HEARTBEAT
 
@@ -1307,15 +1305,15 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 | | |
 |---|---|
 | Sent by | GPS module |
-| Received by | Pi EFIS, Backup display |
+| Received by | Pi EFIS, Backup display, Round backup EFIS |
 | Rate | 1 s |
 | Data length | 8 bytes |
-| Status | 🟡 Partial |
+| Status | ✅ Active |
 | Treated as lost after | 3 s without a message |
 
 | Bytes | Field | Type | Unit | Description |
 |:-----:|-------|------|------|-------------|
-| 0 | `module` | uint8 |  | Node number (0 EFIS, 1 IMU, 2 AIR, 3 GPS). Always equals the ID minus 0x700 |
+| 0 | `module` | uint8 |  | Node number (0 EFIS, 1 IMU, 2 AIR, 3 GPS, 4 backup display). Always equals the ID minus 0x700 |
 | 1 | `version_major` | uint8 |  | Firmware version |
 | 2 | `version_minor` | uint8 |  | Firmware version |
 | 3 | `version_patch` | uint8 |  | Firmware version |
@@ -1337,7 +1335,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 **Code**
 
 - Sender: GPS_Module.ino (sendHeartbeat), ModuleInfo library
-- Receiver: not written yet (aio_server.py); Backup_Display.ino canHandleFrame
+- Receiver: aio_server.py process_heartbeat_message; Backup_Display.ino canHandleFrame; BackupEFIS InstrumentStatus.ino
 
 ### 0x704 BACKUP_HEARTBEAT
 
@@ -1354,7 +1352,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 
 | Bytes | Field | Type | Unit | Description |
 |:-----:|-------|------|------|-------------|
-| 0 | `module` | uint8 |  | Node number (0 EFIS, 1 IMU, 2 AIR, 3 GPS). Always equals the ID minus 0x700 |
+| 0 | `module` | uint8 |  | Node number (0 EFIS, 1 IMU, 2 AIR, 3 GPS, 4 backup display). Always equals the ID minus 0x700 |
 | 1 | `version_major` | uint8 |  | Firmware version |
 | 2 | `version_minor` | uint8 |  | Firmware version |
 | 3 | `version_patch` | uint8 |  | Firmware version |
@@ -1370,13 +1368,13 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 
 **Notes**
 
-- Same layout as the module heartbeats (0x701 and the rules there), module number 4. Sent from Backup_Display 1.7.10 (2026-10-25), checked on the bus. The EFIS does not read it yet.
+- Same layout as the module heartbeats (0x701 and the rules there), module number 4. Sent from Backup_Display 1.7.10 (2026-10-25), checked on the bus. The EFIS shows it on its Modules page.
 - State: 0 until the second core has started, then 1, or 2 if the rotary encoder was not found. The display halts and restarts through the watchdog if the LCD is missing, so it never sends 3. Sensors mask: bit 0 LCD, bit 1 encoder.
 
 **Code**
 
 - Sender: Backup_Display.ino heartbeatService
-- Receiver: not written yet (aio_server.py)
+- Receiver: aio_server.py process_heartbeat_message
 
 ## Nodes
 
@@ -1387,7 +1385,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 | GPS module | Position, speed, track, time | `Sensors/GPS_Module/GPS_Module.ino` |
 | Pi EFIS | Display computer (Raspberry Pi). Listens to everything, shares the QNH. | `EFIS/aio_server.py` |
 | Backup display | Feather RP2040 with a 20x4 LCD and rotary encoder; shows the flight, GPS and system pages from the bus alone and sets the QNH | `Sensors/Backup_Display/Backup_Display.ino` |
-| Round backup EFIS | Qualia ESP32-S3 with a 2.1" round display (GI 275 style attitude indicator); shows the flight data from the bus and sets the QNH | `ESP32-S3_EFIS/BackupEFIS/BackupEFIS.ino` |
+| Round backup EFIS | ESP32-S3 with a round display (Qualia with a 2.1" one, Waveshare with a 2.8" one; GI 275 style attitude indicator); shows the flight and engine data from the bus, sets the QNH, and calibrates the IMU's compass | `ESP32-S3_EFIS/BackupEFIS/BackupEFIS.ino` |
 | Future panel | Spare sender for the QNH ID 0x2C | — |
 | CAN display feather | The old KS0108 display design, superseded by the backup display (kept for reference) | `Legacy/CAN_Display_v1/CAN_Feather/CAN_Feather.ino` |
 | EMS module | Engine monitor (planned). Only a legacy CircuitPython version exists. | — |

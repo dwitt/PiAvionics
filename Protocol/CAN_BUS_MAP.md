@@ -80,16 +80,16 @@ PiAvionics IDs currently in use: `0x023`, `0x024`, `0x028`, `0x029`, `0x02A`, `0
 
 ## Estimated bus load
 
-Worst case (every frame at maximum bit stuffing) at 250 kbit/s. Only messages that are sent today (Active or Partial) are counted for PiAvionics. The MGL rows are one unit of each device.
+Worst case (every frame at maximum bit stuffing) at 250 kbit/s. Only messages that are sent today (Active or Partial) are counted for PiAvionics. The IMU test build's extra messages have their own row and are not in the totals. The MGL rows are one unit of each device.
 
 | Source | Frames/s | Bus load |
 |--------|---------:|---------:|
 | PiAvionics: AIR module | 26.0 | 1.4 % |
-| PiAvionics: IMU / AHRS module | 262.0 | 14.1 % |
+| PiAvionics: IMU / AHRS module | 21.0 | 1.1 % |
 | PiAvionics: GPS module | 5.0 | 0.3 % |
 | PiAvionics: Pi EFIS | 2.4 | 0.1 % |
 | PiAvionics: Backup display | 2.0 | 0.1 % |
-| **PiAvionics total** | **297.4** | **16.1 %** |
+| **PiAvionics total** | **56.4** | **3.0 %** |
 | MGL: RDAC XF engine unit | 17.2 | 0.9 % |
 | MGL: SP-6 compass | 20.0 | 1.1 % |
 | MGL: SP-7 / SP-9 AHRS | 60.0 | 3.2 % |
@@ -97,6 +97,7 @@ Worst case (every frame at maximum bit stuffing) at 250 kbit/s. Only messages th
 | MGL: SP-10 flap/trim/motor controller | 3.0 | 0.1 % |
 | MGL: ECB electronic breakers | 0.5 | 0.0 % |
 | MGL: iEFIS extender | 24.0 | 1.2 % |
-| **All of the above on one bus** | **422.6** | **22.7 %** |
+| **All of the above on one bus** | **181.7** | **9.7 %** |
+| Extra with the IMU test build (RAW_DATA) | 241.0 | 13.0 % |
 
 A healthy CAN bus stays below about 30 to 40 % load.

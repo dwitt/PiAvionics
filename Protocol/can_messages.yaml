@@ -22,7 +22,7 @@ schema_version: 1
 
 protocol:
   name: PiAvionics CAN
-  version: 0.3.8
+  version: 0.3.9
   last_reviewed: 2026-12-23
   bitrate: 250000
   identifier: Standard 11-bit
@@ -56,10 +56,9 @@ protocol:
       module sends none (its frames stop instead). A module's heartbeat (0x701 to 0x703) also says
       which sensor is lost.
     - >
-      Timeouts (decided 2026-10-17, not yet implemented in the EFIS). The EFIS treats data as lost
-      after: 0.5 s without 0x28, 0x48 or 0x49; 1.5 s without 0x2A or 0x2B; 3.5 s without
+      Timeouts (decided 2026-10-17; in the EFIS since October 2026, EFIS/module_status.py, and in both backup displays).
+      Data is treated as lost after: 0.5 s without 0x28, 0x48 or 0x49; 1.5 s without 0x2A or 0x2B; 3.5 s without
       0x63, 0x64 or 0x65; 3 s without a module heartbeat (the module is shown as missing).
-      Today the EFIS times out only 0x48 and 0x49, after 0.2 s.
     - >
       Three things make a value invalid on the EFIS: the marker, a heartbeat that says the sensor is
       lost, or the message not arriving within its timeout. All three look the same on the display.
@@ -88,7 +87,9 @@ nodes:
     code: Sensors/Backup_Display/Backup_Display.ino
   round_efis:
     name: Round backup EFIS
-    description: Qualia ESP32-S3 with a 2.1" round display (GI 275 style attitude indicator); shows the flight data from the bus and sets the QNH
+    description: >-
+      ESP32-S3 with a round display (Qualia with a 2.1" one, Waveshare with a 2.8" one; GI 275 style attitude indicator);
+      shows the flight and engine data from the bus, sets the QNH, and calibrates the IMU's compass
     code: ESP32-S3_EFIS/BackupEFIS/BackupEFIS.ino
   panel:
     name: Future panel
@@ -124,6 +125,7 @@ messages:
 
   - id: 0x24
     name: COMPASS_COMMAND
+    test_build: true
     title: Compass calibration to the IMU (IMU test build)
     sender: round_efis
     receivers: [imu]
@@ -147,7 +149,7 @@ messages:
     name: AIR_DATA
     title: Airspeed, altitude and vertical speed
     sender: air
-    receivers: [efis, backup, imu]
+    receivers: [efis, backup, imu, round_efis]
     period_ms: 100
     dlc: 8
     status: active
@@ -204,7 +206,7 @@ messages:
     name: OAT
     title: Outside air temperature
     sender: air
-    receivers: [efis, backup]
+    receivers: [efis, backup, round_efis]
     period_ms: 200
     dlc: 8
     status: active
@@ -228,7 +230,7 @@ messages:
     name: STATIC_PRESSURE
     title: Raw static and pitot pressure
     sender: air
-    receivers: [efis, backup]
+    receivers: [efis, backup, round_efis]
     period_ms: 200
     dlc: 8
     status: active
@@ -261,7 +263,7 @@ messages:
     name: QNH_SPARE_2C
     title: Altimeter setting (spare sender ID for a future panel)
     sender: panel
-    receivers: [air, efis, backup]
+    receivers: [air, efis, backup, round_efis]
     period_note: "Same rules as 0x2E. Nothing sends it yet"
     dlc: 8
     status: reserved
@@ -277,7 +279,7 @@ messages:
     name: QNH_BACKUP
     title: Altimeter setting from the backup display
     sender: backup
-    receivers: [air, efis]
+    receivers: [air, efis, round_efis]
     period_ms: 1000
     period_note: "Sent when a person changes the setting, and after 1000 ms +/- 20 ms of silence on the QNH block while the display holds a set value"
     dlc: 8
@@ -297,7 +299,7 @@ messages:
     name: QNH
     title: Altimeter setting from the Pi EFIS
     sender: efis
-    receivers: [air, backup]
+    receivers: [air, backup, round_efis]
     period_ms: 1000
     period_note: "Sent when a person changes the setting, and after 1000 ms +/- 20 ms of silence on the QNH block while the EFIS holds a set value"
     dlc: 8
@@ -339,7 +341,7 @@ messages:
     receivers: [air, efis, backup]
     period_note: "Same rules as 0x2E"
     dlc: 8
-    status: partial
+    status: active
     fields:
       - {bytes: "0-1", name: qnh_hpa,  type: int16, unit: hPa,  desc: "Informational"}
       - {bytes: "2-3", name: qnh_inhg, type: int16, unit: inHg, scale: 0.0025, desc: "inHg x 400"}
@@ -347,8 +349,8 @@ messages:
     notes:
       - Part of the QNH block 0x2C to 0x2F. See 0x2E for the rules.
       - >
-        Sent by the round backup EFIS (BackupEFIS 1.0.82, Qnh.ino). Until it has its own CAN
-        transceiver its frames reach the bus through ESP32-S3_EFIS/can_bridge.sh (cansend on the Pi).
+        Sent by the round backup EFIS (BackupEFIS 1.0.82 onward, Qnh.ino) from its own CAN controller. A copy built with
+        SIMULATE sends nothing; one built with SERIAL_CAN_BRIDGE sends through ESP32-S3_EFIS/can_bridge.sh instead.
 
   # ---------------------------------------------------------------------------
   - id: 0x32
@@ -370,7 +372,7 @@ messages:
     name: AHRS_ORIENT
     title: Heading, pitch, roll and turn rate
     sender: imu
-    receivers: [efis, backup]
+    receivers: [efis, backup, round_efis]
     period_ms: 100
     dlc: 8
     status: active
@@ -396,7 +398,6 @@ messages:
         From IMU_AHRS 1.0.22 (2026-12-23) the attitude comes from our AttitudeFilter, which uses the airspeed (0x28, from
         20 kt up) or else the GPS ground speed (0x64) to take the turning force out of the accelerometer. The Adafruit NXP
         filter before it showed a false bank in turns (up to 23 deg in a flat circle in the car).
-      - Today the EFIS treats this message as stale after 0.2 s and blanks the values; the new timeout is 0.5 s.
     code:
       sender: "IMU_AHRS.ino (CAN_EULER_MSG_ID)"
       receiver: "aio_server.py process_ahrs_orient_message, Backup_Display.ino"
@@ -406,7 +407,7 @@ messages:
     name: AHRS_ACCEL
     title: Acceleration
     sender: imu
-    receivers: [efis, backup]
+    receivers: [efis, backup, round_efis]
     period_ms: 100
     dlc: 8
     status: active
@@ -422,7 +423,6 @@ messages:
       - >
         From IMU_AHRS 1.0.23 (2026-12-23) a low pass over 0.3 s of every sample. Before that, one sample as it was: vibration
         made the slip ball jump.
-      - Today the EFIS treats this message as stale after 0.2 s; the new timeout is 0.5 s.
     code:
       sender: "IMU_AHRS.ino (CAN_ACC_MSG_ID)"
       receiver: "aio_server.py process_ahrs_accel_message; Backup_Display.ino canHandleFrame"
@@ -492,8 +492,8 @@ messages:
     notes:
       - >
         Sent only while the GPS has a fix. Decided 2026-10-17: no invalid markers on the GPS messages; when the
-        GPS has no data or no fix the frames simply stop. Today the EFIS keeps the last position forever; it will
-        time the data out after 3.5 s. 0x65 and the GPS heartbeat (0x703) say why.
+        GPS has no data or no fix the frames simply stop, and the EFIS times
+        the data out after 3.5 s. 0x65 and the GPS heartbeat (0x703) say why.
     code:
       sender: "GPS_Module.ino (CAN_GPS1_MSG_ID)"
       receiver: "aio_server.py process_gps1_message; Backup_Display.ino canHandleFrame"
@@ -502,7 +502,7 @@ messages:
     name: GPS_SPEED_TRACK
     title: GPS ground speed, altitude and track
     sender: gps
-    receivers: [efis, backup, imu]
+    receivers: [efis, backup, imu, round_efis]
     period_ms: 1000
     dlc: 8
     timeout_ms: 3500
@@ -522,7 +522,7 @@ messages:
     name: GPS_STATUS
     title: GPS fix status
     sender: gps
-    receivers: [efis, backup]
+    receivers: [efis, backup, round_efis]
     period_ms: 1000
     dlc: 8
     timeout_ms: 3500
@@ -547,7 +547,7 @@ messages:
     name: TIME_SYNC
     title: UTC date and time
     sender: gps
-    receivers: [efis, backup]
+    receivers: [efis, backup, round_efis]
     period_ms: 1000
     dlc: 8
     status: active
@@ -614,6 +614,7 @@ messages:
 
   - id: 0x84
     name: RAW_GYRO
+    test_build: true
     title: Gyro readings (IMU test build)
     sender: imu
     receivers: [round_efis]
@@ -630,6 +631,7 @@ messages:
 
   - id: 0x85
     name: RAW_ACCEL
+    test_build: true
     title: Accelerometer readings (IMU test build)
     sender: imu
     receivers: [round_efis]
@@ -646,6 +648,7 @@ messages:
 
   - id: 0x86
     name: RAW_MAG
+    test_build: true
     title: Magnetometer readings (IMU test build)
     sender: imu
     receivers: [round_efis]
@@ -662,6 +665,7 @@ messages:
 
   - id: 0x87
     name: CLEAN_MAG
+    test_build: true
     title: Magnetometer readings without calibration (IMU test build)
     sender: imu
     receivers: [round_efis]
@@ -678,6 +682,7 @@ messages:
 
   - id: 0x88
     name: COMPASS_ANSWER
+    test_build: true
     title: Compass calibration in use, and answers to 0x24 (IMU test build)
     sender: imu
     receivers: [round_efis]
@@ -696,20 +701,20 @@ messages:
 
   # ---------------------------------------------------------------------------
   # HEARTBEATS (ISSUES.md issues 9 and 13). One ID per node, 0x700 + module number,
-  # all with the same layout. Module numbers: 0 EFIS (0x700, planned), 1 IMU, 2 AIR,
+  # all with the same layout. Module numbers: 0 EFIS (0x700), 1 IMU, 2 AIR,
   # 3 GPS, 4 backup display (an EMS, if added, takes 5; ModuleInfo.h still reserves 4 for it). 0x700 to 0x7FF is free in the MGL map, and
   # being the highest IDs the heartbeats lose arbitration to all flight data.
   - id: 0x701
     name: IMU_HEARTBEAT
     title: IMU / AHRS module heartbeat, version and health
     sender: imu
-    receivers: [efis, backup]
+    receivers: [efis, backup, round_efis]
     period_ms: 1000
     dlc: 8
-    status: partial
+    status: active
     timeout_ms: 3000
     fields: &heartbeat_fields
-      - {bytes: "0", name: module,        type: uint8, desc: "Node number (0 EFIS, 1 IMU, 2 AIR, 3 GPS). Always equals the ID minus 0x700"}
+      - {bytes: "0", name: module,        type: uint8, desc: "Node number (0 EFIS, 1 IMU, 2 AIR, 3 GPS, 4 backup display). Always equals the ID minus 0x700"}
       - {bytes: "1", name: version_major, type: uint8, desc: Firmware version, major}
       - {bytes: "2", name: version_minor, type: uint8, desc: Firmware version, minor}
       - {bytes: "3", name: version_patch, type: uint8, desc: Firmware version, patch}
@@ -721,7 +726,7 @@ messages:
         Heartbeat, same layout for every module. It is sent once as soon as the CAN bus
         is up (state 0 while starting, or 3 if start-up failed), then every second.
         Firmware: IMU_AHRS 1.0.15, AIR_Module 1.0.34, GPS_Module 1.0.8 (ModuleInfo library 1.3.0).
-        The EFIS does not read it yet (planned: EFIS/docs/MODULE_STATUS_PLAN.md).
+        The EFIS shows it on its Modules page (EFIS/module_status.py).
         The sensors mask follows the live health of each sensor, not just what was found at
         start-up. A sensor is invalid after a short run of bad samples (IMU and AIR pressure:
         20 samples, 0.2 s; AIR temperature: 2 s) and valid again after a few good ones.
@@ -743,17 +748,17 @@ messages:
         The same text is in the USB product string and the '?' report (ModuleInfo library).
     code:
       sender: "IMU_AHRS.ino (sendHeartbeat), ModuleInfo library"
-      receiver: "not written yet (aio_server.py); Backup_Display.ino canHandleFrame"
+      receiver: "aio_server.py process_heartbeat_message; Backup_Display.ino canHandleFrame; BackupEFIS InstrumentStatus.ino"
 
   # ---------------------------------------------------------------------------
   - id: 0x702
     name: AIR_HEARTBEAT
     title: AIR module heartbeat, version and health
     sender: air
-    receivers: [efis, backup]
+    receivers: [efis, backup, round_efis]
     period_ms: 1000
     dlc: 8
-    status: partial
+    status: active
     timeout_ms: 3000
     fields: *heartbeat_fields
     notes:
@@ -768,17 +773,17 @@ messages:
         only when neither the pitot nor the static pressure works (or CAN did not start).
     code:
       sender: "AIR_Module.ino (sendHeartbeat), ModuleInfo library"
-      receiver: "not written yet (aio_server.py); Backup_Display.ino canHandleFrame"
+      receiver: "aio_server.py process_heartbeat_message; Backup_Display.ino canHandleFrame; BackupEFIS InstrumentStatus.ino"
 
   # ---------------------------------------------------------------------------
   - id: 0x703
     name: GPS_HEARTBEAT
     title: GPS module heartbeat, version and health
     sender: gps
-    receivers: [efis, backup]
+    receivers: [efis, backup, round_efis]
     period_ms: 1000
     dlc: 8
-    status: partial
+    status: active
     timeout_ms: 3000
     fields: *heartbeat_fields
     notes:
@@ -791,7 +796,7 @@ messages:
         the GPS chip every 5 s. LED: blue no fix, yellow 2D, green 3D, amber silent.
     code:
       sender: "GPS_Module.ino (sendHeartbeat), ModuleInfo library"
-      receiver: "not written yet (aio_server.py); Backup_Display.ino canHandleFrame"
+      receiver: "aio_server.py process_heartbeat_message; Backup_Display.ino canHandleFrame; BackupEFIS InstrumentStatus.ino"
 
   # ---------------------------------------------------------------------------
   - id: 0x700
@@ -806,21 +811,20 @@ messages:
     fields: *heartbeat_fields
     notes:
       - >
-        Planned (decided 2026-10-17, EFIS/docs/MODULE_STATUS_PLAN.md). Same layout as the module
+        Decided 2026-10-17 (EFIS/docs/MODULE_STATUS_PLAN.md). Same layout as the module
         heartbeats (0x701 and the rules there), module number 0. Sent by a task in aio_server.py every
         second, so it stops if the EFIS software stops. The backup display (Sensors/Backup_Display) uses it to
         tell "the Pi is alive but a module is missing" from "the Pi is dead".
       - >
-        Version bytes: the EFIS software version (to be defined). Uptime: seconds since the EFIS
+        Version bytes: the EFIS server's version. Uptime: seconds since the EFIS
         server started.
       - >
         Sensors mask for the EFIS: bit 0 the AIR module is seen healthy (heartbeat state 1 and
         arriving), bit 1 the IMU module, bit 2 the GPS module, bit 3 a display (browser) client is
         connected. Bits 4 to 7 are 0.
       - >
-        State: 1 all three modules healthy, 2 a module is degraded, failed or missing, 3 the EFIS
-        cannot produce a display (for example no display client for a while after start-up, to be
-        defined with the implementation).
+        State: 1 all three modules healthy, 2 a module is degraded, failed or missing, 3 no display page
+        has been connected for 30 s.
     code:
       sender: "aio_server.py send_efis_heartbeat (efis_heartbeat.py), EFIS server 1.6.1 onward"
       receiver: "Backup_Display.ino"
@@ -839,14 +843,14 @@ messages:
     notes:
       - >
         Same layout as the module heartbeats (0x701 and the rules there), module number 4.
-        Sent from Backup_Display 1.7.10 (2026-10-25), checked on the bus. The EFIS does not read it yet.
+        Sent from Backup_Display 1.7.10 (2026-10-25), checked on the bus. The EFIS shows it on its Modules page.
       - >
         State: 0 until the second core has started, then 1, or 2 if the rotary encoder was not found. The display halts
         and restarts through the watchdog if the LCD is missing, so it never sends 3.
         Sensors mask: bit 0 LCD, bit 1 encoder.
     code:
       sender: "Backup_Display.ino heartbeatService"
-      receiver: "not written yet (aio_server.py)"
+      receiver: "aio_server.py process_heartbeat_message"
 
   # ---------------------------------------------------------------------------
   # Aircraft speeds shared on the bus, block 0x460 to 0x467 (PLAN.md item 28, decided 2026-12-05/06).

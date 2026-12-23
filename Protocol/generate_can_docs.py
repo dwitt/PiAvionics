@@ -9,6 +9,7 @@ Reads   can_messages.yaml        (PiAvionics messages, source of truth)
 Writes  CAN_PROTOCOL.md          (PiAvionics messages)
         MGL_CAN_PROTOCOL.md      (MGL messages)
         CAN_BUS_MAP.md           (ID map, conflicts and bus load for both)
+        ../CAN Reference/Can Docs.md  (every PiAvionics message on one page)
 
 The generated files carry no timestamp, so re-running gives no diff unless the
 YAML changed.
@@ -21,7 +22,7 @@ from pathlib import Path
 
 import yaml
 
-VERSION = "1.2.1"
+VERSION = "1.3.0"
 
 HERE = Path(__file__).resolve().parent
 PI_YAML = HERE / "can_messages.yaml"
@@ -443,14 +444,19 @@ def render_map(pi, mgl):
     # ---- bus load
     out += ["## Estimated bus load", "",
             "Worst case (every frame at maximum bit stuffing) at 250 kbit/s. Only messages that are sent today "
-            "(Active or Partial) are counted for PiAvionics. The MGL rows are one unit of each device.", "",
+            "(Active or Partial) are counted for PiAvionics. The IMU test build's extra messages have their own row and are "
+            "not in the totals. The MGL rows are one unit of each device.", "",
             "| Source | Frames/s | Bus load |", "|--------|---------:|---------:|"]
-    pi_frames = pi_load = 0.0
+    pi_frames = pi_load = test_frames = test_load = 0.0
     for key, node in nodes.items():
         frames = load = 0.0
         for m in pi["messages"]:
             if m["sender"] == key and m["status"] in ("active", "partial") and m.get("period_ms"):
                 rate = 1000.0 / m["period_ms"]
+                if m.get("test_build"):
+                    test_frames += rate
+                    test_load += rate * frame_bits(m["dlc"])
+                    continue
                 frames += rate
                 load += rate * frame_bits(m["dlc"])
         if frames:
@@ -473,7 +479,48 @@ def render_map(pi, mgl):
             total_frames += frames
             total_load += load
     out.append(f"| **All of the above on one bus** | **{total_frames:.1f}** | **{100 * total_load / pi['protocol']['bitrate']:.1f} %** |")
+    out.append(f"| Extra with the IMU test build (RAW_DATA) | {test_frames:.1f} | {100 * test_load / pi['protocol']['bitrate']:.1f} % |")
     out += ["", "A healthy CAN bus stays below about 30 to 40 % load.", ""]
+    return "\n".join(out).rstrip() + "\n"
+
+
+# ---------------------------------------------------------------------------
+# Rendering: one-page quick reference (CAN Reference/Can Docs.md)
+# ---------------------------------------------------------------------------
+
+def quick_field(field):
+    """A field in few words: name, bytes, type and unit."""
+    first, last = parse_bytes(field["bytes"])
+    where = f"byte {first}" if first == last else f"bytes {first}-{last}"
+    unit = fmt_unit(field)
+    return f"`{field['name']}` {where}, {field.get('type', '')}" + (f", {unit}" if unit else "")
+
+
+def render_quick(pi):
+    nodes = pi["nodes"]
+    out = ["# CAN messages: quick reference", "",
+           GENERATED_NOTE.format(src="`Protocol/can_messages.yaml`"), "",
+           f"Version {pi['protocol']['version']}. {pi['protocol']['bitrate'] // 1000} kbit/s, standard 11-bit IDs, "
+           "numbers low byte first. The full description of each message is in `Protocol/CAN_PROTOCOL.md`, the engine "
+           "unit's messages (MGL RDAC) are in `Protocol/MGL_CAN_PROTOCOL.md`, and the ID map and bus load are in "
+           "`Protocol/CAN_BUS_MAP.md`.", "",
+           "The other files in this folder (the Numbers spreadsheets and `CAN Messages.txt`) are the old lists, kept as "
+           "history. They are not up to date.", "",
+           "A field that cannot be trusted is sent as the largest value of its type (0x7FFF, or 0x7FFFFFFF for 32 bits), "
+           "where `CAN_PROTOCOL.md` lists an invalid marker for it.", ""]
+    groups = [
+        ("In use", lambda m: m["status"] in ("active", "partial") and not m.get("test_build")),
+        ("Only with the IMU test build (RAW_DATA)", lambda m: m.get("test_build")),
+        ("Planned or reserved, not sent", lambda m: m["status"] in ("planned", "reserved") and not m.get("test_build")),
+    ]
+    for title, wanted in groups:
+        out += [f"## {title}", "", "| ID | Message | From | To | Every | Contents |", "|:--:|---------|------|----|-------|----------|"]
+        for m in sorted(filter(wanted, pi["messages"]), key=lambda m: m["id"]):
+            fields = [f for f in m["fields"] if f["name"] not in ("reserved", "unused")]
+            to = ", ".join(nodes[rx]["name"] for rx in m.get("receivers") or []) or "—"
+            out.append(f"| `{hx(m['id'])}` | {esc(m['title'])} | {nodes[m['sender']]['name']} | {to} | "
+                       f"{esc(fmt_period(m, short=m.get('period_ms') is not None))} | {'<br/>'.join(esc(quick_field(f)) for f in fields)} |")
+        out.append("")
     return "\n".join(out).rstrip() + "\n"
 
 
@@ -515,6 +562,7 @@ def main():
         HERE / "CAN_PROTOCOL.md": render_pi(pi),
         HERE / "MGL_CAN_PROTOCOL.md": render_mgl(mgl),
         HERE / "CAN_BUS_MAP.md": render_map(pi, mgl),
+        HERE.parent / "CAN Reference" / "Can Docs.md": render_quick(pi),
     }
     for path, text in outputs.items():
         path.write_text(text, encoding="utf-8")

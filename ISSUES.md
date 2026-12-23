@@ -74,6 +74,9 @@ Status: **Open**, **Monitoring** (fix applied, watching), **Fixed**.
   EFIS display, together with David's backup text display and an EFIS heartbeat 0x700);
   detect a sensor that stops answering while running (issue 13); the command messages
   (steps 2 to 4 above).
+- 2026-12-23: the heartbeats (0x700 to 0x704) and sensor failure detection are done (issue 13). The first command to a module
+  exists: the round display sends the IMU a compass calibration (0x24, answered with 0x88, test build only). The zero and
+  reset commands are still to do. The IDs in use are listed in `Protocol/CAN_BUS_MAP.md`.
 
 ### 13. Sensor failure detection while running
 - Raised 2026-10-17. Only start-up is checked today (plus the AIR temperature sensor, and the GPS

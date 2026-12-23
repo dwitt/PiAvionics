@@ -2,6 +2,10 @@
 
 Design notes for replacing the standalone MotionCal desktop application with an integrated calibration system that runs through the existing EFIS infrastructure.
 
+> **2026-12-23: the magnetometer part was built differently, and the messages below were never used.** The round display
+> (BackupEFIS 1.0.131) collects the readings (0x87), works out the calibration and sends it to the IMU (0x24, answered with
+> 0x88). See `Protocol/CAN_PROTOCOL.md`. This document is kept for its background.
+
 ## Goal
 
 Allow magnetometer (and accel/gyro) calibration from the cockpit without connecting a laptop. The pilot opens a calibration page on the EFIS display, rotates the sensor board, watches a 3D sphere fill in on screen, and applies the calibration when quality metrics are satisfied.

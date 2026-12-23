@@ -73,9 +73,22 @@ arduino-cli monitor --port /dev/tty.usbmodem101 --config baudrate=115200
 
 ## CAN Bus Messages
 
-- **Euler Angles** (ID: 0x48): Roll, Pitch, Yaw (degrees × 10)
-- **Acceleration** (ID: 0x49): X, Y, Z acceleration (m/s² × 100)
-- **Magnetometer** (IDs: 0x81-0x83): Raw magnetometer data
+The byte layouts are in `Protocol/CAN_PROTOCOL.md` (quick reference: `CAN Reference/Can Docs.md`).
+
+Sent:
+- **0x48**, 10 a second: heading, pitch, roll and turn rate (degrees × 10)
+- **0x49**, 10 a second: acceleration X, Y, Z (m/s² × 100)
+- **0x701**, every second: heartbeat (version, state, sensors, uptime)
+
+Received:
+- **0x28** airspeed and **0x64** GPS ground speed, for the attitude filter
+
+Only when built with `RAW_DATA` (a test build; the version then ends in `-RAW`):
+- **0x84** gyro and **0x85** accelerometer, 100 a second; **0x86** magnetometer as used and **0x87** without
+  calibration, 20 a second; **0x88** which compass calibration is in use, every second
+- receives **0x24**, compass calibration commands from the round display
+
+0x81 to 0x83 (magnetometer) and 0x23 are named in the code but never sent or read.
 
 ## Troubleshooting
 
