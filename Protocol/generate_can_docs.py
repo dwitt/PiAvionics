@@ -22,7 +22,7 @@ from pathlib import Path
 
 import yaml
 
-VERSION = "1.3.0"
+VERSION = "1.3.1"
 
 HERE = Path(__file__).resolve().parent
 PI_YAML = HERE / "can_messages.yaml"
@@ -565,6 +565,7 @@ def main():
         HERE.parent / "CAN Reference" / "Can Docs.md": render_quick(pi),
     }
     for path, text in outputs.items():
+        path.parent.mkdir(exist_ok=True)       # CAN Reference is not in git
         path.write_text(text, encoding="utf-8")
         print(f"wrote {path.relative_to(HERE.parent)}")
     return 0
