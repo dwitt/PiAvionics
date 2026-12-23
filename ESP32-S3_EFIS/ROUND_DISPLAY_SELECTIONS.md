@@ -1,0 +1,73 @@
+# Round display: every screen, choice and knob action
+
+For David to go through. Written 2026-12-23 from BackupEFIS 1.0.132. **Nothing here has been changed yet.**
+
+Write in the **David** column: keep, change, drop, or a note.
+
+## 1. Changing screen: hold the knob for 3 seconds
+
+| No. | Now | Suggestion | David |
+|---|---|---|---|
+| 1 | EFIS, then Engine, then Compass (only while compass data arrives), then EFIS again | **Change:** EFIS and Engine only. Compass moves to a new Setup page (no. 11), so it is never in the way in flight | |
+
+## 2. EFIS screen
+
+Turn to pick an item, push to edit it, turn to change it, push to finish. After 10 seconds untouched it goes back to QNH.
+
+| No. | Item | Turning changes it by | Hold 1 second while editing | Suggestion | David |
+|---|---|---|---|---|---|
+| 2 | QNH | 0.01 inHg | Sets it from the GPS altitude, on the ground | Keep | |
+| 3 | Heading bug | 1 degree, 2 when turned fast | Sets it to the current heading | Keep | |
+| 4 | Altitude box | GPS, pressure or density altitude | Nothing | Keep | |
+| 5 | Altitude bug | 25 ft, 100 when turned fast | Sets it to the current altitude | Keep | |
+| 6 | Pitch offset | 0.5 degree, up to 5 either way | Back to zero | Keep | |
+| 7 | Brightness | | | **Add:** the Waveshare can dim, but nothing on the knob does it yet | |
+
+## 3. Engine screen
+
+Turn to change page. After 30 seconds untouched it goes back to Main, except in lean mode. A new alert also goes back to Main.
+
+| No. | Page | Push | Hold 1 second | Suggestion | David |
+|---|---|---|---|---|---|
+| 8 | Main | Acknowledges alarms. With more than two alerts, lists them all | Same as a push | Keep | |
+| 9 | Cylinders | Acknowledges an alarm if there is one, else starts or stops lean mode | Starts lean mode again | Keep | |
+| 10 | Timers | Acknowledges an alarm if there is one, else picks what to reset: flight time, oil change, or this flight's highs and lows | Resets the one picked | Keep | |
+| 11 | Setup | Opens the Setup menu | | **Add** as the fourth page | |
+
+## 4. Setup menu (new)
+
+| No. | Choice | What it does | Suggestion | David |
+|---|---|---|---|---|
+| 12 | Compass calibration | Opens the ball page. Always there; the readings start when it opens | **Add** | |
+| 13 | Record raw data, on or off | Remembered after a power-off. RAW shows on the EFIS while the data arrives | **Add** | |
+| 14 | Information | Software versions, and which modules are on the bus | **Add** | |
+| 15 | Engine and aircraft settings | The shared settings already agreed (`SETTINGS_TABLE.md`) | **Later** | |
+
+## 5. Compass page
+
+Turn to look round the ball, push for the menu, hold 1 second to start again. During the turn test the same hold starts only the test again.
+
+| No. | Menu row now | When it is there | Suggestion | David |
+|---|---|---|---|---|
+| 16 | SAVE THE NEW ONE, or SAVE IT ANYWAY | After the turn test, when the IMU answers | **Change:** say which slot it goes in and what it replaces | |
+| 17 | TURN TEST, or TURN TEST AGAIN | When the ball is done | Keep | |
+| 18 | USE NEW, USE OLD | When the IMU has them | **Change:** SLOT 1 and SLOT 2, each with its date and fit | |
+| 19 | USE NONE | When the IMU answers | Keep, for testing | |
+| 20 | BACK TO THE BALL | Always | Keep | |
+| 21 | EXIT | | **Add:** back to Setup | |
+
+A green dot marks the calibration in use.
+
+## 6. Questions
+
+1. **Setup as a fourth engine page (no. 11): is that a good place?** You get there with a hold and a few clicks, and there is no new knob action to remember.
+
+   David:
+
+2. **Brightness (no. 7): do you want it on the knob?**
+
+   David:
+
+3. **Is there anything you never use that could be dropped?**
+
+   David:
