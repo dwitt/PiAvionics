@@ -14,6 +14,13 @@
  * it is covered). Patches are counted from the fitted centre, so a sensor
  * that is a long way off centre still fills them properly.
  *
+ * Once there is an ellipsoid, a reading far off it is not kept: the IMU was
+ * near something magnetic just then (put down on a desk that read 81 uT
+ * instead of 46, one spot took a finished ball's fit from 1.9% to 4.9%). The
+ * limit is wide until most of the ball is covered, as the ellipsoid is only a
+ * guess on the side not seen yet; then it is narrow, and the readings kept
+ * before are checked with it too.
+ *
  * Readings are in uT in the sensor's axes: X forward, Y left, Z up.
  *****************************************************************************/
 #pragma once
@@ -30,6 +37,9 @@
 #define SPHERE_MIN_SPREAD	0.20f	// how much of a ball the readings must span for each fit (see spread())
 #define ELLIPSOID_MIN_SPREAD 0.40f
 #define ELLIPSOID_MIN_PATCHES (MAG_PATCHES / 2)
+#define OFF_LIMIT_EARLY		15.0f	// %: a reading further off the ellipsoid than this is not kept
+#define OFF_LIMIT			6.0f	//   the same once MAG_ENOUGH patches are covered (undisturbed readings: 1.4% rms)
+#define MAG_ENOUGH			(MAG_PATCHES * 9 / 10)
 #define FIELD_MIN			20.0f	// uT: a fit must be about the size of the Earth's field (25 to 65).
 #define FIELD_MAX			90.0f	//   Sitting still, the noise alone looks like a tiny ball
 #define FIT_SCALE			0.02	// readings are divided by 50 uT in the sums, so they stay near 1
@@ -81,32 +91,62 @@ public:
 		memset(count, 0, sizeof(count));
 		memset(sphereSums, 0, sizeof(sphereSums));
 		memset(ellipsoidSums, 0, sizeof(ellipsoidSums));
-		centre = { 0, 0, 0 };
+		centre = counted = { 0, 0, 0 };
 		radius = 50;
 		fit = FIT_NONE;
 		fitError = NAN;
 		now = { 0, 0, -1 };
+		disturbed = false;
+		leftOut = 0;
+		lastLeftOut = { 0, 0, 0 };
 	}
 
 	// A new reading. Returns true if it was kept.
 	bool add(MagVector m) {
 		now = unit(m - centre);
+		disturbed = fit == FIT_ELLIPSOID && fabsf(offBall(m)) > offLimit();
+		if (disturbed) {
+			// (after most of the ball is covered it does not matter where the IMU is put down)
+			if (covered < MAG_ENOUGH && length(m - lastLeftOut) >= MAG_MIN_STEP) leftOut++;
+			lastLeftOut = m;
+			return false;
+		}
 		if (points > 0 && length(m - point[points - 1]) < MAG_MIN_STEP) return false;
 		int p = nearest(now);
 		if (points >= MAG_POINTS_MAX || count[p] >= PATCH_MAX) return false;
 		point[points++] = m;
 		if (++count[p] == PATCH_NEEDED) covered++;
+		addToSums(m);
+		return true;
+	}
 
+	// How far a reading is off the ellipsoid, % of its size (+ outside)
+	float offBall(MagVector reading) const {
+		MagVector m = (reading - centre) * (float)FIT_SCALE;
+		float v = shape[0] * m.x * m.x + shape[1] * m.y * m.y + shape[2] * m.z * m.z
+			+ 2 * (shape[3] * m.x * m.y + shape[4] * m.x * m.z + shape[5] * m.y * m.z);
+		return 100 * (sqrtf(fmaxf(v, 0)) - 1);
+	}
+	// The readings left out while covering the ball, % of all of them: many
+	// means the place is bad, however well the rest fit
+	float leftOutPercent() const { return points > 0 ? 100.0f * leftOut / (points + leftOut) : 0; }
+	float offLimit() const { return covered >= MAG_ENOUGH ? OFF_LIMIT : OFF_LIMIT_EARLY; }
+
+	void addToSums(MagVector m) {
 		double x = m.x * FIT_SCALE, y = m.y * FIT_SCALE, z = m.z * FIT_SCALE;
 		const double s[5] = { x, y, z, 1, x * x + y * y + z * z };
 		for (int i = 0; i < 4; i++) for (int j = 0; j < 5; j++) sphereSums[i][j] += s[i] * s[j];
 		const double e[10] = { x * x, y * y, z * z, 2 * x * y, 2 * x * z, 2 * y * z, 2 * x, 2 * y, 2 * z, 1 };
 		for (int i = 0; i < 9; i++) for (int j = 0; j < 10; j++) ellipsoidSums[i][j] += e[i] * e[j];
-		return true;
 	}
 
 	// Work out the fits again. Call about once a second.
 	void update() {
+		fitAgain();
+		if (fit == FIT_ELLIPSOID && covered >= MAG_ENOUGH && dropDisturbed()) fitAgain();
+	}
+
+	void fitAgain() {
 		MagVector newCentre = centre;
 		float spreadNow = spread();
 		fit = FIT_NONE;
@@ -117,15 +157,46 @@ public:
 			fit = FIT_SPHERE;
 		}
 		// The patches count from the centre: count them again when it moves
-		if (fit != FIT_NONE && length(newCentre - centre) > 0.5f) {
+		if (fit != FIT_NONE) {
+			bool moved = length(newCentre - counted) > 0.5f;
 			centre = newCentre;
-			memset(count, 0, sizeof(count));
-			covered = 0;
-			for (int i = 0; i < points; i++) {
-				int p = nearest(unit(point[i] - centre));
-				if (count[p] < 255 && ++count[p] == PATCH_NEEDED) covered++;
-			}
+			if (moved) countPatches();
 		}
+		if (fit == FIT_ELLIPSOID) {
+			float sum = 0;
+			for (int i = 0; i < points; i++) {
+				float off = offBall(point[i]);
+				sum += off * off;
+			}
+			fitError = sqrtf(sum / points);
+		}
+	}
+
+	void countPatches() {
+		counted = centre;
+		memset(count, 0, sizeof(count));
+		covered = 0;
+		for (int i = 0; i < points; i++) {
+			int p = nearest(unit(point[i] - centre));
+			if (count[p] < 255 && ++count[p] == PATCH_NEEDED) covered++;
+		}
+	}
+
+	// Take out the readings kept earlier that are far off the ellipsoid.
+	// Returns true if there were any.
+	bool dropDisturbed() {
+		int kept = 0;
+		for (int i = 0; i < points; i++) {
+			if (fabsf(offBall(point[i])) <= OFF_LIMIT) point[kept++] = point[i];
+		}
+		if (kept == points) return false;
+		leftOut += points - kept;
+		points = kept;
+		memset(sphereSums, 0, sizeof(sphereSums));
+		memset(ellipsoidSums, 0, sizeof(ellipsoidSums));
+		for (int i = 0; i < points; i++) addToSums(point[i]);
+		countPatches();
+		return true;
 	}
 
 	int nearest(MagVector direction) const {
@@ -178,8 +249,13 @@ public:
 	MagFit fit;
 	float fitError;									// %, how far the readings are from the ellipsoid (rms); NAN without one
 	MagVector now;									// the direction of the last reading
+	int leftOut;									// readings left out while covering the ball
+	MagVector lastLeftOut;
+	bool disturbed;									// the last reading was too far off the ellipsoid to keep
 
 private:
+	MagVector counted = { 0, 0, 0 };				// the centre the patches were counted from
+	float shape[6];									// the ellipsoid round the centre: xx, yy, zz, xy, xz, yz
 	double sphereSums[4][5];						// least squares, with the right hand side last
 	double ellipsoidSums[9][10];
 
@@ -237,15 +313,7 @@ private:
 		if (!fieldSize(sqrt(size) / pow(det, 1.0 / 6) / FIT_SCALE)) return false;
 		newCentre = { (float)(c[0] / FIT_SCALE), (float)(c[1] / FIT_SCALE), (float)(c[2] / FIT_SCALE) };
 
-		float sum = 0;
-		for (int i = 0; i < points; i++) {
-			MagVector m = (point[i] - newCentre) * (float)FIT_SCALE;
-			float v = (float)s[0] * m.x * m.x + (float)s[1] * m.y * m.y + (float)s[2] * m.z * m.z
-				+ 2 * ((float)s[3] * m.x * m.y + (float)s[4] * m.x * m.z + (float)s[5] * m.y * m.z);
-			float off = sqrtf(fmaxf(v / (float)size, 0)) - 1;
-			sum += off * off;
-		}
-		fitError = 100 * sqrtf(sum / points);
+		for (int i = 0; i < 6; i++) shape[i] = (float)(s[i] / size);
 		return true;
 	}
 };

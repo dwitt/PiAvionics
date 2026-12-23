@@ -12,11 +12,14 @@
  * green. The white dots are the readings themselves: they lie on the surface
  * of the ball when the sensor is good and nothing magnetic is near. The ball
  * turns with the IMU, so the middle (the cyan ring) is always the direction
- * it reads now. The arrow points to the nearest patch still to do (white
+ * it reads now. The arrow points to the nearest patch still to do (yellow
  * outline), and the words under the ball say which side of the IMU to point
  * at the ground to get there. (In the northern hemisphere the field points
  * steeply down, about 20 degrees from straight down here, so pointing a side
  * down and turning it round covers the patches about there.)
+ *
+ * A reading made near something magnetic is not counted once half the ball is
+ * covered, and the page says so (METAL NEARBY).
  *
  * FIT is how far the readings are from a true ellipsoid; a poor one means
  * something magnetic is near, or moving against the IMU. DONE needs
@@ -33,9 +36,11 @@
 #define BALL_CENTRE_Y			236
 #define COMPASS_TIMEOUT_MS		1000	// no reading for this long: say so
 #define COMPASS_FIT_MS			1000	// the fits are worked out this often
-#define DONE_PERCENT			90
+#define DONE_PERCENT			(MAG_ENOUGH * 100 / MAG_PATCHES)
+#define DISTURBED_MESSAGE_MS	1000	// METAL NEARBY stays this long after the last such reading
 #define FIT_GOOD_PERCENT		3.0f
 #define FIT_POOR_PERCENT		5.0f
+#define LEFT_OUT_POOR_PERCENT	10.0f	// this many readings left out is a poor fit too: the place is bad
 #define VIEW_TURN_PER_CLICK		15.0f	// degrees
 #define VIEW_TURN_TIMEOUT_MS	5000
 #define RESTART_MESSAGE_MS		2000
@@ -50,6 +55,7 @@ static uint32_t magFitTime = 0;
 static MagVector viewRight = { 0, 1, 0 }, viewUp = { 1, 0, 0 }, viewOut = { 0, 0, -1 };	// the screen's directions, on the ball
 static float viewTurn = 0;					// degrees, from the knob
 static uint32_t viewTurnTime = 0;
+static uint32_t disturbedTime = 0;			// when a reading was last left out
 static uint32_t restartTime = 0;			// when it was started again
 static int targetPatch = -1;
 static uint32_t targetTime = 0;
@@ -77,6 +83,9 @@ void compassReading(const uint8_t *b) {
 	timeMagReading = stampFor(true);
 	if (displayMode == MODE_COMPASS && magBall != NULL) {
 		magBall->add({ x * 0.01f, y * 0.01f, z * 0.01f });
+		if (magBall->disturbed) {
+			disturbedTime = millis();
+		}
 	}
 }
 
@@ -91,6 +100,7 @@ void compassKnob(int event, int clicks) {
 	if (event == BUTTON_LONG_RELEASE && magBall != NULL) {
 		magBall->clear();
 		targetPatch = -1;
+		disturbedTime = 0;
 		viewTurn = 0;
 		restartTime = millis();
 #ifdef DEBUG
@@ -150,7 +160,7 @@ void sideText(MagVector d, char *text, size_t size) {
  *****************************************************************************/
 void drawCompassPage() {
 	uint16_t black = rgb565(OUTLINE_COLOUR), white = rgb565(LINE_COLOUR), grey = rgb565(TAPE_TEXT_COLOUR);
-	uint16_t green = rgb565(PATCH_DONE_COLOUR), cyan = rgb565(SETTING_COLOUR);
+	uint16_t green = rgb565(PATCH_DONE_COLOUR), yellow = rgb565(POINTER_COLOUR), cyan = rgb565(SETTING_COLOUR);
 	for (int y = 0; y < SCREEN_SIZE; y++) {
 		canvas->drawFastHLine(CENTRE_X - rowHalfWidth[y], y, 2 * rowHalfWidth[y], black);
 	}
@@ -173,7 +183,7 @@ void drawCompassPage() {
 	bool arriving = compassReadingsArriving();
 	int percent = magBall->percent();
 	bool enough = percent >= DONE_PERCENT;
-	bool poor = magBall->fit == FIT_ELLIPSOID && magBall->fitError > FIT_POOR_PERCENT;
+	bool poor = magBall->fit == FIT_ELLIPSOID && (magBall->fitError > FIT_POOR_PERCENT || magBall->leftOutPercent() > LEFT_OUT_POOR_PERCENT);
 	bool done = enough && magBall->fit == FIT_ELLIPSOID && !poor;
 
 	// The patch to point to: the nearest, kept until it is done or for a while
@@ -219,18 +229,18 @@ void drawCompassPage() {
 			patchOutline(targetPatch, right, up, out, x, y);
 			for (int i = 0; i < PATCH_CORNERS; i++) {
 				int j = (i + 1) % PATCH_CORNERS;
-				canvas->drawLine(x[i], y[i], x[j], y[j], white);
-				canvas->drawLine(x[i] + 1, y[i], x[j] + 1, y[j], white);
+				canvas->drawLine(x[i], y[i], x[j], y[j], yellow);
+				canvas->drawLine(x[i] + 1, y[i], x[j] + 1, y[j], yellow);
 			}
 		}
 		float ax = dot(t, right), ay = -dot(t, up), n = sqrtf(ax * ax + ay * ay);
 		if (n > 0.15f) {
 			ax /= n;
 			ay /= n;
-			float tip = BALL_RADIUS + 24, base = BALL_RADIUS + 6;
+			float tip = BALL_RADIUS + 31, base = BALL_RADIUS + 6;
 			canvas->fillTriangle(CENTRE_X + ax * tip, BALL_CENTRE_Y + ay * tip,
-				CENTRE_X + ax * base - ay * 13, BALL_CENTRE_Y + ay * base + ax * 13,
-				CENTRE_X + ax * base + ay * 13, BALL_CENTRE_Y + ay * base - ax * 13, white);
+				CENTRE_X + ax * base - ay * 21, BALL_CENTRE_Y + ay * base + ax * 21,
+				CENTRE_X + ax * base + ay * 21, BALL_CENTRE_Y + ay * base - ax * 21, yellow);
 		}
 	}
 
@@ -259,6 +269,10 @@ void drawCompassPage() {
 	} else if (restartTime != 0 && millis() - restartTime < RESTART_MESSAGE_MS) {
 		big = "STARTED AGAIN";
 		bigColour = cyan;
+	} else if (disturbedTime != 0 && millis() - disturbedTime < DISTURBED_MESSAGE_MS) {
+		small = done ? "DONE. NOT COUNTED HERE" : "NOT COUNTED HERE";
+		big = "METAL NEARBY";
+		bigColour = rgb565(CAUTION_COLOUR);
 	} else if (done) {
 		big = "DONE";
 		bigColour = green;
@@ -277,8 +291,8 @@ void drawCompassPage() {
 	uint16_t fitColour = grey;
 	if (magBall->fit == FIT_ELLIPSOID) {
 		snprintf(fitText, sizeof(fitText), "FIT %.1f%% %s", magBall->fitError,
-			magBall->fitError <= FIT_GOOD_PERCENT ? "GOOD" : poor ? "POOR" : "FAIR");
-		fitColour = rgb565(magBall->fitError <= FIT_GOOD_PERCENT ? STANDARD_RATE_COLOUR : poor ? CAUTION_COLOUR : LINE_COLOUR);
+			poor ? "POOR" : magBall->fitError <= FIT_GOOD_PERCENT ? "GOOD" : "FAIR");
+		fitColour = rgb565(poor ? CAUTION_COLOUR : magBall->fitError <= FIT_GOOD_PERCENT ? STANDARD_RATE_COLOUR : LINE_COLOUR);
 	}
 	textMidAt(&FreeSans7pt7b, CENTRE_X, 454, fitText, fitColour);
 }
@@ -287,8 +301,8 @@ void drawCompassPage() {
 // For the 5 second debug print
 void compassStatusPrint() {
 	if (magBall != NULL && displayMode == MODE_COMPASS) {
-		Serial.printf("Compass %d%% covered, %d readings kept, fit %.1f%%, centre %.1f %.1f %.1f uT, field %.1f uT, %s\n",
-			magBall->percent(), magBall->points, magBall->fitError, magBall->centre.x, magBall->centre.y, magBall->centre.z,
+		Serial.printf("Compass %d%% covered, %d readings kept, %.0f%% left out, fit %.1f%%, centre %.1f %.1f %.1f uT, field %.1f uT, %s\n",
+			magBall->percent(), magBall->points, magBall->leftOutPercent(), magBall->fitError, magBall->centre.x, magBall->centre.y, magBall->centre.z,
 			magBall->radius, compassReadingsArriving() ? "readings arriving" : "NO READINGS");
 	}
 }
