@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 
-export const VERSION = '1.1.0';
+export const VERSION = '1.1.1';
 
 registerHooks({
     resolve(specifier, context, next) {
@@ -69,7 +69,7 @@ test('QNH knob: the first turn only highlights, the next ones change it, and it 
     assert.equal(qnh.value, 1);
 });
 
-test('QNH knob: a push does nothing; a long press syncs only when it can; a 3 s hold does not sync', () => {
+test('QNH knob: a push does nothing; a long press syncs only when it can; past 3 s it does not, and 6 s is full brightness', () => {
     const qnh = new Item('qnh'), knob = new QnhKnob(qnh), hand = new Hand(knob);
     let held = 0;
     knob.onLongHold = () => { held++; };
@@ -82,6 +82,8 @@ test('QNH knob: a push does nothing; a long press syncs only when it can; a 3 s 
     assert.equal(qnh.synced, 1);
     qnh.canSyncNow = true;
     hand.push(3500);
+    assert.deepEqual([qnh.synced, held, qnh.syncFlashTarget.visible], [1, 0, true]);
+    hand.push(6500);
     assert.deepEqual([qnh.synced, held, qnh.syncFlashTarget.visible], [1, 1, true]);
 });
 
@@ -146,13 +148,15 @@ test('lower knob: a push at rest selects the heading bug; 10 s rests from either
     assert.deepEqual([items.alt.state, items.alt.value], ['-', 1]);
 });
 
-test('lower knob: a long press syncs the item edited and stays on it; a 3 s hold edits the brightness', () => {
+test('lower knob: a long press syncs the item edited and stays on it; past 3 s nothing; a 6 s hold edits the brightness', () => {
     const { items, hand } = lower();
     hand.push(1500);
     assert.deepEqual([items.hdg.synced, items.hdg.state], [1, 'edit']);
     hand.push(); hand.turn(1); hand.push(); hand.push(1500);
     assert.deepEqual([items.alt.synced, items.alt.state], [1, 'edit']);
     hand.push(3500);
+    assert.deepEqual([items.alt.synced, items.alt.state, items.bright.state], [1, 'edit', '-']);
+    hand.push(6500);
     assert.deepEqual([items.alt.synced, items.alt.state, items.bright.state], [1, '-', 'edit']);
     hand.push();
     assert.equal(items.bright.state, 'selected');

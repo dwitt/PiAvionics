@@ -1,6 +1,6 @@
 'use strict';
 
-export const VERSION = '1.0.0';
+export const VERSION = '1.0.1';
 
 import { KnobReader, SyncFlash } from './knobReader.mjs';
 
@@ -12,8 +12,8 @@ const HIGHLIGHT_MS = 4000;      // the QNH stays highlighted (live) this long af
  * after it change it, until HIGHLIGHT_MS after the last one.
  *
  * A push does nothing. A long press sets the QNH from the GPS altitude, on the ground only (QNHDisplay.sync()): the
- * value flashes while it is held, the cue to let go. Held on to 3 s nothing is synced and onLongHold runs (the page
- * sets full brightness).
+ * value flashes while it is held, the cue to let go. Held on past 3 s nothing is synced, and at 6 s onLongHold
+ * runs (the page sets full brightness).
  */
 export class QnhKnob {
 
@@ -56,8 +56,9 @@ export class QnhKnob {
                 this.setLive(true);
                 this.lastActivity = now;
             }
-        } else if (event === 'hold') {
+        } else if (event === 'tooLong') {
             this.flash.stop();
+        } else if (event === 'hold') {
             if (this.onLongHold) this.onLongHold();
         }
 

@@ -1,7 +1,7 @@
 """ Asynchronous I/O based webserver to handle page and websocket"""
 # pyright: reportMissingImports=false
 
-VERSION = "1.7.17"
+VERSION = "1.7.18"
 
 import asyncio
 import ipaddress
@@ -145,7 +145,7 @@ ENCODER_REBASELINE_COUNT = 5  # Consecutive rejected reads before accepting a ne
 ENCODER_POLL_INTERVAL = 0.02  # Encoder poll period in seconds (50 Hz)
 ENCODER_BUTTON_PIN = 24  # GPIO pin for encoder button
 KNOB_PRESS_LOG_S = 1.0  # presses at least this long are logged with their length
-KNOB_HOLD_LOG_S = 3.0  # a press still held this long is logged at once (the page's full-brightness hold)
+KNOB_HOLD_LOG_S = 6.0  # a press still held this long is logged at once (the page's full-brightness hold)
 KNOB_SLOW_READ_S = 0.2  # a knob read (position and button) taking longer than this counts as a failure
 KNOB_FAILS_TO_REPORT = 3  # this many failed or slow reads in a row are logged as "knob not answering"
 KNOB_RETRY_INTERVAL = 0.25  # seconds between tries while the knob is failing
@@ -1778,7 +1778,7 @@ def read_input(encoder, button, data, knob):
                 if reported:
                     print(f"{knob.name} answering again after {failures} failed or slow reads", flush=True)
                 failures, reported = 0, False
-            # Log long presses (to find what turns the brightness to full when nobody is at the knob: a 3 s hold
+            # Log long presses (to find what turns the brightness to full when nobody is at the knob: a 6 s hold
             # on the page does that). Short presses are not logged.
             now = time.monotonic()
             if pressed and press_started is None:

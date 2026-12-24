@@ -1,6 +1,6 @@
 'use strict';
 
-export const VERSION = '1.2.0';
+export const VERSION = '1.2.1';
 import { TextStyle, Text } from './pixi.mjs';
 import { KnobReader, SyncFlash } from './knobReader.mjs';
 
@@ -18,7 +18,7 @@ const DEBUG = false;
 //
 // Long press (edit mode), on an item that can sync: its value flashes, the cue to let go, and letting go runs its
 // sync() (heading bug to heading, altitude bug to current altitude, as the G5's push-and-hold) and stays in edit
-// mode. Long hold: held on to 3 s, from anywhere, nothing is synced; onLongHold runs (the page sets full brightness)
+// mode. Held on past 3 s nothing is synced. Long hold: held on to 6 s, from anywhere, onLongHold runs (the page sets full brightness)
 // and the item it returns (brightness) is edited, so a screen left dark on the bench can be found again.
 const REST_TIMEOUT_MS = 10000;
 
@@ -135,8 +135,9 @@ export class UserInput {
                 this.wake();
             } else if (event === 'press' || event === 'longRelease') {
                 this.push();
-            } else if (event === 'hold') {
+            } else if (event === 'tooLong') {
                 this.flash.stop();
+            } else if (event === 'hold') {
                 const index = this.onLongHold ? this.callbackFunction.indexOf(this.onLongHold()) : -1;
                 if (index >= 0) this.goTo(index, EDIT);
             }

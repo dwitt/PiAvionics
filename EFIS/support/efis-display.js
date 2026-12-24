@@ -58,7 +58,7 @@ import { DisplaySettings, fetchSaved } from './displaySettings.mjs';
 
 // ----------------------------------------------------------------------------
 
-const VERSION = "0.8.60";
+const VERSION = "0.8.61";
 
 // Viewer mode: a page that is not the Pi's own display only watches. It sends
 // nothing to the server, ignores the encoder, and shows the QNH and brightness
@@ -655,11 +655,11 @@ function setup() {
     qnhKnob = new QnhKnob(qnhDisplay);
     userInput.reader.report = (text) => sendCommand({ log: text });     // knob jumps go to the Pi's log
     qnhKnob.reader.report = userInput.reader.report;
-    // Either knob held 3 s, from anywhere: full brightness, left in edit mode on the lower knob so it can be turned down
+    // Either knob held 6 s, from anywhere: full brightness, left in edit mode on the lower knob so it can be turned down
     const fullBrightness = (knob) => {
         // logged on the Pi, to find what turns the brightness to full when nobody is at the knob (2026-11-14)
         const age = Date.now() - lastMessageAt;
-        sendCommand({ log: knob + " held 3 s: full brightness (was " + brightness.value + ", last message " + age + " ms ago)" });
+        sendCommand({ log: knob + " held 6 s: full brightness (was " + brightness.value + ", last message " + age + " ms ago)" });
         brightness.value = 100;
         return brightness;
     };
