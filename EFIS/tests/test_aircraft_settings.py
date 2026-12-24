@@ -1,7 +1,7 @@
 """Tests for aircraft_settings.py (standard library only; run anywhere):
     python3 -m unittest tests.test_aircraft_settings       (from the EFIS directory)
 or  python3 -m unittest discover -s tests
-VERSION 1.0.8
+VERSION 1.0.9
 """
 import json
 import os
@@ -119,7 +119,7 @@ class TestAircraftSettings(unittest.TestCase):
         settings.set_pitch_offset(2.0)
         self.assertEqual(settings.save(), (True, None))
         with open(self.path) as f:
-            self.assertEqual(json.load(f), {"attitude": {"pitch_offset": 2.0}})
+            self.assertEqual(json.load(f), {"attitude": {"pitch_offset": 2.0, "change": 0}})
 
     def test_reload_only_when_the_file_changes(self):
         settings = ac.AircraftSettings(self.path, log=self.lines.append)
@@ -160,7 +160,7 @@ class TestAircraftSettings(unittest.TestCase):
     def test_pitch_offset_defaults_for_an_old_file(self):
         self.write({"airspeed": GOOD, "vspeeds": VS})
         settings, note = ac.load(self.path)
-        self.assertEqual(settings["attitude"], {"pitch_offset": 0.0})
+        self.assertEqual(settings["attitude"], {"pitch_offset": 0.0, "change": 0})
         self.assertIn("attitude defaults", note)
 
     def test_pitch_offset_out_of_range_in_the_file(self):

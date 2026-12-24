@@ -2,7 +2,7 @@
 
 > **Generated file. Do not edit.** Edit `Protocol/can_messages.yaml` and run `Protocol/.venv/bin/python Protocol/generate_can_docs.py`.
 
-Version 0.4.5 · reviewed 2026-12-24
+Version 0.4.6 · reviewed 2026-12-24
 
 Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares the QNH with the AIR module and the other displays, and sends its own heartbeat (0x700). The only command to a module is the 0x24 from the round EFIS to the IMU: compass calibrations, and asking for its extra data; there is no general way to address a module yet (see ISSUES.md issue 9).
 
@@ -73,6 +73,8 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 | `0x46F` | [SETTINGS_DATA_ROUND](#0x46f-settings_data_round) | Round backup EFIS | Pi EFIS | — | 8 | ✅ Active |
 | `0x472` | [SETTINGS_REQUEST_EFIS](#0x472-settings_request_efis) | Pi EFIS | Round backup EFIS | — | 8 | ✅ Active |
 | `0x473` | [SETTINGS_REQUEST_ROUND](#0x473-settings_request_round) | Round backup EFIS | Pi EFIS | — | 8 | ✅ Active |
+| `0x476` | [LIVE_EFIS](#0x476-live_efis) | Pi EFIS | Round backup EFIS | — | 8 | ✅ Active |
+| `0x477` | [LIVE_ROUND](#0x477-live_round) | Round backup EFIS | Pi EFIS | — | 8 | ✅ Active |
 | `0x47A` | [TIMES_EFIS](#0x47a-times_efis) | Pi EFIS | Round backup EFIS | 10 s | 8 | ✅ Active |
 | `0x47B` | [TIMES_ROUND](#0x47b-times_round) | Round backup EFIS | Pi EFIS | 10 s | 8 | ✅ Active |
 | `0x700` | [EFIS_HEARTBEAT](#0x700-efis_heartbeat) | Pi EFIS | Backup display, Round backup EFIS | 1 s | 8 | ✅ Active |
@@ -1313,6 +1315,73 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 **Notes**
 
 - Answered at once on the 0x46C block.
+
+### 0x476 LIVE_EFIS
+
+**The pitch offset, altitude bug and heading bug from the Pi EFIS**
+
+| | |
+|---|---|
+| Sent by | Pi EFIS |
+| Received by | Round backup EFIS |
+| Rate | At once when one is changed (at most one a 20 ms), and after 1040 ms with no frame of 0x474 to 0x477 |
+| Data length | 8 bytes |
+| Status | ✅ Active |
+
+| Bytes | Field | Type | Unit | Description |
+|:-----:|-------|------|------|-------------|
+| 0 | `set` | uint8 |  | A bit for each that is set: 0 pitch offset, 1 altitude bug, 2 heading bug. The bytes of one that is not set are not used |
+| 1 | `changed` | uint8 |  | The same bits: a person has just changed it |
+| 2 | `pitch_offset` | int8 | deg (raw × 0.1) | The aircraft symbol moved up (+) or down, -5.0 to 5.0 in steps of 0.5 |
+| 3 | `pitch_change` | uint8 |  | The pitch offset's change number: one more each time a person changes it (255 is followed by 1) |
+| 4-5 | `altitude_bug` | int16 | ft | -1000 to 12500 |
+| 6-7 | `heading_bug` | int16 | deg | Magnetic, 0 to 359 |
+
+**Byte layout**
+
+| Byte | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+|------|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| Field | `set` | `changed` | `pitch_offset` | `pitch_change` | `altitude_bug` (1/2) | `altitude_bug` (2/2) | `heading_bug` (1/2) | `heading_bug` (2/2) |
+
+**Notes**
+
+- Changed on any display, in the air too. 0x474 to 0x477, one ID per device as 0x468. The last bug heard is used, but one without its changed bit cannot undo a change made here in the last 500 ms. A later pitch change number (up to 127 more) wins; with the same one the higher offset. A device that hears an older pitch offset, or a frame without one it has, answers. Nothing is sent in the first 2 s after a start unless a person changes it or it is an answer. A frame with any value out of range is ignored. EFIS/live_values.py and BackupEFIS LiveValues.h hold the same rules.
+
+**Code**
+
+- Sender: live_values.py, aio_server.py service_live() (server 1.7.30); checked on the bus 2026-12-24
+- Receiver: BackupEFIS LiveValues.h (1.0.151)
+
+### 0x477 LIVE_ROUND
+
+**The pitch offset, altitude bug and heading bug from the round display**
+
+| | |
+|---|---|
+| Sent by | Round backup EFIS |
+| Received by | Pi EFIS |
+| Rate | At once when one is changed (at most one a 20 ms), and after 1060 ms with no frame of 0x474 to 0x477 |
+| Data length | 8 bytes |
+| Status | ✅ Active |
+
+| Bytes | Field | Type | Unit | Description |
+|:-----:|-------|------|------|-------------|
+| 0 | `set` | uint8 |  | A bit for each that is set: 0 pitch offset, 1 altitude bug, 2 heading bug. The bytes of one that is not set are not used |
+| 1 | `changed` | uint8 |  | The same bits: a person has just changed it |
+| 2 | `pitch_offset` | int8 | deg (raw × 0.1) | The aircraft symbol moved up (+) or down, -5.0 to 5.0 in steps of 0.5 |
+| 3 | `pitch_change` | uint8 |  | The pitch offset's change number: one more each time a person changes it (255 is followed by 1) |
+| 4-5 | `altitude_bug` | int16 | ft | -1000 to 12500 |
+| 6-7 | `heading_bug` | int16 | deg | Magnetic, 0 to 359 |
+
+**Byte layout**
+
+| Byte | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+|------|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| Field | `set` | `changed` | `pitch_offset` | `pitch_change` | `altitude_bug` (1/2) | `altitude_bug` (2/2) | `heading_bug` (1/2) | `heading_bug` (2/2) |
+
+**Notes**
+
+- The rules of 0x476.
 
 ### 0x47A TIMES_EFIS
 

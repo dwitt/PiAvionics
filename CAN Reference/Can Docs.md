@@ -2,7 +2,7 @@
 
 > **Generated file. Do not edit.** Edit `Protocol/can_messages.yaml` and run `Protocol/.venv/bin/python Protocol/generate_can_docs.py`.
 
-Version 0.4.5. 250 kbit/s, standard 11-bit IDs, numbers low byte first. The full description of each message is in `Protocol/CAN_PROTOCOL.md`, the engine unit's messages (MGL RDAC) are in `Protocol/MGL_CAN_PROTOCOL.md`, and the ID map and bus load are in `Protocol/CAN_BUS_MAP.md`.
+Version 0.4.6. 250 kbit/s, standard 11-bit IDs, numbers low byte first. The full description of each message is in `Protocol/CAN_PROTOCOL.md`, the engine unit's messages (MGL RDAC) are in `Protocol/MGL_CAN_PROTOCOL.md`, and the ID map and bus load are in `Protocol/CAN_BUS_MAP.md`.
 
 The old lists (the Numbers spreadsheets and `CAN Messages.txt`) are in the `Superseded` folder, kept as history. They are not up to date.
 
@@ -36,6 +36,8 @@ A field that cannot be trusted is sent as the largest value of its type (0x7FFF,
 | `0x46F` | A group of shared settings from the round display | Round backup EFIS | Pi EFIS | Only when asked (0x472) | `group` byte 0, uint8<br/>`piece` byte 1, uint8<br/>`content` bytes 2-7, bytes |
 | `0x472` | The Pi EFIS asks a display for its shared settings | Pi EFIS | Round backup EFIS | When its own are older or missing: up to 3 times, 0.5 s apart | `wanted` bytes 0-1, uint16<br/>`device` byte 2, uint8 |
 | `0x473` | The round display asks a display for its shared settings | Round backup EFIS | Pi EFIS | When its own are older or missing: up to 3 times, 0.5 s apart | `wanted` bytes 0-1, uint16<br/>`device` byte 2, uint8 |
+| `0x476` | The pitch offset, altitude bug and heading bug from the Pi EFIS | Pi EFIS | Round backup EFIS | At once when one is changed (at most one a 20 ms), and after 1040 ms with no frame of 0x474 to 0x477 | `set` byte 0, uint8<br/>`changed` byte 1, uint8<br/>`pitch_offset` byte 2, int8, deg (raw × 0.1)<br/>`pitch_change` byte 3, uint8<br/>`altitude_bug` bytes 4-5, int16, ft<br/>`heading_bug` bytes 6-7, int16, deg |
+| `0x477` | The pitch offset, altitude bug and heading bug from the round display | Round backup EFIS | Pi EFIS | At once when one is changed (at most one a 20 ms), and after 1060 ms with no frame of 0x474 to 0x477 | `set` byte 0, uint8<br/>`changed` byte 1, uint8<br/>`pitch_offset` byte 2, int8, deg (raw × 0.1)<br/>`pitch_change` byte 3, uint8<br/>`altitude_bug` bytes 4-5, int16, ft<br/>`heading_bug` bytes 6-7, int16, deg |
 | `0x47A` | The engine hours, oil change and flight time from the Pi EFIS | Pi EFIS | Round backup EFIS | 10 s | `engine_time` bytes 0-2, uint24, min<br/>`set_number` byte 3, uint8<br/>`oil_changed_at` bytes 4-5, uint16, h (raw × 0.1)<br/>`flight_time` bytes 6-7, uint16, s |
 | `0x47B` | The engine hours, oil change and flight time from the round display | Round backup EFIS | Pi EFIS | 10 s | `engine_time` bytes 0-2, uint24, min<br/>`set_number` byte 3, uint8<br/>`oil_changed_at` bytes 4-5, uint16, h (raw × 0.1)<br/>`flight_time` bytes 6-7, uint16, s |
 | `0x700` | Pi EFIS heartbeat and view of the modules | Pi EFIS | Backup display, Round backup EFIS | 1 s | `module` byte 0, uint8<br/>`version_major` byte 1, uint8<br/>`version_minor` byte 2, uint8<br/>`version_patch` byte 3, uint8<br/>`state` byte 4, uint8<br/>`sensors` byte 5, uint8<br/>`uptime` bytes 6-7, uint16, s |

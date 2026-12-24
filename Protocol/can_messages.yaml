@@ -22,7 +22,7 @@ schema_version: 1
 
 protocol:
   name: PiAvionics CAN
-  version: 0.4.5
+  version: 0.4.6
   last_reviewed: 2026-12-24
   bitrate: 250000
   identifier: Standard 11-bit
@@ -1130,6 +1130,48 @@ messages:
     fields: *settings_request_fields
     notes:
       - Answered at once on the 0x46C block.
+
+  # ---------------------------------------------------------------------------
+  - id: 0x476
+    name: LIVE_EFIS
+    title: The pitch offset, altitude bug and heading bug from the Pi EFIS
+    sender: efis
+    receivers: [round_efis]
+    period_ms: null
+    period_note: "At once when one is changed (at most one a 20 ms), and after 1040 ms with no frame of 0x474 to 0x477"
+    dlc: 8
+    status: active
+    fields: &live_fields
+      - {bytes: "0", name: set, type: uint8, desc: "A bit for each that is set: 0 pitch offset, 1 altitude bug, 2 heading bug. The bytes of one that is not set are not used"}
+      - {bytes: "1", name: changed, type: uint8, desc: "The same bits: a person has just changed it"}
+      - {bytes: "2", name: pitch_offset, type: int8, scale: 0.1, unit: deg, desc: "The aircraft symbol moved up (+) or down, -5.0 to 5.0 in steps of 0.5"}
+      - {bytes: "3", name: pitch_change, type: uint8, desc: "The pitch offset's change number: one more each time a person changes it (255 is followed by 1)"}
+      - {bytes: "4-5", name: altitude_bug, type: int16, unit: ft, desc: "-1000 to 12500"}
+      - {bytes: "6-7", name: heading_bug, type: int16, unit: deg, desc: "Magnetic, 0 to 359"}
+    notes:
+      - >
+        Changed on any display, in the air too. 0x474 to 0x477, one ID per device as 0x468. The last bug heard is used, but
+        one without its changed bit cannot undo a change made here in the last 500 ms. A later pitch change number (up to 127
+        more) wins; with the same one the higher offset. A device that hears an older pitch offset, or a frame without one
+        it has, answers. Nothing is sent in the first 2 s after a start unless a person changes it or it is an answer. A
+        frame with any value out of range is ignored. EFIS/live_values.py and BackupEFIS LiveValues.h hold the same rules.
+    code:
+      sender: "live_values.py, aio_server.py service_live() (server 1.7.30); checked on the bus 2026-12-24"
+      receiver: "BackupEFIS LiveValues.h (1.0.151)"
+
+  # ---------------------------------------------------------------------------
+  - id: 0x477
+    name: LIVE_ROUND
+    title: The pitch offset, altitude bug and heading bug from the round display
+    sender: round_efis
+    receivers: [efis]
+    period_ms: null
+    period_note: "At once when one is changed (at most one a 20 ms), and after 1060 ms with no frame of 0x474 to 0x477"
+    dlc: 8
+    status: active
+    fields: *live_fields
+    notes:
+      - The rules of 0x476.
 
   # ---------------------------------------------------------------------------
   - id: 0x47A

@@ -1,7 +1,7 @@
 """Runs the real aio_server handlers and receive loop with a fake CAN reader.
 Needs the server's own libraries (aiohttp, python-can, ...), so it is skipped where they are not
 installed (for example on the Mac) and is run on the Pi:  python3 -m unittest discover -s tests -v"""
-VERSION = "1.7.7"
+VERSION = "1.7.8"
 
 import asyncio
 import contextlib
@@ -9,6 +9,7 @@ import io
 import json
 import os
 import struct
+import tempfile
 import sys
 import time
 import unittest
@@ -157,6 +158,41 @@ class ServerGlueTests(unittest.TestCase):
         self.assertEqual((self.data._qnh.value, self.data._qnh.is_set, self.data.qnh_set), (2992, True, True))
         handler.process_json_data(accept)
         self.assertEqual([(m.arbitration_id, struct.unpack("<hh", bytes(m.data[:4]))) for m in sent], [(0x2E, (1013, 11968))])
+
+    def live_web(self, pitch=0.0, change=0):
+        web = srv.MyWebSocketResponse()
+        web.data = self.data
+        web.can_bus = FakeBus()
+        with tempfile.TemporaryDirectory() as directory:
+            web.aircraft_settings = srv.aircraft_settings.AircraftSettings(os.path.join(directory, "none.json"), log=lambda _: None)
+        web.aircraft_settings.set_pitch_offset(pitch, change)
+        self.data._live.load(round(pitch * 10), change)
+        return web
+
+    def test_a_bug_from_the_page_goes_out_and_one_from_the_bus_comes_in(self):
+        web = self.live_web()
+        web.service_live()
+        self.assertEqual((web.can_bus.sent, self.data.bugs), ([], {"altitude_bug": None, "heading_bug": None}))
+        web.process_json_data(type("Message", (), {"data": 'json{"heading_bug": 270}'})())
+        self.assertEqual(web.can_bus.sent[0][:2], (0x476, struct.pack("<BBbBhh", 4, 4, 0, 0, 0, 270)))
+        run_loop(self.data, self.times, [FakeMsg(0x477, struct.pack("<BBbBhh", 6, 2, 0, 0, 4500, 270))])
+        web.service_live()
+        self.assertEqual(self.data.bugs, {"altitude_bug": 4500, "heading_bug": 270})
+        for bad in ('"x"', "true", "400", "null"):
+            web.process_json_data(type("Message", (), {"data": 'json{"heading_bug": %s}' % bad})())
+        self.assertEqual(self.data.bugs["heading_bug"], 270)
+
+    def test_the_pitch_offset_follows_the_one_changed_last(self):
+        web = self.live_web(1.0, 4)
+        run_loop(self.data, self.times, [FakeMsg(0x477, struct.pack("<BBbBhh", 1, 0, -20, 3, 0, 0))])     # an older one
+        web.service_live()
+        self.assertEqual(web.aircraft_settings.settings["attitude"], {"pitch_offset": 1.0, "change": 4})
+        self.assertEqual(web.can_bus.sent[-1][1], struct.pack("<BBbBhh", 1, 0, 10, 4, 0, 0))
+        run_loop(self.data, self.times, [FakeMsg(0x477, struct.pack("<BBbBhh", 1, 1, -20, 5, 0, 0))])     # a newer one
+        web.service_live()
+        self.assertEqual(self.data.aircraft["attitude"], {"pitch_offset": -2.0, "change": 5})
+        web.process_json_data(type("Message", (), {"data": 'json{"pitch_offset": 0.5}'})())
+        self.assertEqual(web.aircraft_settings.settings["attitude"], {"pitch_offset": 0.5, "change": 6})
 
     def test_qnh_out_of_range_is_ignored(self):
         run_loop(self.data, self.times, [qnh_frame(0x2D, 3200)])

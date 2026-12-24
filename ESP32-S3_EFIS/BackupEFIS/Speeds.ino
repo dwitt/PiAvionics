@@ -202,3 +202,46 @@ void drawSpeedsNotice() {
 	textMidAt(&FreeSans12pt7b, CENTRE_X, top + 18, speedsName(noticeGroup), rgb565(LINE_COLOUR));
 	textMidAt(&FreeSans12pt7b, CENTRE_X, top + 42, noticeFrom == DEVICE_PI ? "UPDATED FROM PI EFIS" : "UPDATED", rgb565(LINE_COLOUR));
 }
+
+//----------------------------------------------------------------------------
+// The pitch offset, the altitude bug and the heading bug, the same on every
+// display (LiveValues.h)
+//----------------------------------------------------------------------------
+
+// A frame from another display (called by handleCanFrame)
+void liveHeard(const uint8_t *b) {
+	liveChanges();								// (a turn of the knob since the last frame comes first)
+	const uint8_t taken = liveValues.heard(b, millis());
+	if (taken & (1 << LIVE_PITCH)) {
+		pitchOffset = liveValues.value[LIVE_PITCH] / 10.0;
+		pitchOffsetChanged = max(millis(), 1UL);		// (to be saved)
+	}
+	if (taken & (1 << LIVE_ALTITUDE)) {
+		altitudeBug = liveValues.value[LIVE_ALTITUDE];
+		altitudeBugSet = true;
+		resetAltitudeAlert();
+	}
+	if (taken & (1 << LIVE_HEADING)) {
+		headingBug = liveValues.value[LIVE_HEADING];
+		headingBugSet = true;
+	}
+#ifdef DEBUG
+	if (taken) Serial.printf("%.1f s: from the bus: pitch offset %.1f, altitude bug %.0f, heading bug %.0f\n", millis() / 1000.0, pitchOffset, altitudeBug, headingBug);
+#endif
+}
+
+// What the knob has changed here
+void liveChanges() {
+	const uint32_t now = millis();
+	const int pitchTenths = lroundf(pitchOffset * 10);
+	if (pitchTenths != liveValues.value[LIVE_PITCH]) liveValues.change(LIVE_PITCH, pitchTenths, now);
+	if (altitudeBugSet) liveValues.change(LIVE_ALTITUDE, lroundf(altitudeBug), now);
+	if (headingBugSet) liveValues.change(LIVE_HEADING, (int)lroundf(headingBug) % 360, now);
+}
+
+// Once a frame
+void liveService() {
+	liveChanges();
+	uint8_t frame[8];
+	if (liveValues.due(millis(), frame)) canSend(liveValues.id(), frame);
+}

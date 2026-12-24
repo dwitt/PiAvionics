@@ -46,3 +46,4 @@ units.mjs
 settingsNotice.mjs
 windEstimate.mjs
 pitchOffset.mjs
+sharedBug.mjs

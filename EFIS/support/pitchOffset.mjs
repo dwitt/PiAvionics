@@ -1,6 +1,6 @@
 'use strict';
 
-export const VERSION = '1.0.10';
+export const VERSION = '1.0.11';
 
 import { Container, Graphics, Text, TextStyle } from './pixi.mjs';
 import { EDITING_FILL } from './displayRectangle.mjs';
@@ -30,7 +30,7 @@ const LABEL_PAD_Y = 1;              // and above and below it
  * while editing centres the symbol (sync).
  *
  * The offset is kept on the Pi (aircraft_settings.json, attitude group): the page sends each change and takes the
- * server's value at start, and from other pages, when it has not changed it itself for a moment.
+ * server's value at start, and from other pages and displays, when it has not changed it itself for a moment.
  */
 export class PitchOffset {
 
@@ -137,7 +137,7 @@ export class PitchOffset {
      */
     fromServer(attitude) {
         if (!attitude || typeof attitude.pitch_offset !== 'number') return;
-        if (this.editing || performance.now() - this.lastLocalChange < SERVER_HOLD_MS) return;
+        if (performance.now() - this.lastLocalChange < SERVER_HOLD_MS) return;
         if (attitude.pitch_offset !== this.offset) {
             this.offset = attitude.pitch_offset;
             this.show();

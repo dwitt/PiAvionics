@@ -1,7 +1,7 @@
 """ Asynchronous I/O based webserver to handle page and websocket"""
 # pyright: reportMissingImports=false
 
-VERSION = "1.7.29"
+VERSION = "1.7.30"
 
 import asyncio
 import ipaddress
@@ -54,6 +54,7 @@ import efis_heartbeat
 import qnh_state
 import engine_data
 import engine_times
+import live_values
 import settings_share
 import speeds_can
 import collections
@@ -340,10 +341,17 @@ class AvionicsData:
         self._status = module_status.StatusTracker(time.monotonic())  # heartbeats and validity
         self._qnh = qnh_state.QnhState(time.monotonic())  # the shared QNH: adopt, send, mismatch
         self._started = time.monotonic()
+        self._live = live_values.LiveValues(settings_share.PI)   # the pitch offset and the bugs, shared on CAN
+        self._live_taken = 0        # the ones another display changed, not used yet (a bit for each)
+        self.bugs = {"altitude_bug": None, "heading_bug": None}      # feet and degrees, None until set (for the pages)
         self._engine = engine_data.EngineData(self._started)  # the RDAC frames and the engine alarm rules
         self._modules_ok_mask = 0  # bit 0 AIR, 1 IMU, 2 GPS seen healthy (for the EFIS heartbeat 0x700)
         self._speeds_answers = collections.deque(maxlen=16)  # the backup display's copies of the speeds (0x466, 0x467), unread
         self._settings_frames = collections.deque(maxlen=128)  # the shared settings' frames (0x468-0x473), unread
+
+    def ms(self):
+        """Milliseconds since the start (the clock of live_values.py)"""
+        return int((time.monotonic() - self._started) * 1000)
 
 # *****************************************************************************
 
@@ -372,6 +380,7 @@ class MyWebSocketResponse:
         self.can_bus = None
         self.data = None
         self.qnh_send_errors = RepeatedErrorReporter("QNH send", QNH_SEND_LOG_PERIOD)
+        self.live_send_errors = RepeatedErrorReporter("Pitch offset and bugs send", QNH_SEND_LOG_PERIOD)
         self.orientation = None     # display_orientation.DisplayOrientation, set in main()
         self._orientation_tasks = set()   # keeps the orientation commands from being garbage collected
         self.speeds_share = None          # speeds_can.SpeedsShare, set by share_speeds()
@@ -650,6 +659,7 @@ class MyWebSocketResponse:
                 # saved to aircraft_settings.json a moment after the knob stops
                 pitch_offset = dict_object.get('pitch_offset', None)
                 if pitch_offset is not None and self.aircraft_settings is not None:
+                    self.service_live()         # (one from another display that came before this)
                     previous = self.aircraft_settings.settings["attitude"]["pitch_offset"]
                     value = self.aircraft_settings.set_pitch_offset(pitch_offset)
                     if value is not None and value != previous:
@@ -657,6 +667,15 @@ class MyWebSocketResponse:
                             self.data.aircraft = self.aircraft_settings.settings
                         print(f"Pitch offset {previous:+.1f} -> {value:+.1f} deg from the page", flush=True)
                         self._schedule_pitch_offset_save()
+                        self.service_live()
+
+                # The bugs from the knob: {"altitude_bug": feet} or {"heading_bug": degrees}
+                for name, item in (("altitude_bug", live_values.ALTITUDE), ("heading_bug", live_values.HEADING)):
+                    bug = dict_object.get(name, None)
+                    if isinstance(bug, (int, float)) and not isinstance(bug, bool) and self.data is not None:
+                        self.service_live()
+                        self.data._live.change(item, round(bug), self.data.ms())
+                        self.service_live()
 
                 # A display setting from the Menu or Maintenance rows (display_settings.py), used at once and saved
                 # a few seconds after the last change: {"display_setting": {"name": "lower_display", "value": "engine"}}
@@ -823,6 +842,30 @@ class MyWebSocketResponse:
         self.data.controller_state["qnh"] = state.value
         self.data.qnh_set = state.is_set
         self.data.qnh_mismatch = state.mismatch(now)
+
+    def service_live(self):
+        """Keep the pitch offset and the bugs the same as the other displays' (live_values.py): use what they changed, see
+        what was changed here, send what is due. Called as service_qnh()."""
+        if self.data is None or self.aircraft_settings is None:
+            return
+        live, settings = self.data._live, self.aircraft_settings
+        taken, self.data._live_taken = self.data._live_taken, 0
+        attitude = settings.settings["attitude"]
+        pitch = round(attitude["pitch_offset"] * 10)
+        if not taken & (1 << live_values.PITCH) and pitch != live.value[live_values.PITCH]:     # changed here, or in the file
+            live.change(live_values.PITCH, pitch, self.data.ms())
+        pitch = live.get(live_values.PITCH)
+        if pitch is not None and (pitch / 10, live.number) != (attitude["pitch_offset"], attitude["change"]):
+            settings.set_pitch_offset(pitch / 10, live.number)
+            self.data.aircraft = settings.settings
+            self._schedule_pitch_offset_save()
+        payload = live.due(self.data.ms())
+        if payload is not None and self.can_bus is not None:
+            try:
+                self.can_bus.send(can.Message(arbitration_id=live.can_id, data=payload, is_extended_id=False))
+            except Exception as e:
+                self.live_send_errors.report(e, time.monotonic())
+        self.data.bugs = {"altitude_bug": live.get(live_values.ALTITUDE), "heading_bug": live.get(live_values.HEADING)}
 
     def pack_can_qnh_msg(self, qnh):
         """ Pack the qnh value into a message for sending on the CAN bus.
@@ -1398,6 +1441,13 @@ async def process_times_frame(msg, data, last_received_times):
     return True
 
 
+async def process_live_frame(msg, data, last_received_times):
+    """Another display's pitch offset and bugs (0x474 to 0x477, live_values.py); service_live() uses them."""
+    if msg.arbitration_id != data._live.can_id:
+        data._live_taken |= data._live.heard(bytes(msg.data), data.ms())
+    return True
+
+
 async def process_settings_frame(msg, data, last_received_times):
     """The settings the displays share (0x468 to 0x473, settings_share.py): kept for share_speeds()."""
     data._settings_frames.append((msg.arbitration_id, bytes(msg.data)))
@@ -1425,6 +1475,7 @@ CAN_MESSAGE_HANDLERS = {
     **{rdac_id: process_rdac_message for rdac_id in engine_data.RDAC_IDS},
     **{answer_id: process_speeds_answer for answer_id in speeds_can.ANSWER_IDS},
     **{times_id: process_times_frame for times_id in range(engine_times.FIRST_ID, engine_times.LAST_ID + 1)},
+    **{live_id: process_live_frame for live_id in range(live_values.ID_FIRST, live_values.ID_LAST + 1)},
     **{settings_id: process_settings_frame for settings_id in range(settings_share.FIRST_ID, settings_share.LAST_ID + 1)},
 }
 
@@ -1616,9 +1667,10 @@ async def send_efis_heartbeat(data, bus, heartbeat):
 
 async def monitor_qnh(web_socket_response):
     """Every QNH_SERVICE_PERIOD seconds send the QNH if one is due (the keep-alive after silence, or a change waiting
-    for the 20 ms guard) and publish qnh_set and qnh_mismatch for the pages."""
+    for the 20 ms guard) and publish qnh_set and qnh_mismatch for the pages. The same for the pitch offset and the bugs."""
     while True:
         web_socket_response.service_qnh()
+        web_socket_response.service_live()
         await asyncio.sleep(QNH_SERVICE_PERIOD)
 
 
@@ -2120,6 +2172,8 @@ async def main():
     # Aircraft settings (airspeed limits) from aircraft_settings.json, or the defaults
     settings = aircraft_settings.AircraftSettings(log=lambda text: print(text, flush=True))
     web_socket_response.aircraft_settings = settings
+    attitude = settings.settings["attitude"]
+    avionics_data._live.load(round(attitude["pitch_offset"] * 10), attitude["change"])
 
     # The Pi page's display settings (Menu and Maintenance rows, CDI scale) from display_settings.json, or the
     # defaults; the CDI scale goes into controller_state so a reloaded page and the viewers start with it

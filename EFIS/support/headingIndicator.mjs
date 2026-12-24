@@ -1,6 +1,6 @@
 'use strict';
 
-export const VERSION = '1.0.12';
+export const VERSION = '1.0.13';
 
 import { Container, Graphics, TextStyle, Text, CanvasTextMetrics } from './pixi.mjs';
 import { EDITING_FILL } from './displayRectangle.mjs';
@@ -641,6 +641,12 @@ export class HeadingIndicator {
      *************************************************************************/
     get bugValue() {
         return this._bugValue;
+    }
+
+    // changed on another display (sharedBug.mjs)
+    set bugValue(value) {
+        this._bugValue = value;
+        this.showBug();
     }
 
     /*************************************************************************

@@ -86,9 +86,10 @@
 #include "CompassLink.h"			// sends the calibration to the IMU
 #include "SettingsShare.h"			// keeps the aircraft settings the same on every display (Speeds.ino)
 #include "EngineTimes.h"			// and the engine hours (EngineData.ino)
+#include "LiveValues.h"				// and the pitch offset and the bugs (Speeds.ino)
 #include "EngineTypes.h"			// types for the engine pages (EngineData.ino, EngineDisplay.ino)		// the rotary encoder (Adafruit seesaw encoder on the STEMMA QT port)
 
-#define VERSION "1.0.150"
+#define VERSION "1.0.151"
 
 /*****************************************************************************
  * The board: the Waveshare ESP32-S3-LCD-2.8C with this on, the Qualia
@@ -393,8 +394,8 @@ static volatile bool displayTurnedOver = true;		// (turnDisplayOver())
 // Pitch attitude offset (as the Pi EFIS's pitchOffset.mjs, G5 2.1.7): the
 // knob moves the aircraft symbol up or down, as on a mechanical attitude
 // indicator. The horizon and the pitch ladder do not move. Kept in the
-// ESP32's flash, written PITCH_OFFSET_SAVE_MS after the last change (the Pi
-// EFIS keeps its own on the Pi; sharing them over CAN is planned).
+// ESP32's flash, written PITCH_OFFSET_SAVE_MS after the last change. The Pi
+// EFIS keeps it too, and it can be changed on either (LiveValues.h).
 #define PITCH_OFFSET_STEP		0.5		// degrees a click
 #define PITCH_OFFSET_MAX		5.0		// degrees either way
 #define PITCH_OFFSET_SAVE_MS	2000
@@ -788,8 +789,8 @@ static uint32_t timeGpsStatus = 0;			// when 0x65 last arrived
 static uint8_t utcDateBytes[4] = {};		// year - 2000, month, day, hour (0x66)
 
 //----------------------------------------------------------------------------
-// The bugs (the pilot's targets). Fixed test values for now; they will be
-// set with the knob, and later shared with the Pi EFIS over CAN.
+// The bugs (the pilot's targets), set with the knob here or on the Pi EFIS
+// (liveService() in Speeds.ino)
 //----------------------------------------------------------------------------
 static float altitudeBug = 0.0;			// feet
 static float headingBug = 0.0;			// degrees magnetic
@@ -880,6 +881,7 @@ const uint8_t GROUP_ENGINE_SPEED = 1, GROUP_OIL_PRESSURE = 2, GROUP_CYLINDERS = 
 	GROUP_UNITS = 8, GROUP_FUEL = 9, GROUP_CLOCK = 10, GROUP_OIL_TEMPERATURE = 12, GROUP_OILP_POINTS = 13, GROUP_OILT_POINTS = 14;
 void canSend(uint16_t id, const uint8_t *data);
 static SettingsShare settingsShare(DEVICE_ROUND, canSend);
+static LiveValues liveValues(DEVICE_ROUND);			// the pitch offset and the bugs as the other displays have them (Speeds.ino)
 static EngineTimes engineTimes(DEVICE_ROUND, 60);	// the engine hours, oil change and flight time (kept every minute, EngineData.ino)
 static Units units;							// what the engine pages show (EngineSettings.ino)
 static Fuel fuel;							// the fuel senders in use
@@ -1038,6 +1040,7 @@ void setup() {
 	// The pitch offset, as it was last set
 	preferences.begin("BackupEFIS", false);
 	pitchOffset = constrain(preferences.getFloat("pitchOffset", 0.0), -PITCH_OFFSET_MAX, PITCH_OFFSET_MAX);
+	liveValues.load(lroundf(pitchOffset * 10), preferences.getUChar("pitchNumber", 0));
 	// The display mode shown last, and the engine hours (EngineData.ino)
 	displayMode = preferences.getUChar("displayMode", MODE_EFIS) == MODE_ENGINE ? MODE_ENGINE : MODE_EFIS;
 	lastFlightScreen = displayMode;
@@ -1118,6 +1121,7 @@ void loop() {
 	askForExtraData();			// from the IMU, for the compass page and the recording (CompassCal.ino)
 	qnhService();
 	speedsService();			// the settings shared with the other displays (Speeds.ino)
+	liveService();				// the pitch offset and the bugs shared with them (Speeds.ino)
 	updateAltitudeAlert();
 	savePitchOffset();
 	timesService();				// the engine hours shared with them (EngineData.ino)
@@ -2309,6 +2313,7 @@ void setPitchOffset(float degrees) {
 void savePitchOffset() {
 	if (pitchOffsetChanged != 0 && millis() - pitchOffsetChanged >= PITCH_OFFSET_SAVE_MS) {
 		preferences.putFloat("pitchOffset", pitchOffset);
+		preferences.putUChar("pitchNumber", liveValues.number);
 		pitchOffsetChanged = 0;
 #ifdef DEBUG
 		Serial.printf("%.1f s: pitch offset %.1f saved\n", millis() / 1000.0, pitchOffset);

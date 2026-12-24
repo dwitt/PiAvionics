@@ -16,7 +16,7 @@ Started 2026-12-20. A working list for settings that can be changed from the rou
 |---|---|---|---|
 | Airspeed limits and V-speeds (0x468-0x473) | sections 5 and 7, built 2026-12-24 | Pi or round display | Pi file, round display flash, Feather flash (follows the Pi, 0x460-0x467) |
 | QNH (0x2F) | sent on change | either knob | each device |
-| Pitch offset | not shared | each display its own | each device |
+| Pitch offset | shared (since 2026-12-24) | both displays | each device |
 | Brightness, page, Menu settings | not shared | each screen | each device |
 | Engine speed: pulses per rev, RPM limits, gauge (0x468-0x473) | sections 5 and 7, built 2026-12-24 | Pi or round display | Pi file, round display flash. The Feather backup display keeps its built-in values |
 | Oil: limits, cold oil cautions, senders, gauges (0x468-0x473) | sections 5 and 7, built 2026-12-24 | Pi or round display | as the engine speed |
@@ -103,7 +103,7 @@ Agreed 2026-12-20 (David).
 
 ## 7. On the bus
 
-**Built 2026-12-24 for the speeds** (summary, group data and request; `EFIS/settings_share.py` and the round display's `SettingsShare.h`). Live values and timers (7.6, 7.7) are still a draft. What changed from the draft in building it: a request names the one device asked, so only that one answers, at once; a change sends the summary and the others ask, rather than the group going out unasked; and just after a choice the summary names the copy it replaces, so any other change is never overwritten (random tests showed that it could be).
+**Built 2026-12-24 for the speeds** (summary, group data and request; `EFIS/settings_share.py` and the round display's `SettingsShare.h`). The live values and timers (7.6, 7.7) are built too. What changed from the draft in building it: a request names the one device asked, so only that one answers, at once; a change sends the summary and the others ask, rather than the group going out unasked; and just after a choice the summary names the copy it replaces, so any other change is never overwritten (random tests showed that it could be).
 
 Draft 2026-12-22. Sending as decided in section 5 (David confirmed 2026-12-22: summary always, whole groups only on a change or a request; nothing stops when the engine runs).
 
@@ -125,7 +125,7 @@ Each kind starts on a multiple of 4, so a receiver catches all four with one har
 | 0x468 to 0x46B | **Summary**: one group's version and checksum | one group a second, round and round (every group every ~10 s), and at start-up |
 | 0x46C to 0x46F | **Group data**: a whole group in pieces | on a change, or when asked |
 | 0x470 to 0x473 | **Request**: "send me these groups" | when a device is behind or empty |
-| 0x474 to 0x477 | **Live values**: pitch offset, selected altitude, heading bug | on a change, and on silence (the QNH rules) |
+| 0x474 to 0x477 | **Live values**: pitch offset, selected altitude, heading bug | on a change, and after 1 s of silence |
 | 0x478 to 0x47B | **Timers**: engine time, oil change, flight time | every 10 s, and at start-up |
 | 0x47C to 0x47F | spare | |
 
@@ -192,7 +192,21 @@ Bytes 0-1: a bit per wanted group. Byte 2: the device asked, which answers at on
 
 ### 7.6 Live values (pitch offset, selected altitude, heading bug)
 
-Same rules as QNH: send on a change, adopt the last valid frame heard from any device, a device holding a set value speaks after 1 s of silence, never send a "not set" value. Bytes: pitch offset (0.1 degree), selected altitude (feet), heading bug (degrees), a "set" bit for each.
+**Built 2026-12-24** (`EFIS/live_values.py` and the round display's `LiveValues.h`). Bytes:
+
+| Bytes | Content |
+|---|---|
+| 0 | which are set: bit 0 pitch offset, 1 selected altitude, 2 heading bug |
+| 1 | which a person has just changed, the same bits |
+| 2 | pitch offset, 0.1 degree, + is up |
+| 3 | pitch offset's change number |
+| 4-5 | selected altitude, feet |
+| 6-7 | heading bug, degrees |
+
+As the QNH: sent on a change, the last frame heard is used, a device holding a set value speaks after about 1 s of silence, and a value nobody has set is never sent. Two things are different:
+
+- A frame that only repeats a bug cannot undo a change made in the last 0.5 s.
+- Each device keeps the pitch offset without power, so it has a change number: the one changed last wins, whichever device starts first. The selected altitude and heading bug are not kept once every device is off.
 
 ### 7.7 Timers
 
@@ -245,4 +259,4 @@ Done 2026-12-24: the speeds are groups 6 and 7. The Pi keeps sending 0x460/0x461
 - [x] Times (engine hours from which RPM, oil change interval, the engine hours typed), units, fuel senders and the clock (round display 1.0.150, server 1.7.29, page 0.8.68, 2026-12-24). The engine hours, oil change and flight time are now one count on both displays (7.7). The displays start in C, psi and inHg. The clock can be changed in the air on the Pi only: the round display's settings do not open in flight.
 - [ ] The Feather backup display follows the engine speed, oil, cylinder, electrical and units groups (their limits are still in its code, and it has no cold oil caution).
 - [x] Setup password: **dropped (David, 2026-12-24).** The 30 kt lock, SAVE or UNDO, and the notice on the other display cover it.
-- [ ] The live values (0x474).
+- [x] The live values (0x474): pitch offset, selected altitude and heading bug, changed on either display, in the air too (round display 1.0.151, server 1.7.30, page 0.8.69, 2026-12-24). The Feather backup display does not follow them.

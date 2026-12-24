@@ -33,6 +33,7 @@ import { TempTimeDisplay, TEMP, TIME } from './tempTimeDisplay.mjs';
 import { UserInput } from './userInput.mjs';
 import { QnhKnob } from './qnhKnob.mjs';
 import { PitchOffset } from './pitchOffset.mjs';
+import { SharedBug } from './sharedBug.mjs';
 import { AirspeedWheel } from './airSpeedWheel.mjs';
 import { AltitudeWheel } from './altitudeWheel.mjs';
 import { Brightness } from './brightness.mjs';
@@ -66,7 +67,7 @@ import { DisplaySettings, fetchSaved } from './displaySettings.mjs';
 
 // ----------------------------------------------------------------------------
 
-const VERSION = "0.8.68";
+const VERSION = "0.8.69";
 
 // The engine settings the displays share (aircraft_settings.py)
 const ENGINE_GROUPS = ['engine_speed', 'oil_pressure', 'oil_temperature', 'oil_pressure_points', 'oil_temperature_points', 'cylinders', 'electrical', 'times', 'units', 'fuel'];
@@ -431,6 +432,7 @@ var attitudeIndicator,
     altitudeDisplay,
     selectedAltitudeDisplay,
     pitchOffset,
+    sharedBugs,
     oatDisplay,
     utcDisplay,
     localDisplay,
@@ -664,6 +666,11 @@ function setup() {
     slipBallIndicator = new SlipBallIndicator(app);
     turnRateIndicator = new TurnRateIndicator(app, app.screen.width / 2, app.screen.height - 19);
     headingIndicator = new HeadingIndicator(app, x);//- 260);
+    // the bugs, the same on every display
+    sharedBugs = [
+        new SharedBug('altitude_bug', () => selectedAltitudeDisplay.target, value => selectedAltitudeDisplay.setTarget(value), sendCommand),
+        new SharedBug('heading_bug', () => headingIndicator.bugValue, value => { headingIndicator.bugValue = value; }, sendCommand),
+    ];
 
     brightness = new Brightness(app);
 
@@ -1102,6 +1109,7 @@ function DisplayUpdateLoop(delta) {
         headingIndicator.value = dataObject.yaw;
         hsi.heading = dataObject.yaw;
     }
+    for (const bug of sharedBugs) bug.update(dataObject.bugs, performance.now());
     hsi.headingBug = headingIndicator.bugValue;     // one heading bug on both instruments, set on the PFD's box
     // What the HSI shows from the GPS (ground speed and track, cross track, TO/FROM, the waypoint readout)
     // is only shown while the GPS position can be trusted; otherwise it is hidden or shows ---

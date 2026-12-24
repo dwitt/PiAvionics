@@ -18,7 +18,7 @@ from half a set of speeds; a file that cannot be read gives the defaults for eve
                       "green_from": 800, "high_caution": 3800, "high_alarm": 4000, "gauge_bottom": 0, "gauge_top": 4400},
      "oil_pressure": {...}, "oil_temperature": {...}, "oil_pressure_points": {...}, "oil_temperature_points": {...},
      "cylinders": {...}, "electrical": {...}, "times": {...}, "units": {...}, "fuel": {...}, "clock": {...},
-     "attitude": {"pitch_offset": 0.0},
+     "attitude": {"pitch_offset": 0.0, "change": 0},
      "sharing": {"airspeed": {"version": 4, "base": 4, "checksum": 12345}, ...}}
 
 The speeds are shared on CAN and can be changed on the round display too (settings_share.py, speeds_can.py SpeedsShare):
@@ -34,7 +34,7 @@ import json
 import os
 import threading
 
-VERSION = "1.0.12"
+VERSION = "1.0.13"
 
 SAVE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "aircraft_settings.json")
 
@@ -514,6 +514,7 @@ ALWAYS = ("clock",)             # the groups that may be changed in the air
 
 DEFAULT_ATTITUDE = {
     "pitch_offset": 0.0,    # degrees the aircraft symbol is moved up (+) or down (-)
+    "change": 0,            # its change number, so the display it was changed on last wins (live_values.py)
 }
 PITCH_OFFSET_MAX = 5.0      # degrees either way (as the G5)
 PITCH_OFFSET_STEP = 0.5     # degrees per knob click
@@ -528,6 +529,9 @@ def check_attitude(attitude):
         return "pitch_offset is missing or not a number"
     if not -PITCH_OFFSET_MAX <= value <= PITCH_OFFSET_MAX:
         return f"pitch_offset {value} is outside -{PITCH_OFFSET_MAX} to {PITCH_OFFSET_MAX}"
+    change = attitude.get("change", 0)      # (not in a file from before 1.0.13)
+    if isinstance(change, bool) or not isinstance(change, int) or not 0 <= change <= 255:
+        return "change is not a number from 0 to 255"
     return None
 
 
@@ -591,7 +595,7 @@ def load_with_groups(path=SAVE_FILE):
             settings[group] = dict(default)
             notes.append(f"{group} defaults ({name} ignored: {problem})")
         else:
-            settings[group] = {n: speeds[n] for n in default}
+            settings[group] = {n: speeds.get(n, default[n]) for n in default}
             groups.add(group)
     return settings, "; ".join(notes) or f"from {name}", groups
 
@@ -717,16 +721,16 @@ class AircraftSettings:
         self.saved_groups = self.saved_groups | {group}
         self._log(f"aircraft settings: {group} from the {source} ({changes})")
 
-    def set_pitch_offset(self, value):
-        """Take a new pitch offset from the knob (allowed in the air). It is kept in memory at once (the pages see it
+    def set_pitch_offset(self, value, change=None):
+        """Take a new pitch offset from the knob or another display (allowed in the air), with its change number if it is known. It is kept in memory at once (the pages see it
         on the next update); save() writes the file, which the server does a moment after the knob stops.
         Returns the offset used, or None if the value was not a number."""
         value = clean_pitch_offset(value)
         if value is None:
             return None
-        old = self.settings["attitude"]["pitch_offset"]
-        if value != old:
-            self.settings = dict(self.settings, attitude={"pitch_offset": value})
+        attitude = {"pitch_offset": value, "change": self.settings["attitude"]["change"] if change is None else change}
+        if attitude != self.settings["attitude"]:
+            self.settings = dict(self.settings, attitude=attitude)
         return value
 
     def save(self):

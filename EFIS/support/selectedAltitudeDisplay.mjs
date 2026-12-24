@@ -1,6 +1,6 @@
 'use strict';
 
-export const VERSION = '1.0.5';
+export const VERSION = '1.0.6';
 
 import { Graphics } from './pixi.mjs';
 import { DisplayRectangle } from './displayRectangle.mjs';
@@ -89,6 +89,12 @@ export class SelectedAltitudeDisplay extends DisplayRectangle {
 
         app.stage.addChild(this.container);
         this.drawBelowBoxAbove();
+        this.showTarget();
+    }
+
+    /** The target from another display (sharedBug.mjs). */
+    setTarget(target) {
+        this.target = target;
         this.showTarget();
     }
 

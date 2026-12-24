@@ -227,6 +227,9 @@ void handleCanFrame(uint16_t id, const uint8_t *b) {
 	} else if (id >= ID_SETTINGS_SUMMARY && id <= ID_SETTINGS_LAST) {
 		settingsShare.heard(id, b, millis());	// the settings the displays share (SettingsShare.h, Speeds.ino)
 
+	} else if (id >= ID_LIVE && id <= ID_LIVE_LAST) {
+		if (id != liveValues.id()) liveHeard(b);	// the pitch offset and the bugs (LiveValues.h, Speeds.ino)
+
 	} else if (id >= ID_TIMES && id <= ID_TIMES_LAST) {
 		if (id != engineTimes.id()) engineTimes.heard(b, millis());	// the engine hours (EngineTimes.h)
 
