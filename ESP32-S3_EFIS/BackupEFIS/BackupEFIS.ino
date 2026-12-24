@@ -86,7 +86,7 @@
 #include "CompassLink.h"			// sends the calibration to the IMU
 #include "EngineTypes.h"			// types for the engine pages (EngineData.ino, EngineDisplay.ino)		// the rotary encoder (Adafruit seesaw encoder on the STEMMA QT port)
 
-#define VERSION "1.0.133"
+#define VERSION "1.0.134"
 
 /*****************************************************************************
  * The board: the Waveshare ESP32-S3-LCD-2.8C with this on, the Qualia
@@ -531,9 +531,9 @@ const int VSPEED_COUNT = sizeof(vspeeds) / sizeof(vspeeds[0]);
 #define BALL_TUBE_HALF		58		// half the tube length (the circle is narrow down here)
 #define BALL_TUBE_HALF_HEIGHT	(BALL_DIAMETER / 2 + 2)		// the tube is 24 pixels high
 
-// The small boxes either side of it: the GPS fix on the right, and the sun
-// (the brightness) opposite. While the brightness is being changed the sun's
-// box turns into a dial.
+// The places either side of it: the GPS fix on the right, and the sun (the
+// brightness) opposite, which gets a box when it is chosen and turns into a
+// dial while it is being changed.
 #define SMALL_BOX_TOP			440
 #define SMALL_BOX_WIDTH			36
 #define SMALL_BOX_HEIGHT		19
@@ -3188,12 +3188,22 @@ const char *gpsFixText(uint32_t &colour) {
 
 void drawGpsBox() {
 	const int x = GPS_FIX_BOX_LEFT, y = SMALL_BOX_TOP, w = SMALL_BOX_WIDTH, h = SMALL_BOX_HEIGHT;
-	canvas->fillRoundRect(x, y, w, h, SMALL_BOX_RADIUS, rgb565(POINTER_BOX_COLOUR));
-	canvas->drawRoundRect(x, y, w, h, SMALL_BOX_RADIUS, rgb565(VS_OUTLINE_COLOUR));
 	uint32_t colour;
 	const char *text = gpsFixText(colour);
-	textMidAt(&FreeSans7pt7b, x + w / 2, y + h / 2, text ? text : "GPS", rgb565(colour));
-	if (text == NULL) {
+	bool fix = text != NULL;
+	if (!fix) {
+		text = "GPS";
+	}
+	// No box: a dark edge, to read on the sky and the ground
+	for (int dy = -1; dy <= 1; dy++) {
+		for (int dx = -1; dx <= 1; dx++) {
+			if (dx != 0 || dy != 0) {
+				textMidAt(&FreeSans7pt7b, x + w / 2 + dx, y + h / 2 + dy, text, rgb565(OUTLINE_COLOUR));
+			}
+		}
+	}
+	textMidAt(&FreeSans7pt7b, x + w / 2, y + h / 2, text, rgb565(colour));
+	if (!fix) {
 		for (int i = 0; i <= 1; i++) {
 			canvas->drawLine(x + 3 + i, y + h - 3, x + w - 5 + i, y + 2, rgb565(colour));
 		}
@@ -3201,9 +3211,9 @@ void drawGpsBox() {
 }
 
 /*****************************************************************************
- * The brightness, left of the slip ball: a sun. Chosen with the knob its box
- * has the thin cyan outline; while it is being changed the box turns into a
- * dial, with the sun in the middle and an arc that fills up as it gets
+ * The brightness, left of the slip ball: a sun. Chosen with the knob it gets
+ * the thin cyan box, as on the Pi EFIS; while it is being changed the box turns
+ * into a dial, with the sun in the middle and an arc that fills up as it gets
  * brighter. (Only on a board that can dim its backlight.)
  *****************************************************************************/
 void setBrightness(int percent) {
@@ -3235,9 +3245,7 @@ void drawBrightness() {
 	bool selected = knobItem == ITEM_BRIGHTNESS;
 	if (!selected || !knobEditing) {
 		const int x = SUN_BOX_LEFT, y = SMALL_BOX_TOP, w = SMALL_BOX_WIDTH, h = SMALL_BOX_HEIGHT;
-		const int out = selected ? 1 : 0;			// the thin outline of an item chosen: 2 pixels, one outside the box
-		canvas->fillRoundRect(x - out, y - out, w + 2 * out, h + 2 * out, SMALL_BOX_RADIUS + out, outlineColourFor(ITEM_BRIGHTNESS));
-		canvas->fillRoundRect(x + 1, y + 1, w - 2, h - 2, SMALL_BOX_RADIUS - 1, rgb565(POINTER_BOX_COLOUR));
+		drawChoiceBox(x - 1, y - 1, w + 2, h + 2, selected, false);
 		drawSun(x + w / 2, y + h / 2, white);
 		return;
 	}
