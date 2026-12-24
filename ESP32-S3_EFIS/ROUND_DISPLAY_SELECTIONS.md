@@ -34,7 +34,7 @@ On the engine screen the pages are what you choose between, so turning still mea
 
 - The Pi has a knob just for QNH, so turning it changes the QNH without a push. Its lower knob does the same for the heading bug.
   With one knob here, everything needs a push first.
-- Holding 3 seconds on the Pi sets full brightness. Here it changes screen, and full brightness is a longer hold (no. 31).
+- Holding 3 seconds changes screen here. The Pi has no screens to change with the knob, so there it will do nothing (no. 31a).
 - The Pi's engine page is chosen from its touch menu, and the knobs do nothing on it, so there is nothing there to match.
 
 ## 1. Changing screen: hold the knob for 3 seconds
@@ -76,7 +76,8 @@ up again. That is why holding 3 seconds there sets full brightness (David, 2026-
 | No. | Suggestion | Why | David |
 |---|---|---|---|
 | 30 | Brightness has a lowest setting that can still be read in the dark, never off. The number is found by trying it | It cannot be lost at night | |
-| 31 | Keep holding, to 6 seconds: full brightness, on the EFIS screen, with the brightness being changed. Works from every screen | In daylight a dim screen looks off. The same as the Pi, only longer | |
+| 31 | Keep holding, to 6 seconds: full brightness, and back to the screen the hold started on, with a small brightness box over it, being changed. Turn it down, push to finish; it goes away by itself after 10 seconds | In daylight a dim screen looks off. On the engine screen it is also the way to dim without going to the EFIS | |
+| 31a | The Pi changes to 6 seconds too, on both knobs. Letting go between 3 and 6 seconds does nothing there, so a hold that is too long still does not sync | The same on both displays | **Yes**, the same on the Pi (2026-12-24) |
 | 32 | Always starts at full brightness | Turning it off and on brings it back too | |
 
 ## 3. Engine screen
