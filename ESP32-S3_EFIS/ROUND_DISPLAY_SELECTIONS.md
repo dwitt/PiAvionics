@@ -71,12 +71,17 @@ satellites, HDOP and VDOP.
 
 | No. | Idea | Suggestion | David |
 |---|---|---|---|
-| 22 | A small box on the EFIS screen, always there, for reference: 3D, 2D or NO (the Pi's words, shortened) | **Add** | **Yes**, at the lower right beside the slip ball (2026-12-23) |
+| 22 | A small box on the EFIS screen, always there, for reference: 3D, 2D, or GPS in red with a red line through it when there is no fix | **Add** | **Yes**, at the lower right beside the slip ball (2026-12-23) |
 | 23 | The rest under Setup, Information (no. 14): WAAS, VAR, satellites, HDOP, VDOP | **Add** | **Yes** for WAAS there (2026-12-23), if it is needed at all |
 
-As it will look: 3D in green, white and amber, then 2D, then no fix.
+As it will look: 3D in green, white and amber, then 2D. The last picture, NO, was replaced on 2026-12-24.
 
 ![The box in each colour](gps_box_colours.png)
+
+With no fix: GPS with a line through it, because NO did not say what was missing (David). Enlarged below. The box is a little wider,
+36 dots instead of 30, for all the words.
+
+![No fix](gps_box_no_fix.png)
 
 The other places drawn were on top of the ground speed box (A) and on top of the altitude box (B). David chose C.
 
@@ -93,7 +98,7 @@ Colours, with the Pi's limits:
 | 3D, moderate | 3 to 5 | Yellow | Amber |
 | 3D, poor | 5 or more | Red | Red |
 | 2D | | Yellow | Amber |
-| NO: no fix, or no GPS | | Red | Red |
+| GPS with a line through it: no fix, or no GPS | | Red | Red |
 
 ## 7. Questions
 
