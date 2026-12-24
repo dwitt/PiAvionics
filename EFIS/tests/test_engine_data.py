@@ -91,7 +91,7 @@ class TestConversions(unittest.TestCase):
             self.skipTest("Protocol/engine_conversions.yaml not here (the Pi has no Protocol folder)")
         with open(TABLE) as f:
             t = yaml.safe_load(f)
-        self.assertEqual(t["version"], "1.1.6", "the table changed: check the constants in engine_data.py")
+        self.assertEqual(t["version"], "1.1.7", "the table changed: check the constants in engine_data.py")
         self.assertEqual(t["resistive_input"]["full_scale"], ed.ADC_FULL_SCALE)
         self.assertEqual(t["resistive_input"]["pullup_ohm"]["oil_pressure"], ed.OILP_PULLUP_OHM)
         self.assertEqual(t["resistive_input"]["pullup_ohm"]["oil_temp"], ed.OILT_PULLUP_OHM)

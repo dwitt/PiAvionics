@@ -31,7 +31,7 @@ import json
 import os
 import threading
 
-VERSION = "1.0.8"
+VERSION = "1.0.9"
 
 SAVE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "aircraft_settings.json")
 
@@ -157,7 +157,7 @@ DEFAULT_OIL_PRESSURE = {
 DEFAULT_OIL_TEMPERATURE = {
     "high_caution": 110,    # 230 F
     "high_alarm": 115.5,    # 240 F (AeroVee manual: the most)
-    "takeoff_below": 40,    # 104 F: a caution below this with the RPM above takeoff_rpm
+    "takeoff_below": 26.5,  # 80 F (the manual's least for take-off): a caution below this with the RPM above takeoff_rpm
     "running_below": 71,    # 160 F (the manual's least): a caution below this once the engine has run running_minutes
     "gauge_bottom": 38,     # 100 F
     "gauge_top": 126.5,     # 260 F

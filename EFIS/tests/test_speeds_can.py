@@ -52,7 +52,7 @@ class TestPacking(unittest.TestCase):
         g = aircraft_settings.GROUPS
         built_in = {        # the round display's (EngineSettings.ino)
             "oil_pressure": "4500 8a00 ff7f ff7f 0000 2802 01",
-            "oil_temperature": "dc00 e700 5000 8e00 4c00 fd00 32 0a 01",
+            "oil_temperature": "dc00 e700 3500 8e00 4c00 fd00 32 0a 01",
             "oil_pressure_points": "6a00 0000 5b02 8a00 3d04 1401 1106 9e01 2107 f001",
             "oil_temperature_points": "cf12 5000 a408 7800 6104 a000 6d01 f000 ba00 2c01"}
         for group, data in built_in.items():

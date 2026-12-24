@@ -10,7 +10,7 @@ export const VERSION = '1.0.0';
 
 // the built-in settings (aircraft_settings.py)
 const P = { low_alarm: 0.69, low_caution: 1.38, high_caution: null, high_alarm: null, gauge_bottom: 0, gauge_top: 5.52, sender: 'vdo_5' };
-const T = { high_caution: 110, high_alarm: 115.5, takeoff_below: 40, running_below: 71, gauge_bottom: 38, gauge_top: 126.5,
+const T = { high_caution: 110, high_alarm: 115.5, takeoff_below: 26.5, running_below: 71, gauge_bottom: 38, gauge_top: 126.5,
             takeoff_rpm: 2500, running_minutes: 10, sender: 'vdo_150' };
 const POINTS = { ohms_1: 481.5, c_1: 40, ohms_2: 221.2, c_2: 60, ohms_3: 112.1, c_3: 80, ohms_4: 36.5, c_4: 120, ohms_5: 18.6, c_5: 150 };
 const GREEN = 0x08a040, YELLOW = 0xffff00, RED = 0xff0000;
@@ -20,7 +20,7 @@ test('every whole psi and degree F comes back the same from the kept value', () 
     for (let v = 0; v <= 350; v++) assert.equal(fFrom(fTo(v)), v);
     assert.equal(psiTo(10), P.low_alarm);
     assert.equal(psiTo(80), P.gauge_top);
-    assert.deepEqual([230, 240, 104, 160, 100, 260].map(fTo), [110, 115.5, 40, 71, 38, 126.5]);
+    assert.deepEqual([230, 240, 80, 160, 100, 260].map(fTo), [110, 115.5, 26.5, 71, 38, 126.5]);
 });
 
 test('the built-in settings give the gauges as they were', () => {

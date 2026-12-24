@@ -132,7 +132,7 @@ static uint8_t engineSpeedBytes[ENGINE_SPEED_BYTES] = { 12, 0, 0, 0, 0, ENGINE_L
 #define TWO_BYTES(v)	(uint8_t)((v) & 0xFF), (uint8_t)((v) >> 8)
 static uint8_t oilPressureBytes[OIL_PRESSURE_BYTES] = { TWO_BYTES(69), TWO_BYTES(138), TWO_BYTES(SETTING_OFF), TWO_BYTES(SETTING_OFF),	// 10 and 20 psi
 	TWO_BYTES(0), TWO_BYTES(552), 1 };											// gauge 0 to 80 psi, VDO 5 bar
-static uint8_t oilTemperatureBytes[OIL_TEMPERATURE_BYTES] = { TWO_BYTES(220), TWO_BYTES(231), TWO_BYTES(80), TWO_BYTES(142),	// 230, 240, 104 and 160 F
+static uint8_t oilTemperatureBytes[OIL_TEMPERATURE_BYTES] = { TWO_BYTES(220), TWO_BYTES(231), TWO_BYTES(53), TWO_BYTES(142),	// 230, 240, 80 and 160 F
 	TWO_BYTES(76), TWO_BYTES(253), 50, 10, 1 };									// gauge 100 to 260 F, 2500 RPM, 10 minutes, VDO 150 C
 static uint8_t oilPPointsBytes[POINTS_BYTES] = { TWO_BYTES(106), TWO_BYTES(0), TWO_BYTES(603), TWO_BYTES(138), TWO_BYTES(1085), TWO_BYTES(276),
 	TWO_BYTES(1553), TWO_BYTES(414), TWO_BYTES(1825), TWO_BYTES(496) };			// the VDO 5 bar curve: 0, 20, 40, 60, 72 psi
