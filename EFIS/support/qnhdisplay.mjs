@@ -3,7 +3,7 @@
 import { DisplayRectangle } from './displayRectangle.mjs';
 import { FAILURE_LOOK } from './failureLook.mjs';
 
-export const VERSION = '1.1.3';
+export const VERSION = '1.1.4';
 
 // QNH range limits in inHg × 100 format (2800 = 28.00 inHg, 3100 = 31.00 inHg)
 const QNH_MIN_INHG_X_100 = 2800;
@@ -45,6 +45,11 @@ export class QNHDisplay extends DisplayRectangle {
         // QNH that makes the altitude read the GPS altitude, set by the page each frame while a sync is
         // allowed (on the ground with a good 3D fix), otherwise null. Used by sync().
         this.syncTarget = null;
+        // The 29.92 of power-up (not set) flashes until a knob is on it (touched). Left at 29.92, that is then the
+        // QNH the pilot wants: accepted, which the page tells the server.
+        this.notSet = false;
+        this.touched = false;
+        this.accepted = false;
         this.QNHFormat = new Intl.NumberFormat('en-US', {minimumFractionDigits: 2});
 
         // Set initial text values
@@ -84,6 +89,8 @@ export class QNHDisplay extends DisplayRectangle {
         // Just became changable: no change yet. The QNH knob and the lower knob (when the QNH knob has failed) each
         // have their own encoder value, so it is not carried over from the last time.
         if (changable && !this.changable) this.lastEncoderValue = value;
+        if (this.notSet && changable) this.touched = true;
+        if (this.notSet && !changable && this.changable) this.accepted = true;
         super.callback(selected, changable, value);
         
         // Process the encoder value provided
@@ -103,7 +110,7 @@ export class QNHDisplay extends DisplayRectangle {
     }
 
     /**
-     * Show the state of the shared QNH (QNH_PLAN.md). Not set: the 29.92 flashes once a second until a person sets
+     * Show the state of the shared QNH (QNH_PLAN.md). Not set: the 29.92 flashes once a second until a person touches
      * it or a value arrives from the bus. Mismatch: the AIR module is using a different QNH, so the value is amber.
      * @param {boolean} notSet True while nobody has set the QNH
      * @param {boolean} mismatch True while the AIR module reports a different QNH
@@ -113,7 +120,9 @@ export class QNHDisplay extends DisplayRectangle {
         const colour = mismatch ? FAILURE_LOOK.cautionColour : NORMAL_COLOUR;
         this.valueText.style.fill = colour;
         this.unitText.style.fill = colour;
-        let visible = !notSet || (Math.floor(nowSeconds / (NOT_SET_FLASH_SECONDS / 2)) % 2 === 0);
+        this.notSet = notSet;
+        if (!notSet) this.touched = this.accepted = false;
+        let visible = !notSet || this.touched || (Math.floor(nowSeconds / (NOT_SET_FLASH_SECONDS / 2)) % 2 === 0);
         this.valueText.alpha = visible ? 1 : 0.15;
     }
 

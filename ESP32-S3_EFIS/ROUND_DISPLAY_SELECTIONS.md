@@ -81,6 +81,12 @@ section 6.
 
 ![The sun and the GPS words, alone, chosen and being changed](brightness_sun.png)
 
+### The QNH after power-up
+
+29.92 flashes until somebody has set the QNH, or it is heard from another display. A push to change it stops the flashing at once.
+Left at 29.92, with a push to finish or by walking away, that is the QNH, and it is sent to the others (David, 2026-12-24, BackupEFIS
+1.0.139). On the Pi the first click of the QNH knob, or a push, stops it (page 0.8.62, server 1.7.19).
+
 ### Getting the brightness back
 
 The Pi can be turned down to nothing, and after 10 seconds the knob leaves the brightness, so there was no way to see how to turn it

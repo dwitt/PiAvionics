@@ -6,7 +6,7 @@ Rules (see Protocol/can_messages.yaml, ID block 0x2C to 0x2F):
   1. Change: a person changes the QNH, the new value is sent at once (at most one frame per 20 ms).
   2. Hear: a valid frame from any ID in the block is adopted. The last frame heard wins.
   3. Speak on silence: a held, set value is sent after 1000 ms +/- 20 ms without a QNH frame.
-  4. Never invent: the 29.92 of "not set" is never sent.
+  4. Never invent: the 29.92 of "not set" is never sent, unless a person accepts it as the QNH.
   5. Silence is not a fault.
   6. The AIR module reports the QNH it uses; a set value that differs from it for more than 2 s is a mismatch.
 Nothing is stored. After a restart the value comes from the bus, or is 29.92 flagged not set.
@@ -14,7 +14,7 @@ Nothing is stored. After a restart the value comes from the bus, or is 29.92 fla
 
 import random
 
-VERSION = "1.0.1"
+VERSION = "1.0.2"
 
 QNH_MIN = 2800                 # inHg x 100 (28.00)
 QNH_MAX = 3100                 # inHg x 100 (31.00)
@@ -99,6 +99,14 @@ class QnhState:
         if not QNH_MIN <= qnh <= QNH_MAX:
             return False
         self.value = qnh
+        self.is_set = True
+        self._pending = True
+        return True
+
+    def on_accept(self):
+        """A person has been to the 29.92 of "not set" and left it: that is the QNH. Returns True if it was not set."""
+        if self.is_set:
+            return False
         self.is_set = True
         self._pending = True
         return True

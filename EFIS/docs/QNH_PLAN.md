@@ -65,7 +65,7 @@ Today the Pi EFIS is the only device that can set the QNH, and the AIR module is
    the same moment, both frames go out in ID order with the same value. If two devices ever held different values, the next
    keep-alive makes the others adopt it, so it heals itself.
 4. **Never invent.** A device sends only a value that a person entered, or one it adopted from the bus. The 29.92 a device starts
-   with ("not set") is never sent.
+   with ("not set") is never sent. Going to the QNH with the knob and leaving it at 29.92 counts as entering it (David, 2026-12-24).
 5. **Silence is not a fault.** A quiet bus means nobody has been touched and nobody's keep-alive is running. The held value is still
    good. The displays show no failure for it.
 6. **The AIR module reports the QNH it is really using** (see "AIR report" below), because the altitude is computed from it
@@ -213,7 +213,8 @@ Decided (2026-10-20, David):
 - The flat +/- 20 ms applies to every periodic message, GPS included.
 
 - AIR module hold-off: during its 2 s listen window the AIR module sends the altitude invalid marker (0x7FFFFFFF) on 0x28, not an altitude from the unset 29.92. After the window it uses the adopted value, or 29.92 flagged not set.
-- Looks: on the EFIS page a not-set QNH flashes at 1 Hz and a mismatch turns the QNH box amber. On the backup 20x4, `29.92?` is not set and `29.92!` is a mismatch (final form in the display design).
+- Looks: on the EFIS page and the round display a not-set QNH flashes at 1 Hz until the knob is on it (Pi: the first click or a push;
+  round: a push). It does not flash again: left at 29.92, by a push or by walking away, it is set and sent (David, 2026-12-24). A mismatch turns the QNH box amber. On the backup 20x4, `29.92?` is not set and `29.92!` is a mismatch (final form in the display design).
 - GPS 0x66 (time sync, was 0x19) with +/- 20 ms is safe: the server only builds a datetime from the fields and nothing uses the arrival time.
 
 Open: none.

@@ -1,6 +1,6 @@
 """Tests for qnh_state.py (standard library only; run anywhere):
     python3 -m unittest discover -s tests          (from the EFIS directory)"""
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 
 import os
 import sys
@@ -90,6 +90,20 @@ class TestUser(unittest.TestCase):
         self.assertTrue(s.is_set)
         self.assertEqual(s.due(1003.0), 2993)
         self.assertIsNone(s.due(1003.001))
+
+    def test_accepting_2992_sets_and_sends_it_once(self):
+        s = make()
+        self.assertIsNone(s.due(1010.0))
+        self.assertTrue(s.on_accept())
+        self.assertEqual((s.value, s.is_set, s.due(1010.0)), (2992, True, 2992))
+        self.assertFalse(s.on_accept())
+        self.assertIsNone(s.due(1010.1))
+
+    def test_accepting_does_not_override_a_value_from_the_bus(self):
+        s = make()
+        s.on_can(0x2D, *frame(3010), 1000.5)
+        self.assertFalse(s.on_accept())
+        self.assertEqual(s.value, 3010)
 
     def test_every_step_is_sent_with_the_20_ms_guard(self):
         s = make()

@@ -58,7 +58,7 @@ import { DisplaySettings, fetchSaved } from './displaySettings.mjs';
 
 // ----------------------------------------------------------------------------
 
-const VERSION = "0.8.61";
+const VERSION = "0.8.62";
 
 // Viewer mode: a page that is not the Pi's own display only watches. It sends
 // nothing to the server, ignores the encoder, and shows the QNH and brightness
@@ -102,6 +102,7 @@ var QNH_USER_HOLD = 1500;       // ms after the person's last turn during which 
 var last_qnh = 2992;            // default qnh (29.92 inHg × 100)
 var last_brightness = null;     // force a brightness change of first pass
 var send_timestamp = Date.now();        // time of the last message sent
+var last_qnh_accept = 0;                // time (ms) the server was last told that the 29.92 of power-up is the QNH
 var last_qnh_user_change = 0;           // time (ms) the person last changed the QNH on this page
 var current_time_millis = Date.now();   // current time
 
@@ -1197,6 +1198,12 @@ function DisplayUpdateLoop(delta) {
     qnhKnob.processState(dataObject.qnh_position, dataObject.qnh_pressed, dataObject.qnh_knob_ok);
 
     current_time_millis = Date.now();
+
+    // The pilot has been to the 29.92 of power-up and left it: that is the QNH (again until the server has it)
+    if (qnhDisplay.accepted && current_time_millis > last_qnh_accept + SEND_PERIOD) {
+        last_qnh_accept = current_time_millis;
+        sendCommand({ qnh_accept: true });
+    }
 
     // Follow the QNH the server holds (set from the bus or by another device), unless the person is turning the dial.
     // Set last_qnh when adopting so an adopted value is not sent back as if the person had changed it.

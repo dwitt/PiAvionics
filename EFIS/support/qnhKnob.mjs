@@ -1,6 +1,6 @@
 'use strict';
 
-export const VERSION = '1.0.1';
+export const VERSION = '1.0.2';
 
 import { KnobReader, SyncFlash } from './knobReader.mjs';
 
@@ -11,7 +11,8 @@ const HIGHLIGHT_MS = 4000;      // the QNH stays highlighted (live) this long af
  * knob is live. Not highlighted, the first turn only highlights the QNH, so a bump cannot change it; the turns
  * after it change it, until HIGHLIGHT_MS after the last one.
  *
- * A push does nothing. A long press sets the QNH from the GPS altitude, on the ground only (QNHDisplay.sync()): the
+ * A push does nothing, except while the QNH is not set since power-up (29.92 flashing): it highlights it as a turn
+ * does, which stops the flashing, and a push again accepts the 29.92, as leaving it alone does. A long press sets the QNH from the GPS altitude, on the ground only (QNHDisplay.sync()): the
  * value flashes while it is held, the cue to let go. Held on past 3 s nothing is synced, and at 6 s onLongHold
  * runs (the page sets full brightness).
  */
@@ -56,6 +57,9 @@ export class QnhKnob {
                 this.setLive(true);
                 this.lastActivity = now;
             }
+        } else if (event === 'press' && this.qnhDisplay.notSet) {
+            this.setLive(!this.live);
+            this.lastActivity = now;
         } else if (event === 'tooLong') {
             this.flash.stop();
         } else if (event === 'hold') {

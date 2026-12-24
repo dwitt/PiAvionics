@@ -1,7 +1,7 @@
 """Runs the real aio_server handlers and receive loop with a fake CAN reader.
 Needs the server's own libraries (aiohttp, python-can, ...), so it is skipped where they are not
 installed (for example on the Mac) and is run on the Pi:  python3 -m unittest discover -s tests -v"""
-VERSION = "1.7.3"
+VERSION = "1.7.4"
 
 import asyncio
 import contextlib
@@ -145,6 +145,17 @@ class ServerGlueTests(unittest.TestCase):
         self.assertEqual((self.data._qnh.value, self.data._qnh.is_set), (3010, True))
         run_loop(self.data, self.times, [qnh_frame(0x2E, 3015), qnh_frame(0x2F, 3020)])
         self.assertEqual(self.data._qnh.value, 3020)
+
+    def test_qnh_accept_from_the_page_sets_and_sends_2992(self):
+        handler = srv.MyWebSocketResponse()
+        sent = []
+        handler.data = self.data
+        handler.can_bus = type("Bus", (), {"send": lambda _, message: sent.append(message)})()
+        accept = type("Message", (), {"data": 'json{"qnh_accept": true}'})()
+        handler.process_json_data(accept)
+        self.assertEqual((self.data._qnh.value, self.data._qnh.is_set, self.data.qnh_set), (2992, True, True))
+        handler.process_json_data(accept)
+        self.assertEqual([(m.arbitration_id, struct.unpack("<hh", bytes(m.data[:4]))) for m in sent], [(0x2E, (1013, 11968))])
 
     def test_qnh_out_of_range_is_ignored(self):
         run_loop(self.data, self.times, [qnh_frame(0x2D, 3200)])

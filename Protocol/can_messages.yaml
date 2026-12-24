@@ -326,7 +326,7 @@ messages:
         the last frame heard wins and CAN arbitration is the only arbiter. (3) Speak on silence: a device that holds
         a set value and has heard no QNH frame for 1000 ms +/- 20 ms (drawn once per silent period) sends its value.
         (4) Never invent: a device sends only a value a person entered or one it adopted; the 29.92 a device starts
-        with ("not set") is never sent. (5) Silence is not a fault. (6) The AIR module reports the QNH it is using in
+        with ("not set") is never sent, unless a person goes to it and leaves it at 29.92, which enters it. (5) Silence is not a fault. (6) The AIR module reports the QNH it is using in
         0x2B bytes 5-7, and a display flags a mismatch if its set value differs from that for more than 2 s.
       - >
         Receiver checks: inHg x 400 must be 11200 to 12400 (28.00 to 31.00 inHg), and the hPa field must agree with

@@ -1,7 +1,7 @@
 """ Asynchronous I/O based webserver to handle page and websocket"""
 # pyright: reportMissingImports=false
 
-VERSION = "1.7.18"
+VERSION = "1.7.19"
 
 import asyncio
 import ipaddress
@@ -550,6 +550,12 @@ class MyWebSocketResponse:
                         if self.data._qnh.on_user(qnh, time.monotonic()):
                             print(f"QNH {previous} -> {qnh} from the page", flush=True)
                         self.service_qnh()
+
+                # The person at the controller page left the 29.92 of "not set" as it is: it is the QNH
+                if dict_object.get('qnh_accept') is True and self.data is not None:
+                    if self.data._qnh.on_accept():
+                        print(f"QNH {self.data._qnh.value} accepted from the page", flush=True)
+                    self.service_qnh()
 
                 # A line the page wants in this log (e.g. a knob jump it ignored), kept short
                 page_log = dict_object.get('log', None)

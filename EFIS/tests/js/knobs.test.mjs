@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 
-export const VERSION = '1.1.1';
+export const VERSION = '1.1.2';
 
 registerHooks({
     resolve(specifier, context, next) {
@@ -85,6 +85,45 @@ test('QNH knob: a push does nothing; a long press syncs only when it can; past 3
     assert.deepEqual([qnh.synced, held, qnh.syncFlashTarget.visible], [1, 0, true]);
     hand.push(6500);
     assert.deepEqual([qnh.synced, held, qnh.syncFlashTarget.visible], [1, 1, true]);
+});
+
+// The real box, with its drawing replaced: only what the 29.92 of power-up does
+async function box() {
+    const source = (await import('node:fs')).readFileSync(new URL('../../support/qnhdisplay.mjs', import.meta.url), 'utf8')
+        .replace(/import \{ DisplayRectangle.*\n/, `class DisplayRectangle { constructor() { this.container = { addChild() {} };
+            this.valueText = { style: {} }; this.unitText = { style: {} }; this.changable = false; }
+            callback(selected, changable) { this.changable = changable; } }\n`)
+        .replace(/import \{ FAILURE_LOOK.*\n/, 'const FAILURE_LOOK = {};\n');
+    const { QNHDisplay } = await import('data:text/javascript,' + encodeURIComponent(source));
+    const qnh = new QNHDisplay({ stage: { addChild() {} } });
+    const flashing = () => { qnh.setStatus(true, false, 0.6); return qnh.valueText.alpha !== 1; };
+    return { qnh, flashing, hand: new Hand(new QnhKnob(qnh)) };
+}
+
+test('29.92 of power-up: one click stops the flashing, and walking away accepts it', async () => {
+    const { qnh, flashing, hand } = await box();
+    assert.equal(flashing(), true);
+    hand.turn(1);
+    assert.deepEqual([flashing(), qnh.value, qnh.accepted], [false, 2992, false]);
+    hand.wait(4100);
+    assert.deepEqual([flashing(), qnh.value, qnh.accepted], [false, 2992, true]);
+    qnh.setStatus(false, false, 0.6);       // the server has it
+    assert.equal(qnh.accepted, false);
+    assert.equal(flashing(), true);         // the server lost it (a restart): it flashes again
+});
+
+test('29.92 of power-up: a push stops the flashing, a push again accepts it; once set a push does nothing', async () => {
+    const { qnh, flashing, hand } = await box();
+    flashing();
+    hand.push();
+    assert.deepEqual([flashing(), qnh.changable, qnh.accepted], [false, true, false]);
+    hand.push();
+    assert.deepEqual([qnh.changable, qnh.accepted, qnh.value], [false, true, 2992]);
+    qnh.setStatus(false, false, 0);
+    hand.push();
+    assert.equal(qnh.changable, false);
+    hand.turn(3);
+    assert.deepEqual([qnh.value, qnh.accepted], [2994, false]);
 });
 
 test('QNH knob: a bad read, a reconnection or a dead knob never changes the QNH', () => {

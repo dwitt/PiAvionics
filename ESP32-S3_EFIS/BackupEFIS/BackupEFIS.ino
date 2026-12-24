@@ -86,7 +86,7 @@
 #include "CompassLink.h"			// sends the calibration to the IMU
 #include "EngineTypes.h"			// types for the engine pages (EngineData.ino, EngineDisplay.ino)		// the rotary encoder (Adafruit seesaw encoder on the STEMMA QT port)
 
-#define VERSION "1.0.138"
+#define VERSION "1.0.139"
 
 /*****************************************************************************
  * The board: the Waveshare ESP32-S3-LCD-2.8C with this on, the Qualia
@@ -2890,9 +2890,10 @@ void drawQnhBox() {
 
 	char text[8];
 	snprintf(text, sizeof(text), "%.2f", qnh);
-	// Not set yet: 29.92 flashing once a second (as the Pi EFIS); a long press
+	// Not set since power-up: 29.92 flashing once a second (as the Pi EFIS),
+	// until a push to edit it, which also sets it (qnhService()); a long press
 	// held: flashing quickly; amber when the AIR module uses a different QNH
-	if ((!qnhIsSet && millis() % 1000 >= 500) || valueFlashedOff(ITEM_QNH)) {
+	if ((!qnhIsSet && !qnhEditing() && millis() % 1000 >= 500) || valueFlashedOff(ITEM_QNH)) {
 		text[0] = 0;
 	}
 	if (qnhMismatch) {

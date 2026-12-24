@@ -15,7 +15,9 @@
  *      start up nothing is sent unless the knob is turned, to give the others
  *      time to speak.
  *    - Until a value is set or heard, the QNH is 29.92 and flashes once a
- *      second (as the Pi EFIS), and it is never sent.
+ *      second (as the Pi EFIS), and it is never sent. A push to edit it stops
+ *      the flashing, and left at 29.92 it is then set to that: with the push to
+ *      finish, or when the display goes back to rest (David, 2026-12-24).
  *    - Mismatch: if the AIR module (0x2B bytes 5-7) reports a different QNH
  *      for more than 2 s, the value is shown in amber (as the Pi EFIS).
  *    - Sync (a long press of the knob while editing the QNH, as the Pi EFIS):
@@ -151,12 +153,26 @@ void qnhSync() {
 	}
 }
 
+// True while the knob is changing the QNH
+bool qnhEditing() {
+	return knobItem == ITEM_QNH && knobEditing;
+}
+
 /*****************************************************************************
  * Send the QNH when it is due, and work out the mismatch with the AIR
  * module. Called once a frame.
  *****************************************************************************/
 void qnhService() {
 	uint32_t now = millis();
+
+	// The pilot has been to it and left it at 29.92: that is the QNH
+	static bool wasEditing = false;
+	if (wasEditing && !qnhEditing() && !qnhIsSet) {
+		qnhIsSet = true;
+		qnhPending = true;
+	}
+	wasEditing = qnhEditing();
+
 	bool guardOk = !qnhEverSent || now - qnhLastSend >= QNH_MIN_SEND_GAP_MS;
 	bool silent = qnhIsSet && now >= QNH_LISTEN_MS && now - qnhLastActivity >= qnhSilenceDelay;
 	if (guardOk && (qnhPending || silent)) {
