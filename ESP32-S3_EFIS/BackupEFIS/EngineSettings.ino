@@ -3,8 +3,8 @@
  *
  * The engine settings: the menu ENGINE (from Settings.ino) and the pages
  * opened from it, on the ground only: engine speed, oil pressure, oil
- * temperature and the cylinders. The electrical and times pages are still to
- * be built (grey in the menu).
+ * temperature, the cylinders, and volts, amps and manifold pressure. The times
+ * page is still to be built (grey in the menu).
  *
  * They are groups of the settings the displays share (Speeds.ino,
  * SettingsShare.h; EFIS/speeds_can.py has the same layouts), so they can be
@@ -34,6 +34,21 @@
  *             then fallen this much, in 0.5 C
  *       No input has two probes: one given to a probe that another has goes to
  *       it, and the other takes the first one's (setField())
+ *    Group 4, volts, amps and manifold pressure (22 bytes)
+ *       0-3   volts low alarm, low caution, high caution, high alarm, in 0.1 V,
+ *             255 for off
+ *       4     added to the volts measured, in 0.1 V, signed
+ *       5-6   a caution below these volts (0.1 V, 255 for off) with the RPM
+ *             (in 50) above this: the alternator is not charging
+ *       7-10  amps low alarm, low caution, high caution, high alarm, signed,
+ *             -128 for off
+ *       11-12 the current sensor's number at 0 amps, 0 for not set
+ *       13-14 its scale, in 0.01 mA for each count of the number, 0 for not set
+ *       15    its direction: normal (0), reversed (1)
+ *       16-17 manifold pressure high caution, high alarm, in 0.5 inHg, 255 for
+ *             off
+ *       18-19 the gauge's bottom and top, in inHg
+ *       20-21 added to the pressure measured, in 0.01 inHg, signed
  *    Group 12, oil temperature (15 bytes)
  *       0-3   high caution, high alarm
  *       4-5   too cold for take-off below this, with the RPM above byte 12
@@ -52,6 +67,13 @@
  * cannot pass the next one; turned past the end it is OFF. A quick turn takes
  * bigger steps on the settings with many. A point has two numbers: a push goes
  * from the resistance to the reading, and the next one asks.
+ *
+ * The calibrations of the volts, the current sensor and the manifold pressure
+ * are turned until the reading here is the same as a meter's, so their rows show
+ * the reading (rowText()) and not the setting. SET ZERO asks at once, with the
+ * sensor's number live, and MATCH THEM works its correction out from the AIR
+ * module's pressure. They are not given up after SPEEDS_EDIT_MS but after
+ * CALIBRATE_MS: there is something to do at the airplane in between.
  *****************************************************************************/
 
 #define ENGINE_SPEED_BYTES	12
@@ -79,6 +101,24 @@
 #define LEAN_LOWEST			6			// 5 F, in 0.5 C
 #define LEAN_HIGHEST		33			// 30 F
 #define OHMS_HIGHEST		50000		// 5000 ohm, in 0.1 ohm
+#define ELECTRICAL_BYTES	22
+#define AMPS_LIMIT_OFF		-128
+#define VOLTS_LOWEST		80			// 8 V, in 0.1 V
+#define VOLTS_HIGHEST		180
+#define VOLTS_TRIM_MOST		10			// 1 V either way
+#define AMPS_MOST			50			// either way
+#define AMPS_ZERO_LOWEST	1500		// the current sensor's number at 0 amps is about 2048
+#define AMPS_ZERO_HIGHEST	2600
+#define AMPS_SCALE_LOWEST	100			// 1 mA a count, in 0.01 mA
+#define AMPS_SCALE_HIGHEST	10000
+#define AMPS_SCALE_START	1465		// where MATCH A METER starts: the sensor's 24 A range
+#define AMPS_COUNTS_LEAST	50			// the current must change the sensor's number this much for MATCH A METER
+#define MAP_LOWEST			20			// 10 inHg, in 0.5 inHg
+#define MAP_HIGHEST			140			// 70 inHg
+#define MAP_GAUGE_TOP		70
+#define MAP_GAUGE_SPAN		10
+#define MAP_TRIM_MOST		150			// 1.5 inHg either way
+#define CALIBRATE_MS		120000
 #define ENGINE_HALF_WIDTH	165
 #define SENSORS_HALF_WIDTH	170
 #define PROBES_HALF_WIDTH	185
@@ -92,6 +132,7 @@ const char *const OILT_SENDER_NAMES[] = { "VDO 120 C", "VDO 150 C", "CUSTOM" };
 
 const char *const CHT_PROBES_NAMES[] = { "1 PER HEAD", "2 PER HEAD" };
 const char *const CHT_TYPE_NAMES[] = { "TYPE K", "TYPE J" };
+const char *const DIRECTION_NAMES[] = { "NORMAL", "REVERSED" };
 
 // The settings of each page, in the order shown: name, byte, kind, off, lowest, highest (as shown), mark, unit, choices, step, long name
 const SettingField SPEED_FIELDS[] = {
@@ -164,6 +205,44 @@ const SettingField LEAN_FIELDS[] = {
 	{ "EGT RISES AT LEAST", 18, KIND_DEGREES, NEVER_OFF, 5, 30, 0, " F" },
 	{ "THEN DROPS", 19, KIND_DEGREES, NEVER_OFF, 5, 30, 0, " F" },
 };
+const SettingField VOLTS_FIELDS[] = {
+	{ "HIGH ALARM", 3, KIND_VOLTS, OFF_ABOVE, VOLTS_LOWEST, VOLTS_HIGHEST, GAUGE_RED_COLOUR, "", NULL, 0, "VOLTS HIGH ALARM" },
+	{ "HIGH CAUTION", 2, KIND_VOLTS, OFF_ABOVE, VOLTS_LOWEST, VOLTS_HIGHEST, GAUGE_YELLOW_COLOUR, "", NULL, 0, "VOLTS HIGH CAUTION" },
+	{ "LOW CAUTION", 1, KIND_VOLTS, OFF_BELOW, VOLTS_LOWEST, VOLTS_HIGHEST, GAUGE_YELLOW_COLOUR, "", NULL, 0, "VOLTS LOW CAUTION" },
+	{ "LOW ALARM", 0, KIND_VOLTS, OFF_BELOW, VOLTS_LOWEST, VOLTS_HIGHEST, GAUGE_RED_COLOUR, "", NULL, 0, "VOLTS LOW ALARM" },
+};
+const SettingField ALTERNATOR_FIELDS[] = {
+	{ "VOLTS BELOW", 5, KIND_VOLTS, OFF_BELOW, VOLTS_LOWEST, VOLTS_HIGHEST, GAUGE_YELLOW_COLOUR, " V", NULL, 0, "ALTERNATOR BELOW" },
+	{ "WITH RPM ABOVE", 6, KIND_RPM, NEVER_OFF, TAKEOFF_RPM_LOWEST, ENGINE_RPM_TOP, MARK_INDENT, "", NULL, 0, "ALTERNATOR RPM" },
+};
+const SettingField VOLTS_METER_FIELDS[] = {
+	{ "VOLTS NOW", 4, KIND_VOLTS_TRIM, NEVER_OFF, -VOLTS_TRIM_MOST, VOLTS_TRIM_MOST, 0, " V", NULL, 0, "VOLTS CORRECTION" },
+};
+const SettingField AMPS_FIELDS[] = {
+	{ "HIGH ALARM", 10, KIND_AMPS, OFF_ABOVE, -AMPS_MOST, AMPS_MOST, GAUGE_RED_COLOUR, "", NULL, 0, "AMPS HIGH ALARM" },
+	{ "HIGH CAUTION", 9, KIND_AMPS, OFF_ABOVE, -AMPS_MOST, AMPS_MOST, GAUGE_YELLOW_COLOUR, "", NULL, 0, "AMPS HIGH CAUTION" },
+	{ "LOW CAUTION", 8, KIND_AMPS, OFF_BELOW, -AMPS_MOST, AMPS_MOST, GAUGE_YELLOW_COLOUR, "", NULL, 0, "AMPS LOW CAUTION" },
+	{ "LOW ALARM", 7, KIND_AMPS, OFF_BELOW, -AMPS_MOST, AMPS_MOST, GAUGE_RED_COLOUR, "", NULL, 0, "AMPS LOW ALARM" },
+};
+const SettingField AMPS_SENSOR_FIELDS[] = {
+	{ "SET ZERO", 11, KIND_AMPS_ZERO, NEVER_OFF, AMPS_ZERO_LOWEST, AMPS_ZERO_HIGHEST, 0, "", NULL, 0, "AMPS ZERO" },
+	{ "DIRECTION", 15, KIND_CHOICE, NEVER_OFF, 0, 1, 0, "", DIRECTION_NAMES, 0, "AMPS DIRECTION" },
+};
+const SettingField AMPS_METER_FIELDS[] = {
+	{ "AMPS NOW", 13, KIND_AMPS_SCALE, NEVER_OFF, AMPS_SCALE_LOWEST, AMPS_SCALE_HIGHEST, 0, " MA", NULL, 0, "AMPS SCALE" },
+};
+const SettingField MAP_FIELDS[] = {
+	{ "HIGH ALARM", 17, KIND_HALF_INHG, OFF_ABOVE, MAP_LOWEST, MAP_HIGHEST, GAUGE_RED_COLOUR, "", NULL, 0, "MAP HIGH ALARM" },
+	{ "HIGH CAUTION", 16, KIND_HALF_INHG, OFF_ABOVE, MAP_LOWEST, MAP_HIGHEST, GAUGE_YELLOW_COLOUR, "", NULL, 0, "MAP HIGH CAUTION" },
+	{ "GAUGE TOP", 19, KIND_INHG, NEVER_OFF, 0, MAP_GAUGE_TOP, 0, "", NULL, 0, "MAP GAUGE TOP" },
+	{ "GAUGE BOTTOM", 18, KIND_INHG, NEVER_OFF, 0, MAP_GAUGE_TOP, 0, "", NULL, 0, "MAP GAUGE BOTTOM" },
+};
+const SettingField MAP_MATCH_FIELDS[] = {
+	{ "MANIFOLD NOW", 20, KIND_MAP_NOW, NEVER_OFF },
+	{ "AIR MODULE", 20, KIND_AIR_NOW, NEVER_OFF },
+	{ "MATCH THEM", 20, KIND_MATCH_AIR, NEVER_OFF, -MAP_TRIM_MOST, MAP_TRIM_MOST, 0, "", NULL, 0, "MAP CORRECTION" },
+	{ "SET BY HAND", 20, KIND_MAP_TRIM, NEVER_OFF, -MAP_TRIM_MOST, MAP_TRIM_MOST, 0, "", NULL, 0, "MAP CORRECTION" },
+};
 const SettingField OILP_POINT_FIELDS[] = {
 	{ "POINT 1", 0, KIND_OHMS, NEVER_OFF, 1, OHMS_HIGHEST, 0, " OHM" }, { "", 2, KIND_PSI, NEVER_OFF, 0, 150, 0, " PSI" },
 	{ "POINT 2", 4, KIND_OHMS, NEVER_OFF, 1, OHMS_HIGHEST, 0, " OHM" }, { "", 6, KIND_PSI, NEVER_OFF, 0, 150, 0, " PSI" },
@@ -188,6 +267,9 @@ static uint8_t oilTemperatureBytes[OIL_TEMPERATURE_BYTES] = { TWO_BYTES(220), TW
 	TWO_BYTES(76), TWO_BYTES(253), 50, 10, 1 };									// gauge 100 to 260 F, 2500 RPM, 10 minutes, VDO 150 C
 static uint8_t cylinderBytes[CYLINDER_BYTES] = { TWO_BYTES(SETTING_OFF), TWO_BYTES(1520), TWO_BYTES(431), TWO_BYTES(464),	// EGT 1400 F, CHT 420 and 450 F
 	1, 2, 3, 4, 1, 5, 6, 7, 8, 0, 10, 17 };											// EGT on TC 1 to 4, two CHT a head on TC 5 to 8, type K, 9 and 15 F
+static uint8_t electricalBytes[ELECTRICAL_BYTES] = { 110, 120, 148, 155, 0, 130, 30,	// 11.0, 12.0, 14.8, 15.5 V, the alternator 13.0 V above 1500 RPM
+	(uint8_t)AMPS_LIMIT_OFF, (uint8_t)AMPS_LIMIT_OFF, (uint8_t)AMPS_LIMIT_OFF, (uint8_t)AMPS_LIMIT_OFF, TWO_BYTES(0), TWO_BYTES(0), 0,	// the current sensor not set
+	ENGINE_LIMIT_OFF, ENGINE_LIMIT_OFF, 10, 32, TWO_BYTES(0) };						// gauge 10 to 32 inHg
 static uint8_t oilPPointsBytes[POINTS_BYTES] = { TWO_BYTES(106), TWO_BYTES(0), TWO_BYTES(603), TWO_BYTES(138), TWO_BYTES(1085), TWO_BYTES(276),
 	TWO_BYTES(1553), TWO_BYTES(414), TWO_BYTES(1825), TWO_BYTES(496) };			// the VDO 5 bar curve: 0, 20, 40, 60, 72 psi
 static uint8_t oilTPointsBytes[POINTS_BYTES] = { TWO_BYTES(4815), TWO_BYTES(80), TWO_BYTES(2212), TWO_BYTES(120), TWO_BYTES(1121), TWO_BYTES(160),
@@ -225,6 +307,24 @@ const SettingPage PAGES[] = {
 		6, {}, READ_PROBES, 112, 392 },
 	{ MODE_LEAN, MODE_CYLINDERS, GROUP_CYLINDERS, "LEAN MODE", "AN EGT HAS PEAKED WHEN IT", FIELDS(LEAN_FIELDS), false,
 		2, {}, READ_NOTHING, 150, 352 },
+	{ MODE_ELECTRICAL, MODE_ENGINE_MENU, GROUP_ELECTRICAL, "VOLTS, AMPS, MAP", NULL, VOLTS_FIELDS, 0, false,		// (only links)
+		0, { { "VOLTS", MODE_VOLTS }, { "AMPS", MODE_AMPS }, { "MANIFOLD PRESSURE", MODE_MAP } }, READ_NOTHING, 112, 352 },
+	{ MODE_VOLTS, MODE_ELECTRICAL, GROUP_ELECTRICAL, "VOLTS", NULL, FIELDS(VOLTS_FIELDS), false,
+		4, { { "ALTERNATOR", MODE_ALTERNATOR }, { "MATCH A METER", MODE_VOLTS_METER } }, READ_VOLTS, 112, 392 },
+	{ MODE_ALTERNATOR, MODE_VOLTS, GROUP_ELECTRICAL, "ALTERNATOR", "CAUTION, NOT CHARGING", FIELDS(ALTERNATOR_FIELDS), false,
+		2, {}, READ_ALTERNATOR, 150, 352 },
+	{ MODE_VOLTS_METER, MODE_VOLTS, GROUP_ELECTRICAL, "MATCH A METER", NULL, FIELDS(VOLTS_METER_FIELDS), false,
+		1, {}, READ_NOTHING, 112, 362 },
+	{ MODE_AMPS, MODE_ELECTRICAL, GROUP_ELECTRICAL, "AMPS", NULL, FIELDS(AMPS_FIELDS), false,
+		4, { { "SENSOR", MODE_AMPS_SENSOR } }, READ_AMPS, 112, 346 },
+	{ MODE_AMPS_SENSOR, MODE_AMPS, GROUP_ELECTRICAL, "AMPS SENSOR", NULL, FIELDS(AMPS_SENSOR_FIELDS), false,
+		1, { { "MATCH A METER", MODE_AMPS_METER } }, READ_AMPS_SENSOR, 112, 284 },
+	{ MODE_AMPS_METER, MODE_AMPS_SENSOR, GROUP_ELECTRICAL, "MATCH A METER", NULL, FIELDS(AMPS_METER_FIELDS), false,
+		1, {}, READ_NOTHING, 112, 362 },
+	{ MODE_MAP, MODE_ELECTRICAL, GROUP_ELECTRICAL, "MAP, IN HG", NULL, FIELDS(MAP_FIELDS), false,
+		4, { { "MATCH OUTSIDE AIR", MODE_MAP_MATCH } }, READ_MAP, 112, 352 },
+	{ MODE_MAP_MATCH, MODE_MAP, GROUP_ELECTRICAL, "MATCH OUTSIDE AIR", NULL, FIELDS(MAP_MATCH_FIELDS), false,
+		4, {}, READ_MAP_TRIM, 112, 352 },
 };
 
 // The groups (Speeds.ino keeps, sends and announces them)
@@ -235,6 +335,7 @@ const SettingGroup SETTING_GROUPS[] = {
 	{ GROUP_OILP_POINTS, POINTS_BYTES, oilPPointsBytes, oilPPointsGood, useOilPPoints, "PRESSURE POINTS", "grpOilPPoints" },
 	{ GROUP_OILT_POINTS, POINTS_BYTES, oilTPointsBytes, oilTPointsGood, useOilTPoints, "TEMPERATURE POINTS", "grpOilTPoints" },
 	{ GROUP_CYLINDERS, CYLINDER_BYTES, cylinderBytes, cylindersGood, useCylinders, "CYLINDERS", "grpCylinders" },
+	{ GROUP_ELECTRICAL, ELECTRICAL_BYTES, electricalBytes, electricalGood, useElectrical, "VOLTS, AMPS, MAP", "grpElectric" },
 };
 
 static int engineMenuRow = 0;
@@ -277,9 +378,25 @@ int fieldAt(const uint8_t *b, const SettingField &f) {
 		case KIND_PSI: return two == SETTING_OFF ? offValue(f) : psiFrom(two);
 		case KIND_TEMP: return two == SETTING_OFF ? offValue(f) : degreesFFrom(two);
 		case KIND_DEGREES: return lroundf(b[i] * 0.9f);
-		case KIND_RPM: return b[i] == ENGINE_LIMIT_OFF ? offValue(f) : b[i];
+		case KIND_RPM: case KIND_VOLTS: case KIND_HALF_INHG: return b[i] == ENGINE_LIMIT_OFF ? offValue(f) : b[i];
+		case KIND_AMPS: return (int8_t)b[i] == AMPS_LIMIT_OFF ? offValue(f) : (int8_t)b[i];
+		case KIND_VOLTS_TRIM: return (int8_t)b[i];
+		case KIND_AMPS_ZERO: case KIND_AMPS_SCALE: return (uint16_t)two;
+		case KIND_MAP_TRIM: case KIND_MATCH_AIR: return two;
 		default: return b[i];
 	}
+}
+
+// (a page's rows that are no settings of their own)
+bool isSetting(const SettingField &f) {
+	return f.kind < KIND_MATCH_AIR;
+}
+bool isReading(const SettingField &f) {
+	return f.kind == KIND_MAP_NOW || f.kind == KIND_AIR_NOW;
+}
+// one that is turned until the reading is right, or zeroed
+bool isCalibration(const SettingField &f) {
+	return f.kind >= KIND_VOLTS_TRIM && f.kind <= KIND_MATCH_AIR;
 }
 
 // The other probe that has this thermocouple input: its byte, or -1
@@ -297,7 +414,10 @@ void setField(uint8_t *b, const SettingField &f, int value) {
 	switch (f.kind) {
 		case KIND_PSI: two = off ? SETTING_OFF : psiTo(value); break;
 		case KIND_TEMP: two = off ? SETTING_OFF : degreesFTo(value); break;
-		case KIND_PULSES: case KIND_OHMS: break;
+		case KIND_PULSES: case KIND_OHMS: case KIND_AMPS_ZERO: case KIND_AMPS_SCALE: case KIND_MAP_TRIM: case KIND_MATCH_AIR: break;
+		case KIND_AMPS:
+			b[i] = off ? AMPS_LIMIT_OFF : value;
+			return;
 		case KIND_DEGREES:
 			b[i] = lroundf(value / 0.9f);
 			return;
@@ -325,6 +445,22 @@ void fieldText(char *text, int size, const SettingField &f, int value) {
 		snprintf(text, size, value % 2 ? "%d.5" : "%d", value / 2);
 	} else if (f.kind == KIND_TC) {
 		snprintf(text, size, "TC %d", value);
+	} else if (f.kind == KIND_VOLTS) {
+		snprintf(text, size, "%.1f%s", value / 10.0, unit);
+	} else if (f.kind == KIND_HALF_INHG) {
+		snprintf(text, size, "%.1f", value / 2.0);
+	} else if (f.kind == KIND_AMPS) {
+		snprintf(text, size, value == 0 ? "0" : "%+d", value);
+	} else if (f.kind == KIND_VOLTS_TRIM) {
+		if (value == 0) snprintf(text, size, "0.0%s", unit);
+		else snprintf(text, size, "%+.1f%s", value / 10.0, unit);
+	} else if (f.kind == KIND_MAP_TRIM || f.kind == KIND_MATCH_AIR) {
+		if (value == 0) snprintf(text, size, "0.00");
+		else snprintf(text, size, "%+.2f", value / 100.0);
+	} else if ((f.kind == KIND_AMPS_ZERO || f.kind == KIND_AMPS_SCALE) && value == 0) {
+		snprintf(text, size, "NOT SET");
+	} else if (f.kind == KIND_AMPS_SCALE) {
+		snprintf(text, size, "%.2f%s", value / 100.0, unit);
 	} else if (f.kind == KIND_OHMS) {
 		if (value % 10) snprintf(text, size, "%d.%d%s", value / 10, value % 10, unit);
 		else snprintf(text, size, "%d%s", value / 10, unit);
@@ -403,6 +539,35 @@ bool cylindersGood(const uint8_t *b) {
 	return b[12] <= 1 && b[17] <= 1 && b[18] >= LEAN_LOWEST && b[18] <= LEAN_HIGHEST && b[19] >= LEAN_LOWEST && b[19] <= LEAN_HIGHEST;
 }
 
+// Each set of limits in order, as the oil pressure's; the alternator's below the high ones
+bool electricalGood(const uint8_t *b) {
+	int before = 0;
+	for (int i = 0; i < 4; i++) {
+		if (b[i] == ENGINE_LIMIT_OFF) continue;
+		if (b[i] < VOLTS_LOWEST || b[i] > VOLTS_HIGHEST || b[i] <= before) return false;
+		before = b[i];
+	}
+	if (abs((int8_t)b[4]) > VOLTS_TRIM_MOST) return false;
+	if (b[5] != ENGINE_LIMIT_OFF && (b[5] < VOLTS_LOWEST || b[5] > VOLTS_HIGHEST || b[5] >= min(b[2], b[3]))) return false;	// (off is above them all)
+	if (b[6] < TAKEOFF_RPM_LOWEST || b[6] > ENGINE_RPM_TOP) return false;
+	before = AMPS_LIMIT_OFF;
+	for (int i = 7; i < 11; i++) {
+		int value = (int8_t)b[i];
+		if (value == AMPS_LIMIT_OFF) continue;
+		if (abs(value) > AMPS_MOST || value <= before) return false;
+		before = value;
+	}
+	int zero = (uint16_t)int16At(b, 11), scale = (uint16_t)int16At(b, 13);
+	if (zero != 0 && (zero < AMPS_ZERO_LOWEST || zero > AMPS_ZERO_HIGHEST)) return false;
+	if (scale != 0 && (scale < AMPS_SCALE_LOWEST || scale > AMPS_SCALE_HIGHEST)) return false;
+	if (b[15] > 1) return false;
+	for (int i = 16; i < 18; i++) {
+		if (b[i] != ENGINE_LIMIT_OFF && (b[i] < MAP_LOWEST || b[i] > MAP_HIGHEST)) return false;
+	}
+	if (b[17] != ENGINE_LIMIT_OFF && b[16] != ENGINE_LIMIT_OFF && b[16] >= b[17]) return false;
+	return b[19] <= MAP_GAUGE_TOP && b[18] + MAP_GAUGE_SPAN <= b[19] && abs(int16At(b, 20)) <= MAP_TRIM_MOST;
+}
+
 bool oilPPointsGood(const uint8_t *b) { return pointsGood(b, 0, OILP_HIGHEST); }
 bool oilTPointsGood(const uint8_t *b) { return pointsGood(b, OILT_LOWEST, OILT_HIGHEST); }
 
@@ -452,6 +617,16 @@ void useCylinders() {
 		memcpy(probes, b + 8, sizeof(probes));
 		resetCylinderExtremes();
 	}
+}
+
+void useElectrical() {
+	const uint8_t *b = electricalBytes;
+	auto limit = [&](int i, float unit) { return b[i] == ENGINE_LIMIT_OFF ? NAN : b[i] * unit; };
+	auto amps = [&](int i) { return (int8_t)b[i] == AMPS_LIMIT_OFF ? NAN : (float)(int8_t)b[i]; };
+	electrical = { limit(0, 0.1f), limit(1, 0.1f), limit(2, 0.1f), limit(3, 0.1f), (int8_t)b[4] * 0.1f, limit(5, 0.1f), b[6] * (float)ENGINE_RPM_UNIT,
+		amps(7), amps(8), amps(9), amps(10), (uint16_t)int16At(b, 11), (uint16_t)int16At(b, 13) * (b[15] ? -1e-5f : 1e-5f),
+		limit(16, 0.5f), limit(17, 0.5f), (float)b[18], (float)b[19], int16At(b, 20) * 0.01f };
+	setMapScale();
 }
 
 // The points in the order of their resistance. A curve only if the reading
@@ -563,6 +738,7 @@ bool engineSettingsDiffer() {
 bool linkOpen(const PageLink &link) {
 	if (link.mode == MODE_OILP_POINTS) return oilPressure.sender == OILP_CUSTOM || speedsDiffer(GROUP_OILP_POINTS);
 	if (link.mode == MODE_OILT_POINTS) return oilTemperature.sender == OILT_CUSTOM || speedsDiffer(GROUP_OILT_POINTS);
+	if (link.mode == MODE_AMPS_METER) return electrical.ampsZero != 0;		// (the zero comes first)
 	return true;
 }
 
@@ -574,7 +750,7 @@ const PageLink ENGINE_MENU[] = {		// (MODE_ENGINE_MENU: not built yet)
 	{ "OIL PRESSURE", MODE_OIL_PRESSURE },
 	{ "OIL TEMPERATURE", MODE_OIL_TEMPERATURE },
 	{ "CYLINDERS", MODE_CYLINDERS },
-	{ "VOLTS, AMPS, MAP", MODE_ENGINE_MENU },
+	{ "VOLTS, AMPS, MAP", MODE_ELECTRICAL },
 	{ "TIMES", MODE_ENGINE_MENU },
 	{ "BACK", MODE_SETTINGS },
 };
@@ -618,6 +794,12 @@ void drawEngineMenu() {
 /*****************************************************************************
  * A page: the knob
  *****************************************************************************/
+// The row is one the knob passes over
+bool rowPassed(const SettingPage &p, int row) {
+	const PageLink *link = rowLink(p, row);
+	return link != NULL ? !linkOpen(*link) : row < pageRows(p) - 1 && pageFieldRows(p) > 0 && isReading(rowField(p, row, 0));
+}
+
 // Nothing is being changed any more
 void enginePageCancel() {
 	engineStep = SPEEDS_CHOOSING;
@@ -627,8 +809,54 @@ void enginePageCancel() {
 void enterEnginePage() {
 	enginePageCancel();
 	engineRow = 0;
+	while (rowPassed(*settingPage(displayMode), engineRow)) engineRow++;
 	engineDifferRow = 0;
 	engineSavedAt = 0;
+}
+
+/*****************************************************************************
+ * The calibrations
+ *****************************************************************************/
+// How far the current moves the sensor's number from its zero
+float ampsCounts() { return fabsf(rdacCurrentSmooth - electrical.ampsZero); }
+bool currentSensorHeard() {
+	return engine.rdac && rdacCurrentRaw >= AMPS_RAW_LOWEST && rdacCurrentRaw < SENSOR_RAW_OPEN;
+}
+
+// What the manifold pressure needs added to be the same as the AIR module's, in 0.01 inHg
+int matchAirTrim() { return lroundf((staticPressure / HPA_PER_INHG - mapMeasured(rdacMapSmooth)) * 100); }
+
+// Why a calibration cannot be done now, or NULL
+const char *calibrationProblem(const SettingField &f) {
+	if (!engine.rdac) return "NO ENGINE DATA";
+	if (f.kind == KIND_VOLTS_TRIM && !engine.hasVolts) return "NO VOLTS";
+	if (f.kind == KIND_AMPS_SCALE) {
+		if (!currentSensorHeard()) return "NO CURRENT SENSOR";
+		if (ampsCounts() < AMPS_COUNTS_LEAST) return "NOT ENOUGH CURRENT: SWITCH ON A LOAD";
+	}
+	if (f.kind == KIND_MATCH_AIR || f.kind == KIND_MAP_TRIM) {
+		if (engine.running) return "STOP THE ENGINE FIRST";
+		if (!engine.hasMap) return "NO MANIFOLD PRESSURE";
+	}
+	if (f.kind == KIND_MATCH_AIR) {
+		if (!valid.staticPressure) return "NO AIR MODULE";
+		if (abs(matchAirTrim()) > MAP_TRIM_MOST) return "TOO FAR APART: CHECK THE SENSOR";
+	}
+	return NULL;
+}
+
+// The setting a push starts from
+int calibrationStart(const SettingField &f, int value) {
+	if (f.kind == KIND_MATCH_AIR) return matchAirTrim();
+	if (f.kind == KIND_AMPS_SCALE && value == 0) return AMPS_SCALE_START;
+	return value;
+}
+
+// A click of MATCH A METER for the amps: the scale that makes the reading 0.1 A more or less
+int stepAmpsScale(int scale, int step) {
+	const float counts = max(ampsCounts(), 1.0f);
+	int next = lroundf((lroundf(counts * scale / 1e4f) + step) * 1e4f / counts);
+	return next < AMPS_SCALE_LOWEST || next > AMPS_SCALE_HIGHEST ? scale : next;
 }
 
 // The group's bytes with the values being changed in them
@@ -651,6 +879,10 @@ bool engineValueFits(const SettingPage &p, int value) {
 void stepEngineValue(const SettingPage &p, int step) {
 	const SettingField &f = rowField(p, engineRow, engineColumn);
 	int value = engineValues[engineColumn];
+	if (f.kind == KIND_AMPS_SCALE) {
+		engineValues[0] = stepAmpsScale(value, step);
+		return;
+	}
 	if (f.step > 1) {			// (to the next whole step, whatever it is now)
 		value = step > 0 ? value / f.step * f.step : (value + f.step - 1) / f.step * f.step;
 		step *= f.step;
@@ -672,7 +904,8 @@ void stepEngineValue(const SettingPage &p, int step) {
 
 // The steps a click makes in a quick turn
 int quickSteps(const SettingField &f) {
-	return f.step > 1 ? 2 : f.kind == KIND_PULSES || f.kind == KIND_OHMS ? 10 : f.kind == KIND_TEMP || f.kind == KIND_PSI ? 5 : 1;
+	return f.step > 1 ? 2 : f.kind == KIND_PULSES || f.kind == KIND_OHMS ? 10 : f.kind == KIND_TEMP || f.kind == KIND_PSI ||
+		f.kind == KIND_VOLTS || f.kind == KIND_AMPS || f.kind == KIND_HALF_INHG || f.kind == KIND_AMPS_SCALE || f.kind == KIND_MAP_TRIM ? 5 : 1;
 }
 
 void enginePageKnob(int event, int clicks) {
@@ -704,18 +937,20 @@ void enginePageKnob(int event, int clicks) {
 	if (clicks != 0 || event != BUTTON_NONE) {
 		engineTime = millis();
 	}
-	if (engineStep != SPEEDS_CHOOSING && millis() - engineTime >= SPEEDS_EDIT_MS) {
+	const bool calibrating = engineStep != SPEEDS_CHOOSING && isCalibration(rowField(p, engineRow, 0));
+	if (engineStep != SPEEDS_CHOOSING && millis() - engineTime >= (calibrating ? CALIBRATE_MS : SPEEDS_EDIT_MS)) {
 		engineStep = SPEEDS_CHOOSING;			// left alone: the old setting stays
+	}
+	if (engineStep == SPEEDS_ASKING && rowField(p, engineRow, 0).kind == KIND_AMPS_ZERO) {
+		engineValues[0] = currentSensorHeard() ? lroundf(rdacCurrentSmooth) : 0;		// live until it is saved
 	}
 	if (clicks != 0) {
 		engineSavedAt = 0;
 		if (engineStep == SPEEDS_CHOOSING) {
 			for (int i = 0; i < abs(clicks); i++) {
-				const PageLink *link;
 				do {
 					engineRow = (engineRow + (clicks > 0 ? 1 : rows - 1)) % rows;
-					link = rowLink(p, engineRow);
-				} while (link != NULL && !linkOpen(*link));
+				} while (rowPassed(p, engineRow));
 			}
 		} else if (engineStep == SPEEDS_CHANGING) {
 			int steps = abs(clicks) >= FAST_CLICKS ? quickSteps(rowField(p, engineRow, engineColumn)) : 1;
@@ -736,9 +971,13 @@ void enginePageKnob(int event, int clicks) {
 		} else if (link != NULL) {
 			showScreen(link->mode);
 		} else {
+			const SettingField &f = rowField(p, engineRow, 0);
+			if (isCalibration(f) && f.kind != KIND_AMPS_ZERO && calibrationProblem(f) != NULL) return;		// (the page says why)
 			engineColumn = 0;
 			for (int i = 0; i < (p.points ? 2 : 1); i++) engineValues[i] = fieldAt(pageBytes(p), rowField(p, engineRow, i));
-			engineStep = SPEEDS_CHANGING;
+			engineValues[0] = calibrationStart(f, engineValues[0]);
+			engineStep = f.kind == KIND_AMPS_ZERO || f.kind == KIND_MATCH_AIR ? SPEEDS_ASKING : SPEEDS_CHANGING;
+			engineUndo = false;
 			engineSavedAt = 0;
 		}
 	} else if (engineStep == SPEEDS_CHANGING) {
@@ -754,6 +993,7 @@ void enginePageKnob(int event, int clicks) {
 		engineStep = changed ? SPEEDS_ASKING : SPEEDS_CHOOSING;
 	} else {
 		if (!engineUndo) {
+			if (calibrating && !engineValueFits(p, engineValues[0])) return;		// (a zero that cannot be one)
 			uint8_t b[SHARE_MAX_LENGTH];
 			bytesWithChange(p, b);
 			if (settingsShare.edit(p.group, b)) {		// (saved in the flash by speedsService())
@@ -786,6 +1026,120 @@ void oilReadingText(char *text, int size, bool pressure, bool withOhms) {
 	else snprintf(text, size, ohms < 100 ? "%.1f OHM  =  %s" : "%.0f OHM  =  %s", ohms, value);
 }
 
+void electricalReadingText(char *text, int size, const SettingPage &p) {
+	int length = 0;
+	if (p.reading == READ_AMPS) {
+		if (engine.hasAmps) snprintf(text, size, "%+.0f A", engine.amps);
+		else snprintf(text, size, "--- A");
+	} else if (p.reading == READ_AMPS_SENSOR) {
+		if (!engine.rdac) snprintf(text, size, "----");
+		else if (!currentSensorHeard()) snprintf(text, size, "NO SENSOR");
+		else snprintf(text, size, "%d", (int)lroundf(rdacCurrentSmooth));
+	} else if (p.reading == READ_MAP) {
+		if (engine.hasMap) snprintf(text, size, "%.1f IN", engine.map);
+		else snprintf(text, size, "--.- IN");
+	} else if (p.reading == READ_MAP_TRIM) {
+		fieldText(text, size, MAP_MATCH_FIELDS[3], engineStep == SPEEDS_CHOOSING ? fieldAt(pageBytes(p), MAP_MATCH_FIELDS[3]) : engineValues[0]);
+		strlcat(text, " IN", size);
+	} else {
+		if (engine.hasVolts) length = snprintf(text, size, "%.1f V", engine.volts);
+		else length = snprintf(text, size, "--.- V");
+		if (p.reading != READ_ALTERNATOR) return;
+		if (engine.rdac && engine.hasRpm) snprintf(text + length, size - length, "     %d RPM", (int)lroundf(engine.rpm / 10) * 10);
+		else snprintf(text + length, size - length, "     ---- RPM");
+	}
+}
+
+// What a row shows at its right: the setting, or for the calibrations the
+// reading with it
+void rowText(char *text, int size, const SettingPage &p, const SettingField &f, int value) {
+	text[0] = 0;
+	switch (f.kind) {
+		case KIND_VOLTS_TRIM:
+			if (engine.hasVolts) snprintf(text, size, "%.1f", voltsMeasured() + value / 10.0);
+			else snprintf(text, size, "--.-");
+			break;
+		case KIND_AMPS_SCALE:
+			if (currentSensorHeard() && value != 0) snprintf(text, size, "%.1f", ampsCounts() * value * 1e-5);
+			else snprintf(text, size, "--.-");
+			break;
+		case KIND_MAP_NOW: {
+			int trim = engineStep == SPEEDS_CHOOSING ? int16At(pageBytes(p), f.byte) : engineValues[0];
+			if (engine.hasMap) snprintf(text, size, "%.2f", mapMeasured(rdacMapSmooth) + trim / 100.0);
+			else snprintf(text, size, "--.--");
+			break;
+		}
+		case KIND_AIR_NOW:
+			if (valid.staticPressure) snprintf(text, size, "%.2f", staticPressure / HPA_PER_INHG);
+			else snprintf(text, size, "--.--");
+			break;
+		case KIND_MATCH_AIR: break;
+		case KIND_MAP_TRIM:
+			if (engineStep == SPEEDS_CHANGING) fieldText(text, size, f, value);
+			break;
+		default: fieldText(text, size, f, value);
+	}
+}
+
+// What the electrical pages say under their rows. "problem" is why the chosen calibration cannot be done now
+void drawElectricalNotes(const SettingPage &p, bool changing, const char *problem) {
+	uint16_t grey = rgb565(TAPE_TEXT_COLOUR), amber = rgb565(CAUTION_COLOUR);
+	auto line = [&](int y, const char *text, uint16_t colour) { textMidAt(&FreeSans7pt7b, CENTRE_X, y, text, colour); };
+	char text[64], trim[12];
+	switch (p.mode) {
+		case MODE_VOLTS_METER:
+			fieldText(trim, sizeof(trim), VOLTS_METER_FIELDS[0], changing ? engineValues[0] : fieldAt(pageBytes(p), VOLTS_METER_FIELDS[0]));
+			trim[strlen(trim) - 2] = 0;			// (without its V)
+			if (engine.hasVolts) snprintf(text, sizeof(text), "MEASURED %.1f    CORRECTION %s", voltsMeasured(), trim);
+			else snprintf(text, sizeof(text), "MEASURED --.-    CORRECTION %s", trim);
+			textMidAt(&FreeSans12pt7b, CENTRE_X, 236, text, rgb565(LINE_COLOUR));
+			line(296, "PUT A METER ON THE BATTERY,", grey);
+			line(318, "TURN UNTIL THIS SAYS THE SAME", grey);
+			break;
+		case MODE_AMPS:
+			if (!changing) line(366, "LOW LIMITS ONLY WITH THE ENGINE RUNNING", grey);
+			break;
+		case MODE_AMPS_SENSOR:
+			line(314, "REVERSED IF CHARGING READS MINUS", grey);
+			if (electrical.ampsZero == 0 || electrical.ampsPerCount == 0) line(338, "AMPS SHOWS DASHES UNTIL ZERO AND METER ARE DONE", grey);
+			break;
+		case MODE_AMPS_METER:
+			line(286, "PUT A METER IN SERIES WITH THE SENSOR,", grey);
+			line(308, "SWITCH ON A STEADY LOAD OF 5 A OR MORE,", grey);
+			line(330, "TURN UNTIL THIS SAYS THE SAME", grey);
+			break;
+		case MODE_MAP_MATCH:
+			if (problem == NULL && !changing) line(326, "ENGINE STOPPED: BOTH SHOULD BE THE SAME", grey);
+			break;
+		default: break;
+	}
+	if (problem != NULL) line(p.mode == MODE_MAP_MATCH ? 326 : 236 - (p.mode == MODE_VOLTS_METER ? 30 : 0), problem, amber);
+}
+
+// SAVE and UNDO, SAVE grey when it cannot be
+void drawSaveUndo(int y, bool canSave) {
+	drawChoiceBox(CENTRE_X - 118, y, 108, 38, !engineUndo, false);
+	drawChoiceBox(CENTRE_X + 10, y, 108, 38, engineUndo, false);
+	textMidAt(&FreeSans12pt7b, CENTRE_X - 64, y + 19, "SAVE", rgb565(canSave ? LINE_COLOUR : ENGINE_NOT_BUILT_COLOUR));
+	textMidAt(&FreeSans12pt7b, CENTRE_X + 64, y + 19, "UNDO", rgb565(LINE_COLOUR));
+}
+
+// The current sensor's zero: the sensor's number now, to be kept as 0 amps
+void drawSetZero(const SettingPage &p) {
+	uint16_t grey = rgb565(TAPE_TEXT_COLOUR);
+	const bool good = engineValueFits(p, engineValues[0]);
+	char text[32];
+	drawPageBackground("SET ZERO");
+	textMidAt(&FreeSans7pt7b, CENTRE_X, 132, "TAKE THE SENSOR OFF THE WIRE FIRST,", grey);
+	textMidAt(&FreeSans7pt7b, CENTRE_X, 154, "SO NO CURRENT GOES THROUGH IT", grey);
+	if (engineValues[0] != 0) snprintf(text, sizeof(text), "SENSOR NUMBER  %d", engineValues[0]);
+	else snprintf(text, sizeof(text), "NO SENSOR");
+	textMidAt(&FreeSans12pt7b, CENTRE_X, 220, text, rgb565(LINE_COLOUR));
+	if (good) textMidAt(&FreeSans12pt7b, CENTRE_X, 298, "CALL THIS 0 AMPS?", rgb565(SETTING_COLOUR));
+	else textMidAt(&FreeSans7pt7b, CENTRE_X, 298, "SHOULD BE ABOUT 2048: CHECK THE SENSOR", rgb565(CAUTION_COLOUR));
+	drawSaveUndo(324, good);
+}
+
 // What the page's sensors read now. The RPM with the pulses being turned
 void drawReadingNow(const SettingPage &p, int y) {
 	char text[2][8], line[48];
@@ -808,6 +1162,8 @@ void drawReadingNow(const SettingPage &p, int y) {
 			if (i < 0) length += snprintf(line + length, sizeof(line) - length, cht ? "    CHT  ---" : "EGT  ---");
 			else length += snprintf(line + length, sizeof(line) - length, "%s %s  %d", cht ? "    CHT" : "EGT", cylinderName(cht, i), (int)lroundf(cToF(cht ? engine.cht[i] : engine.egt[i])));
 		}
+	} else if (p.reading >= READ_VOLTS) {
+		electricalReadingText(line, sizeof(line), p);
 	} else {
 		oilReadingText(line, sizeof(line), p.reading == READ_OILP || p.reading == READ_OILP_OHMS,
 			p.reading == READ_OILP_OHMS || p.reading == READ_OILT_OHMS);
@@ -817,7 +1173,8 @@ void drawReadingNow(const SettingPage &p, int y) {
 			else snprintf(line + length, sizeof(line) - length, "     ---- RPM");
 		}
 	}
-	textMidAt(&FreeSans7pt7b, CENTRE_X, y, p.reading == READ_CYLINDERS ? "READING NOW, HOTTEST" : "READING NOW", rgb565(TAPE_TEXT_COLOUR));
+	textMidAt(&FreeSans7pt7b, CENTRE_X, y, p.reading == READ_CYLINDERS ? "READING NOW, HOTTEST" :
+		p.reading == READ_AMPS_SENSOR ? "SENSOR NUMBER NOW" : p.reading == READ_MAP_TRIM ? "CORRECTION" : "READING NOW", rgb565(TAPE_TEXT_COLOUR));
 	textMidAt(&FreeSans12pt7b, CENTRE_X, y + 24, line, rgb565(LINE_COLOUR));
 }
 
@@ -861,6 +1218,10 @@ void drawSettingPage() {
 	const bool changing = engineStep == SPEEDS_CHANGING, asking = engineStep == SPEEDS_ASKING;
 	char value[20], was[20], text[64];
 
+	if (asking && rowField(p, engineRow, 0).kind == KIND_AMPS_ZERO) {
+		drawSetZero(p);
+		return;
+	}
 	drawPageBackground(p.title);
 	if (p.subtitle) textMidAt(&FreeSans7pt7b, CENTRE_X, 92, p.subtitle, grey);
 	for (int i = 0; i < rows; i++) {
@@ -903,7 +1264,7 @@ void drawSettingPage() {
 		}
 		if (f.mark > MARK_INDENT) canvas->fillRect(CENTRE_X - half + 12, y - 9, 6, 18, rgb565(f.mark));
 		textAt(&FreeSans12pt7b, CENTRE_X - half + (f.mark ? 28 : 14), y + 8, f.name, white);
-		fieldText(value, sizeof(value), f, mine ? engineValues[0] : fieldAt(pageBytes(p), f));
+		rowText(value, sizeof(value), p, f, mine ? engineValues[0] : fieldAt(pageBytes(p), f));
 		textAt(&FreeSans12pt7b, CENTRE_X + half - 14 - textAdvance(&FreeSans12pt7b, value), y + 8, value, cyan);
 	}
 
@@ -914,16 +1275,16 @@ void drawSettingPage() {
 			fieldText(was, sizeof(was), rowField(p, engineRow, 0), engineValues[0]);
 			fieldText(value, sizeof(value), rowField(p, engineRow, 1), engineValues[1]);
 			snprintf(text, sizeof(text), "%s:  %s  =  %s", rowField(p, engineRow, 0).name, was, value);
+		} else if (f.kind == KIND_VOLTS_TRIM || f.kind == KIND_AMPS_SCALE) {
+			rowText(value, sizeof(value), p, f, engineValues[0]);
+			snprintf(text, sizeof(text), "CALL THIS %s %s?", value, f.kind == KIND_VOLTS_TRIM ? "VOLTS" : "AMPS");
 		} else {
 			fieldText(was, sizeof(was), f, fieldAt(pageBytes(p), f));
 			fieldText(value, sizeof(value), f, engineValues[0]);
 			snprintf(text, sizeof(text), "%s  %s TO %s", fieldName(f), was, value);
 		}
 		textMidAt(&FreeSans12pt7b, CENTRE_X, below + 6, text, cyan);
-		drawChoiceBox(CENTRE_X - 118, below + 30, 108, 38, !engineUndo, false);
-		drawChoiceBox(CENTRE_X + 10, below + 30, 108, 38, engineUndo, false);
-		textMidAt(&FreeSans12pt7b, CENTRE_X - 64, below + 49, "SAVE", white);
-		textMidAt(&FreeSans12pt7b, CENTRE_X + 64, below + 49, "UNDO", white);
+		drawSaveUndo(below + 30, true);
 		if (tradeText(text, sizeof(text), p, f, true)) textMidAt(&FreeSans7pt7b, CENTRE_X, below + 84, text, rgb565(CAUTION_COLOUR));
 		return;
 	}
@@ -933,6 +1294,11 @@ void drawSettingPage() {
 		drawReadingNow(p, 388);
 	}
 
+	const SettingField *chosen = engineRow < rows - 1 && rowLink(p, engineRow) == NULL ? &f : NULL;
+	const char *problem = chosen != NULL && isCalibration(f) && f.kind != KIND_AMPS_ZERO ? calibrationProblem(f) : NULL;
+	if (p.group == GROUP_ELECTRICAL) drawElectricalNotes(p, changing, problem);
+
+	const int noticeY = p.mode == MODE_VOLTS ? 436 : p.hintY;		// (seven rows and a reading)
 	if (changing) {
 		// the values it can have, on both sides of the one in use
 		int low = INT_MAX, high = INT_MIN;
@@ -953,6 +1319,8 @@ void drawSettingPage() {
 			snprintf(text, sizeof(text), engineSpeed.pulses[1] > 0 ? "WAS %s" : "WAS %s    RPM 2 IS OFF", was);
 		} else if (f.kind == KIND_CHOICE) {
 			snprintf(text, sizeof(text), "WAS %s", was);
+		} else if (f.kind == KIND_AMPS_SCALE) {
+			text[0] = 0;				// (any)
 		} else if (low > high) {
 			snprintf(text, sizeof(text), "WAS %s    NO ROOM FOR IT", was);
 		} else {
@@ -970,11 +1338,11 @@ void drawSettingPage() {
 			textMidAt(&FreeSans7pt7b, CENTRE_X, pushY, p.points && engineColumn == 0 ? "PUSH FOR ITS READING" : "PUSH WHEN DONE", grey);
 		}
 	} else if (engineSavedAt != 0 && millis() - engineSavedAt < SPEEDS_SAVED_MS) {
-		textMidAt(&FreeSansBold12pt7b, CENTRE_X, p.hintY, "SAVED", rgb565(STANDARD_RATE_COLOUR));
+		textMidAt(&FreeSansBold12pt7b, CENTRE_X, noticeY, "SAVED", rgb565(STANDARD_RATE_COLOUR));
 	} else if (pointsUnusable(p.group)) {
 		textMidAt(&FreeSans7pt7b, CENTRE_X, p.hintY, "NO READING: THE POINTS MAKE NO CURVE", rgb565(CAUTION_COLOUR));
 	} else if (!settingsShare.find(p.group)->has) {
-		textMidAt(&FreeSans7pt7b, CENTRE_X, p.hintY, "BUILT-IN SETTINGS", grey);
+		textMidAt(&FreeSans7pt7b, CENTRE_X, noticeY, "BUILT-IN SETTINGS", grey);
 	}
 	if (p.reading == READ_PROBES && !changing) textMidAt(&FreeSans7pt7b, CENTRE_X, p.hintY + 24, "WARM A PROBE TO SEE WHICH ROW MOVES", grey);
 }
@@ -991,12 +1359,13 @@ void drawEngineDiffer(const SettingPage &page) {
 	textMidAt(&FreeSans7pt7b, 374, 98, pi ? "PI EFIS" : "THE OTHER", grey);
 	int y = 116, count = 0, shown = 0, more = 0;
 	for (const SettingPage &p : PAGES) {
-		if (p.group == page.group) count += p.fieldCount;
+		for (int i = 0; p.group == page.group && i < p.fieldCount; i++) count += isSetting(p.fields[i]);
 	}
 	for (const SettingPage &p : PAGES) {			// (all the pages of the group)
 		if (p.group != page.group) continue;
 		for (int i = 0; i < p.fieldCount; i++) {
 			const SettingField &f = p.fields[i];
+			if (!isSetting(f)) continue;
 			int ours = fieldAt(g->data, f), others = fieldAt(g->theirData, f);
 			if (count > ENGINE_DIFFER_ROWS) {		// too many for the page: only the ones that differ
 				if (g->haveTheirData && ours == others) continue;

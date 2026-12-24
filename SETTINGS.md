@@ -21,6 +21,7 @@ Started 2026-12-20. A working list for settings that can be changed from the rou
 | Engine speed: pulses per rev, RPM limits, gauge (0x468-0x473) | sections 5 and 7, built 2026-12-24 | Pi or round display | Pi file, round display flash. The Feather backup display keeps its built-in values |
 | Oil: limits, cold oil cautions, senders, gauges (0x468-0x473) | sections 5 and 7, built 2026-12-24 | Pi or round display | as the engine speed |
 | Cylinders: EGT and CHT limits, probes, lean mode (0x468-0x473) | sections 5 and 7, built 2026-12-24 | Pi or round display | as the engine speed |
+| Volts, amps, manifold pressure: limits, alternator caution, calibrations (0x468-0x473) | sections 5 and 7, built 2026-12-24 | Pi or round display | as the engine speed |
 | The other engine limits | not shared: written in the code of each device | code changes | code (kept in step by hand) |
 
 - [ ] Check this table is right and complete.
@@ -240,5 +241,6 @@ Done 2026-12-24: the speeds are groups 6 and 7. The Pi keeps sending 0x460/0x461
 - [x] Menu on the round display; first engine group end to end (pulses per rev and limits), Pi engine page using it (round display 1.0.144, server 1.7.21, page 0.8.64, 2026-12-24). The byte layout is in Protocol/can_messages.yaml, 0x46E.
 - [x] Oil: pressure and temperature limits, the two cold oil cautions, the senders with custom points, the gauges (round display 1.0.145, server 1.7.22, page 0.8.65, 2026-12-24). In F and psi until the units group is built.
 - [x] Cylinders: EGT and CHT limits, which thermocouple input each probe is on (or not fitted), one CHT probe on each head or one for each cylinder, type K or J for the CHT probes, lean mode (round display 1.0.148, server 1.7.25, page 0.8.66, 2026-12-24).
-- [ ] The Feather backup display follows the engine speed, oil and cylinder groups (their limits are still in its code, and it has no cold oil caution).
+- [x] Volts, amps and manifold pressure: limits, a caution for an alternator that does not charge, matching the volts and amps to a meter, the current sensor's zero and direction, the pressure matched to the AIR module with the engine stopped, the gauge (round display 1.0.149, server 1.7.28, page 0.8.67, 2026-12-24).
+- [ ] The Feather backup display follows the engine speed, oil, cylinder and electrical groups (their limits are still in its code, and it has no cold oil caution).
 - [ ] The rest, one group at a time.

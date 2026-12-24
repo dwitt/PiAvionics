@@ -18,10 +18,11 @@
  *      that cannot be real, is a failed sender.
  *    - RPM 1 is the alternator stator and RPM 2 the ring gear. Their pulses a
  *      revolution, which of them is shown, and the RPM limits are settings
- *      (engineSpeed, EngineSettings.ino). MAP and amps
- *      are not calibrated yet (the MAP sensor's scale and the current
- *      sensor's zero and gain are still to be measured, see MAP_... and
- *      AMPS_...): until they are, they show dashes, which is not a failure.
+ *      (engineSpeed, EngineSettings.ino). The manifold pressure sensor's scale
+ *      is from its data sheet, with a small correction that is a setting. The
+ *      current sensor's zero and scale are settings too (electrical): until
+ *      both are set, or with no sensor connected, amps shows dashes, which is
+ *      not a failure.
  *    - Alarms and cautions as the Backup_Display and the Blaze: none in the
  *      first 10 s after power-up, an alarm flashes until the knob push
  *      acknowledges it, a value that leaves the alarm and comes back is a new
@@ -61,17 +62,22 @@ const uint16_t ID_RDAC_RPM_MAP = 0x208;		// rpm, MAP (raw), current (raw); every
 #define OILT_PULLUP_OHM			1500
 #define OILP_FAILED_OHM			250		// more than the oil pressure sender can read: a bad connection
 #define RDAC_SUPPLY_COUNTS_PER_VOLT	57.3758
-#define MAP_ZERO_RAW			-1		// -1: the MAP sensor is not calibrated yet, so MAP shows dashes
-#define MAP_INHG_PER_COUNT		0.0
-#define AMPS_ZERO_RAW			-1		// -1: the current sensor is not calibrated yet, so amps shows dashes
-#define AMPS_PER_COUNT			0.0
+// The RDAC's MAP sensor, a Freescale MPX4250A: output / supply = 0.004 kPa - 0.04, read as 0 to 4095 of the supply
+#define MAP_INHG_PER_COUNT		0.0180282
+#define MAP_INHG_AT_0			2.95300
+#define MAP_RAW_LOWEST			82		// less is a sensor that is not connected (it cannot read under 15 kPa),
+#define AMPS_RAW_LOWEST			200		// (the current sensor gives 0.5 to 4.5 V)
+#define SENSOR_RAW_OPEN			(RDAC_ADC_FULL_SCALE - 20)	// and this or more is an open input
+#define SMOOTH_RAW				0.2		// for the calibrations: how much of each new reading counts (one every 200 ms)
+#define SMOOTH_RAW_JUMP			20		// a bigger change is taken at once
+#define HPA_PER_INHG			33.8639
 #define TC_LOWEST_C				-50		// a thermocouple outside these is a failed probe
 #define TC_HIGHEST_C			1100
 
 //----------------------------------------------------------------------------
 // Limits, in bar and degrees C as in Protocol/engine_conversions.yaml
 // (thresholds), the same as the Backup_Display. NAN is a limit that is off.
-// The RPM, oil, EGT and CHT limits are settings (EngineSettings.ino).
+// They are all settings (EngineSettings.ino).
 //----------------------------------------------------------------------------
 #define ENGINE_INHIBIT_MS		10000	// no caution or alarm for 10 s after power-up (the Blaze rule)
 #define SENDER_FAILED_MS		1000	// a sender failed this long has failed (longer than the RDAC's 500 ms between
@@ -79,13 +85,14 @@ const uint16_t ID_RDAC_RPM_MAP = 0x208;		// rpm, MAP (raw), current (raw); every
 #define SENDER_GOOD_MS			10000	// and good this long is working again (so a loose one is not a new failure
 										// every time it comes and goes)
 #define ENGINE_FLASH_MS			250		// an alarm not yet acknowledged blanks its digits this long, then shows them this long
-const float VOLTS_LOW_ALARM = 11.0, VOLTS_LOW_CAUTION = 12.0, VOLTS_HIGH_CAUTION = 14.8, VOLTS_HIGH_ALARM = 15.5;
 // Dead bands: a caution or alarm clears only once the value is this far back
 // inside its limit (the Blaze has plain limits; this is ours)
 const float RPM_DEAD_BAND = 20;
 const float OILP_DEAD_BAND_BAR = 1 / 14.5038;	// 1 psi
 const float TEMP_DEAD_BAND_C = 2 / 1.8;			// 2 F (oil, CHT and EGT)
 const float VOLTS_DEAD_BAND = 0.1;
+const float AMPS_DEAD_BAND = 1;
+const float MAP_DEAD_BAND = 0.2;				// inHg
 // LO is below the end of the sender's range and HI above it: a limit at the end counts
 const float OFF_SCALE_BEYOND = 0.01;
 
@@ -104,6 +111,7 @@ static int16_t rdacTc[8];
 static int16_t rdacColdJunction = 0;
 static uint16_t rdacSupplyRaw = 0, rdacOilTRaw = 0, rdacOilPRaw = 0;
 static uint16_t rdacRpmRaw[2] = {}, rdacMapRaw = 0, rdacCurrentRaw = 0;
+static float rdacMapSmooth = 0, rdacCurrentSmooth = 0;		// (SMOOTH_RAW)
 static uint32_t timeTc14 = 0, timeTc58 = 0, timeAnalog = 0, timeSupply = 0, timeRpmMap = 0;
 
 //----------------------------------------------------------------------------
@@ -128,7 +136,7 @@ static Engine engine = {};
 
 // The alarm channels (as the Backup_Display): one each, and one for each
 // cylinder's EGT and CHT
-enum AlarmChannel { ALARM_RPM, ALARM_OILP, ALARM_OILT, ALARM_VOLTS, ALARM_EGT, ALARM_CHT = ALARM_EGT + 4, ALARM_CHANNELS = ALARM_CHT + 4 };
+enum AlarmChannel { ALARM_RPM, ALARM_OILP, ALARM_OILT, ALARM_VOLTS, ALARM_AMPS, ALARM_MAP, ALARM_EGT, ALARM_CHT = ALARM_EGT + 4, ALARM_CHANNELS = ALARM_CHT + 4 };
 static int alarmNow[ALARM_CHANNELS];		// 0 normal, 1 caution, 2 alarm
 static bool alarmAcked[ALARM_CHANNELS];
 
@@ -234,8 +242,14 @@ void handleRdacFrame(uint16_t id, const uint8_t *b) {
 		rdacRpmRaw[1] = (uint16_t)int16At(b, 2);
 		rdacMapRaw = (uint16_t)int16At(b, 4);
 		rdacCurrentRaw = (uint16_t)int16At(b, 6);
+		smoothRaw(&rdacMapSmooth, rdacMapRaw);
+		smoothRaw(&rdacCurrentSmooth, rdacCurrentRaw);
 		timeRpmMap = now;
 	}
+}
+
+void smoothRaw(float *smooth, float raw) {
+	*smooth = fabsf(raw - *smooth) > SMOOTH_RAW_JUMP ? raw : *smooth + (raw - *smooth) * SMOOTH_RAW;
 }
 
 //----------------------------------------------------------------------------
@@ -373,6 +387,19 @@ void readProbes(Engine &e) {
 	}
 }
 
+// The volts and the manifold pressure as measured, without their corrections
+float voltsMeasured() { return rdacSupplyRaw / RDAC_SUPPLY_COUNTS_PER_VOLT; }
+float mapMeasured(float raw) { return raw * MAP_INHG_PER_COUNT + MAP_INHG_AT_0; }
+
+// Volts, amps and manifold pressure
+void readElectrical(Engine &e) {
+	e.volts = voltsMeasured() + electrical.voltsTrim;
+	e.hasMap = rdacMapRaw >= MAP_RAW_LOWEST && rdacMapRaw < SENSOR_RAW_OPEN;
+	e.map = mapMeasured(rdacMapRaw) + electrical.mapTrim;
+	e.hasAmps = electrical.ampsZero != 0 && electrical.ampsPerCount != 0 && rdacCurrentRaw >= AMPS_RAW_LOWEST && rdacCurrentRaw < SENSOR_RAW_OPEN;
+	e.amps = (rdacCurrentRaw - electrical.ampsZero) * electrical.ampsPerCount;
+}
+
 // The units the pages show
 float barToPsi(float bar) { return bar * 14.5038; }
 float cToF(float c) { return c * 1.8 + 32.0; }
@@ -412,13 +439,9 @@ void engineFromFrames() {
 		e.hasOilP = analog && !isnan(e.oilP);
 		e.failOilP = !e.hasOilP;
 		e.hasVolts = fresh(timeSupply, RDAC_FRAME_TIMEOUT_MS);
-		e.volts = rdacSupplyRaw / RDAC_SUPPLY_COUNTS_PER_VOLT;
+		readElectrical(e);
 		e.rpm = shownRpm();
 		e.hasRpm = !isnan(e.rpm);
-		e.hasMap = MAP_ZERO_RAW >= 0;
-		e.map = (rdacMapRaw - MAP_ZERO_RAW) * MAP_INHG_PER_COUNT;
-		e.hasAmps = AMPS_ZERO_RAW >= 0;
-		e.amps = (rdacCurrentRaw - AMPS_ZERO_RAW) * AMPS_PER_COUNT;
 	}
 	engine = e;
 }
@@ -437,7 +460,7 @@ void simulateEngine() {
 		return;
 	}
 	e.rdac = true;
-	e.hasRpm = e.hasMap = e.hasOilP = e.hasOilT = e.hasVolts = e.hasAmps = true;
+	e.hasRpm = e.hasOilP = e.hasOilT = e.hasVolts = true;
 	e.rpm = 3200 + 150 * sinf(2 * PI * s / 40);
 	e.map = 24.6 + 1.0 * sinf(2 * PI * s / 40);
 	float oilPsi = 42 + 3 * sinf(2 * PI * s / 55);
@@ -531,7 +554,12 @@ void simulateEngine() {
 	if (engineScenario == SIM_MANY_ALARMS || engineScenario == SIM_MANY_CAUTIONS || engineScenario == SIM_TWO_COLUMNS) {
 		e.volts = 11.8;				// below the caution (12.0 V)
 	}
+	// through the RDAC's numbers: a current sensor on its 24 A range, 2046 at zero
 	e.amps = 6 + 1.0 * sinf(2 * PI * s / 27);
+	rdacSupplyRaw = lroundf(e.volts * RDAC_SUPPLY_COUNTS_PER_VOLT);
+	rdacMapSmooth = rdacMapRaw = lroundf((e.map - MAP_INHG_AT_0) / MAP_INHG_PER_COUNT);
+	rdacCurrentSmooth = rdacCurrentRaw = lroundf(2046 + e.amps / 0.01465);
+	readElectrical(e);
 	engine = e;
 }
 #endif
@@ -626,6 +654,14 @@ float coldOilLimit(uint32_t now) {
 	return fmaxf(rpmUp ? oilTemperature.takeoffBelow : NAN, longEnough ? oilTemperature.runningBelow : NAN);	// (of a number and NAN: the number)
 }
 
+// The volts that are too few with the engine turning fast enough to charge, the
+// alternator not working. NAN when it does not count
+float alternatorLimit() {
+	static bool rpmUp = false;
+	rpmUp = engine.hasRpm && engine.rpm > electrical.alternatorRpm - (rpmUp ? RPM_DEAD_BAND : 0);
+	return rpmUp ? electrical.alternatorBelow : NAN;
+}
+
 void updateEngineAlarms(uint32_t now) {
 	int before[ALARM_CHANNELS];
 	memcpy(before, alarmNow, sizeof(before));
@@ -641,8 +677,11 @@ void updateEngineAlarms(uint32_t now) {
 		OILP_DEAD_BAND_BAR, before[ALARM_OILP], now);
 	alarmNow[ALARM_OILT] = alarmLevel(engine.hasOilT, engine.oilT + engine.oilTOffScale * OFF_SCALE_BEYOND, NAN, coldOilLimit(now), oilTemperature.highCaution, oilTemperature.highAlarm,
 		TEMP_DEAD_BAND_C, before[ALARM_OILT], now);
-	alarmNow[ALARM_VOLTS] = alarmLevel(engine.hasVolts, engine.volts, VOLTS_LOW_ALARM, VOLTS_LOW_CAUTION, VOLTS_HIGH_CAUTION, VOLTS_HIGH_ALARM,
-		VOLTS_DEAD_BAND, before[ALARM_VOLTS], now);
+	alarmNow[ALARM_VOLTS] = alarmLevel(engine.hasVolts, engine.volts, electrical.voltsLowAlarm, fmaxf(electrical.voltsLowCaution, alternatorLimit()),
+		electrical.voltsHighCaution, electrical.voltsHighAlarm, VOLTS_DEAD_BAND, before[ALARM_VOLTS], now);
+	alarmNow[ALARM_AMPS] = alarmLevel(engine.hasAmps, engine.amps, engine.running ? electrical.ampsLowAlarm : NAN,
+		engine.running ? electrical.ampsLowCaution : NAN, electrical.ampsHighCaution, electrical.ampsHighAlarm, AMPS_DEAD_BAND, before[ALARM_AMPS], now);
+	alarmNow[ALARM_MAP] = alarmLevel(engine.hasMap, engine.map, NAN, NAN, electrical.mapHighCaution, electrical.mapHighAlarm, MAP_DEAD_BAND, before[ALARM_MAP], now);
 	for (int i = 0; i < 4; i++) {
 		alarmNow[ALARM_EGT + i] = alarmLevel(engine.hasEgt[i], engine.egt[i], NAN, NAN, cylinders.egtHighCaution, cylinders.egtHighAlarm,
 			TEMP_DEAD_BAND_C, before[ALARM_EGT + i], now);

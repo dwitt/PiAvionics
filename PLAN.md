@@ -12,7 +12,7 @@ Agreed 2026-10-27. Item numbers are kept from the review so earlier references s
 ## A. Engine alarms
 
 1. Gate the low oil pressure alarm on RPM, so it stays quiet on a stopped engine. Needs an RPM source (item 10).
-2. Volts limits and alarms: done in firmware 1.7.42 (low 11.0 alarm and 12.0 caution, high 14.8 caution and 15.5 alarm). Amps limits wait for the current sensor calibration (item 11) and the RPM gate (items 1 and 10): a discharge caution that applies only with the engine running.
+2. Volts limits and alarms: done in firmware 1.7.42 (low 11.0 alarm and 12.0 caution, high 14.8 caution and 15.5 alarm). Amps limits: on the Pi and the round display since 2026-12-24 (settings, off until chosen, the low ones only with the engine running), with a caution for an alternator that does not charge; choose them after the current sensor is calibrated (item 11). Not yet on the Feather backup display.
 3. Add a simulated high CHT/EGT mode, to test those alarms without probes.
 
 ## B. Backup display
@@ -40,7 +40,7 @@ Agreed 2026-10-27. Item numbers are kept from the review so earlier references s
     - Done 2026-12-06 for RPM 1: the stator at 6 pulses a revolution (Protocol/engine_conversions.yaml 1.1.3; EFIS server engine_data.py 1.0.2; BackupEFIS 1.0.118; Backup_Display 1.7.45). RPM now shows 0 with no stator signal, and "running" comes from RPM (500 and up) on the EFIS and the round display, so a bench resistor on OIL P no longer counts as running and gives no low oil pressure alarm there. Check against idle (800 to 900) or a hand tachometer on the first engine run. Still to do: RPM 2 (tooth count), the rule for choosing between them, the oil pressure gate on the Feather backup display (item 1).
     - Done 2026-12-24: pulses per revolution for both inputs, which RPM is shown (RPM 1, RPM 2 or the higher), and the RPM limits are settings on the Pi and the round display. The sensors page shows what each input reads, to set RPM 2 without counting teeth. **Check before relying on RPM 2: the RDAC can send at most 205350 pulses a minute (MGL CAN protocol), which is only about 1580 RPM with 130 teeth.** A sensor on something with fewer teeth or magnets (up to about 45 a revolution for 4500 RPM) would work.
     - David (2026-12-06): in the end every setting like this (pulses per revolution, sender constants, limits) should be configurable, not a code constant.
-11. Calibrate the LM335 and the current sensor (zero and gain).
+11. Calibrate the LM335 and the current sensor (zero and gain: on the Pi or the round display, Engine, Amps, Sensor, since 2026-12-24). First decide where the current sensor goes: battery line or panel feed.
 12. Confirm the thermocouple-to-cylinder wiring.
 13. Buy the EGT probes.
 13a. Test and set the crowbar OVP module (`Crowbar_OVP/`, trimmer RV1). It must trip clearly above the 15.5 V high alarm, about 16 V, so the display warns before the bus is shorted. Not yet tested or set.

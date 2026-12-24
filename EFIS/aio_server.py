@@ -1,7 +1,7 @@
 """ Asynchronous I/O based webserver to handle page and websocket"""
 # pyright: reportMissingImports=false
 
-VERSION = "1.7.27"
+VERSION = "1.7.28"
 
 import asyncio
 import ipaddress
@@ -1558,7 +1558,7 @@ async def monitor_status(data, last_received_times):
         update_status(data, last_received_times, now)
         if data.aircraft is not None:
             data._engine.use(data.aircraft)     # the engine limits and sensors
-        data.engine = data._engine.evaluate(now)
+        data.engine = data._engine.evaluate(now, None if data.static_pressure is None else data.static_pressure / 10)    # (hPa)
         await asyncio.sleep(STATUS_UPDATE_PERIOD)
 
 async def send_efis_heartbeat(data, bus, heartbeat):

@@ -99,12 +99,12 @@ Check on the unit: that EGT1 to 4 show TC1 to TC4 and CHT1 to 4 show TC5 to TC8 
 
 - [ ] Display: numeric or bargraph, your choice
 - [ ] Label = `VOLTS`
-- [ ] Limits: **open.** The backup display has no volts limits yet (PLAN item 2); choose them once, then set both displays to match.
+- [ ] Limits: low alarm 11.0, low caution 12.0, high caution 14.8, high alarm 15.5 V, or what the Pi EFIS and round display are set to (Engine, Volts)
 - [ ] Cal: with a meter on the battery, adjust until the EMS-2 matches (RDAC volts scale is raw / 57.3758)
 
 ## 5. Manifold pressure (4.8)
 
-- [ ] Display = OFF (the AeroVee is not turbocharged, and we do not display MAP). If you want it, calibrate Cal in mB against the barometric pressure.
+- [ ] Display = OFF (the AeroVee is not turbocharged; the Pi EFIS and round display show it). If you want it, calibrate Cal in mB against the barometric pressure.
 
 ## 6. Current (4.9, RDAC and the MGL closed loop current sensor)
 
@@ -112,9 +112,9 @@ Check on the unit: that EGT1 to 4 show TC1 to TC4 and CHT1 to 4 show TC5 to TC8 
 - [ ] Label = `AMPS`
 - [ ] Zero Sensor with the sensor off the conductor
 - [ ] Gain: adjust until it matches a meter in series (gain 140 for plus or minus 24 A with the conductor folded once, see the sensor documentation)
-- [ ] Limits: open (same as volts)
+- [ ] Limits: off, or what the Pi EFIS and round display are set to (Engine, Amps)
 - [ ] RDAC Address = 32
-- [ ] Do the same zero and gain calibration for our backup display later (PLAN item 11)
+- [ ] Do the same zero and gain calibration on the Pi EFIS or the round display (Engine, Amps, Sensor); each takes the other's
 
 ## 7. Fuel level, ECU, COMM, timers, misc
 

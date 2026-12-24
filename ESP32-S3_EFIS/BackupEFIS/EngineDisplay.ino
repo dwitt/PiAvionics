@@ -101,7 +101,9 @@ static bool engineLongPending = false;	// a long press is held: what it resets f
 // RPM: from the settings (setRpmScale()), ticks every 500, numbered in thousands
 static GaugeBand rpmBands[3];
 static GaugeScale rpmScale = { 0, 4400, rpmBands, 0, NAN, 500, 1000, 1000 };
-const GaugeScale MAP_SCALE = { 10, 32, nullptr, 0, NAN };
+// Manifold pressure: from the settings (setMapScale())
+static GaugeBand mapBands[1];
+static GaugeScale mapScale = { 10, 32, mapBands, 0, NAN };
 // The oil gauges: from the settings too (setOilScales())
 static GaugeBand oilPBands[5], oilTBands[3];
 static GaugeScale oilPScale = { 0, 80, oilPBands, 0, NAN };
@@ -193,6 +195,17 @@ void setRpmScale() {
 	if (!isnan(s.lowCaution)) band(either(s.lowAlarm, s.gaugeBottom), s.lowCaution, GAUGE_YELLOW_COLOUR);
 	if (!isnan(s.greenFrom)) band(s.greenFrom, either(s.highCaution, either(s.highAlarm, s.gaugeTop)), SPEED_GREEN_COLOUR);
 	if (!isnan(s.highCaution)) band(s.highCaution, either(s.highAlarm, s.gaugeTop), GAUGE_YELLOW_COLOUR);
+}
+
+// The manifold pressure gauge: a yellow band from the high caution, and a red line at the high alarm
+void setMapScale() {
+	const Electrical &s = electrical;
+	mapScale.low = s.mapBottom;
+	mapScale.high = s.mapTop;
+	mapScale.redLine = s.mapHighAlarm;
+	const float from = max(s.mapHighCaution, s.mapBottom), to = isnan(s.mapHighAlarm) ? s.mapTop : min(s.mapHighAlarm, s.mapTop);
+	mapScale.bandCount = !isnan(s.mapHighCaution) && from < to ? 1 : 0;
+	mapBands[0] = { from, to, GAUGE_YELLOW_COLOUR };
 }
 
 // The oil gauges, in whole psi and degrees F. The green of the oil temperature
@@ -512,7 +525,8 @@ void drawEngineTop() {
 	} else {
 		snprintf(text, sizeof(text), "---");
 	}
-	drawArcGauge(MAP_ARC_X, MAP_BOX_Y, MAP_ARC_RADIUS, true, MAP_SCALE, engine.hasMap, engine.map, "MAP", text, "IN", 0, false);
+	drawArcGauge(MAP_ARC_X, MAP_BOX_Y, MAP_ARC_RADIUS, true, mapScale, engine.hasMap, engine.map, "MAP", text, "IN", alarmNow[ALARM_MAP],
+		alarmFlashedOff(ALARM_MAP, 1));
 	if (engine.hasRpm) {
 		snprintf(text, sizeof(text), "%d", (int)lroundf(engine.rpm / 10) * 10);
 	} else {
@@ -551,14 +565,17 @@ void drawEngineBottomRow() {
 	snprintf(text, sizeof(text), "%d:%02d", minutes / 60, minutes % 60);
 	textRightAt(&FreeSans12pt7b, 316, baseline, text, rgb565(LINE_COLOUR));
 
-	drawEdgeBoxFilled(false, top, height, 330, rgb565(POINTER_BOX_COLOUR), rgb565(VS_OUTLINE_COLOUR), 1);
+	level = alarmNow[ALARM_AMPS];
+	drawEdgeBoxFilled(false, top, height, 330, rgb565(levelFill(level)), rgb565(level ? levelFill(level) : VS_OUTLINE_COLOUR), 1);
 	if (engine.hasAmps) {
 		snprintf(text, sizeof(text), "%+.0f", engine.amps);
 	} else {
 		snprintf(text, sizeof(text), "---");
 	}
-	textRightAt(&FreeSans12pt7b, 400, baseline, text, rgb565(LINE_COLOUR));
-	textAt(&FreeSans7pt7b, 403, bottom - 12, "A", grey);
+	if (!alarmFlashedOff(ALARM_AMPS, 1)) {
+		textRightAt(&FreeSans12pt7b, 400, baseline, text, rgb565(levelDigits(level)));
+	}
+	textAt(&FreeSans7pt7b, 403, bottom - 12, "A", level ? rgb565(levelDigits(level)) : grey);
 }
 
 /*****************************************************************************
@@ -617,6 +634,8 @@ int collectAnnunciations(Annunciation *list, int max) {
 		addGroup("EGT", ALARM_EGT, 2, WARNING_COLOUR);
 		single(ALARM_RPM, "RPM", 2, WARNING_COLOUR);
 		single(ALARM_VOLTS, "VOLTS", 2, WARNING_COLOUR);
+		single(ALARM_AMPS, "AMPS", 2, WARNING_COLOUR);
+		single(ALARM_MAP, "MAP", 2, WARNING_COLOUR);
 		if (engine.failOilP) add("OIL P SENDER", CAUTION_COLOUR, false);
 		if (engine.failOilT) add("OIL T SENDER", CAUTION_COLOUR, false);
 		for (int i = 0; i < 4; i++) {
@@ -630,6 +649,8 @@ int collectAnnunciations(Annunciation *list, int max) {
 		addGroup("EGT", ALARM_EGT, 1, CAUTION_COLOUR);
 		single(ALARM_RPM, "RPM", 1, CAUTION_COLOUR);
 		single(ALARM_VOLTS, "VOLTS", 1, CAUTION_COLOUR);
+		single(ALARM_AMPS, "AMPS", 1, CAUTION_COLOUR);
+		single(ALARM_MAP, "MAP", 1, CAUTION_COLOUR);
 	}
 	return count;
 }

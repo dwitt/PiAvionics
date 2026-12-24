@@ -16,7 +16,7 @@ screen orientation facts come from the real display_orientation.py with a preten
                                               (display_settings.py, kept in a temp file; /settings lists them)
 
 tests/page_shots.py drives a headless Chrome through the scenarios and saves a screenshot of each.
-VERSION 1.8.4"""
+VERSION 1.8.5"""
 import argparse
 import asyncio
 import copy
@@ -183,7 +183,7 @@ SCENARIO_DATA = {
 # engine_data.py, so the page gets exactly what the real server would send. Every scenario has the cruise values
 # except the engine_ ones.
 ENGINE_CRUISE = {"egt": [1290, 1323, 1310, 1270], "cht": [355, 380, 348, 364], "oil_p": 44, "oil_t": 196,
-                 "volts": 14.0, "rpm": 3200}
+                 "volts": 14.0, "rpm": 3200, "map": 24.5, "amps_raw": 3908}      # 3908: no current sensor
 ENGINE_SCENARIOS = {
     "engine_alerts": {**ENGINE_CRUISE, "cht": [355, 434, 348, 364], "oil_p": 8, "oil_t": 233, "volts": 11.8},
     "engine_failed": {**ENGINE_CRUISE, "oil_t": None, "egt": [1290, 1323, 1310, None]},     # None: an open sender
@@ -219,20 +219,22 @@ def engine_frames(values):
                                            raw(a * p * p + b * p + c, engine_data.OILP_PULLUP_OHM), 3908, 3908),
         engine_data.ID_SUPPLY: struct.pack("<hH", COLD_JUNCTION_C, round(values["volts"] * engine_data.SUPPLY_COUNTS_PER_VOLT)),
         engine_data.ID_RPM_MAP: struct.pack("<H", round(values["rpm"] * engine_data.aircraft_settings.DEFAULT_ENGINE_SPEED["pulses_1"])) +
-                               struct.pack("<H", 50000 + round(values["rpm"] * 24 - 50000) // 10) + bytes(4),     # RPM 2: 24 pulses
+                               struct.pack("<H", 50000 + round(values["rpm"] * 24 - 50000) // 10) +     # RPM 2: 24 pulses
+                               struct.pack("<HH", round((values["map"] - engine_data.MAP_INHG_AT_0) / engine_data.MAP_INHG_PER_COUNT), values["amps_raw"]),
     }
 
 
-def engine_facts(values, cylinders=None):
+def engine_facts(values, cylinders=None, electrical=None):
     engine = engine_data.EngineData(0.0)
     settings = engine_data.aircraft_settings.defaults()
     settings["cylinders"].update(cylinders or {})
+    settings["electrical"].update(electrical or {})
     engine.use(settings)
     frames = engine_frames(values) if values is not None else {}
     for t in (20.0, 21.5, 23.0):                    # past the 10 s inhibit, and a failed sender counts after 1 s
         for can_id, data in frames.items():
             engine.on_frame(can_id, data, t)
-        facts = engine.evaluate(t)
+        facts = engine.evaluate(t, 992.3)
     facts["running_s"] = 47 * 60.0
     return facts
 
@@ -241,7 +243,7 @@ def engine_facts(values, cylinders=None):
 _SPEEDS = {"airspeed": {"vso": 35, "vs1": 40, "vfe": 87, "vno": 105, "vne": 171},
            "vspeeds": {"vr": 52, "vx": 70, "vy": 74, "vg": 61}, "attitude": {"pitch_offset": 0.0},
            **{group: engine_data.aircraft_settings.GROUPS[group][0] for group in (
-               "engine_speed", "oil_pressure", "oil_temperature", "oil_pressure_points", "oil_temperature_points", "cylinders")}}
+               "engine_speed", "oil_pressure", "oil_temperature", "oil_pressure_points", "oil_temperature_points", "cylinders", "electrical")}}
 SCENARIOS["speeds_differ"] = SCENARIOS["speeds_notice"] = lambda facts: None
 SCENARIO_DATA["speeds_differ"] = {"airspeed": 0, "gps_speed": 0, "aircraft": _SPEEDS, "aircraft_sharing": {
     "notice": None, "vspeeds": None,
@@ -288,8 +290,26 @@ for _name, _change in _CYLINDERS.items():
 SCENARIO_DATA["cyl_differ"]["aircraft_sharing"]["cylinders"] = {"other": "ROUND DISPLAY", "theirs": dict(
     _SPEEDS["cylinders"], egt_high_caution=732, cht_high_alarm=None, egt_tc_1=3, egt_tc_3=1, cht_probes="one_per_head", lean_drop=11)}
 
+# The volts, amps and manifold pressure: the current sensor set, with amps, volts and pressure in their cautions and alarms;
+# the engine stopped with a load on the sensor; and changed here and on the round display while apart
+_SENSOR = {"amps_zero": 2046, "amps_scale": 14.65}
+_ELECTRICAL = {
+    "elec_alerts": (dict(ENGINE_CRUISE, volts=12.6, map=31.2, amps_raw=1236), dict(_SENSOR, amps_low_alarm=-10, amps_low_caution=-5,
+                    amps_high_caution=15, amps_high_alarm=20, map_high_caution=30, map_high_alarm=35, map_gauge_top=40)),
+    "elec_stopped": (dict(ENGINE_CRUISE, volts=12.2, rpm=0, oil_p=0, map=29.23, amps_raw=1636), {"amps_zero": 2046}),
+    "elec_differ": (ENGINE_CRUISE, {}),
+}
+for _name, (_values, _change) in _ELECTRICAL.items():
+    SCENARIOS[_name] = lambda facts: None
+    SCENARIO_DATA[_name] = {"airspeed": 0, "gps_speed": 0, "aircraft": dict(_SPEEDS, electrical=dict(_SPEEDS["electrical"], **_change)),
+                            "aircraft_sharing": {"notice": None}}
+SCENARIO_DATA["elec_differ"]["aircraft_sharing"]["electrical"] = {"other": "ROUND DISPLAY", "theirs": dict(
+    _SPEEDS["electrical"], **_SENSOR, volts_low_alarm=None, volts_correction=0.2, alternator_below=13.2, amps_low_caution=-5,
+    amps_direction="reversed", map_high_caution=30, map_correction=-0.07)}
+
 ENGINE_FACTS = {name: engine_facts(values) for name, values in ENGINE_SCENARIOS.items()}
 ENGINE_FACTS.update({name: engine_facts(ENGINE_CRUISE, change) for name, change in _CYLINDERS.items()})
+ENGINE_FACTS.update({name: engine_facts(values, None, change) for name, (values, change) in _ELECTRICAL.items()})
 ENGINE_FACTS["cruise"] = engine_facts(ENGINE_CRUISE)
 
 

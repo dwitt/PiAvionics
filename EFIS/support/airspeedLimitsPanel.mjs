@@ -2,7 +2,7 @@
 
 import { Container, Graphics, TextStyle, Text } from './pixi.mjs';
 
-export const VERSION = '1.1.3';
+export const VERSION = '1.1.4';
 
 /*****************************************************************************
  * Speed pages in the Menu: Airspeed Limits (the speeds that colour the speed tape) and V-Speeds (its tags), in
@@ -12,7 +12,9 @@ export const VERSION = '1.1.3';
  * the oil settings (engineOilPages.mjs), which are shown and typed in other units than they are kept in (a field's
  * from() and to()), and whose points have two numbers a line (the page's columns). And the cylinders'
  * (engineCylinderPages.mjs): a probe that is given another's thermocouple input trades places with it, also when the
- * other is not on the page.
+ * other is not on the page. And the volts, amps and manifold pressure (engineElectricalPages.mjs), with calibrations: a
+ * line with meter() shows the reading until what a meter says is typed there, and a line with tap() takes its value
+ * from the reading.
  *
  *   edit      the speeds; tap one (or Tab / arrows on a USB keyboard) and type with the keypad or keyboard.
  *             Only on the ground: in the air the speeds are shown but cannot be changed.
@@ -73,6 +75,7 @@ const MAX_KT = 256;             // as aircraft_settings.MAX_KT (one byte on CAN)
 const AIRBORNE_KT = 30;         // as aircraft_settings.AIRBORNE_KT: editing stops above this airspeed or ground speed
 const MAX_DIGITS = 3;
 const DIFFER_LINES = 10;        // a group with more shows only the ones that differ, this many
+const LIVE = 'LIVE';            // the value of a line that shows the reading, until something is typed there
 const MIN_LINES = 4;            // the keypad is at least as high as this many lines
 const SAVE_WAIT_MS = 4000;      // give up waiting for the server's answer after this long
 
@@ -86,7 +89,8 @@ export class AirspeedLimitsPanel {
     /*************************************************************************
      * @param {object} app - PixiJS Application (the primary canvas)
      * @param {function} sendCommand - sends a command object to the server
-     * @param {object} page - AIRSPEED_LIMITS or V_SPEEDS, or a page of engineSpeedPages.mjs, engineOilPages.mjs or engineCylinderPages.mjs
+     * @param {object} page - AIRSPEED_LIMITS or V_SPEEDS, or a page of engineSpeedPages.mjs, engineOilPages.mjs, engineCylinderPages.mjs or
+     *                        engineElectricalPages.mjs
      *************************************************************************/
     constructor(app, sendCommand, page) {
         this.app = app;
@@ -108,7 +112,10 @@ export class AirspeedLimitsPanel {
         this.message = null;
         this.engine = null;         // the engine's facts, for the page's line of what is read now
         this.readingText = null;
-        this.nowTexts = [];         // what the probes of the lines read now: {text, field}
+        this.nowTexts = [];         // the texts of the lines that show a reading: {text, read}
+        this.note = null;           // what the chosen line's note says now
+        this.minus = false;         // the +/- key made the line's number negative, and it is not typed over yet
+        this.heard = null;          // the engine's facts when a meter's number was typed
         this.before = {};           // the values when the line was chosen (a trade starts from them)
         this.overlay = new Container();
         window.addEventListener('keydown', (e) => this.onKey(e));
@@ -121,7 +128,7 @@ export class AirspeedLimitsPanel {
     show(limits) {
         if (this.state !== 'idle' || !limits) return;
         this.saved = Object.fromEntries(this.groupFields.map(f => [f.name, limits[f.name]]));
-        this.values = Object.fromEntries(this.kept.map(f => [f.name, limits[f.name] === null ? 'OFF' : String(this.toShown(f, limits[f.name]))]));
+        this.values = Object.fromEntries(this.kept.map(f => [f.name, f.meter ? LIVE : limits[f.name] === null ? 'OFF' : String(this.toShown(f, limits[f.name]))]));
         if (this.page.fieldsFor) this.fields = this.page.fieldsFor(this.values);
         this.before = { ...this.values };
         this.selected = 0;
@@ -142,10 +149,16 @@ export class AirspeedLimitsPanel {
     update(airspeed, groundSpeed, saveAnswer, limits, sharing, engine) {
         const differ = JSON.stringify(sharing || null) !== JSON.stringify(this.sharing);
         this.sharing = sharing || null;
-        if (this.state === 'idle') return;
         this.engine = engine;
+        if (this.state === 'idle') return;
+        const chosen = this.fields[this.selected];
+        const note = this.state === 'edit' && chosen.note ? chosen.note(engine) : null;
+        if (note !== this.note) {
+            this.note = note;
+            if (this.state === 'edit') this.render();
+        }
         if (this.state === 'edit' && this.readingText) this.readingText.text = this.page.reading(this.values, engine);
-        if (this.state === 'edit') for (const { text, field } of this.nowTexts) text.text = this.nowText(field);
+        if (this.state === 'edit') for (const { text, read } of this.nowTexts) text.text = read();
         const airborne = [airspeed, groundSpeed].some(s => typeof s === 'number' && s > AIRBORNE_KT);
         if (airborne !== this.airborne) {
             this.airborne = airborne;
@@ -171,13 +184,21 @@ export class AirspeedLimitsPanel {
     // ------------------------------------------------------------------ checks
     /** A value as it is shown */
     shown(f, value) {
-        if (value === null || value === 'OFF') return 'OFF';
+        if (value === null || value === 'OFF') return f.none || 'OFF';
+        if (f.format && Number.isFinite(Number(value))) return f.format(value);
         return f.choices ? f.choices[value] : (f.prefix || '') + String(value) + (f.suffix || '');
     }
 
     /** What a line's probe reads now */
     nowText(f) {
         return f.now(this.values[f.name] === 'OFF' ? null : Number(this.values[f.name]), this.values, this.engine);
+    }
+
+    /** What a line shows at its right: the value, or a reading */
+    lineText(f) {
+        if (f.line) return f.line(this.engine);
+        const value = this.values[f.name];
+        return value === LIVE ? f.live(this.saved[f.name], this.engine, this.values) : this.shown(f, value);
     }
 
     /** A kept value in the units it is shown in */
@@ -191,6 +212,10 @@ export class AirspeedLimitsPanel {
         const n = {};
         for (const f of this.kept) {
             if (this.values[f.name] === '') return null;
+            if (f.meter) {
+                n[f.name] = this.values[f.name] === LIVE ? this.saved[f.name] : f.meter(Number(this.values[f.name]), this.heard, this.values);
+                continue;
+            }
             const typed = this.values[f.name] === 'OFF' ? null : f.choices ? this.values[f.name] : Number(this.values[f.name]);
             n[f.name] = typed === this.toShown(f, this.saved[f.name]) ? this.saved[f.name] : f.to && typed !== null ? f.to(typed) : typed;
         }
@@ -203,7 +228,12 @@ export class AirspeedLimitsPanel {
             const name = f.longLabel || f.label;
             if (this.values[f.name] === '') return name + ' is empty';
             const v = Number(this.values[f.name]);
-            if (f.choices || this.values[f.name] === 'OFF') continue;
+            if (f.choices || this.values[f.name] === 'OFF' || this.values[f.name] === LIVE) continue;
+            if (f.meter) {
+                const wrong = f.meterProblem(v, this.heard, this.values);
+                if (wrong) return wrong;
+                continue;
+            }
             if (f.step) {
                 if (!(v >= f.lowest && v <= f.highest)) return name + ' must be ' + f.lowest + ' to ' + f.highest;
                 if (Math.abs(v / f.step - Math.round(v / f.step)) > 1e-6) return name + ' must be in steps of ' + f.step;
@@ -223,10 +253,11 @@ export class AirspeedLimitsPanel {
         this.selected = (index + this.fields.length) % this.fields.length;
         this.before = { ...this.values };
         this.fresh = true;
+        this.minus = false;
         this.render();
     }
 
-    /** A tap on a line: choose it. On one with a few choices: the next of them */
+    /** A tap on a line: choose it. On one with a few choices: the next of them; on one that takes a reading: take it */
     tap(index) {
         const f = this.fields[index];
         if (f.choices) {
@@ -234,6 +265,8 @@ export class AirspeedLimitsPanel {
             this.values[f.name] = choices[(choices.indexOf(this.values[f.name]) + 1) % choices.length];
             if (this.page.fieldsFor) this.fields = this.page.fieldsFor(this.values);
         }
+        const reading = f.tap ? f.tap(this.engine) : null;
+        if (reading !== null) this.values[f.target || f.name] = String(reading);
         this.select(index);
     }
 
@@ -243,6 +276,8 @@ export class AirspeedLimitsPanel {
         if (key === 'Next') return true;
         if (key === 'Off') return !!f.off;
         if (key === '.') return !!f.decimals;
+        if (key === '+/-') return !!f.signed;
+        if (f.tap) return false;
         if (f.trades) return key >= f.lowest && key <= f.highest;
         return !f.choices;
     }
@@ -283,10 +318,22 @@ export class AirspeedLimitsPanel {
             return;
         }
         const { name, maxDigits } = this.fields[this.selected];
-        const current = this.fresh ? '' : this.values[name];
-        if (current.length >= (maxDigits || MAX_DIGITS) || (d === '.' && current.includes('.'))) return;
-        this.values[name] = (current + d).replace(/^0+(?=\d)/, '');
-        this.fresh = false;
+        const current = this.fresh ? (this.minus ? '-' : '') : this.values[name];
+        if (current.replace('-', '').length >= (maxDigits || MAX_DIGITS) || (d === '.' && current.includes('.'))) return;
+        this.values[name] = (current + d).replace(/^(-?)0+(?=\d)/, '$1');
+        this.heard = this.engine;
+        this.fresh = this.minus = false;
+        this.render();
+    }
+
+    /** The +/- key: the sign of the number, or the start of a negative one */
+    sign() {
+        if (!this.keyFits('+/-')) return;
+        const name = this.fields[this.selected].name;
+        const current = this.values[name] === 'OFF' ? '' : this.values[name];
+        if (current === '') this.fresh = false;
+        this.values[name] = current.startsWith('-') ? current.slice(1) : '-' + current;
+        this.minus = this.fresh && this.values[name].startsWith('-');       // (kept when the number is typed over)
         this.render();
     }
 
@@ -295,6 +342,10 @@ export class AirspeedLimitsPanel {
         const name = this.fields[this.selected].name;
         this.values[name] = this.fresh ? '' : this.values[name].slice(0, -1);
         this.fresh = false;
+        if (this.values[name] === '' && this.fields[this.selected].meter) {
+            this.values[name] = LIVE;
+            this.fresh = true;
+        }
         this.render();
     }
 
@@ -352,6 +403,7 @@ export class AirspeedLimitsPanel {
             if (key === 'Escape') this.close();
             else if (this.airborne) return;
             else if (/^[0-9.]$/.test(key)) this.digit(key);
+            else if (key === '-' && this.keyFits('+/-')) this.sign();
             else if (key === 'o' && this.keyFits('Off')) this.off();
             else if (key === 'Backspace') this.deleteDigit();
             else if (key === 'ArrowUp' || (key === 'Tab' && e.shiftKey)) this.select(this.selected - 1);
@@ -468,11 +520,13 @@ export class AirspeedLimitsPanel {
             const right = f.now ? cellWidth - 82 : cellWidth - 12;       // (its reading now after it)
             if (f.now) {
                 const text = this.makeText(this.nowText(f), cellWidth - 12, mid, 18, GREY, false, 1);
-                this.nowTexts.push({ text, field: f });
+                this.nowTexts.push({ text, read: () => this.nowText(f) });
                 row.addChild(text);
             }
-            const shown = (selected && !this.fresh) ? value + '_' : (value === '' ? '---' : this.shown(f, value));
-            row.addChild(this.makeText(shown, right, mid, columns > 1 ? 19 : 22, editable ? CYAN : DIM, true, 1));
+            const shown = (selected && !this.fresh) ? value + '_' : (value === '' ? '---' : this.lineText(f));
+            const valueText = this.makeText(shown, right, mid, columns > 1 ? 19 : 22, editable ? CYAN : DIM, true, 1);
+            if (f.line || value === LIVE) this.nowTexts.push({ text: valueText, read: () => this.lineText(f) });
+            row.addChild(valueText);
             if (editable) {
                 row.eventMode = 'static';
                 row.cursor = 'pointer';
@@ -500,7 +554,7 @@ export class AirspeedLimitsPanel {
         const extraWidth = (keypadWidth - (extra.length - 1) * gap) / extra.length;
         extra.forEach((k, j) => {
             box.addChild(this.makeButton({ text: k, enabled: editable && this.keyFits(k), size: k.length > 1 ? 18 : 24,
-                                           onTap: () => k === 'Off' ? this.off() : this.digit(k) },
+                                           onTap: () => k === 'Off' ? this.off() : k === '+/-' ? this.sign() : this.digit(k) },
                 keypadX + j * (extraWidth + gap), top + 4 * (keyHeight + gap), extraWidth, keyHeight));
         });
 
@@ -514,10 +568,12 @@ export class AirspeedLimitsPanel {
         }
         const problem = this.problem();
         const warning = !problem && this.page.warning ? this.page.warning(this.numbers()) : null;     // it can be saved
+        const chosen = this.fields[this.selected];
         let status, colour;
         if (this.airborne) { status = 'Editing only on the ground'; colour = AMBER; }
         else if (problem) { status = problem; colour = AMBER; }
         else if (warning) { status = warning; colour = AMBER; }
+        else if (chosen.note && chosen.note(this.engine)) { status = chosen.note(this.engine); colour = AMBER; }
         else if (this.tradeText()) { status = this.tradeText(); colour = AMBER; }
         else if (this.changes().length === 0) { status = this.page.hintText; colour = GREY; }
         else { status = this.changes().length + ' changed'; colour = GREY; }

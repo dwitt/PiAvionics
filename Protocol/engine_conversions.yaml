@@ -9,7 +9,7 @@
 #         to be checked on the engine; pending = needs a decision or a calibration before it gives a number.
 # =============================================================================
 
-version: "1.1.8"
+version: "1.1.9"
 
 timeouts:
   # The RDAC sends no heartbeat, status or version (MGL CAN protocol), so a lost RDAC shows only as frames that stop.
@@ -99,8 +99,10 @@ thresholds:
   oil_temp:     {unit: degC, low_alarm: null, low_caution: null, high_caution: 110, high_alarm: 115.5, takeoff_below: 26.5, takeoff_rpm: 2500, running_below: 71, running_minutes: 10, note: "230 and 240 F; a caution below 80 F with the RPM above takeoff_rpm, and below 160 F once the engine has run running_minutes. Manual: max 240 F; min 160 F (80 F for take-off)"}
   cht:          {unit: degC, low_alarm: null, low_caution: null, high_caution: 215.5, high_alarm: 232, note: "a setting (cylinders); manual: cruise 350 to 375 F, climb 420 F for 5 min, max 450 F"}
   egt:          {unit: degC, low_alarm: null, low_caution: null, high_caution: null, high_alarm: 760, note: "a setting (cylinders); manual: max 1400 F. The caution is off by default, by decision (2026-10-26): the manual gives none"}
-  volts:        {unit: V, low_alarm: 11.0, low_caution: 12.0, high_caution: 14.8, high_alarm: 15.5, note: "chosen with David 2026-10-27 for a 12 V system with an alternator; the crowbar OVP (not yet set) must trip clearly above the high alarm, about 16 V"}
-  amps:         {unit: A, low_alarm: null, low_caution: null, high_caution: null, high_alarm: null, note: "after the sensor is calibrated"}
+  volts:        {unit: V, low_alarm: 11.0, low_caution: 12.0, high_caution: 14.8, high_alarm: 15.5, note: "chosen with David 2026-10-27 for a 12 V system with an alternator; the crowbar OVP (not yet set) must trip clearly above the high alarm, about 16 V. Settings (electrical) since 2026-12-24"}
+  alternator:   {unit: V, caution_below: 13.0, rpm_above: 1500, note: "not charging: a volts caution, only with the RPM above rpm_above. A setting (electrical)"}
+  amps:         {unit: A, low_alarm: null, low_caution: null, high_caution: null, high_alarm: null, note: "settings (electrical), off by default; the low ones only with the engine running"}
+  map:          {unit: inHg, low_alarm: null, low_caution: null, high_caution: null, high_alarm: null, note: "settings (electrical), off by default"}
   status: fitted
 
 cylinders:
@@ -131,7 +133,7 @@ thermocouples:
 
 supply_voltage:
   from: supply_voltage        # RDAC_SUPPLY bytes 2-3
-  formula: "volts = raw / 57.3758"
+  formula: "volts = raw / 57.3758 + correction"     # the correction is a setting (electrical), 0 by default, at most 1 V
   unit: V
   status: fitted
   note: >
@@ -142,14 +144,29 @@ current:
   from: current               # RDAC_RPM_MAP bytes 6-7
   sender: MGL magnetic (closed loop) current sensor, output about 2.5 V at zero current
   formula: "amps = (raw - zero_raw) * amps_per_count"
-  zero_raw: null
+  zero_raw: null              # settings (electrical), measured with the sensor that is fitted: both displays show dashes until then
   amps_per_count: null
+  raw_lowest: 200             # less, or raw_open or more, is no sensor
+  raw_open: 3888
   unit: A
   status: pending
   note: >
     Not in the manuals as a number. The Blaze procedure is: zero with no current through the sensor, then adjust the gain
-    against a meter in series. Both constants are measured once the sensor is fitted. The input reads 3908 when nothing
-    is connected, which is not a current.
+    against a meter in series. The settings pages do the same (SET ZERO, MATCH A METER) and can reverse the direction. The
+    input reads 3908 when nothing is connected, which is not a current.
+
+manifold_pressure:
+  from: map                   # RDAC_RPM_MAP bytes 4-5
+  sender: the RDAC's own Freescale MPX4250A
+  formula: "inhg = raw * 0.0180282 + 2.95300 + correction"      # output / supply = 0.004 kPa - 0.04, raw 0 to 4095 of the supply
+  inhg_per_count: 0.0180282
+  inhg_at_0: 2.95300
+  raw_lowest: 82              # less, or raw_open or more, is no sensor
+  unit: inHg
+  status: checked
+  note: >
+    From the sensor's data sheet. On the bench, engine stopped, 2026-12-24: 29.23 against the AIR module's 29.30 inHg. The
+    correction is a setting (electrical, at most 1.5 inHg either way), also set by matching the AIR module's pressure.
 
 rpm:
   from: [rpm1, rpm2]          # RDAC_RPM_MAP bytes 0-1 and 2-3

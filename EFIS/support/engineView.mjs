@@ -3,8 +3,9 @@
 import { rpmScale } from './engineSpeedPages.mjs';
 import { oilPScale, oilTScale } from './engineOilPages.mjs';
 import { cylinderScales } from './engineCylinderPages.mjs';
+import { mapScale } from './engineElectricalPages.mjs';
 
-export const VERSION = '1.0.4';
+export const VERSION = '1.0.5';
 
 // The server's units to the ones shown
 const PSI_PER_BAR = 14.5038;
@@ -19,12 +20,13 @@ const PSI_PER_BAR = 14.5038;
  * alarms, failed senders, cautions.
  * @param {object} facts "engine" from the server (null or undefined: none yet)
  * @param {number} oat
- * @param {object} settings the aircraft settings (engine_speed, oil_pressure, oil_temperature, cylinders), for the gauges; one that
+ * @param {object} settings the aircraft settings (engine_speed, oil_pressure, oil_temperature, cylinders, electrical), for the gauges; one that
  *                 is missing: the gauge's built-in scale
  ****************************************************************************/
 export function engineView(facts, oat, settings) {
-    const { engine_speed: speed, oil_pressure: oilP, oil_temperature: oilT, cylinders } = settings || {};
+    const { engine_speed: speed, oil_pressure: oilP, oil_temperature: oilT, cylinders, electrical } = settings || {};
     const scales = { rpmScale: speed ? rpmScale(speed) : null, oilPScale: oilP ? oilPScale(oilP) : null, oilTScale: oilT ? oilTScale(oilT) : null,
+                     mapScale: electrical ? mapScale(electrical) : null,
                      cylinderScales: cylinders ? cylinderScales(cylinders) : null,
                      chtHeads: cylinders ? cylinders.cht_probes === 'one_per_head' : false };
     const f = (c) => c == null ? null : Math.round(c * 1.8 + 32);
@@ -32,12 +34,12 @@ export function engineView(facts, oat, settings) {
     const no = [false, false, false, false];
     if (!facts || !facts.rdac) {
         return {
-            rdac: false, map: null, rpm: null, rpmLevel: 0, ...scales,
+            rdac: false, map: null, mapLevel: 0, rpm: null, rpmLevel: 0, ...scales,
             egt: none, maxEgt: none, cht: none, maxCht: none, egtLevel: [0, 0, 0, 0], chtLevel: [0, 0, 0, 0],
             egtFailed: no, chtFailed: no,
             oilP: null, oilPLevel: 0, oilPFailed: false, oilT: null, oilTLevel: 0, oilTFailed: false,
             oilPOffScale: null, oilTOffScale: null,
-            volts: null, voltsLevel: 0, amps: null,
+            volts: null, voltsLevel: 0, amps: null, ampsLevel: 0,
             flightMinutes: facts ? Math.floor(facts.running_s / 60) : 0, oat: oat,
             alerts: [{ text: 'NO ENGINE DATA', level: 2 }],
         };
@@ -63,6 +65,8 @@ export function engineView(facts, oat, settings) {
     group('EGT', levels.egt, 2);
     single(levels.rpm, 'RPM', 2);
     single(levels.volts, 'VOLTS', 2);
+    single(levels.amps, 'AMPS', 2);
+    single(levels.map, 'MAP', 2);
     if (failed.oil_p) alerts.push({ text: 'OIL P SENDER', level: 1 });
     if (failed.oil_t) alerts.push({ text: 'OIL T SENDER', level: 1 });
     for (let i = 0; i < 4; i++) {
@@ -75,9 +79,11 @@ export function engineView(facts, oat, settings) {
     group('EGT', levels.egt, 1);
     single(levels.rpm, 'RPM', 1);
     single(levels.volts, 'VOLTS', 1);
+    single(levels.amps, 'AMPS', 1);
+    single(levels.map, 'MAP', 1);
     return {
         rdac: true,
-        map: facts.map_inhg, rpm: facts.rpm, rpmLevel: levels.rpm, ...scales, chtHeads: !!facts.cht_heads,
+        map: facts.map_inhg, mapLevel: levels.map, rpm: facts.rpm, rpmLevel: levels.rpm, ...scales, chtHeads: !!facts.cht_heads,
         egt: facts.egt_c.map(f), maxEgt: facts.max_egt_c.map(f),
         cht: facts.cht_c.map(f), maxCht: facts.max_cht_c.map(f),
         egtLevel: levels.egt, chtLevel: levels.cht, egtFailed: failed.egt, chtFailed: failed.cht,
@@ -86,7 +92,7 @@ export function engineView(facts, oat, settings) {
         oilT: f(facts.oil_t_c), oilTLevel: levels.oil_t, oilTFailed: failed.oil_t,
         oilPOffScale: offScale('oil_p'), oilTOffScale: offScale('oil_t'),
         volts: facts.volts == null ? null : Math.round(facts.volts * 10) / 10, voltsLevel: levels.volts,
-        amps: facts.amps == null ? null : Math.round(facts.amps),
+        amps: facts.amps == null ? null : Math.round(facts.amps) + 0, ampsLevel: levels.amps,
         flightMinutes: Math.floor(facts.running_s / 60), oat: oat,
         alerts: alerts,
     };

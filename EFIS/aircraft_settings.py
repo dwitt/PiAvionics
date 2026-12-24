@@ -1,5 +1,6 @@
 """Aircraft settings kept on the Pi: the engine speed settings (RPM limits, gauge and sensors), the oil settings
-(limits, gauges and senders, in bar and degrees C), the cylinders (EGT and CHT limits and probes), and the airspeed limits
+(limits, gauges and senders, in bar and degrees C), the cylinders (EGT and CHT limits and probes), the volts, amps and manifold
+pressure limits and calibrations, and the airspeed limits
 (the speed tape's colours) and the V-speeds (its tags), in
 knots (indicated, taken as calibrated until the airspeed correction table is filled in from flight testing).
 
@@ -15,7 +16,7 @@ from half a set of speeds; a file that cannot be read gives the defaults for eve
      "engine_speed": {"pulses_1": 6, "pulses_2": null, "show": "rpm1", "low_alarm": null, "low_caution": null,
                       "green_from": 800, "high_caution": 3800, "high_alarm": 4000, "gauge_bottom": 0, "gauge_top": 4400},
      "oil_pressure": {...}, "oil_temperature": {...}, "oil_pressure_points": {...}, "oil_temperature_points": {...},
-     "cylinders": {...},
+     "cylinders": {...}, "electrical": {...},
      "attitude": {"pitch_offset": 0.0},
      "sharing": {"airspeed": {"version": 4, "base": 4, "checksum": 12345}, ...}}
 
@@ -32,7 +33,7 @@ import json
 import os
 import threading
 
-VERSION = "1.0.10"
+VERSION = "1.0.11"
 
 SAVE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "aircraft_settings.json")
 
@@ -333,6 +334,84 @@ def check_cylinders(values):
     return None
 
 
+# Volts, amps and manifold pressure (Protocol/engine_conversions.yaml), in volts, amps and inches of mercury; None is
+# off, or for the current sensor not set. The corrections are added to what is measured. The current sensor's zero is the
+# RDAC's number at 0 amps, and its scale is in mA for each count of that number.
+DEFAULT_ELECTRICAL = {
+    "volts_low_alarm": 11,
+    "volts_low_caution": 12,
+    "volts_high_caution": 14.8,
+    "volts_high_alarm": 15.5,
+    "volts_correction": 0,
+    "alternator_below": 13,     # not charging: a caution below this with the RPM above alternator_rpm
+    "alternator_rpm": 1500,
+    "amps_low_alarm": None,     # the low limits only count with the engine running
+    "amps_low_caution": None,
+    "amps_high_caution": None,
+    "amps_high_alarm": None,
+    "amps_zero": None,
+    "amps_scale": None,
+    "amps_direction": "normal",
+    "map_high_caution": None,
+    "map_high_alarm": None,
+    "map_gauge_bottom": 10,
+    "map_gauge_top": 32,
+    "map_correction": 0,
+}
+AMPS_DIRECTIONS = ("normal", "reversed")    # in the order of their numbers on CAN
+VOLTS_STEP = 0.1
+VOLTS_MIN, VOLTS_MAX = 8, 18
+VOLTS_CORRECTION_MAX = 1
+AMPS_MAX = 50                               # either way
+AMPS_ZERO_MIN, AMPS_ZERO_MAX = 1500, 2600   # about 2048
+AMPS_SCALE_STEP = 0.01
+AMPS_SCALE_MIN, AMPS_SCALE_MAX = 1, 100     # mA a count
+MAP_LIMIT_STEP = 0.5
+MAP_MIN, MAP_MAX = 10, 70
+MAP_GAUGE_SPAN = 10
+MAP_CORRECTION_STEP = 0.01
+MAP_CORRECTION_MAX = 1.5
+
+
+def check_electrical(values):
+    """Return None if the volts, amps and manifold pressure settings are usable, otherwise why not (as electricalGood()
+    on the round display). The limits that are on are in order, and the alternator's below the high ones."""
+    if not isinstance(values, dict):
+        return "electrical is not a set of settings"
+    volts = ("volts_low_alarm", "volts_low_caution", "volts_high_caution", "volts_high_alarm")
+    amps = ("amps_low_alarm", "amps_low_caution", "amps_high_caution", "amps_high_alarm")
+    pressure = ("map_high_caution", "map_high_alarm")
+    problem = None
+    for name in volts + ("alternator_below",):
+        problem = problem or check_number(values, name, VOLTS_MIN, VOLTS_MAX, VOLTS_STEP, off=True)
+    for name in amps:
+        problem = problem or check_number(values, name, -AMPS_MAX, AMPS_MAX, 1, off=True)
+    for name in pressure:
+        problem = problem or check_number(values, name, MAP_MIN, MAP_MAX, MAP_LIMIT_STEP, off=True)
+    problem = problem or \
+        check_number(values, "volts_correction", -VOLTS_CORRECTION_MAX, VOLTS_CORRECTION_MAX, VOLTS_STEP) or \
+        check_number(values, "alternator_rpm", TAKEOFF_RPM_MIN, RPM_MAX, RPM_STEP) or \
+        check_number(values, "amps_zero", AMPS_ZERO_MIN, AMPS_ZERO_MAX, 1, off=True) or \
+        check_number(values, "amps_scale", AMPS_SCALE_MIN, AMPS_SCALE_MAX, AMPS_SCALE_STEP, off=True) or \
+        check_number(values, "map_gauge_bottom", 0, MAP_MAX, 1) or check_number(values, "map_gauge_top", 0, MAP_MAX, 1) or \
+        check_number(values, "map_correction", -MAP_CORRECTION_MAX, MAP_CORRECTION_MAX, MAP_CORRECTION_STEP)
+    if problem:
+        return problem
+    if values.get("amps_direction") not in AMPS_DIRECTIONS:
+        return "amps_direction must be one of " + ", ".join(AMPS_DIRECTIONS)
+    for limits in (volts, amps, pressure):
+        on = [name for name in limits if values[name] is not None]
+        for before, name in zip(on, on[1:]):
+            if values[name] <= values[before]:
+                return f"{name} must be above {before}"
+    high = [name for name in volts[2:] if values[name] is not None]
+    if high and values["alternator_below"] is not None and values["alternator_below"] >= values[high[0]]:
+        return f"{high[0]} must be above alternator_below"
+    if values["map_gauge_top"] - values["map_gauge_bottom"] < MAP_GAUGE_SPAN:
+        return f"the gauge must cover at least {MAP_GAUGE_SPAN} inHg"
+    return None
+
+
 DEFAULT_ATTITUDE = {
     "pitch_offset": 0.0,    # degrees the aircraft symbol is moved up (+) or down (-)
 }
@@ -370,6 +449,7 @@ GROUPS = {
     "oil_pressure_points": (DEFAULT_OIL_PRESSURE_POINTS, check_oil_pressure_points),
     "oil_temperature_points": (DEFAULT_OIL_TEMPERATURE_POINTS, check_oil_temperature_points),
     "cylinders": (DEFAULT_CYLINDERS, check_cylinders),
+    "electrical": (DEFAULT_ELECTRICAL, check_electrical),
     "attitude": (DEFAULT_ATTITUDE, check_attitude),
 }
 

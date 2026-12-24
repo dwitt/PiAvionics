@@ -17,7 +17,9 @@ enum DisplayMode { MODE_EFIS = 0, MODE_ENGINE = 1, MODE_COMPASS = 2, MODE_SETTIN
 	MODE_LIMITS = 5, MODE_VSPEEDS = 6, MODE_SCREEN = 7, MODE_ENGINE_MENU = 8, MODE_ENGINE_SPEED = 9, MODE_ENGINE_SENSORS = 10,
 	MODE_OIL_PRESSURE = 11, MODE_OILP_SENDER = 12, MODE_OILP_POINTS = 13,
 	MODE_OIL_TEMPERATURE = 14, MODE_COLD_OIL = 15, MODE_OILT_SENDER = 16, MODE_OILT_POINTS = 17,
-	MODE_CYLINDERS = 18, MODE_CYLINDER_LIMITS = 19, MODE_EGT_PROBES = 20, MODE_CHT_PROBES = 21, MODE_LEAN = 22 };
+	MODE_CYLINDERS = 18, MODE_CYLINDER_LIMITS = 19, MODE_EGT_PROBES = 20, MODE_CHT_PROBES = 21, MODE_LEAN = 22,
+	MODE_ELECTRICAL = 23, MODE_VOLTS = 24, MODE_ALTERNATOR = 25, MODE_VOLTS_METER = 26, MODE_AMPS = 27, MODE_AMPS_SENSOR = 28,
+	MODE_AMPS_METER = 29, MODE_MAP = 30, MODE_MAP_MATCH = 31 };
 
 // What the knob's button did this frame (see buttonEvent() in UserInput.ino)
 enum ButtonEvent {
@@ -90,6 +92,21 @@ struct Cylinders {
 	float leanRise, leanDrop;
 };
 
+// The volts, amps and manifold pressure settings (EngineSettings.ino), in volts, amps and inches of mercury. A limit
+// that is off is NAN
+struct Electrical {
+	float voltsLowAlarm, voltsLowCaution, voltsHighCaution, voltsHighAlarm;
+	float voltsTrim;		// added to the volts measured
+	float alternatorBelow;	// a caution below this with the RPM above alternatorRpm
+	float alternatorRpm;
+	float ampsLowAlarm, ampsLowCaution, ampsHighCaution, ampsHighAlarm;	// (the low ones only with the engine running)
+	int ampsZero;			// the sensor's number at 0 amps (0: not set)
+	float ampsPerCount;		// negative with the sensor reversed (0: not set)
+	float mapHighCaution, mapHighAlarm;
+	float mapBottom, mapTop;	// the gauge
+	float mapTrim;			// added to the pressure measured
+};
+
 // Where the cylinder bars are across the page (barPlaces(), EngineDisplay.ino)
 struct BarPlaces {
 	int egtX[4], chtX[4];	// the left sides
@@ -116,7 +133,10 @@ struct SenderCurve {
 
 // The engine settings' pages (EngineSettings.ino): a setting
 enum FieldKind { KIND_PULSES, KIND_CHOICE, KIND_RPM, KIND_MINUTES, KIND_PSI, KIND_TEMP, KIND_OHMS,
-	KIND_TC, KIND_DEGREES };	// a thermocouple input, and a difference of temperature
+	KIND_TC, KIND_DEGREES,	// a thermocouple input, and a difference of temperature
+	KIND_VOLTS, KIND_AMPS, KIND_HALF_INHG, KIND_INHG,	// in 0.1 V, 1 A, 0.5 inHg and 1 inHg
+	KIND_VOLTS_TRIM, KIND_AMPS_ZERO, KIND_AMPS_SCALE, KIND_MAP_TRIM,	// the calibrations
+	KIND_MATCH_AIR, KIND_MAP_NOW, KIND_AIR_NOW };	// rows that are no settings: MATCH THEM, and two readings
 enum FieldOff { NEVER_OFF, OFF_BELOW, OFF_ABOVE };		// past which end of its values it is off
 struct SettingField {
 	const char *name;
@@ -135,7 +155,8 @@ struct PageLink {
 	DisplayMode mode;
 };
 // what the page shows under READING NOW
-enum PageReading { READ_NOTHING, READ_RPM, READ_OILP, READ_OILP_OHMS, READ_OILT, READ_OILT_OHMS, READ_COLD, READ_CYLINDERS, READ_PROBES };
+enum PageReading { READ_NOTHING, READ_RPM, READ_OILP, READ_OILP_OHMS, READ_OILT, READ_OILT_OHMS, READ_COLD, READ_CYLINDERS, READ_PROBES,
+	READ_VOLTS, READ_ALTERNATOR, READ_AMPS, READ_AMPS_SENSOR, READ_MAP, READ_MAP_TRIM };
 struct SettingPage {
 	DisplayMode mode, back;
 	uint8_t group;

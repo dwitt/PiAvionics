@@ -39,6 +39,7 @@ airspeedLimitsPanel.mjs
 engineSpeedPages.mjs
 engineOilPages.mjs
 engineCylinderPages.mjs
+engineElectricalPages.mjs
 settingsNotice.mjs
 windEstimate.mjs
 pitchOffset.mjs

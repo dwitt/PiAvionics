@@ -1,6 +1,6 @@
 """Tests for speeds_can.py (standard library only; run anywhere):
     python3 -m unittest tests.test_speeds_can       (from the EFIS directory)
-VERSION 1.1.2
+VERSION 1.1.3
 """
 import json
 import os
@@ -55,7 +55,8 @@ class TestPacking(unittest.TestCase):
             "oil_temperature": "dc00 e700 3500 8e00 4c00 fd00 32 0a 01",
             "oil_pressure_points": "6a00 0000 5b02 8a00 3d04 1401 1106 9e01 2107 f001",
             "oil_temperature_points": "cf12 5000 a408 7800 6104 a000 6d01 f000 ba00 2c01",
-            "cylinders": "ff7f f005 af01 d001 01020304 01 05060708 00 0a11"}
+            "cylinders": "ff7f f005 af01 d001 01020304 01 05060708 00 0a11",
+            "electrical": "6e78949b 00 821e 80808080 0000 0000 00 ffff 0a20 0000"}
         for group, data in built_in.items():
             values, check = g[group]
             self.assertIsNone(check(values), group)
@@ -66,6 +67,14 @@ class TestPacking(unittest.TestCase):
         self.assertEqual(sc.from_bytes("oil_temperature", sc.to_bytes("oil_temperature", other)), other)
         points = dict(g["oil_temperature_points"][0], ohms_1=5000, c_1=-18)
         self.assertEqual(sc.from_bytes("oil_temperature_points", sc.to_bytes("oil_temperature_points", points)), points)
+        electrical = dict(g["electrical"][0], volts_low_alarm=None, volts_correction=-0.3, alternator_below=None, amps_low_alarm=-50,
+                          amps_low_caution=-1, amps_high_alarm=0, amps_zero=2046, amps_scale=15.62, amps_direction="reversed",
+                          map_high_caution=29.5, map_high_alarm=70, map_gauge_bottom=0, map_correction=-1.5)
+        self.assertIsNone(aircraft_settings.check_electrical(electrical))
+        self.assertEqual(sc.from_bytes("electrical", sc.to_bytes("electrical", electrical)), electrical)
+        bad = bytearray(sc.to_bytes("electrical", electrical))
+        bad[15] = 2
+        self.assertIsNotNone(aircraft_settings.check_electrical(sc.from_bytes("electrical", bytes(bad))))
         bad = bytearray(sc.to_bytes("oil_pressure", g["oil_pressure"][0]))
         bad[12] = 7
         self.assertIsNotNone(aircraft_settings.check_oil_pressure(sc.from_bytes("oil_pressure", bytes(bad))))

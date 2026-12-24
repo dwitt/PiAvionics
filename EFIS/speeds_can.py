@@ -1,6 +1,6 @@
 """The aircraft speeds and engine settings shared on CAN (PLAN.md item 28; Protocol/can_messages.yaml 0x460 to 0x473).
 
-SpeedsShare: the airspeed limits, the V-speeds, the engine speed, oil and cylinder settings can be changed here (the
+SpeedsShare: the airspeed limits, the V-speeds, the engine speed, oil, cylinder and electrical settings can be changed here (the
 Menu) or on the round display, and each follows the other; the rules are in settings_share.py (0x468 to 0x473). It joins them to aircraft_settings.py:
 speeds changed on the page or in the file go out, and new ones from the bus are taken.
 
@@ -21,7 +21,7 @@ Standard library only, so it can be tested anywhere (tests/test_speeds_can.py). 
 import aircraft_settings
 import settings_share
 
-VERSION = "1.1.3"
+VERSION = "1.1.4"
 
 LIMITS_ID = 0x460
 VSPEEDS_ID = 0x461
@@ -46,15 +46,18 @@ REQUEST_PERIOD = 5.0    # seconds between requests while a group is missing from
 
 # the groups' numbers (SETTINGS.md 7.2) and how many bytes each has
 GROUP_NUMBER = {"airspeed": 6, "vspeeds": 7, "engine_speed": 1, "oil_pressure": 2, "oil_temperature": 12,
-                "oil_pressure_points": 13, "oil_temperature_points": 14, "cylinders": 3}
+                "oil_pressure_points": 13, "oil_temperature_points": 14, "cylinders": 3, "electrical": 4}
 GROUP_LENGTH = {"airspeed": 5, "vspeeds": 4, "engine_speed": 12, "oil_pressure": 13, "oil_temperature": 15,
-                "oil_pressure_points": 20, "oil_temperature_points": 20, "cylinders": 20}
+                "oil_pressure_points": 20, "oil_temperature_points": 20, "cylinders": 20, "electrical": 22}
 ENGINE_RPMS = ("low_alarm", "low_caution", "green_from", "high_caution", "high_alarm", "gauge_bottom", "gauge_top")
 ENGINE_OFF = 255        # a limit that is off
 SETTING_OFF = 0x7FFF    # an oil limit that is off
 
-# The oil groups' and the cylinders' settings in byte order: name, the step it is counted in (or its choices), and how many bytes
+# The oil, cylinder and electrical groups' settings in byte order: name, the step it is counted in (or its choices), how many bytes,
+# and where it is not the usual (two bytes signed with SETTING_OFF, one byte not signed and never off) signed and the number for off
 _BAR, _C, _OHMS = aircraft_settings.BAR_STEP, aircraft_settings.C_STEP, aircraft_settings.OHMS_STEP
+_VOLTS, _HALF = aircraft_settings.VOLTS_STEP, aircraft_settings.MAP_LIMIT_STEP
+AMPS_OFF = -128         # an amps limit that is off
 _TC = (None, *range(1, aircraft_settings.TC_INPUTS + 1))     # a thermocouple input, 0 for not fitted
 OIL_LAYOUT = {
     "oil_pressure": [(name, _BAR, 2) for name in ("low_alarm", "low_caution", "high_caution", "high_alarm", "gauge_bottom", "gauge_top")] +
@@ -67,6 +70,14 @@ OIL_LAYOUT = {
                  [(f"egt_tc_{i}", _TC, 1) for i in range(1, 5)] + [("cht_probes", aircraft_settings.CHT_PROBES, 1)] +
                  [(f"cht_tc_{i}", _TC, 1) for i in range(1, 5)] + [("cht_type", aircraft_settings.CHT_TYPES, 1)] +
                  [("lean_rise", _C, 1), ("lean_drop", _C, 1)],
+    "electrical": [(name, _VOLTS, 1, False, ENGINE_OFF) for name in ("volts_low_alarm", "volts_low_caution", "volts_high_caution", "volts_high_alarm")] +
+                  [("volts_correction", _VOLTS, 1, True, None), ("alternator_below", _VOLTS, 1, False, ENGINE_OFF),
+                   ("alternator_rpm", aircraft_settings.RPM_STEP, 1)] +
+                  [(name, 1, 1, True, AMPS_OFF) for name in ("amps_low_alarm", "amps_low_caution", "amps_high_caution", "amps_high_alarm")] +
+                  [("amps_zero", 1, 2, False, 0), ("amps_scale", aircraft_settings.AMPS_SCALE_STEP, 2, False, 0),
+                   ("amps_direction", aircraft_settings.AMPS_DIRECTIONS, 1)] +
+                  [(name, _HALF, 1, False, ENGINE_OFF) for name in ("map_high_caution", "map_high_alarm")] +
+                  [("map_gauge_bottom", 1, 1), ("map_gauge_top", 1, 1), ("map_correction", aircraft_settings.MAP_CORRECTION_STEP, 2, True, None)],
 }
 SAVE_DELAY = 2.0        # seconds after the last change before the file is written (few SD card writes)
 NOTICE_SECONDS = 5.0    # how long the page says that new speeds came from another display
@@ -118,26 +129,33 @@ def unpack_engine_speed(data):
     return values
 
 
+def _layout(group):
+    """OIL_LAYOUT's settings with all five parts: name, step, size, signed, the number for off (None: it is never off)"""
+    for name, step, size, *rest in OIL_LAYOUT[group]:
+        two = size == 2 and step != _OHMS
+        yield (name, step, size, *(rest or (two, SETTING_OFF if two else None)))
+
+
 def pack_oil(group, values):
-    """One of the oil groups, or the cylinders, as its bytes (ESP32-S3_EFIS/BackupEFIS/EngineSettings.ino): two-byte
+    """One of the oil groups, the cylinders or the electrical group, as its bytes (ESP32-S3_EFIS/BackupEFIS/EngineSettings.ino): two-byte
     numbers little endian, signed (the resistances not), SETTING_OFF for off."""
     data = bytearray()
-    for name, step, size in OIL_LAYOUT[group]:
+    for name, step, size, signed, off in _layout(group):
         value = values[name]
-        count = step.index(value) if isinstance(step, tuple) else SETTING_OFF if value is None else round(value / step)
-        data += (count & 0xFFFF).to_bytes(size, "little")
+        count = step.index(value) if isinstance(step, tuple) else off if value is None else round(value / step)
+        data += count.to_bytes(size, "little", signed=signed)
     return bytes(data)
 
 
 def unpack_oil(group, data):
     """The settings from an oil group's bytes, not checked (aircraft_settings.check_oil_pressure and the others)."""
     values, at = {}, 0
-    for name, step, size in OIL_LAYOUT[group]:
-        count = int.from_bytes(data[at:at + size], "little", signed=size == 2 and step != _OHMS)
+    for name, step, size, signed, off in _layout(group):
+        count = int.from_bytes(data[at:at + size], "little", signed=signed)
         at += size
         if isinstance(step, tuple):
             values[name] = step[count] if count < len(step) else count      # (not one of them: the check refuses it)
-        elif size == 2 and step != _OHMS and count == SETTING_OFF:
+        elif count == off:
             values[name] = None
         else:
             value = round(count * step, 2)

@@ -1,7 +1,7 @@
 """Tests for aircraft_settings.py (standard library only; run anywhere):
     python3 -m unittest tests.test_aircraft_settings       (from the EFIS directory)
 or  python3 -m unittest discover -s tests
-VERSION 1.0.6
+VERSION 1.0.7
 """
 import json
 import os
@@ -41,7 +41,7 @@ class TestAircraftSettings(unittest.TestCase):
         self.assertEqual(settings["vspeeds"], ac.DEFAULT_VSPEEDS)    # a file saved before the V-speeds
         self.assertIn("vspeeds defaults (not in", note)
         self.write({"airspeed": GOOD, "vspeeds": dict(VS, vy=75), "attitude": ATT,
-                    **{group: ac.GROUPS[group][0] for group in ac.GROUPS if group.startswith(("engine", "oil", "cyl"))}})
+                    **{group: ac.GROUPS[group][0] for group in ac.GROUPS if group.startswith(("engine", "oil", "cyl", "elec"))}})
         settings, note = ac.load(self.path)
         self.assertEqual(settings["vspeeds"]["vy"], 75)
         self.assertEqual(note, "from aircraft_settings.json")
@@ -233,6 +233,17 @@ class TestAircraftSettings(unittest.TestCase):
                 [{"egt_high_caution": 760}, {"cht_high_caution": 232}, {"egt_high_alarm": 982.5}, {"cht_high_alarm": 316},
                  {"egt_tc_1": 2}, {"cht_tc_4": 1}, {"egt_tc_1": 0}, {"egt_tc_1": 9}, {"egt_tc_1": 1.5}, {"cht_probes": None},
                  {"cht_type": "E"}, {"lean_rise": 2.5}, {"lean_drop": None}, {"lean_drop": 17}]),
+            "electrical": (
+                [{"volts_low_alarm": None, "volts_high_alarm": None}, {"volts_correction": -1}, {"alternator_below": None},
+                 {"alternator_below": 14.7}, {"volts_high_caution": None, "volts_high_alarm": None, "alternator_below": 18},
+                 {"amps_low_alarm": -50, "amps_high_alarm": 50}, {"amps_low_alarm": 5}, {"amps_zero": 2048, "amps_scale": 14.65},
+                 {"amps_direction": "reversed"}, {"map_high_alarm": 29.5}, {"map_gauge_bottom": 22}, {"map_correction": -1.5}],
+                [{"volts_low_alarm": 12}, {"volts_low_caution": 12.05}, {"volts_low_alarm": 7.9}, {"volts_correction": 1.1},
+                 {"volts_correction": None}, {"alternator_below": 14.8}, {"alternator_rpm": 1520}, {"alternator_rpm": None},
+                 {"amps_low_alarm": 5, "amps_high_alarm": 5}, {"amps_high_alarm": 51}, {"amps_high_alarm": 1.5}, {"amps_zero": 1499},
+                 {"amps_zero": 0}, {"amps_scale": 0.99}, {"amps_scale": 14.655}, {"amps_direction": None}, {"map_high_alarm": 9.5},
+                 {"map_high_alarm": 29.3}, {"map_high_caution": 30, "map_high_alarm": 30}, {"map_gauge_bottom": 23},
+                 {"map_gauge_top": None}, {"map_correction": 1.51}, {"map_correction": 0.005}]),
         }
         for group, (good, bad) in cases.items():
             built_in, check = ac.GROUPS[group]

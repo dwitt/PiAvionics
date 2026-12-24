@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { engineView } from '../../support/engineView.mjs';
 
-export const VERSION = '1.0.3';
+export const VERSION = '1.0.4';
 
 // The server's facts (engine_data.py) for a healthy engine, in the server's units (bar, degrees C)
 function facts() {
@@ -42,6 +42,15 @@ test('the alert list is in the round display order: alarms, failed senders, caut
     const texts = engineView(f, 22).alerts.map((a) => a.level + ' ' + a.text);
     assert.deepEqual(texts, ['2 OIL PRESS', '2 CHT 4', '2 EGT 4', '1 OIL T SENDER', '1 CHT 1 PROBE',
                              '1 OIL TEMP', '1 CHT 2 3', '1 RPM', '1 VOLTS']);
+});
+
+test('the amps and the manifold pressure: alerts after the volts, levels, the gauge from the settings', () => {
+    const f = { ...facts(), map_inhg: 29.24, amps: -0.4 };
+    f.levels = { ...f.levels, volts: 1, amps: 2, map: 1 };
+    const v = engineView(f, 22);
+    assert.deepEqual(v.alerts.map((a) => a.level + ' ' + a.text), ['2 AMPS', '1 VOLTS', '1 MAP']);
+    assert.deepEqual([v.mapLevel, v.ampsLevel, v.map], [1, 2, 29.24]);
+    assert.ok(Object.is(v.amps, 0));
 });
 
 test('one CHT probe on each head, and an EGT caution', () => {

@@ -1,6 +1,6 @@
 # Settings table
 
-Version 1.0.16, 2026-12-24. **All groups agreed with David 2026-12-22.** Step 1 of the plan in SETTINGS.md: every setting worth considering, for David to mark up.
+Version 1.0.17, 2026-12-24. **All groups agreed with David 2026-12-22.** Step 1 of the plan in SETTINGS.md: every setting worth considering, for David to mark up.
 
 Read from: Blaze EMS-2 manual 1.23 (chapters 3, 4 and 8), Garmin AXIS installation manual rev. 5 (sections 5.2, 5.4, 5.5, 5.9 and appendix E), Garmin G5 installation manual rev. 12 (8.2 to 8.4) and pilot's guide rev. N (1.5, 2.1.7). Not the whole manuals.
 
@@ -58,18 +58,19 @@ Read from: Blaze EMS-2 manual 1.23 (chapters 3, 4 and 8), Garmin AXIS installati
 
 ## D. Electrical and manifold pressure
 
-**Agreed, all Keep (David, 2026-12-22).**
+**Agreed, all Keep (David, 2026-12-22). Built 2026-12-24,** with a caution for an alternator that does not charge (32a). Amps shows dashes until the zero and the gain are set.
 
 | # | Setting | Ours now | Range | Blaze | Garmin | Suggest |
 |---|---|---|---|---|---|---|
 | 25 | Volts low alarm, low caution | 11.0, 12.0 | 8 to 18, step 0.1, or off | yes | yes | Keep |
 | 26 | Volts high caution, high alarm | 14.8, 15.5 | same | yes | yes | Keep |
-| 27 | Volts calibration | fixed factor | +/- 1.0 V against a meter | yes | yes | Keep |
+| 27 | Volts calibration | 0.0 V correction | +/- 1.0 V against a meter | yes | yes | Keep |
 | 28 | Amps limits (four) | none | -50 to 50, step 1, or off | yes | yes | Keep (off) |
-| 29 | Amps zero | not calibrated: dashes | "zero now" command | yes | yes | Keep |
-| 30 | Amps gain | not calibrated | adjust against a meter | yes | yes | Keep |
-| 31 | MAP calibration | not calibrated: dashes | adjust to the barometer, engine stopped | yes | custom curve | Keep |
-| 32 | MAP limits, gauge range | none, 10 to 32 inHg | | yes | yes | Keep |
+| 29 | Amps zero | not set: dashes | "zero now" command, 1500 to 2600 counts | yes | yes | Keep |
+| 30 | Amps gain | not set: dashes | adjust against a meter, or reversed | yes | yes | Keep |
+| 31 | MAP calibration | data sheet, 0.00 inHg correction | +/- 1.5 inHg: match the AIR module, engine stopped, or by hand | yes | custom curve | Keep |
+| 32 | MAP limits, gauge range | none, 10 to 32 inHg | high ones only, 10 to 70, step 0.5, or off; gauge 0 to 70 | yes | yes | Keep |
+| 32a | Alternator not charging | caution below 13.0 V above 1500 RPM | 8 to 18 or off; 500 to 6000 RPM | | | Keep |
 
 ## E. Times
 

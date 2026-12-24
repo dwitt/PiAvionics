@@ -1,6 +1,6 @@
 """Tests for engine_data.py (standard library only; the table check needs PyYAML and is skipped without it):
     python3 -m unittest discover -s tests          (from the EFIS directory)"""
-VERSION = "1.0.7"
+VERSION = "1.0.8"
 
 import os
 import struct
@@ -91,7 +91,7 @@ class TestConversions(unittest.TestCase):
             self.skipTest("Protocol/engine_conversions.yaml not here (the Pi has no Protocol folder)")
         with open(TABLE) as f:
             t = yaml.safe_load(f)
-        self.assertEqual(t["version"], "1.1.8", "the table changed: check the constants in engine_data.py")
+        self.assertEqual(t["version"], "1.1.9", "the table changed: check the constants in engine_data.py")
         self.assertEqual(t["resistive_input"]["full_scale"], ed.ADC_FULL_SCALE)
         self.assertEqual(t["resistive_input"]["pullup_ohm"]["oil_pressure"], ed.OILP_PULLUP_OHM)
         self.assertEqual(t["resistive_input"]["pullup_ohm"]["oil_temp"], ed.OILT_PULLUP_OHM)
@@ -103,11 +103,15 @@ class TestConversions(unittest.TestCase):
             self.assertEqual(((q["a"], q["b"], q["c"]), q["top_bar"]), ed.OILP_CURVES[key])
         self.assertEqual([tuple(p) for p in t["oil_temp"]["other_senders"]["vdo_120_c"]["table"]], ed.OILT_CURVES["vdo_120"])
         self.assertEqual(t["thresholds"]["power_up_inhibit_s"], ed.INHIBIT_S)
-        names = {"volts": "volts"}
-        for name, key in names.items():
-            th = t["thresholds"][name]
-            self.assertEqual((th["low_alarm"], th["low_caution"], th["high_caution"], th["high_alarm"]),
-                             ed.LIMITS[key][:4], name)
+        e = aircraft_settings.DEFAULT_ELECTRICAL
+        for name in ("volts", "amps", "map"):
+            for limit in ("low_alarm", "low_caution", "high_caution", "high_alarm"):
+                self.assertEqual(t["thresholds"][name][limit], e.get(f"{name}_{limit}"), name)
+        self.assertEqual((t["thresholds"]["alternator"]["caution_below"], t["thresholds"]["alternator"]["rpm_above"]),
+                         (e["alternator_below"], e["alternator_rpm"]))
+        self.assertEqual((t["manifold_pressure"]["inhg_per_count"], t["manifold_pressure"]["inhg_at_0"], t["manifold_pressure"]["raw_lowest"]),
+                         (ed.MAP_INHG_PER_COUNT, ed.MAP_INHG_AT_0, ed.MAP_RAW_LOWEST))
+        self.assertEqual((t["current"]["raw_lowest"], t["current"]["raw_open"]), (ed.AMPS_RAW_LOWEST, ed.SENSOR_RAW_OPEN))
         oil = t["thresholds"]["oil_pressure"], aircraft_settings.DEFAULT_OIL_PRESSURE
         for name in ("low_alarm", "low_caution", "high_caution", "high_alarm"):
             self.assertEqual(oil[0][name], oil[1][name], name)
@@ -176,8 +180,11 @@ class TestBenchFrames(unittest.TestCase):
         self.assertAlmostEqual(f["volts"], 11.94, delta=0.01)
         self.assertEqual(f["rpm"], 0)                                  # no stator on the bench
         self.assertFalse(f["running"])
-        self.assertIsNone(f["map_inhg"])
-        self.assertIsNone(f["amps"])
+        self.assertAlmostEqual(f["map_inhg"], 29.51, delta=0.01)
+        self.assertAlmostEqual(f["map_measured_inhg"], 29.51, delta=0.01)
+        self.assertIsNone(f["amps"])                                   # no zero and scale, and no sensor (3908)
+        self.assertIsNone(f["amps_raw"])
+        self.assertIsNone(f["outside_inhg"])
 
     def test_no_alarm_for_10_s_then_low_oil_pressure_and_volts(self):
         feed = Feed()
@@ -270,6 +277,78 @@ class TestLevels(unittest.TestCase):
         f = feed.run(0.5)
         self.assertEqual(f["levels"]["cht"], [0, 0, 0, 0])
         self.assertEqual(f["max_cht_c"][0], 234)
+
+
+class TestElectrical(unittest.TestCase):
+    """The settings of the volts, amps and manifold pressure."""
+    def feed(self, rpm=2500, volts=14.0, raw_map=1200, raw_amps=2046, **changes):
+        settings = aircraft_settings.defaults()
+        settings["electrical"].update(changes)
+        self.assertIsNone(aircraft_settings.check_electrical(settings["electrical"]))
+        feed = Feed()
+        feed.engine.use(settings)
+        self.set(feed, rpm, volts, raw_map, raw_amps)
+        return feed
+
+    def set(self, feed, rpm=2500, volts=14.0, raw_map=1200, raw_amps=2046):
+        feed.frames[0x207] = struct.pack("<hH", 14, round(volts * ed.SUPPLY_COUNTS_PER_VOLT))
+        feed.frames[0x208] = struct.pack("<HHHH", round(rpm * SPEED["pulses_1"]), 0, raw_map, raw_amps)
+
+    def test_alternator_not_charging(self):
+        feed = self.feed(volts=12.6)
+        self.assertEqual(feed.run(11)["levels"]["volts"], ed.CAUTION)
+        self.set(feed, rpm=1400, volts=12.6)                           # taxi: not a caution
+        self.assertEqual(feed.run(1)["levels"]["volts"], 0)
+        self.set(feed, rpm=1490, volts=12.6)                           # inside the dead band, coming from below
+        self.assertEqual(feed.run(1)["levels"]["volts"], 0)
+        self.set(feed, rpm=1510, volts=12.6)
+        self.assertEqual(feed.run(1)["levels"]["volts"], ed.CAUTION)
+        self.set(feed, rpm=1490, volts=12.6)                           # and from above
+        self.assertEqual(feed.run(1)["levels"]["volts"], ed.CAUTION)
+        self.set(feed, volts=10.9)
+        self.assertEqual(feed.run(1)["levels"]["volts"], ed.ALARM)
+        self.assertEqual(self.feed(volts=12.6, alternator_below=None).run(11)["levels"]["volts"], 0)
+        self.assertEqual(self.feed(volts=12.6, volts_correction=0.6).run(11)["levels"]["volts"], 0)
+
+    def test_amps(self):
+        sensor = {"amps_zero": 2046, "amps_scale": 15.0}
+        self.assertAlmostEqual(self.feed(raw_amps=2446, **sensor).run(1)["amps"], 6.0)
+        self.assertAlmostEqual(self.feed(raw_amps=2446, amps_direction="reversed", **sensor).run(1)["amps"], -6.0)
+        for only in ({"amps_zero": 2046}, {"amps_scale": 15.0}):
+            f = self.feed(raw_amps=2446, **only).run(1)
+            self.assertIsNone(f["amps"])
+            self.assertEqual(f["amps_raw"], 2446)
+        for raw in (0, 199, 3908, 4095):
+            f = self.feed(raw_amps=raw, **sensor).run(12)
+            self.assertEqual((f["amps"], f["amps_raw"], f["levels"]["amps"]), (None, None, 0), raw)
+        limits = {"amps_low_alarm": -10, "amps_low_caution": -5, "amps_high_caution": 15, "amps_high_alarm": 20}
+        for amps, level in ((-11, 2), (-6, 1), (0, 0), (16, 1), (21, 2)):
+            feed = self.feed(raw_amps=2046 + round(amps / 0.015), **sensor, **limits)
+            self.assertEqual(feed.run(11)["levels"]["amps"], level, amps)
+            self.set(feed, rpm=0, raw_amps=2046 + round(amps / 0.015))      # stopped: no low ones
+            self.assertEqual(feed.run(5)["levels"]["amps"], level if amps > 0 else 0, amps)
+
+    def test_map(self):
+        f = self.feed(raw_map=1457, map_correction=0.07, map_high_caution=29, map_high_alarm=35).run(11)
+        self.assertAlmostEqual(f["map_inhg"], 29.29, delta=0.01)
+        self.assertAlmostEqual(f["map_measured_inhg"], 29.22, delta=0.01)
+        self.assertEqual(f["levels"]["map"], ed.CAUTION)
+        for raw in (0, 81, 3908):
+            f = self.feed(raw_map=raw, map_high_caution=29).run(11)
+            self.assertEqual((f["map_inhg"], f["map_measured_inhg"], f["levels"]["map"]), (None, None, 0))
+
+    def test_smoothed_for_the_calibrations(self):
+        feed = self.feed(raw_amps=2046)
+        feed.run(1)
+        self.set(feed, raw_amps=2056)                                  # noise is smoothed
+        self.assertTrue(2046 < feed.run(0.1)["amps_raw"] < 2056)
+        self.set(feed, raw_amps=2456)                                  # a load switched on is not
+        self.assertEqual(feed.run(0.1)["amps_raw"], 2456)
+
+    def test_outside_air(self):
+        feed = self.feed()
+        feed.run(1)
+        self.assertAlmostEqual(feed.engine.evaluate(feed.t, 992.3)["outside_inhg"], 29.30, delta=0.01)
 
 
 class TestCylinders(unittest.TestCase):

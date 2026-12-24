@@ -1,6 +1,6 @@
 'use strict';
 
-export const VERSION = '1.0.16';
+export const VERSION = '1.0.17';
 
 import { Container, Graphics, TextStyle, Text } from './pixi.mjs';
 import { FAILURE_LOOK } from './failureLook.mjs';
@@ -117,7 +117,7 @@ const PILLS_SHOWN = 4;                // two rows of two, then "+N"
 const PILL_COLUMN_GAP = 16;           // between the two columns
 
 // ---- scales (the round display's, in the units shown) ---------------------
-// RPM's and the oil's come with the values (rpmScale(), engineSpeedPages.mjs, and engineOilPages.mjs); these are for none
+// RPM's and the oil's come with the values (rpmScale(), engineSpeedPages.mjs, engineOilPages.mjs and mapScale(), engineElectricalPages.mjs); these are for none
 const RPM_SCALE = { low: 0, high: 4400, redLine: 4000, tickEvery: 500, labelEvery: 1000, labelDivisor: 1000,
                     bands: [[800, 3800, GREEN], [3800, 4000, YELLOW]] };
 const MAP_SCALE = { low: 10, high: 32, redLine: null, tickEvery: 2, labelEvery: 10, labelDivisor: 1, bands: [] };
@@ -252,8 +252,8 @@ export class EngineDisplay {
         this.g.eventMode = 'static';
 
         // ---- top band: MAP and RPM ------------------------------------------
-        this._arcGauge(this.mapX, this.mapY, L.mapRadius, true, MAP_LOOK, MAP_SCALE, engine.map, 'MAP',
-                       engine.map == null ? DASHES : engine.map.toFixed(1), 'IN', 0);
+        this._arcGauge(this.mapX, this.mapY, L.mapRadius, true, MAP_LOOK, engine.mapScale || MAP_SCALE, engine.map, 'MAP',
+                       engine.map == null ? DASHES : engine.map.toFixed(1), 'IN', engine.mapLevel || 0);
         this._arcGauge(this.rpmX, L.rpmArcY, L.rpmRadius, false, RPM_LOOK, engine.rpmScale || RPM_SCALE, engine.rpm, 'RPM',
                        engine.rpm == null ? DASHES : String(Math.round(engine.rpm / 10) * 10), '', engine.rpmLevel);
         this._rule(L.ruleTop);
@@ -414,7 +414,7 @@ export class EngineDisplay {
         this._text(name, 18, GREY_TEXT, cx, boxY - boxHalfHeight - 5, 0.5, 1);
         if (small) {
             this._text(text, 20, this._levelDigits(level), cx - 6, boxY, 0.5, 0.5);
-            this._text(unit, 11, GREY_TEXT, cx + boxHalfWidth - 3, boxY + boxHalfHeight - 4, 1, 1);
+            this._text(unit, 11, level ? this._levelDigits(level) : GREY_TEXT, cx + boxHalfWidth - 3, boxY + boxHalfHeight - 4, 1, 1);
         } else {
             this._text(text, 28, this._levelDigits(level), cx, boxY, 0.5, 0.5, true);
         }
@@ -575,9 +575,10 @@ export class EngineDisplay {
         const hours = Math.floor(engine.flightMinutes / 60), minutes = engine.flightMinutes % 60;
         this._text(hours + ':' + String(minutes).padStart(2, '0'), 20, WHITE, fx + flightWidth - 7, midY, 1, 0.5);
 
-        box(this.oilRight - sideWidth, this.oilRight, 0);
-        const a = this._text('A', 13, GREY_TEXT, this.oilRight - 6, midY + 7, 1, 1);
-        this._text(engine.amps == null ? DASHES : (engine.amps >= 0 ? '+' : '') + engine.amps, 20, WHITE, a.x - a.width - 3, midY, 1, 0.5);
+        const ampsLevel = engine.ampsLevel || 0;
+        box(this.oilRight - sideWidth, this.oilRight, ampsLevel);
+        const a = this._text('A', 13, ampsLevel ? this._levelDigits(ampsLevel) : GREY_TEXT, this.oilRight - 6, midY + 7, 1, 1);
+        this._text(engine.amps == null ? DASHES : (engine.amps >= 0 ? '+' : '') + engine.amps, 20, this._levelDigits(ampsLevel), a.x - a.width - 3, midY, 1, 0.5);
     }
 
     // ------------------------------------------------------------------------

@@ -2,7 +2,7 @@
 
 import { Container, Graphics, TextStyle, Text } from './pixi.mjs';
 
-export const VERSION = '1.0.3';
+export const VERSION = '1.0.4';
 
 /*****************************************************************************
  * New aircraft speeds or engine settings came from another display (the round one): a black box with a thin cyan border says so for a few
@@ -12,7 +12,7 @@ export const VERSION = '1.0.3';
 const NAMES = { airspeed: 'AIRSPEED LIMITS', vspeeds: 'V-SPEEDS', engine_speed: 'ENGINE SPEED',
                 oil_pressure: 'OIL PRESSURE', oil_temperature: 'OIL TEMPERATURE',
                 oil_pressure_points: 'PRESSURE POINTS', oil_temperature_points: 'TEMPERATURE POINTS',
-                cylinders: 'CYLINDERS' };
+                cylinders: 'CYLINDERS', electrical: 'VOLTS, AMPS, MAP' };
 const CYAN = 0x00ffff;
 
 export class SettingsNotice {

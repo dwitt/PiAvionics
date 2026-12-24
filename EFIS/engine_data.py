@@ -23,7 +23,9 @@ two agree:
   - Low oil pressure counts only with the engine running, once the RPM is known (until then always).
   - Running: by RPM once it is known, until then by oil pressure.
 Units are those of the table: bar, degrees C, volts, amps, inHg, rpm. The page converts to psi and F.
-MAP and amps are None until their senders are calibrated (PLAN items 10 and 11). The RPM is
+The manifold pressure sensor's scale is its data sheet's, and the volts and it have a small correction (settings). The
+amps are None until the current sensor's zero and scale are set. The volts have one more caution, for an alternator that
+does not charge: too few volts with the RPM up. The RPM is
 from RPM 1 (the stator), RPM 2 (the ring gear) or the higher of the two: their pulses a revolution, which is used and
 the RPM limits are settings (aircraft_settings.py "engine_speed"), and so are the oil limits, gauges and senders, and
 the EGT and CHT limits and which thermocouple input each probe is on (EngineData.use()). There can be one CHT probe for
@@ -40,7 +42,7 @@ import struct
 
 import aircraft_settings
 
-VERSION = "1.0.6"
+VERSION = "1.0.7"
 
 # -----------------------------------------------------------------------------
 # The RDAC frames (address 32: ID = 0x200 + type, Protocol/mgl_can_messages.yaml)
@@ -85,10 +87,15 @@ OILT_CURVES = {
 OFF_SCALE_BEYOND = 0.01     # LO is below the end of the sender's range and HI above it: a limit at the end counts
 SUPPLY_COUNTS_PER_VOLT = 57.3758
 RPM_SCALED_FROM = 50000     # an RPM reading from here up counts in tens: 51000 is 60000 (MGL CAN protocol, RDAC XF message 8)
-MAP_ZERO_RAW = None         # None: the MAP sensor is not calibrated yet
-MAP_INHG_PER_COUNT = None
-AMPS_ZERO_RAW = None        # None: the current sensor is not calibrated yet (PLAN item 11)
-AMPS_PER_COUNT = None
+# The RDAC's MAP sensor, a Freescale MPX4250A: output / supply = 0.004 kPa - 0.04, read as 0 to 4095 of the supply
+MAP_INHG_PER_COUNT = 0.0180282
+MAP_INHG_AT_0 = 2.95300
+MAP_RAW_LOWEST = 82         # less is a sensor that is not connected (it cannot read under 15 kPa),
+AMPS_RAW_LOWEST = 200       # (the current sensor gives 0.5 to 4.5 V)
+SENSOR_RAW_OPEN = ADC_FULL_SCALE - 20       # and this or more is an open input
+SMOOTH_RAW = 0.2            # for the calibrations: how much of each new reading counts (one every 200 ms)
+SMOOTH_RAW_JUMP = 20        # a bigger change is taken at once
+HPA_PER_INHG = 33.8639
 TC_LOWEST_C = -50           # a thermocouple outside these is a failed probe
 TC_HIGHEST_C = 1100
 # The RDAC gives every thermocouple's voltage as degrees C of a type K probe, 24.9 mV for 600 C in a straight line (MGL
@@ -98,7 +105,7 @@ TYPE_J_MV = (-2.431, 0.0, 2.585, 5.269, 8.010, 10.779, 13.555, 16.327, 19.090, 2
              36.071, 39.132, 42.281)
 
 # -----------------------------------------------------------------------------
-# Limits (the table's thresholds; None = off) and the rules around them
+# The rules around the limits
 # -----------------------------------------------------------------------------
 INHIBIT_S = 10.0            # no caution, alarm or failed sender for this long after start
 SENDER_FAILED_S = 1.0       # failed this long before it counts (longer than the 500 ms between frames)
@@ -106,12 +113,10 @@ SENDER_GOOD_S = 10.0        # and good this long before it is working again
 RUNNING_RPM = 500
 RUNNING_OILP_BAR = 0.35     # 5 psi: "running" until the RPM is known
 
-# (low alarm, low caution, high caution, high alarm, dead band)
-LIMITS = {
-    # (the others are settings: aircraft_settings.py)
-    "volts": (11.0, 12.0, 14.8, 15.5, 0.1),
-}
-
+# (the limits are settings: aircraft_settings.py)
+VOLTS_DEAD_BAND = 0.1
+AMPS_DEAD_BAND = 1
+MAP_DEAD_BAND = 0.2                 # inHg
 RPM_DEAD_BAND = 20
 OILP_DEAD_BAND = 1 / 14.5038        # 1 psi
 OILT_DEAD_BAND = 2 / 1.8            # 2 F (and the EGT and CHT)
@@ -228,9 +233,11 @@ class EngineData:
         self.use(aircraft_settings.defaults())
         self._running_since = None        # when the engine started, None while it is stopped
         self._takeoff_rpm = False         # the RPM is above the cold oil's take-off RPM
+        self._charging_rpm = False        # the RPM is above the alternator's
+        self._smooth = {}                 # the MAP and current numbers, smoothed for the calibrations
         self._start = now
         self._frames = {}                 # CAN ID -> (data bytes, time it arrived)
-        self._levels = {"rpm": 0, "oil_p": 0, "oil_t": 0, "volts": 0, "egt": [0] * 4, "cht": [0] * 4}
+        self._levels = {"rpm": 0, "oil_p": 0, "oil_t": 0, "volts": 0, "amps": 0, "map": 0, "egt": [0] * 4, "cht": [0] * 4}
         # the senders that can fail: whether each counts as failed, and since when it has disagreed
         self._sender_failed = {"oil_p": False, "oil_t": False, "egt": [False] * 4, "cht": [False] * 4}
         self._changing = {"oil_p": None, "oil_t": None, "egt": [None] * 4, "cht": [None] * 4}
@@ -246,6 +253,7 @@ class EngineData:
         self.oil_t = settings["oil_temperature"]
         self.oil_p_points = settings["oil_pressure_points"]
         self.oil_t_points = settings["oil_temperature_points"]
+        self.electrical = settings["electrical"]
         self.cylinders = c = settings["cylinders"]
         probes = [c[name] for name in aircraft_settings.TC_NAMES] + [c["cht_probes"], c["cht_type"]]
         if probes != self._probes:
@@ -259,6 +267,12 @@ class EngineData:
         if can_id not in RDAC_IDS:
             return False
         self._frames[can_id] = (bytes(data), now)
+        if can_id == ID_RPM_MAP:
+            for name, offset in (("map", 4), ("amps", 6)):
+                raw = self._int16(can_id, offset, False)
+                before = self._smooth.get(name)
+                if raw is not None:
+                    self._smooth[name] = raw if before is None or abs(raw - before) > SMOOTH_RAW_JUMP else before + (raw - before) * SMOOTH_RAW
         return True
 
     # --- the values ---------------------------------------------------------
@@ -286,7 +300,8 @@ class EngineData:
         v = {"rdac": self._fresh(ID_RPM_MAP, now, RDAC_LOST_S),
              "rpm": None, "rpm_pulses": [None, None], "map": None, "oil_p": None, "oil_t": None, "volts": None, "amps": None,
              "egt": [None] * 4, "cht": [None] * 4, "off_scale": {"oil_p": None, "oil_t": None},
-             "oil_ohms": {"oil_p": None, "oil_t": None}, "tc_c": [None] * 8, "tc_j_c": [None] * 8}
+             "oil_ohms": {"oil_p": None, "oil_t": None}, "tc_c": [None] * 8, "tc_j_c": [None] * 8,
+             "volts_measured": None, "map_measured": None, "amps_raw": None}
         bad = {"oil_p": False, "oil_t": False, "egt": [False] * 4, "cht": [False] * 4}
         if not v["rdac"]:
             return v, bad
@@ -314,7 +329,9 @@ class EngineData:
         bad["oil_p"] = v["oil_p"] is None
         if supply:
             raw = self._int16(ID_SUPPLY, 2, False)
-            v["volts"] = None if raw is None else raw / SUPPLY_COUNTS_PER_VOLT
+            if raw is not None:
+                v["volts_measured"] = raw / SUPPLY_COUNTS_PER_VOLT
+                v["volts"] = v["volts_measured"] + self.electrical["volts_correction"]
         v["rpm_pulses"] = [None if raw is None else rpm_pulses(raw)
                            for raw in (self._int16(ID_RPM_MAP, 0, False), self._int16(ID_RPM_MAP, 2, False))]
         raw_map = self._int16(ID_RPM_MAP, 4, False)
@@ -322,10 +339,14 @@ class EngineData:
         rpms = [pulses / self.speed[f"pulses_{i}"] for i, pulses in enumerate(v["rpm_pulses"], 1)
                 if self.speed["show"] in (f"rpm{i}", "highest") and self.speed[f"pulses_{i}"] and pulses is not None]
         v["rpm"] = max(rpms, default=None)
-        if MAP_ZERO_RAW is not None and MAP_INHG_PER_COUNT is not None and raw_map is not None:
-            v["map"] = (raw_map - MAP_ZERO_RAW) * MAP_INHG_PER_COUNT
-        if AMPS_ZERO_RAW is not None and AMPS_PER_COUNT is not None and raw_amps is not None:
-            v["amps"] = (raw_amps - AMPS_ZERO_RAW) * AMPS_PER_COUNT
+        s = self.electrical
+        if raw_map is not None and MAP_RAW_LOWEST <= raw_map < SENSOR_RAW_OPEN:
+            v["map"] = raw_map * MAP_INHG_PER_COUNT + MAP_INHG_AT_0 + s["map_correction"]
+            v["map_measured"] = self._smooth["map"] * MAP_INHG_PER_COUNT + MAP_INHG_AT_0
+        if raw_amps is not None and AMPS_RAW_LOWEST <= raw_amps < SENSOR_RAW_OPEN:
+            v["amps_raw"] = self._smooth["amps"]
+            if s["amps_zero"] is not None and s["amps_scale"] is not None:
+                v["amps"] = (raw_amps - s["amps_zero"]) * s["amps_scale"] / 1000 * (-1 if s["amps_direction"] == "reversed" else 1)
         return v, bad
 
     # --- the senders --------------------------------------------------------
@@ -382,10 +403,19 @@ class EngineData:
             limits.append(s["running_below"])
         return max((limit for limit in limits if limit is not None), default=None)
 
+    def _volts_low_caution(self, v):
+        """The volts that are too few now: with the RPM up also the alternator's limit, not charging."""
+        s = self.electrical
+        self._charging_rpm = v["rpm"] is not None and \
+            v["rpm"] > s["alternator_rpm"] - (RPM_DEAD_BAND if self._charging_rpm else 0)
+        limits = [s["volts_low_caution"]] + ([s["alternator_below"]] if self._charging_rpm else [])
+        return max((limit for limit in limits if limit is not None), default=None)
+
     # --- every 0.1 s --------------------------------------------------------
 
-    def evaluate(self, now):
-        """Work out the values, levels and failures at `now`; returns the facts for the JSON (a dict)."""
+    def evaluate(self, now, static_pressure=None):
+        """Work out the values, levels and failures at `now`; returns the facts for the JSON (a dict).
+        static_pressure: the AIR module's, in hPa (None: not valid), only passed on to compare the manifold pressure."""
         dt = 0.0 if self._last_now is None else max(0.0, now - self._last_now)
         self._last_now = now
         v, bad = self._values(now)
@@ -399,6 +429,7 @@ class EngineData:
             self._running_s += dt
 
         cold = self._cold_oil_limit(v, running, now)
+        volts_low = self._volts_low_caution(v)
 
         def oil(name):
             """The value for the limits: LO is below the end of the range, HI above it."""
@@ -407,7 +438,7 @@ class EngineData:
 
         before = {k: (list(x) if isinstance(x, list) else x) for k, x in self._levels.items()}
         if inhibit or not v["rdac"]:
-            levels = {"rpm": 0, "oil_p": 0, "oil_t": 0, "volts": 0, "egt": [0] * 4, "cht": [0] * 4}
+            levels = {"rpm": 0, "oil_p": 0, "oil_t": 0, "volts": 0, "amps": 0, "map": 0, "egt": [0] * 4, "cht": [0] * 4}
         else:
             oil_p_counts = v["rpm"] is None or running
             s = self.speed          # the low RPM limits too: a stopped engine is not an alarm
@@ -416,6 +447,7 @@ class EngineData:
             p = self.oil_p
             oil_p_limits = (p["low_alarm"] if oil_p_counts else None, p["low_caution"] if oil_p_counts else None,
                             p["high_caution"], p["high_alarm"], OILP_DEAD_BAND)
+            e = self.electrical
             hot = {group: (None, None, self.cylinders[f"{group}_high_caution"], self.cylinders[f"{group}_high_alarm"],
                            OILT_DEAD_BAND) for group in ("egt", "cht")}
             levels = {
@@ -423,13 +455,17 @@ class EngineData:
                 "oil_p": alarm_level(oil("oil_p"), oil_p_limits, before["oil_p"]),
                 "oil_t": alarm_level(oil("oil_t"), (None, cold, self.oil_t["high_caution"], self.oil_t["high_alarm"],
                                                     OILT_DEAD_BAND), before["oil_t"]),
-                "volts": alarm_level(v["volts"], LIMITS["volts"], before["volts"]),
+                "volts": alarm_level(v["volts"], (e["volts_low_alarm"], volts_low, e["volts_high_caution"], e["volts_high_alarm"],
+                                                  VOLTS_DEAD_BAND), before["volts"]),
+                "amps": alarm_level(v["amps"], (e["amps_low_alarm"] if running else None, e["amps_low_caution"] if running else None,
+                                                e["amps_high_caution"], e["amps_high_alarm"], AMPS_DEAD_BAND), before["amps"]),
+                "map": alarm_level(v["map"], (None, None, e["map_high_caution"], e["map_high_alarm"], MAP_DEAD_BAND), before["map"]),
                 "egt": [alarm_level(v["egt"][i], hot["egt"], before["egt"][i]) for i in range(4)],
                 "cht": [alarm_level(v["cht"][i], hot["cht"], before["cht"][i]) for i in range(4)],
             }
         self._levels = levels
 
-        worse = any(levels[k] > before[k] for k in ("rpm", "oil_p", "oil_t", "volts")) or \
+        worse = any(levels[k] > before[k] for k in ("rpm", "oil_p", "oil_t", "volts", "amps", "map")) or \
             any(levels[k][i] > before[k][i] for k in ("egt", "cht") for i in range(4))
         if self._update_senders(v["rdac"], bad, now):
             worse = True
@@ -442,7 +478,7 @@ class EngineData:
             if v["cht"][i] is not None:
                 self._max_cht[i] = v["cht"][i] if self._max_cht[i] is None else max(self._max_cht[i], v["cht"][i])
 
-        all_levels = [levels["rpm"], levels["oil_p"], levels["oil_t"], levels["volts"]] + levels["egt"] + levels["cht"]
+        all_levels = [levels[k] for k in ("rpm", "oil_p", "oil_t", "volts", "amps", "map")] + levels["egt"] + levels["cht"]
         any_failed = self._sender_failed["oil_p"] or self._sender_failed["oil_t"] or \
             any(self._sender_failed["egt"]) or any(self._sender_failed["cht"])
         return {
@@ -457,6 +493,11 @@ class EngineData:
             "oil_ohms": v["oil_ohms"],          # the oil senders' resistance, for the pages of their settings
             "volts": v["volts"],
             "amps": v["amps"],
+            # for the pages of their settings: without the corrections, the current sensor's number, and the outside air
+            "volts_measured": v["volts_measured"],
+            "map_measured_inhg": v["map_measured"],
+            "amps_raw": v["amps_raw"],
+            "outside_inhg": None if static_pressure is None else static_pressure / HPA_PER_INHG,
             "egt_c": v["egt"],
             "cht_c": v["cht"],                  # with cht_heads: the left head, the right head, None, None
             "cht_heads": self._heads(),
