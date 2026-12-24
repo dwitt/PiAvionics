@@ -1,6 +1,6 @@
 # Settings table
 
-Version 1.0.18, 2026-12-24. **All groups agreed with David 2026-12-22.** Step 1 of the plan in SETTINGS.md: every setting worth considering, for David to mark up.
+Version 1.0.19, 2026-12-24. **All groups agreed with David 2026-12-22.** Step 1 of the plan in SETTINGS.md: every setting worth considering, for David to mark up.
 
 Read from: Blaze EMS-2 manual 1.23 (chapters 3, 4 and 8), Garmin AXIS installation manual rev. 5 (sections 5.2, 5.4, 5.5, 5.9 and appendix E), Garmin G5 installation manual rev. 12 (8.2 to 8.4) and pilot's guide rev. N (1.5, 2.1.7). Not the whole manuals.
 
@@ -97,7 +97,7 @@ Read from: Blaze EMS-2 manual 1.23 (chapters 3, 4 and 8), Garmin AXIS installati
 
 ## G. Local to each screen
 
-**Agreed, all Keep, and all menu commands including the password (David, 2026-12-22).**
+**Agreed, all Keep, and all menu commands including the password (David, 2026-12-22).** The password was dropped on 2026-12-24.
 
 | # | Setting | Changed | Suggest |
 |---|---|---|---|
@@ -116,7 +116,7 @@ Read from: Blaze EMS-2 manual 1.23 (chapters 3, 4 and 8), Garmin AXIS installati
 | 46 | SAVE or UNDO after a number is changed | ours | Built for the speeds 2026-12-24; instead of undoing the last change to a group |
 | 47 | Reset to defaults, one group at a time | both | Keep, hold to confirm |
 | 48 | Information: version, settings versions, who is on the bus | both | Keep |
-| 49 | Password | Blaze | Keep (David) |
+| 49 | Password | Blaze | Drop (David, 2026-12-24) |
 
 ## What the manuals showed
 

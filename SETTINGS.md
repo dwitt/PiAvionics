@@ -147,7 +147,7 @@ Each setup group is a small block of bytes with its own number. Shared, ground o
 | 8 | Units | 40 |
 | 9 | Fuel | 41 |
 | 10 | Clock: UTC offset, daylight saving | 37, **any time** (only changes the clock shown) |
-| 11 | Setup password | 49 |
+| 11 | Not used (was the setup password, dropped 2026-12-24) | 49 |
 | 12 | Oil temperature, with the cold oil cautions | 13 to 17 |
 | 13 | Points of a custom oil pressure sender | 12 |
 | 14 | Points of a custom oil temperature sender | 16 |
@@ -244,4 +244,5 @@ Done 2026-12-24: the speeds are groups 6 and 7. The Pi keeps sending 0x460/0x461
 - [x] Volts, amps and manifold pressure: limits, a caution for an alternator that does not charge, matching the volts and amps to a meter, the current sensor's zero and direction, the pressure matched to the AIR module with the engine stopped, the gauge (round display 1.0.149, server 1.7.28, page 0.8.67, 2026-12-24).
 - [x] Times (engine hours from which RPM, oil change interval, the engine hours typed), units, fuel senders and the clock (round display 1.0.150, server 1.7.29, page 0.8.68, 2026-12-24). The engine hours, oil change and flight time are now one count on both displays (7.7). The displays start in C, psi and inHg. The clock can be changed in the air on the Pi only: the round display's settings do not open in flight.
 - [ ] The Feather backup display follows the engine speed, oil, cylinder, electrical and units groups (their limits are still in its code, and it has no cold oil caution).
-- [ ] The rest: the setup password (group 11) and the live values (0x474).
+- [x] Setup password: **dropped (David, 2026-12-24).** The 30 kt lock, SAVE or UNDO, and the notice on the other display cover it.
+- [ ] The live values (0x474).
