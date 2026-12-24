@@ -1,10 +1,15 @@
 # Directories not tracked in this repo
 3D Printing Files/
 Crowbar_OVP/
-Electronics/
 Legacy/
 Reference/
 *.numbers
+
+# Electronics: only the rotary encoder notes are tracked
+Electronics/*
+!Electronics/Rotary_Encoder/
+Electronics/Rotary_Encoder/*
+!Electronics/Rotary_Encoder/ENCODER_NOTES.md
 
 # CAN Reference: only our own CAN documents are tracked
 CAN Reference/*
