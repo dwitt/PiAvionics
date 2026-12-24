@@ -14,14 +14,14 @@ Started 2026-12-20. A working list for settings that can be changed from the rou
 
 | Item | How | Who edits | Stored |
 |---|---|---|---|
-| Airspeed limits and V-speeds (0x468-0x473) | sections 5 and 7, built 2026-12-24 | Pi or round display | Pi file, round display flash, Feather flash (follows the Pi, 0x460-0x467) |
-| QNH (0x2F) | sent on change | either knob | each device |
+| Airspeed limits and V-speeds (0x480-0x497) | sections 5 and 7, built 2026-12-24 | Pi or round display | Pi file, round display flash, Feather flash (follows the Pi, 0x460-0x467) |
+| QNH (0x2C-0x33) | sent on change | either knob | each device |
 | Pitch offset | shared (since 2026-12-24) | both displays | each device |
 | Brightness, page, Menu settings | not shared | each screen | each device |
-| Engine speed: pulses per rev, RPM limits, gauge (0x468-0x473) | sections 5 and 7, built 2026-12-24 | Pi or round display | Pi file, round display flash. The Feather backup display keeps its built-in values |
-| Oil: limits, cold oil cautions, senders, gauges (0x468-0x473) | sections 5 and 7, built 2026-12-24 | Pi or round display | as the engine speed |
-| Cylinders: EGT and CHT limits, probes, lean mode (0x468-0x473) | sections 5 and 7, built 2026-12-24 | Pi or round display | as the engine speed |
-| Volts, amps, manifold pressure: limits, alternator caution, calibrations (0x468-0x473) | sections 5 and 7, built 2026-12-24 | Pi or round display | as the engine speed |
+| Engine speed: pulses per rev, RPM limits, gauge (0x480-0x497) | sections 5 and 7, built 2026-12-24 | Pi or round display | Pi file, round display flash. The Feather backup display keeps its built-in values |
+| Oil: limits, cold oil cautions, senders, gauges (0x480-0x497) | sections 5 and 7, built 2026-12-24 | Pi or round display | as the engine speed |
+| Cylinders: EGT and CHT limits, probes, lean mode (0x480-0x497) | sections 5 and 7, built 2026-12-24 | Pi or round display | as the engine speed |
+| Volts, amps, manifold pressure: limits, alternator caution, calibrations (0x480-0x497) | sections 5 and 7, built 2026-12-24 | Pi or round display | as the engine speed |
 | The other engine limits | not shared: written in the code of each device | code changes | code (kept in step by hand) |
 
 - [ ] Check this table is right and complete.
@@ -109,27 +109,28 @@ Draft 2026-12-22. Sending as decided in section 5 (David confirmed 2026-12-22: s
 
 ### 7.1 The one hard rule, and the IDs
 
-Two devices must never send the same CAN ID with different data at the same moment (the bus sees it as an error). So, as the QNH block already does, **every kind of message has four IDs, one per device**, in the same order as the QNH block:
+Two devices must never send the same CAN ID with different data at the same moment (the bus sees it as an error). So, as the QNH block already does, **every kind of message has eight IDs, one per device**, in the same order as the QNH block (four until 2026-12-24, 0x468 to 0x47B; David: room for four round displays and a spare):
 
 | Offset | Device |
 |---|---|
-| +0 | spare (a future panel, or a second round display) |
+| +0 | spare |
 | +1 | backup display (Feather) |
 | +2 | Pi EFIS |
-| +3 | round display |
+| +3 to +6 | round displays 1 to 4 (DISPLAY NUMBER on their SCREEN page) |
+| +7 | not used |
 
-Each kind starts on a multiple of 4, so a receiver catches all four with one hardware filter (mask 0x7FC).
+Each kind starts on a multiple of 8, so a receiver catches all eight with one hardware filter (mask 0x7F8).
 
 | IDs | Kind | When |
 |---|---|---|
-| 0x468 to 0x46B | **Summary**: one group's version and checksum | one group a second, round and round (every group every ~10 s), and at start-up |
-| 0x46C to 0x46F | **Group data**: a whole group in pieces | on a change, or when asked |
-| 0x470 to 0x473 | **Request**: "send me these groups" | when a device is behind or empty |
-| 0x474 to 0x477 | **Live values**: pitch offset, selected altitude, heading bug | on a change, and after 1 s of silence |
-| 0x478 to 0x47B | **Timers**: engine time, oil change, flight time | every 10 s, and at start-up |
-| 0x47C to 0x47F | spare | |
+| 0x480 to 0x487 | **Summary**: one group's version and checksum | one group a second, round and round (every group every ~10 s), and at start-up |
+| 0x488 to 0x48F | **Group data**: a whole group in pieces | on a change, or when asked |
+| 0x490 to 0x497 | **Request**: "send me these groups" | when a device is behind or empty |
+| 0x498 to 0x49F | **Live values**: pitch offset, selected altitude, heading bug | on a change, and after 1 s of silence |
+| 0x4A0 to 0x4A7 | **Timers**: engine time, oil change, flight time | every 10 s, and at start-up |
+| 0x4A8 and up | spare | |
 
-All of them are just above the speeds (0x460 to 0x467) and above every MGL ID (0x200 and up), so they can never delay flight or engine data. QNH stays as it is (0x2C to 0x2F).
+All of them are above the speeds (0x460 to 0x467) and above every MGL ID (0x200 and up), so they can never delay flight or engine data. QNH stays as it is (0x2C to 0x33).
 
 ### 7.2 Groups
 
@@ -252,11 +253,11 @@ Done 2026-12-24: the speeds are groups 6 and 7. The Pi keeps sending 0x460/0x461
 - [x] Message layout and storage design (built for the speeds, 2026-12-24).
 - [x] Airspeed limits and V-speeds changed on the round display (1.0.140) or the Pi (server 1.7.20, page 0.8.63), 2026-12-24.
 - [x] The round display's own settings that only the Pi had: V-speed tags, standard rate marks, slip cue, orientation (round display 1.0.141, Settings, SCREEN, 2026-12-24).
-- [x] Menu on the round display; first engine group end to end (pulses per rev and limits), Pi engine page using it (round display 1.0.144, server 1.7.21, page 0.8.64, 2026-12-24). The byte layout is in Protocol/can_messages.yaml, 0x46E.
+- [x] Menu on the round display; first engine group end to end (pulses per rev and limits), Pi engine page using it (round display 1.0.144, server 1.7.21, page 0.8.64, 2026-12-24). The byte layout is in Protocol/can_messages.yaml, 0x48A.
 - [x] Oil: pressure and temperature limits, the two cold oil cautions, the senders with custom points, the gauges (round display 1.0.145, server 1.7.22, page 0.8.65, 2026-12-24).
 - [x] Cylinders: EGT and CHT limits, which thermocouple input each probe is on (or not fitted), one CHT probe on each head or one for each cylinder, type K or J for the CHT probes, lean mode (round display 1.0.148, server 1.7.25, page 0.8.66, 2026-12-24).
 - [x] Volts, amps and manifold pressure: limits, a caution for an alternator that does not charge, matching the volts and amps to a meter, the current sensor's zero and direction, the pressure matched to the AIR module with the engine stopped, the gauge (round display 1.0.149, server 1.7.28, page 0.8.67, 2026-12-24).
 - [x] Times (engine hours from which RPM, oil change interval, the engine hours typed), units, fuel senders and the clock (round display 1.0.150, server 1.7.29, page 0.8.68, 2026-12-24). The engine hours, oil change and flight time are now one count on both displays (7.7). The displays start in C, psi and inHg. The clock can be changed in the air on the Pi only: the round display's settings do not open in flight.
 - [ ] The Feather backup display follows the engine speed, oil, cylinder, electrical and units groups (their limits are still in its code, and it has no cold oil caution).
 - [x] Setup password: **dropped (David, 2026-12-24).** The 30 kt lock, SAVE or UNDO, and the notice on the other display cover it.
-- [x] The live values (0x474): pitch offset, selected altitude and heading bug, changed on either display, in the air too (round display 1.0.151, server 1.7.30, page 0.8.69, 2026-12-24). The Feather backup display does not follow them.
+- [x] The live values (0x498): pitch offset, selected altitude and heading bug, changed on either display, in the air too (round display 1.0.151, server 1.7.30, page 0.8.69, 2026-12-24). The Feather backup display does not follow them.

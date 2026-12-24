@@ -1,7 +1,7 @@
 """ Asynchronous I/O based webserver to handle page and websocket"""
 # pyright: reportMissingImports=false
 
-VERSION = "1.7.30"
+VERSION = "1.7.31"
 
 import asyncio
 import ipaddress
@@ -347,7 +347,7 @@ class AvionicsData:
         self._engine = engine_data.EngineData(self._started)  # the RDAC frames and the engine alarm rules
         self._modules_ok_mask = 0  # bit 0 AIR, 1 IMU, 2 GPS seen healthy (for the EFIS heartbeat 0x700)
         self._speeds_answers = collections.deque(maxlen=16)  # the backup display's copies of the speeds (0x466, 0x467), unread
-        self._settings_frames = collections.deque(maxlen=128)  # the shared settings' frames (0x468-0x473), unread
+        self._settings_frames = collections.deque(maxlen=128)  # the shared settings' frames (0x480-0x497), unread
 
     def ms(self):
         """Milliseconds since the start (the clock of live_values.py)"""
@@ -1116,7 +1116,7 @@ async def process_qnh_message(msg, data, last_received_times):
         # qnhx4 is inHg × 400, divide by QNH_ACCURACY_MULTIPLIER to convert to inHg
         data.can_qnh = qnhx4 / QNH_ACCURACY_MULTIPLIER
         data.can_qnh_hpa = qnh_hpa
-        # Any ID in the block 0x2C to 0x2F counts; the last frame heard wins (qnh_state.py)
+        # Any ID in the block 0x2C to 0x33 counts; the last frame heard wins (qnh_state.py)
         previous = data._qnh.value
         adopted = data._qnh.on_can(msg.arbitration_id, qnh_hpa, qnhx4, time.monotonic())
         if adopted is not None and adopted != previous:
@@ -1435,21 +1435,21 @@ async def process_speeds_answer(msg, data, last_received_times):
 
 
 async def process_times_frame(msg, data, last_received_times):
-    """Another display's engine hours, oil change and flight time (0x478 to 0x47B, engine_times.py)."""
+    """Another display's engine hours, oil change and flight time (0x4A0 to 0x4A7, engine_times.py)."""
     if msg.arbitration_id != data._engine.times.can_id:
         data._engine.times.heard(bytes(msg.data), int((time.monotonic() - data._started) * 1000))
     return True
 
 
 async def process_live_frame(msg, data, last_received_times):
-    """Another display's pitch offset and bugs (0x474 to 0x477, live_values.py); service_live() uses them."""
+    """Another display's pitch offset and bugs (0x498 to 0x49F, live_values.py); service_live() uses them."""
     if msg.arbitration_id != data._live.can_id:
         data._live_taken |= data._live.heard(bytes(msg.data), data.ms())
     return True
 
 
 async def process_settings_frame(msg, data, last_received_times):
-    """The settings the displays share (0x468 to 0x473, settings_share.py): kept for share_speeds()."""
+    """The settings the displays share (0x480 to 0x497, settings_share.py): kept for share_speeds()."""
     data._settings_frames.append((msg.arbitration_id, bytes(msg.data)))
     return True
 

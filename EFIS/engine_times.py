@@ -1,10 +1,10 @@
 """The engine hours, the oil change and the flight time, the same on every display (SETTINGS.md 7.7,
-Protocol/can_messages.yaml 0x47A). The rules, and the file they are kept in.
+Protocol/can_messages.yaml 0x4A2). The rules, and the file they are kept in.
 
 The rules are the same as the round display's EngineTimes.h; change both together (tests/test_engine_times.py runs the
 two against each other).
 
-Every display counts for itself, and sends what it has every 10 s and after a change (0x478 + device):
+Every display counts for itself, and sends what it has every 10 s and after a change (0x4A0 + device):
 
     0-2 engine time in minutes, 3 set number (one more each time a person types the hours in),
     4-5 the engine time at the last oil change in 0.1 h, 6-7 flight time in seconds (65535: just set back to 0)
@@ -18,12 +18,12 @@ when a person changes something, to spare the SD card. Times here are in millise
 import json
 import os
 
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 
 SAVE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "engine_times.json")
 
-TIMES_ID = 0x478
-FIRST_ID, LAST_ID = 0x478, 0x47B
+TIMES_ID = 0x4A0
+FIRST_ID, LAST_ID = 0x4A0, 0x4A7
 SEND_MS = 10000
 AGAIN_MS = 1000         # flight time set back to 0: said twice, in case one is lost
 START_MS = 25000        # the flight time is taken from the others this long after the start

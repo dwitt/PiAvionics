@@ -14,7 +14,7 @@ Usage (on the Pi):  ~/EFIS/venv/bin/python bench_sim.py [--lat 43.25 --lon -80.3
 While it runs, type a command and Enter:  ias 90 | alt 4500 | wind 300/25 | hdg 45 | hdg imu | vs 500 | q
 """
 
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 
 import argparse
 import math
@@ -34,7 +34,7 @@ AIR_MASK = 0x0F                  # pitot, AOA, static, OAT all good
 GPS_MASK = 0x03                  # NMEA and fix
 
 ID_AIR, ID_AOA, ID_OAT, ID_RAW = 0x28, 0x29, 0x2A, 0x2B
-ID_QNH_FIRST, ID_QNH_LAST = 0x2C, 0x2F
+ID_QNH_FIRST, ID_QNH_LAST = 0x2C, 0x33
 ID_AHRS = 0x48
 ID_GPS1, ID_GPS2, ID_GPS3, ID_TIME = 0x63, 0x64, 0x65, 0x66
 

@@ -252,9 +252,9 @@ _SPEEDS = {"airspeed": {"vso": 35, "vs1": 40, "vfe": 87, "vno": 105, "vne": 171}
 SCENARIOS["speeds_differ"] = SCENARIOS["speeds_notice"] = lambda facts: None
 SCENARIO_DATA["speeds_differ"] = {"airspeed": 0, "gps_speed": 0, "aircraft": _SPEEDS, "aircraft_sharing": {
     "notice": None, "vspeeds": None,
-    "airspeed": {"other": "ROUND DISPLAY", "theirs": dict(_SPEEDS["airspeed"], vno=112)}}}
+    "airspeed": {"other": "ROUND DISPLAY 1", "theirs": dict(_SPEEDS["airspeed"], vno=112)}}}
 SCENARIO_DATA["speeds_notice"] = {"airspeed": 0, "gps_speed": 0, "aircraft": _SPEEDS, "aircraft_sharing": {
-    "notice": {"id": 1, "group": "airspeed", "from": "ROUND DISPLAY"}, "vspeeds": None, "airspeed": None}}
+    "notice": {"id": 1, "group": "airspeed", "from": "ROUND DISPLAY 1"}, "vspeeds": None, "airspeed": None}}
 
 # The engine speed settings: the usual ones, changed ones, and changed here and on the round display while apart
 _ENGINE = dict(_SPEEDS["engine_speed"], low_alarm=700, low_caution=1200, green_from=2000, high_caution=3000, high_alarm=None,
@@ -264,8 +264,8 @@ for _name in ("engine_set", "engine_changed", "engine_differ", "engine_notice"):
     SCENARIO_DATA[_name] = {"airspeed": 0, "gps_speed": 0, "aircraft": _SPEEDS, "aircraft_sharing": {
         "notice": None, "airspeed": None, "vspeeds": None, "engine_speed": None}}
 SCENARIO_DATA["engine_changed"]["aircraft"] = dict(_SPEEDS, engine_speed=_ENGINE)
-SCENARIO_DATA["engine_differ"]["aircraft_sharing"]["engine_speed"] = {"other": "ROUND DISPLAY", "theirs": _ENGINE}
-SCENARIO_DATA["engine_notice"]["aircraft_sharing"]["notice"] = {"id": 2, "group": "engine_speed", "from": "ROUND DISPLAY"}
+SCENARIO_DATA["engine_differ"]["aircraft_sharing"]["engine_speed"] = {"other": "ROUND DISPLAY 1", "theirs": _ENGINE}
+SCENARIO_DATA["engine_notice"]["aircraft_sharing"]["notice"] = {"id": 2, "group": "engine_speed", "from": "ROUND DISPLAY 1"}
 
 # The same for the oil settings (with custom senders, so that their points can be opened)
 _OIL_P = dict(_SPEEDS["oil_pressure"], low_caution=2.07, high_caution=4.14, high_alarm=4.83, gauge_top=6.89, sender="custom")
@@ -275,9 +275,9 @@ for _name in ("oil_changed", "oil_differ"):
     SCENARIO_DATA[_name] = {"airspeed": 0, "gps_speed": 0, "aircraft": dict(_SPEEDS, oil_pressure=_OIL_P, oil_temperature=_OIL_T),
                             "aircraft_sharing": {"notice": None}}
 SCENARIO_DATA["oil_differ"]["aircraft_sharing"].update({
-    "oil_pressure": {"other": "ROUND DISPLAY", "theirs": _SPEEDS["oil_pressure"]},
-    "oil_temperature": {"other": "ROUND DISPLAY", "theirs": _SPEEDS["oil_temperature"]},
-    "oil_pressure_points": {"other": "ROUND DISPLAY", "theirs": dict(_SPEEDS["oil_pressure_points"], ohms_3=110.5, bar_3=2.69)}})
+    "oil_pressure": {"other": "ROUND DISPLAY 1", "theirs": _SPEEDS["oil_pressure"]},
+    "oil_temperature": {"other": "ROUND DISPLAY 1", "theirs": _SPEEDS["oil_temperature"]},
+    "oil_pressure_points": {"other": "ROUND DISPLAY 1", "theirs": dict(_SPEEDS["oil_pressure_points"], ohms_3=110.5, bar_3=2.69)}})
 
 # The cylinders: one CHT probe on each head; the same with no EGT 4 probe, an EGT caution and no alarms but the CHT's;
 # type J CHT probes; and changed here and on the round display while apart
@@ -292,7 +292,7 @@ for _name, _change in _CYLINDERS.items():
     SCENARIOS[_name] = lambda facts: None
     SCENARIO_DATA[_name] = {"airspeed": 0, "gps_speed": 0, "aircraft": dict(_SPEEDS, cylinders=dict(_SPEEDS["cylinders"], **_change)),
                             "aircraft_sharing": {"notice": None}}
-SCENARIO_DATA["cyl_differ"]["aircraft_sharing"]["cylinders"] = {"other": "ROUND DISPLAY", "theirs": dict(
+SCENARIO_DATA["cyl_differ"]["aircraft_sharing"]["cylinders"] = {"other": "ROUND DISPLAY 1", "theirs": dict(
     _SPEEDS["cylinders"], egt_high_caution=732, cht_high_alarm=None, egt_tc_1=3, egt_tc_3=1, cht_probes="one_per_head", lean_drop=11)}
 
 # The volts, amps and manifold pressure: the current sensor set, with amps, volts and pressure in their cautions and alarms;
@@ -308,7 +308,7 @@ for _name, (_values, _change) in _ELECTRICAL.items():
     SCENARIOS[_name] = lambda facts: None
     SCENARIO_DATA[_name] = {"airspeed": 0, "gps_speed": 0, "aircraft": dict(_SPEEDS, electrical=dict(_SPEEDS["electrical"], **_change)),
                             "aircraft_sharing": {"notice": None}}
-SCENARIO_DATA["elec_differ"]["aircraft_sharing"]["electrical"] = {"other": "ROUND DISPLAY", "theirs": dict(
+SCENARIO_DATA["elec_differ"]["aircraft_sharing"]["electrical"] = {"other": "ROUND DISPLAY 1", "theirs": dict(
     _SPEEDS["electrical"], **_SENSOR, volts_low_alarm=None, volts_correction=0.2, alternator_below=13.2, amps_low_caution=-5,
     amps_direction="reversed", map_high_caution=30, map_correction=-0.07)}
 
@@ -328,10 +328,10 @@ for _name, _change in _OTHERS.items():
     SCENARIO_DATA[_name] = {"airspeed": 0, "gps_speed": 0, "tm_hour": 14, "tm_min": 27, "aircraft": dict(_SPEEDS, **_change),
                             "aircraft_sharing": {"notice": None}}
 SCENARIO_DATA["times_differ"]["aircraft_sharing"].update({
-    "times": {"other": "ROUND DISPLAY", "theirs": {"count_above": 800, "oil_change_every": 30}},
-    "units": {"other": "ROUND DISPLAY", "theirs": _UNITS},
-    "fuel": {"other": "ROUND DISPLAY", "theirs": dict(_SPEEDS["fuel"], **_FUEL)},
-    "clock": {"other": "ROUND DISPLAY", "theirs": {"utc_offset": -5, "daylight_saving": "on"}}})
+    "times": {"other": "ROUND DISPLAY 1", "theirs": {"count_above": 800, "oil_change_every": 30}},
+    "units": {"other": "ROUND DISPLAY 1", "theirs": _UNITS},
+    "fuel": {"other": "ROUND DISPLAY 1", "theirs": dict(_SPEEDS["fuel"], **_FUEL)},
+    "clock": {"other": "ROUND DISPLAY 1", "theirs": {"utc_offset": -5, "daylight_saving": "on"}}})
 
 ENGINE_FACTS = {name: engine_facts(values) for name, values in ENGINE_SCENARIOS.items()}
 ENGINE_FACTS.update({name: engine_facts(ENGINE_CRUISE, change) for name, change in _CYLINDERS.items()})

@@ -1,7 +1,7 @@
-"""The aircraft speeds and engine settings shared on CAN (PLAN.md item 28; Protocol/can_messages.yaml 0x460 to 0x473).
+"""The aircraft speeds and engine settings shared on CAN (PLAN.md item 28; Protocol/can_messages.yaml 0x460 to 0x462, 0x480 to 0x497).
 
 SpeedsShare: the airspeed limits, the V-speeds, the engine speed, oil, cylinder, electrical, times, units, fuel and clock settings can be changed here (the
-Menu) or on the round display, and each follows the other; the rules are in settings_share.py (0x468 to 0x473). It joins them to aircraft_settings.py:
+Menu) or on the round display, and each follows the other; the rules are in settings_share.py (0x480 to 0x497). It joins them to aircraft_settings.py:
 speeds changed on the page or in the file go out, and new ones from the bus are taken.
 
 SpeedsSharer: the way before that (0x460 to 0x467), kept for the backup display, which only follows. The EFIS sends the
@@ -21,7 +21,7 @@ Standard library only, so it can be tested anywhere (tests/test_speeds_can.py). 
 import aircraft_settings
 import settings_share
 
-VERSION = "1.1.5"
+VERSION = "1.1.6"
 
 LIMITS_ID = 0x460
 VSPEEDS_ID = 0x461
@@ -174,7 +174,7 @@ def unpack_oil(group, data):
 
 
 def to_bytes(group, values):
-    """A group as it is shared (0x46C to 0x46F). Raises ValueError for a speed that does not fit."""
+    """A group as it is shared (0x488 to 0x48F). Raises ValueError for a speed that does not fit."""
     if group in OIL_LAYOUT:
         return pack_oil(group, values)
     return pack_engine_speed(values) if group == "engine_speed" else pack(group, values)[:GROUP_LENGTH[group]]

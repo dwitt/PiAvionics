@@ -38,8 +38,8 @@
 const uint16_t ID_AIR_DATA = 0x28;			// airspeed (kt), altitude (ft), vertical speed (ft/min)
 const uint16_t ID_OAT = 0x2A;				// outside air temperature (C x 10)
 const uint16_t ID_STATIC_PRESSURE = 0x2B;	// static pressure (hPa x 10), ...
-const uint16_t ID_QNH_FIRST = 0x2C;			// the shared QNH, from any device, 0x2C to 0x2F
-const uint16_t ID_QNH_LAST = 0x2F;
+const uint16_t ID_QNH_FIRST = 0x2C;			// the shared QNH, from any device, 0x2C to 0x33
+const uint16_t ID_QNH_LAST = 0x33;
 const uint16_t ID_AHRS_ORIENT = 0x48;		// heading, pitch, roll, turn rate (degrees x 10)
 const uint16_t ID_AHRS_ACCEL = 0x49;		// acceleration X, Y, Z (m/s^2 x 100)
 const uint16_t ID_GPS_SPEED_TRACK = 0x64;	// ground speed (kt), GPS altitude (ft), true and magnetic track (degrees)
@@ -49,6 +49,7 @@ const uint16_t ID_RAW_GYRO = 0x84;			// gyro X, Y, Z (deg/s x 100) and the time,
 const uint16_t ID_RAW_ACCEL = 0x85;			// accelerometer X, Y, Z (0.002 m/s^2), the same
 const uint16_t ID_RAW_MAG = 0x86;			// magnetometer X, Y, Z (uT x 100), the same
 const uint16_t ID_CLEAN_MAG = 0x87;			// the same with no calibration at all
+const uint16_t ID_COMPASS_COMMAND = 0x24;	// to the IMU, from the compass page of a round display
 const uint16_t ID_COMPASS_ANSWER = 0x88;	// which compass calibration the IMU uses, and its answers
 const uint16_t ID_HEARTBEAT_EFIS = 0x700;	// heartbeats: 0x700 the Pi EFIS, 0x701 IMU, 0x702 AIR, 0x703 GPS
 const uint16_t ID_HEARTBEAT_GPS = 0x703;
@@ -218,6 +219,9 @@ void handleCanFrame(uint16_t id, const uint8_t *b) {
 	} else if (id == ID_CLEAN_MAG) {
 		compassReading(b);						// the compass calibration page (CompassCal.ino)
 
+	} else if (id == ID_COMPASS_COMMAND) {
+		compassOtherDisplay(b);					// another round display's
+
 	} else if (id == ID_COMPASS_ANSWER) {
 		compassAnswer(b);
 
@@ -225,6 +229,7 @@ void handleCanFrame(uint16_t id, const uint8_t *b) {
 		heartbeatHeard(id - 0x700, b);			// see InstrumentStatus.ino
 
 	} else if (id >= ID_SETTINGS_SUMMARY && id <= ID_SETTINGS_LAST) {
+		roundDisplayHeard(id);					// (ScreenPage.ino)
 		settingsShare.heard(id, b, millis());	// the settings the displays share (SettingsShare.h, Speeds.ino)
 
 	} else if (id >= ID_LIVE && id <= ID_LIVE_LAST) {

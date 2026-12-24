@@ -1,7 +1,7 @@
 """Runs the real aio_server handlers and receive loop with a fake CAN reader.
 Needs the server's own libraries (aiohttp, python-can, ...), so it is skipped where they are not
 installed (for example on the Mac) and is run on the Pi:  python3 -m unittest discover -s tests -v"""
-VERSION = "1.7.8"
+VERSION = "1.7.9"
 
 import asyncio
 import contextlib
@@ -174,8 +174,8 @@ class ServerGlueTests(unittest.TestCase):
         web.service_live()
         self.assertEqual((web.can_bus.sent, self.data.bugs), ([], {"altitude_bug": None, "heading_bug": None}))
         web.process_json_data(type("Message", (), {"data": 'json{"heading_bug": 270}'})())
-        self.assertEqual(web.can_bus.sent[0][:2], (0x476, struct.pack("<BBbBhh", 4, 4, 0, 0, 0, 270)))
-        run_loop(self.data, self.times, [FakeMsg(0x477, struct.pack("<BBbBhh", 6, 2, 0, 0, 4500, 270))])
+        self.assertEqual(web.can_bus.sent[0][:2], (0x49A, struct.pack("<BBbBhh", 4, 4, 0, 0, 0, 270)))
+        run_loop(self.data, self.times, [FakeMsg(0x49B, struct.pack("<BBbBhh", 6, 2, 0, 0, 4500, 270))])
         web.service_live()
         self.assertEqual(self.data.bugs, {"altitude_bug": 4500, "heading_bug": 270})
         for bad in ('"x"', "true", "400", "null"):
@@ -184,11 +184,11 @@ class ServerGlueTests(unittest.TestCase):
 
     def test_the_pitch_offset_follows_the_one_changed_last(self):
         web = self.live_web(1.0, 4)
-        run_loop(self.data, self.times, [FakeMsg(0x477, struct.pack("<BBbBhh", 1, 0, -20, 3, 0, 0))])     # an older one
+        run_loop(self.data, self.times, [FakeMsg(0x49B, struct.pack("<BBbBhh", 1, 0, -20, 3, 0, 0))])     # an older one
         web.service_live()
         self.assertEqual(web.aircraft_settings.settings["attitude"], {"pitch_offset": 1.0, "change": 4})
         self.assertEqual(web.can_bus.sent[-1][1], struct.pack("<BBbBhh", 1, 0, 10, 4, 0, 0))
-        run_loop(self.data, self.times, [FakeMsg(0x477, struct.pack("<BBbBhh", 1, 1, -20, 5, 0, 0))])     # a newer one
+        run_loop(self.data, self.times, [FakeMsg(0x49B, struct.pack("<BBbBhh", 1, 1, -20, 5, 0, 0))])     # a newer one
         web.service_live()
         self.assertEqual(self.data.aircraft["attitude"], {"pitch_offset": -2.0, "change": 5})
         web.process_json_data(type("Message", (), {"data": 'json{"pitch_offset": 0.5}'})())
@@ -617,7 +617,7 @@ class ServerGlueTests(unittest.TestCase):
 
 @unittest.skipIf(srv is None, "aio_server cannot be imported here")
 class TestShareSpeeds(unittest.TestCase):
-    """The speeds shared on CAN (0x460 to 0x473, speeds_can.py) through the real receive loop and task."""
+    """The speeds shared on CAN (0x460 to 0x497, speeds_can.py) through the real receive loop and task."""
 
     def setUp(self):
         import tempfile
@@ -646,7 +646,7 @@ class TestShareSpeeds(unittest.TestCase):
         self.run_task(bus, settings)
         self.assertIn((times.can_id, bytes([0x40, 0x14, 0, 1]) ), [(i, p[:4]) for i, p, _ in bus.sent])
         self.assertEqual(srv.engine_times.read(), (311040, 1, 864))
-        run_loop(self.data, {}, [FakeMsg(0x47B, bytes([60, 0, 0, 2, 10, 0, 0, 0])), FakeMsg(times.can_id, bytes([0, 0, 0, 9, 0, 0, 0, 0]))])
+        run_loop(self.data, {}, [FakeMsg(0x4A3, bytes([60, 0, 0, 2, 10, 0, 0, 0])), FakeMsg(times.can_id, bytes([0, 0, 0, 9, 0, 0, 0, 0]))])
         self.assertEqual((times.seconds, times.set_number, times.oil_changed_at), (3600, 2, 10))      # not its own
         self.assertTrue(times.save)                                  # the task writes the file
         times.load(0, 0, 0)
@@ -678,14 +678,14 @@ class TestShareSpeeds(unittest.TestCase):
         settings = srv.aircraft_settings.AircraftSettings(self.path, log=self.lines.append)
         bus = FakeBus()
         self.run_task(bus, settings)
-        self.assertEqual([(i, p) for i, p, _ in bus.sent if i < 0x468],
+        self.assertEqual([(i, p) for i, p, _ in bus.sent if i < 0x480],
                          [(0x460, bytes([35, 40, 87, 108, 171, 0, 0, 0])), (0x461, bytes([52, 70, 74, 61, 0, 0, 0, 0]))])
 
     def test_no_file_asks_and_takes_a_display_copy(self):
         settings = srv.aircraft_settings.AircraftSettings(self.path, log=self.lines.append)
         bus = FakeBus()
         self.run_task(bus, settings)
-        self.assertEqual([i for i, _, _ in bus.sent if i < 0x468], [0x462])                 # no defaults sent, only the request
+        self.assertEqual([i for i, _, _ in bus.sent if i < 0x480], [0x462])                 # no defaults sent, only the request
         run_loop(self.data, {}, [FakeMsg(0x467, bytes([50, 68, 72, 60, 0, 0, 0, 0]))])
         bus = FakeBus()
         self.run_task(bus, settings)
@@ -705,12 +705,12 @@ class TestShareSpeeds(unittest.TestCase):
         run_loop(self.data, {}, out)
         self.run_task(bus, settings, 0.06)                 # it asks
         for i, payload, _ in bus.sent:
-            if i >= 0x468:
+            if i >= 0x480:
                 display.heard(i, payload, 2100)
         out.clear()
         display.service(2200)
         run_loop(self.data, {}, out)
-        self.assertEqual({m.arbitration_id for m in out}, {0x46F})
+        self.assertEqual({m.arbitration_id for m in out}, {0x48B})
 
 
 @unittest.skipIf(srv is None, "aio_server cannot be imported here")

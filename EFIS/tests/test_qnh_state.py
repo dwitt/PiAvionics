@@ -1,6 +1,6 @@
 """Tests for qnh_state.py (standard library only; run anywhere):
     python3 -m unittest discover -s tests          (from the EFIS directory)"""
-VERSION = "1.0.1"
+VERSION = "1.0.2"
 
 import os
 import sys
@@ -40,9 +40,9 @@ class TestChecks(unittest.TestCase):
     def test_id_must_be_in_the_block(self):
         hpa, x4 = frame(2992)
         self.assertFalse(q.valid_frame(0x2B, hpa, x4))
-        self.assertFalse(q.valid_frame(0x30, hpa, x4))
+        self.assertFalse(q.valid_frame(0x34, hpa, x4))
         self.assertTrue(q.valid_frame(0x2C, hpa, x4))
-        self.assertTrue(q.valid_frame(0x2F, hpa, x4))
+        self.assertTrue(q.valid_frame(0x33, hpa, x4))
 
 
 class TestHear(unittest.TestCase):

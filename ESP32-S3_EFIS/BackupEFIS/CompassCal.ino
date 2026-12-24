@@ -80,7 +80,6 @@ static int targetPatch = -1;
 static uint32_t targetTime = 0;
 
 // The menu. Its rows are worked out when it opens and when something changes.
-const uint16_t ID_COMPASS_COMMAND = 0x24;
 #define MENU_TIMEOUT_MS			30000	// untouched for this long: closed
 enum CompassMenuRow { ROW_SAVE, ROW_TURN_TEST, ROW_SLOT_1, ROW_SLOT_2, ROW_USE_NONE, ROW_START_AGAIN, ROW_BACK, ROW_EXIT };
 #define MENU_ROWS_MAX			8
@@ -96,6 +95,31 @@ static CalChoice savedSlot = CAL_OFF;		// where this ball's calibration was save
 #define EXTRA_COMPASS			0x01	// 0x86, 0x87 and 0x88
 #define EXTRA_MOTION			0x02	// 0x84 and 0x85
 #define EXTRA_ASK_MS			1000	// the IMU stops 3 s after it was last asked
+
+// Another round display has its compass page open. The IMU can only listen to
+// one, so this page waits until the other's is closed.
+#define OTHER_DISPLAY_MS		3000
+static uint32_t compassOtherAt = 0;			// when the other one was last heard asking
+static bool compassWaiting = false;
+
+// A 0x24 frame from another display (byte 4 of command 4: its page is open)
+void compassOtherDisplay(const uint8_t *b) {
+	if (b[0] == 4 && b[4] == 1) {
+		compassOtherAt = stampFor(true);
+	}
+}
+
+// Whether to wait: decided when the page opens, so the one that was first carries on
+void compassCheckOther() {
+	static bool wasOpen = false;
+	const bool open = displayMode == MODE_COMPASS;
+	if (!open || !fresh(compassOtherAt, OTHER_DISPLAY_MS)) {
+		compassWaiting = false;
+	} else if (!wasOpen) {
+		compassWaiting = true;
+	}
+	wasOpen = open;
+}
 
 void compassSetup() {
 	magBall = (MagBall *)ps_malloc(sizeof(MagBall));
@@ -125,8 +149,10 @@ bool rawDataArriving() {
 void askForExtraData() {
 	static uint8_t asked = 0;
 	static uint32_t askedTime = 0;
+	compassCheckOther();
 	uint8_t groups = 0;
-	if (displayMode == MODE_COMPASS) {
+	const bool page = displayMode == MODE_COMPASS && !compassWaiting;
+	if (page) {
 		groups |= EXTRA_COMPASS;
 		if (turnTest.state != TURN_OFF) groups |= EXTRA_MOTION;
 	}
@@ -135,7 +161,7 @@ void askForExtraData() {
 	}
 	bool more = (groups & ~asked) != 0;
 	if (groups != 0 && (more || millis() - askedTime >= EXTRA_ASK_MS)) {
-		const uint8_t frame[8] = { 4, groups, LINK_KEY & 0xFF, LINK_KEY >> 8, 0, 0, 0, 0 };	// COMPASS_KEEP_SENDING
+		const uint8_t frame[8] = { 4, groups, LINK_KEY & 0xFF, LINK_KEY >> 8, page, 0, 0, 0 };	// COMPASS_KEEP_SENDING
 		canSend(ID_COMPASS_COMMAND, frame);
 		askedTime = millis();
 	}
@@ -158,7 +184,7 @@ void compassReading(const uint8_t *b) {
 	timeMagReading = stampFor(true);
 	if (turnTest.state != TURN_OFF) {
 		turnTest.magClean({ x * 0.01f, y * 0.01f, z * 0.01f });
-	} else if (displayMode == MODE_COMPASS && magBall != NULL) {
+	} else if (displayMode == MODE_COMPASS && !compassWaiting && magBall != NULL) {
 		magBall->add({ x * 0.01f, y * 0.01f, z * 0.01f });
 		if (magBall->disturbed) {
 			disturbedTime = millis();
@@ -212,6 +238,10 @@ void leaveCompassPage() {
  * The knob on this page (from readKnob(), UserInput.ino)
  *****************************************************************************/
 void compassKnob(int event, int clicks) {
+	if (compassWaiting) {
+		if (event == BUTTON_PUSH) showScreen(MODE_SETTINGS);
+		return;
+	}
 	if (menuOpen) {
 		menuKnob(event, clicks);
 		return;
@@ -606,7 +636,11 @@ void drawCompassPage() {
 
 	const char *small = "", *big = text;
 	uint16_t bigColour = white;
-	if (!arriving) {
+	if (compassWaiting) {
+		small = "OPEN ON ANOTHER DISPLAY. PUSH TO EXIT";
+		big = "COMPASS IN USE";
+		bigColour = rgb565(CAUTION_COLOUR);
+	} else if (!arriving) {
 		small = "CHECK THE IMU AND ITS CABLE";
 		big = "NO COMPASS DATA";
 		bigColour = rgb565(WARNING_COLOUR);

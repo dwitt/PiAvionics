@@ -31,7 +31,7 @@
 /*****************************************************************************
  * Firmware version - increment the patch number on every change
  *****************************************************************************/
-#define VERSION "1.0.39"
+#define VERSION "1.0.40"
 
 // Set to 0 to run without the AOA sensor (Wire1, GPIO8/9). With 0, Wire1 is not
 // touched at all and a missing AOA sensor does not stop startup.
@@ -219,11 +219,12 @@ LowPassFilter oatLowPassFilter(0.3);
 #define CAN_AOA_MSG_ID    0x29
 #define CAN_TEMP_MSG_ID   0x2A
 #define CAN_RAW_MSG_ID    0x2B
-// The QNH block (Protocol/can_messages.yaml): a frame from any ID 0x2C to 0x2F sets the QNH. One hardware filter
-// covers it: ID 0x2C, mask 0x7FC. This module never sends in the block.
+// The QNH block (Protocol/can_messages.yaml): a frame from any ID 0x2C to 0x33 sets the QNH. One hardware filter
+// covers it: ID 0x20, mask 0x7E0. It lets 0x20 to 0x3F in; the ID is checked again when the frame is read. This module never sends in the block.
 #define CAN_QNH_FIRST_ID  0x2C
-#define CAN_QNH_LAST_ID   0x2F
-#define CAN_QNH_FILTER_MASK 0x7FC
+#define CAN_QNH_LAST_ID   0x33
+#define CAN_QNH_FILTER_ID   0x20
+#define CAN_QNH_FILTER_MASK 0x7E0
 #define QNH_LISTEN_MS     2000     // after start-up, wait this long for a QNH frame before using 29.92
 #define QNH_FLAG_NOT_SET  0x01     // 0x2B byte 7 bit 0
 
@@ -898,13 +899,13 @@ void setup() {
   #endif
 
   /*************************************************************************** 
-   * Configure the CAN bus filters to receive only the QNH block 0x2C to 0x2F
+   * Configure the CAN bus filters to receive only 0x20 to 0x3F, which has the QNH block 0x2C to 0x33
    ***************************************************************************/
 
   // Maybe consider checking if the filter is set correctly using the return
   // value of the filter function.
-  bool filterOk = can.filter(CAN_QNH_FIRST_ID, CAN_QNH_FILTER_MASK);
-  moduleInfo.log(filterOk ? "CAN filter OK (QNH block only)" : "**WARNING** CAN filter FAILED (all frames received)");
+  bool filterOk = can.filter(CAN_QNH_FILTER_ID, CAN_QNH_FILTER_MASK);
+  moduleInfo.log(filterOk ? "CAN filter OK (0x20 to 0x3F, for the QNH block)" : "**WARNING** CAN filter FAILED (all frames received)");
   // Frames that arrived before the filter was set are still in the chip's two receive buffers, and
   // nothing has read them. A QNH frame arriving before the loop starts reading would find a full
   // buffer and set RX0OVR, which stays set. Read out the old frames, then clear the flag.

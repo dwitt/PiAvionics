@@ -42,12 +42,13 @@ Today the Pi EFIS is the only device that can set the QNH, and the AIR module is
 
 ### CAN messages
 
-- **ID block 0x2C to 0x2F.** One device, one ID; no two devices ever send the same ID.
+- **ID block 0x2C to 0x33** (until 2026-12-24 0x2C to 0x2F). One device, one ID; no two devices ever send the same ID.
   - 0x2E: Pi EFIS (unchanged, so an unchanged AIR module and any tool still work)
   - 0x2D: backup display
-  - 0x2C, 0x2F: spare for a future panel
-  - Receivers use a single hardware filter: ID 0x2C, mask 0x7FC.
-- **Payload, the same in all four IDs and unchanged from today:** bytes 0-1 hPa (int16, little-endian), bytes 2-3 inHg x 400
+  - 0x2F to 0x32: round displays 1 to 4
+  - 0x2C: spare
+  - Receivers take 0x2C to 0x33; a single hardware filter for it: ID 0x20, mask 0x7E0.
+- **Payload, the same in all of them and unchanged from today:** bytes 0-1 hPa (int16, little-endian), bytes 2-3 inHg x 400
   (int16, little-endian), bytes 4-7 zero. DLC 8.
 - **Receiver checks:** the inHg value must be 2800..3100 (28.00 to 31.00 inHg after dividing x400 by 4). The hPa field must agree
   with the inHg field to within 1 hPa of rounding (hPa = inHg x 100 / 2.95299875). A frame that fails is ignored.

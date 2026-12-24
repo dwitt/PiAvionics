@@ -42,7 +42,7 @@
   Brightness and contrast cannot be set from software with this backpack: the backlight is on/off and the contrast is a pot.
 
   QNH (EFIS/docs/QNH_PLAN.md): the value is shared with the other devices over CAN. This display sends on 0x2D, and adopts a
-  valid frame from any ID in 0x2C to 0x2F. A change from the knob is sent at once (at most one frame per 20 ms). A set value
+  valid frame from any ID in 0x2C to 0x33. A change from the knob is sent at once (at most one frame per 20 ms). A set value
   is sent again after 1000 ms +/- 20 ms without a QNH frame on the bus. For the first 2 s after power-up nothing is sent
   unless the knob is turned, to give the others time to speak. With nothing heard the QNH is 29.92 followed by ? (not set,
   and never sent). A ! after the value means the AIR module (0x2B) reports a different QNH for more than 2 s.
@@ -84,7 +84,7 @@
 #include <EEPROM.h>
 #include "src/Adafruit_MCP2515/src/Adafruit_MCP2515.h"   // patched copy, see Sensors/Libraries/README.md
 
-#define VERSION "1.7.45"
+#define VERSION "1.7.46"
 
 const uint8_t LCD_COLS = 20;
 const uint8_t LCD_ROWS = 4;
@@ -633,7 +633,7 @@ void encoderPoll() {
 
 // --- QNH, owned by core 0 ---------------------------------------------------------------------------------------------
 const uint16_t ID_STATIC_PRESSURE = 0x2B;            // AIR report of the QNH it uses, bytes 5-6 (inHg x 100) and 7 (flags)
-const uint16_t ID_QNH_FIRST = 0x2C, ID_QNH_LAST = 0x2F, ID_QNH_SEND = 0x2D;
+const uint16_t ID_QNH_FIRST = 0x2C, ID_QNH_LAST = 0x33, ID_QNH_SEND = 0x2D;
 const uint32_t QNH_LISTEN_MS = 2000;
 const uint32_t QNH_SILENCE_MS = 1000;
 const uint32_t QNH_SILENCE_JITTER_MS = 20;           // plus or minus, drawn once for each silent period

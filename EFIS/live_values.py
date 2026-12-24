@@ -2,7 +2,7 @@
 air too: the rules only, no CAN and no page. The same thing as the round display's LiveValues.h; change both together
 (tests/test_live_values.py runs the two against each other).
 
-All three go in one frame (0x474 + device, SETTINGS.md 7.6), at once when one is changed, and after about 1 s with no
+All three go in one frame (0x498 + device, SETTINGS.md 7.6), at once when one is changed, and after about 1 s with no
 such frame on the bus:
     0    which are set (bit 0 pitch offset, 1 altitude bug, 2 heading bug)
     1    which a person has just changed, the same bits
@@ -16,10 +16,10 @@ display starts first. Times are in ms since the start."""
 
 import struct
 
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 
-ID_FIRST = 0x474
-ID_LAST = 0x477
+ID_FIRST = 0x498
+ID_LAST = 0x49F
 LISTEN_MS = 2000            # at the start, only listen for this long
 SILENCE_MS = 1000           # then speak after this much silence, and a little more...
 SILENCE_STEP_MS = 20        # ...for each device number, so two never speak together

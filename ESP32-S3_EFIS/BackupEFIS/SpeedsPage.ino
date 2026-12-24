@@ -208,12 +208,13 @@ void drawSpeedsDiffer() {
 	uint16_t white = rgb565(LINE_COLOUR), grey = rgb565(TAPE_TEXT_COLOUR), amber = rgb565(CAUTION_COLOUR);
 	bool limits = displayMode == MODE_LIMITS;
 	const ShareGroup *g = settingsShare.find(speedsPageGroup());
-	bool pi = g->theirDevice == DEVICE_PI;
+	char useTheirs[24];
+	useTheirsText(useTheirs, sizeof(useTheirs), g->theirDevice);
 	drawPageBackground("");
 	textMidAt(&FreeSans12pt7b, CENTRE_X, 52, limits ? "AIRSPEED LIMITS" : "V-SPEEDS", white);
 	textMidAt(&FreeSansBold12pt7b, CENTRE_X, 78, "DO NOT MATCH", amber);
 	textMidAt(&FreeSans7pt7b, 250, 108, "THIS DISPLAY", grey);
-	textMidAt(&FreeSans7pt7b, 350, 108, pi ? "PI EFIS" : "THE OTHER", grey);
+	textMidAt(&FreeSans7pt7b, 350, 108, deviceName(g->theirDevice), grey);
 	for (int i = 0; i < g->length; i++) {
 		int y = 132 + i * 28;
 		bool same = g->haveTheirData && g->data[i] == g->theirData[i];
@@ -225,11 +226,11 @@ void drawSpeedsDiffer() {
 		snprintf(text, sizeof(text), "%d", g->theirData[i]);
 		textMidAt(&FreeSans12pt7b, 350, y, g->haveTheirData ? text : "---", colour);
 	}
-	const char *const choices[] = { "USE THIS DISPLAY'S", pi ? "USE THE PI'S" : "USE THE OTHER'S", "BACK" };
+	const char *const choices[] = { "USE THIS DISPLAY'S", useTheirs, "BACK" };
 	for (int i = 0; i < 3; i++) {
 		int y = 294 + i * 37;
 		drawChoiceBox(CENTRE_X - 135, y - 17, 270, 34, i == differRow, i == differRow && differHeld);
 		textMidAt(&FreeSans12pt7b, CENTRE_X, y, choices[i], white);
 	}
-	textMidAt(&FreeSans7pt7b, CENTRE_X, 406, differHeld ? "LET GO TO USE IT ON BOTH" : differRow == 2 ? "PUSH" : "HOLD 1 S TO CHOOSE", grey);
+	textMidAt(&FreeSans7pt7b, CENTRE_X, 406, differHeld ? "LET GO TO USE IT ON ALL" : differRow == 2 ? "PUSH" : "HOLD 1 S TO CHOOSE", grey);
 }

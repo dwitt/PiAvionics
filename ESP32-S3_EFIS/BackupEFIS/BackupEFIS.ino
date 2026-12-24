@@ -89,7 +89,7 @@
 #include "LiveValues.h"				// and the pitch offset and the bugs (Speeds.ino)
 #include "EngineTypes.h"			// types for the engine pages (EngineData.ino, EngineDisplay.ino)		// the rotary encoder (Adafruit seesaw encoder on the STEMMA QT port)
 
-#define VERSION "1.0.151"
+#define VERSION "1.0.152"
 
 /*****************************************************************************
  * The board: the Waveshare ESP32-S3-LCD-2.8C with this on, the Qualia
@@ -753,7 +753,7 @@ struct Validity {
 	bool staticPressure;	// 0x2B
 	bool gps;				// ground speed, GPS altitude, track (0x64)
 	bool utc;				// the time (0x66)
-	bool qnh;				// a QNH has arrived (0x2C to 0x2F)
+	bool qnh;				// a QNH has arrived (0x2C to 0x33)
 };
 static Validity valid = {};
 
@@ -880,6 +880,8 @@ static bool inFlight = false;			// see updateInFlight() (UserInput.ino)
 const uint8_t GROUP_ENGINE_SPEED = 1, GROUP_OIL_PRESSURE = 2, GROUP_CYLINDERS = 3, GROUP_ELECTRICAL = 4, GROUP_TIMING = 5, GROUP_LIMITS = 6, GROUP_VSPEEDS = 7,
 	GROUP_UNITS = 8, GROUP_FUEL = 9, GROUP_CLOCK = 10, GROUP_OIL_TEMPERATURE = 12, GROUP_OILP_POINTS = 13, GROUP_OILT_POINTS = 14;
 void canSend(uint16_t id, const uint8_t *data);
+static int displayNumber = 1;				// which round display this is, 1 to ROUND_DISPLAYS (ScreenPage.ino)
+static uint32_t sameNumberAt = 0;			// another display with this number was heard then (0: never)
 static SettingsShare settingsShare(DEVICE_ROUND, canSend);
 static LiveValues liveValues(DEVICE_ROUND);			// the pitch offset and the bugs as the other displays have them (Speeds.ino)
 static EngineTimes engineTimes(DEVICE_ROUND, 60);	// the engine hours, oil change and flight time (kept every minute, EngineData.ino)

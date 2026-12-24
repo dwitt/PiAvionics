@@ -168,7 +168,7 @@ Fields in clockwise order round the screen from the lower right:
 
 The rules are those of `EFIS/docs/QNH_PLAN.md`, ported from `EFIS/qnh_state.py`.
 
-- This display sends on 0x2D and adopts a valid frame from any ID in 0x2C to 0x2F (28.00 to 31.00 inHg and an hPa field that agrees to within 1 hPa).
+- This display sends on 0x2D and adopts a valid frame from any ID in 0x2C to 0x33 (28.00 to 31.00 inHg and an hPa field that agrees to within 1 hPa).
 - A change from the knob is sent at once, at most one frame per 20 ms.
 - A set value is sent again after 1000 ms +/- 20 ms without a QNH frame on the bus. That is also the takeover when the other senders are silent.
 - For 2 s after power-up it sends nothing unless the knob is turned.

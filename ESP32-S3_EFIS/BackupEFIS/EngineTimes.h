@@ -7,7 +7,7 @@
  * (EFIS/tests/test_engine_times.py runs the two against each other).
  *
  * Every display counts for itself, and sends what it has every 10 s and after a
- * change (0x478 + device, SETTINGS.md 7.7):
+ * change (0x4A0 + device, SETTINGS.md 7.7):
  *    0-2   engine time in minutes
  *    3     set number: one more each time a person types the hours in
  *    4-5   the engine time at the last oil change, in 0.1 h
@@ -19,8 +19,8 @@
 #pragma once
 #include <stdint.h>
 
-const uint16_t ID_TIMES = 0x478;
-const uint16_t ID_TIMES_LAST = 0x47B;
+const uint16_t ID_TIMES = 0x4A0;
+const uint16_t ID_TIMES_LAST = 0x4A7;
 const uint32_t TIMES_SEND_MS = 10000;
 const uint32_t TIMES_AGAIN_MS = 1000;		// flight time set back to 0: said twice, in case one is lost
 const uint32_t TIMES_START_MS = 25000;		// the flight time is taken from the others this long after the start
@@ -36,6 +36,8 @@ public:
 	bool save = false;				// to be kept (the sketch clears it)
 
 	EngineTimes(uint8_t device, uint32_t saveSeconds) : device(device), saveSeconds(saveSeconds) {}
+
+	void setDevice(uint8_t d) { device = d; }
 
 	void load(uint32_t s, uint8_t set, uint16_t oil) {
 		if (s > TIMES_MOST * 360 || oil > s / 360) return;

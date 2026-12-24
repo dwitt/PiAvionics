@@ -2,9 +2,9 @@
 
 > **Generated file. Do not edit.** Edit `Protocol/can_messages.yaml` and run `Protocol/.venv/bin/python Protocol/generate_can_docs.py`.
 
-Version 0.4.6 · reviewed 2026-12-24
+Version 0.5.0 · reviewed 2026-12-24
 
-Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares the QNH with the AIR module and the other displays, and sends its own heartbeat (0x700). The only command to a module is the 0x24 from the round EFIS to the IMU: compass calibrations, and asking for its extra data; there is no general way to address a module yet (see ISSUES.md issue 9).
+Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares the QNH with the AIR module and the other displays, and sends its own heartbeat (0x700). The only command to a module is the 0x24 from a round EFIS to the IMU: compass calibrations, and asking for its extra data; there is no general way to address a module yet (see ISSUES.md issue 9).
 
 ## Bus at a glance
 
@@ -17,7 +17,8 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 | Termination | 120 ohm at each end of the bus |
 | Hardware | MCP2515 controller, 250 kbit/s (Pi uses can0 via SocketCAN) |
 
-- Lower IDs win bus arbitration. The PiAvionics data IDs (0x23 to 0x88) are lower than every MGL device ID (0x200 and up). The speed settings (0x460 to 0x467) and the heartbeats (0x700 to 0x704) are not: they are sent rarely and can wait.
+- Lower IDs win bus arbitration. The PiAvionics data IDs (0x23 to 0x88) are lower than every MGL device ID (0x200 and up). The speeds (0x460 to 0x467), the shared settings (0x480 to 0x4A7) and the heartbeats (0x700 to 0x704) are not: they are sent rarely and can wait.
+- Device numbers (protocol 0.5.0). Everything the displays share has a block of eight IDs, one per display, so two never send the same ID: first ID + device number. 0 spare, 1 backup display, 2 Pi EFIS, 3 to 6 round displays 1 to 4, 7 not used (its IDs are free). The QNH block (0x2C) has the same numbers. DISPLAY NUMBER on a round display's SCREEN page (1 to 4) sets its number. A round display that hears a settings summary (0x480 block) with its own number says SAME DISPLAY NO. Until 0.4.6 the blocks had four IDs each, 0x468 to 0x47B, now free again.
 - Modules send each message on a timer (period_ms). Each interval varies by a flat +/- 20 ms about the period, drawn once per send (SendTimer library; AIR_Module 1.0.37, IMU_AHRS 1.0.17, GPS_Module 1.0.10, measured on the bus 2026-10-20: means within 1 ms of the period, minimum period - 20 ms; about 1.5% of frames are later than period + 25 ms because the module's loop was busy). Before that the random number was drawn again on every pass of loop(), so the jitter was only 1 to 3 ms and the mean 2 to 3 ms over the period. The jitter is not needed for collision handling, because CAN arbitration never drops a frame.
 - Invalid-data markers (protocol 0.2.0). A field that cannot be trusted is sent as the largest positive value of its type: 0x7FFF for a 16-bit field, 0x7FFFFFFF for a 32-bit field. No real value can reach it (see the Invalid marker column). A receiver must show such a field as failed and never as a number. The EFIS server understands the markers (1.6.0 onward); the module firmware sends them from AIR_Module 1.0.35 and IMU_AHRS 1.0.16 (2026-10-18); the GPS module sends none (its frames stop instead). A module's heartbeat (0x701 to 0x703) also says which sensor is lost.
 - Timeouts (decided 2026-10-17; in the EFIS since October 2026, EFIS/module_status.py, and in both backup displays). Data is treated as lost after: 0.5 s without 0x28, 0x48 or 0x49; 1.5 s without 0x2A or 0x2B; 3.5 s without 0x63, 0x64 or 0x65; 3 s without a module heartbeat (the module is shown as missing).
@@ -43,8 +44,10 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 | `0x02C` | [QNH_SPARE_2C](#0x02c-qnh_spare_2c) | Future panel | AIR module, Pi EFIS, Backup display, Round backup EFIS | — | 8 | 🔘 Reserved |
 | `0x02D` | [QNH_BACKUP](#0x02d-qnh_backup) | Backup display | AIR module, Pi EFIS, Round backup EFIS | 1 s | 8 | ✅ Active |
 | `0x02E` | [QNH](#0x02e-qnh) | Pi EFIS | AIR module, Backup display, Round backup EFIS | 1 s | 8 | ✅ Active |
-| `0x02F` | [QNH_ROUND_EFIS](#0x02f-qnh_round_efis) | Round backup EFIS | AIR module, Pi EFIS, Backup display | — | 8 | ✅ Active |
-| `0x032` | [EMS_RPM](#0x032-ems_rpm) | EMS module | — | — | 8 | ⚪ Planned |
+| `0x02F` | [QNH_ROUND_EFIS](#0x02f-qnh_round_efis) | Round backup EFIS | AIR module, Pi EFIS, Backup display, Round backup EFIS | — | 8 | ✅ Active |
+| `0x030` | [QNH_ROUND_2](#0x030-qnh_round_2) | Round backup EFIS | AIR module, Pi EFIS, Backup display, Round backup EFIS | — | 8 | ✅ Active |
+| `0x031` | [QNH_ROUND_3](#0x031-qnh_round_3) | Round backup EFIS | AIR module, Pi EFIS, Backup display, Round backup EFIS | — | 8 | ✅ Active |
+| `0x032` | [QNH_ROUND_4](#0x032-qnh_round_4) | Round backup EFIS | AIR module, Pi EFIS, Backup display, Round backup EFIS | — | 8 | ✅ Active |
 | `0x048` | [AHRS_ORIENT](#0x048-ahrs_orient) | IMU / AHRS module | Pi EFIS, Backup display, Round backup EFIS | 100 ms | 8 | ✅ Active |
 | `0x049` | [AHRS_ACCEL](#0x049-ahrs_accel) | IMU / AHRS module | Pi EFIS, Backup display, Round backup EFIS | 100 ms | 8 | ✅ Active |
 | `0x051` | [EMS_OIL](#0x051-ems_oil) | EMS module | — | — | 8 | ⚪ Planned |
@@ -67,16 +70,31 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 | `0x462` | [SPEEDS_REQUEST](#0x462-speeds_request) | Pi EFIS | Backup display | 5 s | 8 | ✅ Active |
 | `0x466` | [SPEEDS_LIMITS_BACKUP](#0x466-speeds_limits_backup) | Backup display | Pi EFIS | — | 8 | ✅ Active |
 | `0x467` | [SPEEDS_VSPEEDS_BACKUP](#0x467-speeds_vspeeds_backup) | Backup display | Pi EFIS | — | 8 | ✅ Active |
-| `0x46A` | [SETTINGS_SUMMARY_EFIS](#0x46a-settings_summary_efis) | Pi EFIS | Round backup EFIS | 1 s | 8 | ✅ Active |
-| `0x46B` | [SETTINGS_SUMMARY_ROUND](#0x46b-settings_summary_round) | Round backup EFIS | Pi EFIS | 1 s | 8 | ✅ Active |
-| `0x46E` | [SETTINGS_DATA_EFIS](#0x46e-settings_data_efis) | Pi EFIS | Round backup EFIS | — | 8 | ✅ Active |
-| `0x46F` | [SETTINGS_DATA_ROUND](#0x46f-settings_data_round) | Round backup EFIS | Pi EFIS | — | 8 | ✅ Active |
-| `0x472` | [SETTINGS_REQUEST_EFIS](#0x472-settings_request_efis) | Pi EFIS | Round backup EFIS | — | 8 | ✅ Active |
-| `0x473` | [SETTINGS_REQUEST_ROUND](#0x473-settings_request_round) | Round backup EFIS | Pi EFIS | — | 8 | ✅ Active |
-| `0x476` | [LIVE_EFIS](#0x476-live_efis) | Pi EFIS | Round backup EFIS | — | 8 | ✅ Active |
-| `0x477` | [LIVE_ROUND](#0x477-live_round) | Round backup EFIS | Pi EFIS | — | 8 | ✅ Active |
-| `0x47A` | [TIMES_EFIS](#0x47a-times_efis) | Pi EFIS | Round backup EFIS | 10 s | 8 | ✅ Active |
-| `0x47B` | [TIMES_ROUND](#0x47b-times_round) | Round backup EFIS | Pi EFIS | 10 s | 8 | ✅ Active |
+| `0x482` | [SETTINGS_SUMMARY_EFIS](#0x482-settings_summary_efis) | Pi EFIS | Round backup EFIS | 1 s | 8 | ✅ Active |
+| `0x483` | [SETTINGS_SUMMARY_ROUND](#0x483-settings_summary_round) | Round backup EFIS | Pi EFIS, Round backup EFIS | 1 s | 8 | ✅ Active |
+| `0x484` | [SETTINGS_SUMMARY_ROUND_2](#0x484-settings_summary_round_2) | Round backup EFIS | Pi EFIS, Round backup EFIS | — | 8 | ✅ Active |
+| `0x485` | [SETTINGS_SUMMARY_ROUND_3](#0x485-settings_summary_round_3) | Round backup EFIS | Pi EFIS, Round backup EFIS | — | 8 | ✅ Active |
+| `0x486` | [SETTINGS_SUMMARY_ROUND_4](#0x486-settings_summary_round_4) | Round backup EFIS | Pi EFIS, Round backup EFIS | — | 8 | ✅ Active |
+| `0x48A` | [SETTINGS_DATA_EFIS](#0x48a-settings_data_efis) | Pi EFIS | Round backup EFIS | — | 8 | ✅ Active |
+| `0x48B` | [SETTINGS_DATA_ROUND](#0x48b-settings_data_round) | Round backup EFIS | Pi EFIS, Round backup EFIS | — | 8 | ✅ Active |
+| `0x48C` | [SETTINGS_DATA_ROUND_2](#0x48c-settings_data_round_2) | Round backup EFIS | Pi EFIS, Round backup EFIS | — | 8 | ✅ Active |
+| `0x48D` | [SETTINGS_DATA_ROUND_3](#0x48d-settings_data_round_3) | Round backup EFIS | Pi EFIS, Round backup EFIS | — | 8 | ✅ Active |
+| `0x48E` | [SETTINGS_DATA_ROUND_4](#0x48e-settings_data_round_4) | Round backup EFIS | Pi EFIS, Round backup EFIS | — | 8 | ✅ Active |
+| `0x492` | [SETTINGS_REQUEST_EFIS](#0x492-settings_request_efis) | Pi EFIS | Round backup EFIS | — | 8 | ✅ Active |
+| `0x493` | [SETTINGS_REQUEST_ROUND](#0x493-settings_request_round) | Round backup EFIS | Pi EFIS, Round backup EFIS | — | 8 | ✅ Active |
+| `0x494` | [SETTINGS_REQUEST_ROUND_2](#0x494-settings_request_round_2) | Round backup EFIS | Pi EFIS, Round backup EFIS | — | 8 | ✅ Active |
+| `0x495` | [SETTINGS_REQUEST_ROUND_3](#0x495-settings_request_round_3) | Round backup EFIS | Pi EFIS, Round backup EFIS | — | 8 | ✅ Active |
+| `0x496` | [SETTINGS_REQUEST_ROUND_4](#0x496-settings_request_round_4) | Round backup EFIS | Pi EFIS, Round backup EFIS | — | 8 | ✅ Active |
+| `0x49A` | [LIVE_EFIS](#0x49a-live_efis) | Pi EFIS | Round backup EFIS | — | 8 | ✅ Active |
+| `0x49B` | [LIVE_ROUND](#0x49b-live_round) | Round backup EFIS | Pi EFIS, Round backup EFIS | — | 8 | ✅ Active |
+| `0x49C` | [LIVE_ROUND_2](#0x49c-live_round_2) | Round backup EFIS | Pi EFIS, Round backup EFIS | — | 8 | ✅ Active |
+| `0x49D` | [LIVE_ROUND_3](#0x49d-live_round_3) | Round backup EFIS | Pi EFIS, Round backup EFIS | — | 8 | ✅ Active |
+| `0x49E` | [LIVE_ROUND_4](#0x49e-live_round_4) | Round backup EFIS | Pi EFIS, Round backup EFIS | — | 8 | ✅ Active |
+| `0x4A2` | [TIMES_EFIS](#0x4a2-times_efis) | Pi EFIS | Round backup EFIS | 10 s | 8 | ✅ Active |
+| `0x4A3` | [TIMES_ROUND](#0x4a3-times_round) | Round backup EFIS | Pi EFIS, Round backup EFIS | 10 s | 8 | ✅ Active |
+| `0x4A4` | [TIMES_ROUND_2](#0x4a4-times_round_2) | Round backup EFIS | Pi EFIS, Round backup EFIS | — | 8 | ✅ Active |
+| `0x4A5` | [TIMES_ROUND_3](#0x4a5-times_round_3) | Round backup EFIS | Pi EFIS, Round backup EFIS | — | 8 | ✅ Active |
+| `0x4A6` | [TIMES_ROUND_4](#0x4a6-times_round_4) | Round backup EFIS | Pi EFIS, Round backup EFIS | — | 8 | ✅ Active |
 | `0x700` | [EFIS_HEARTBEAT](#0x700-efis_heartbeat) | Pi EFIS | Backup display, Round backup EFIS | 1 s | 8 | ✅ Active |
 | `0x701` | [IMU_HEARTBEAT](#0x701-imu_heartbeat) | IMU / AHRS module | Pi EFIS, Backup display, Round backup EFIS | 1 s | 8 | ✅ Active |
 | `0x702` | [AIR_HEARTBEAT](#0x702-air_heartbeat) | AIR module | Pi EFIS, Backup display, Round backup EFIS | 1 s | 8 | ✅ Active |
@@ -129,7 +147,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 | 0 | `command` | uint8 |  | 1 = one part of a calibration, 2 = save the twelve parts in a slot and use it, 3 = choose which slot to use, 4 = keep sending extra data |
 | 1 | `index` | uint8 |  | Command 1: which part, 0 to 11. Command 2: slot 1 or 2. Command 3: 0 = none, 1 = slot 1, 2 = slot 2. Command 4: bit 0 = compass (0x86, 0x87, 0x88), bit 1 = motion (0x84, 0x85) |
 | 2-3 | `key` | uint16 |  | Command 2: CRC-16 (0xA001, from 0xFFFF) of the twelve parts, 48 bytes. Commands 3 and 4: 0xCA1B |
-| 4-7 | `part` | bytes |  | Command 1: the part |
+| 4-7 | `part` | bytes |  | Command 1: the part. Command 4: byte 4 is 1 while the compass page is open there (BackupEFIS 1.0.152), else 0 |
 
 **Byte layout**
 
@@ -141,6 +159,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 
 - Parts 0 to 9 are numbers (float32): the centre X, Y, Z (uT), the matrix xx, yy, zz, xy, xz, yz, and the field strength (uT); calibrated = matrix x (reading - centre). Part 10 is when it was made: year - 2000, month, day, hour (UTC, one byte each, all 0 if not known). Part 11 is the fit in 0.1 % (1 to 254), then three zeros.
 - The IMU answers commands 2 and 3 with 0x88. It refuses them above 30 kt airspeed (0x28) or ground speed (0x64), and refuses to save in the slot that is in use: a new calibration goes in the other one. Without any speed it allows them.
+- One round display at a time: one that opens its compass page while it hears another's (command 4, byte 4) waits until that is closed. All use this one ID, so two must not send a calibration together. The IMU does not read byte 4.
 - Command 4 is sent once a second for as long as the data is wanted. A group stops 3 s after it was last asked for. The IMU starts with none and never stores this. IMU_AHRS 1.0.25 onward (1.0.24-RAW took ten numbers, commands 1 to 3 with other meanings, and sent the extra data all the time). Sensors/Libraries/CompassStore.
 
 ### 0x028 AIR_DATA
@@ -159,7 +178,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 | Bytes | Field | Type | Unit | Description | Invalid marker |
 |:-----:|-------|------|------|-------------|-------------|
 | 0-1 | `airspeed` | int16 | kt | Indicated airspeed from the pitot sensor | `0x7FFF` |
-| 2-5 | `altitude` | int32 | ft | Altitude using the QNH block 0x2C to 0x2F. Invalid while the AIR module is in its 2 s start-up listen window | `0x7FFFFFFF` |
+| 2-5 | `altitude` | int32 | ft | Altitude using the QNH block 0x2C to 0x33. Invalid while the AIR module is in its 2 s start-up listen window | `0x7FFFFFFF` |
 | 6-7 | `vertical_speed` | int16 | ft/min | Climb rate from the static pressure, positive = climbing. A steady value: smoothed over about 3 s and held until it moves 30 ft/min, in steps of 10 (0 at rest) | `0x7FFF` |
 
 **Byte layout**
@@ -310,7 +329,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 
 **Notes**
 
-- Part of the QNH block 0x2C to 0x2F. See 0x2E for the rules.
+- Part of the QNH block 0x2C to 0x33. See 0x2E for the rules.
 
 ### 0x02D QNH_BACKUP
 
@@ -338,7 +357,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 
 **Notes**
 
-- Part of the QNH block 0x2C to 0x2F. See 0x2E for the rules.
+- Part of the QNH block 0x2C to 0x33. See 0x2E for the rules.
 
 **Code**
 
@@ -371,7 +390,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 
 **Notes**
 
-- QNH block 0x2C to 0x2F (decided 2026-10-20, see EFIS/docs/QNH_PLAN.md). Any device with a QNH control may set the QNH and every device holds the value. One device sends on one ID only (0x2E EFIS, 0x2D backup display, 0x2C and 0x2F spare); two devices never send the same ID. The payload is the same on all four IDs. Receivers use one hardware filter: ID 0x2C, mask 0x7FC.
+- QNH block 0x2C to 0x33 (decided 2026-10-20, see EFIS/docs/QNH_PLAN.md). Any device with a QNH control may set the QNH and every device holds the value. One device sends on one ID only (0x2E EFIS, 0x2D backup display, 0x2F to 0x32 round displays 1 to 4, 0x2C spare); two devices never send the same ID. The payload is the same on all of them. Receivers take 0x2C to 0x33; the AIR module's hardware filter is ID 0x20, mask 0x7E0.
 - Rules. (1) Change: a person changes the QNH on a device, which sends the new value at once on its own ID, every change, at most one frame per 20 ms. (2) Hear: a device adopts a valid frame from any ID in the block; the last frame heard wins and CAN arbitration is the only arbiter. (3) Speak on silence: a device that holds a set value and has heard no QNH frame for 1000 ms +/- 20 ms (drawn once per silent period) sends its value. (4) Never invent: a device sends only a value a person entered or one it adopted; the 29.92 a device starts with ("not set") is never sent, unless a person goes to it and leaves it at 29.92, which enters it. (5) Silence is not a fault. (6) The AIR module reports the QNH it is using in 0x2B bytes 5-7, and a display flags a mismatch if its set value differs from that for more than 2 s.
 - Receiver checks: inHg x 400 must be 11200 to 12400 (28.00 to 31.00 inHg), and the hPa field must agree with the inHg field to within 1 hPa. A frame that fails is ignored.
 - Power-up: a device listens for 2 s and adopts any valid frame. If it hears none it uses 29.92 flagged "not set". Nothing is stored in non-volatile memory.
@@ -384,12 +403,12 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 
 ### 0x02F QNH_ROUND_EFIS
 
-**Altimeter setting from the round backup EFIS**
+**Altimeter setting from round display 1**
 
 | | |
 |---|---|
 | Sent by | Round backup EFIS |
-| Received by | AIR module, Pi EFIS, Backup display |
+| Received by | AIR module, Pi EFIS, Backup display, Round backup EFIS |
 | Rate | Same rules as 0x2E |
 | Data length | 8 bytes |
 | Status | ✅ Active |
@@ -408,35 +427,93 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 
 **Notes**
 
-- Part of the QNH block 0x2C to 0x2F. See 0x2E for the rules.
-- Sent by the round backup EFIS (BackupEFIS 1.0.82 onward, Qnh.ino) from its own CAN controller. A copy built with SIMULATE sends nothing; one built with SERIAL_CAN_BRIDGE sends through ESP32-S3_EFIS/can_bridge.sh instead.
+- Part of the QNH block 0x2C to 0x33. See 0x2E for the rules.
+- Sent by a round display with DISPLAY NUMBER 1, as it comes (BackupEFIS 1.0.82 onward, Qnh.ino) from its own CAN controller. A copy built with SIMULATE sends nothing; one built with SERIAL_CAN_BRIDGE sends through ESP32-S3_EFIS/can_bridge.sh instead.
 
-### 0x032 EMS_RPM
+### 0x030 QNH_ROUND_2
 
-**Engine RPM**
+**Altimeter setting from round display 2**
 
 | | |
 |---|---|
-| Sent by | EMS module |
-| Received by | — |
-| Rate | — |
+| Sent by | Round backup EFIS |
+| Received by | AIR module, Pi EFIS, Backup display, Round backup EFIS |
+| Rate | Same rules as 0x2E |
 | Data length | 8 bytes |
-| Status | ⚪ Planned |
+| Status | ✅ Active |
 
 | Bytes | Field | Type | Unit | Description |
 |:-----:|-------|------|------|-------------|
-| 0-1 | `rpm` | uint16 | rpm |  |
-| 2-7 | `unused` | uint8 |  |  |
+| 0-1 | `qnh_hpa` | int16 | hPa | Informational |
+| 2-3 | `qnh_inhg` | int16 | inHg (raw × 0.0025) | inHg x 400 |
+| 4-7 | `reserved` | uint8 |  | Always 0 |
 
 **Byte layout**
 
 | Byte | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
 |------|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
-| Field | `rpm` (1/2) | `rpm` (2/2) | `unused` (1/6) | `unused` (2/6) | `unused` (3/6) | `unused` (4/6) | `unused` (5/6) | `unused` (6/6) |
+| Field | `qnh_hpa` (1/2) | `qnh_hpa` (2/2) | `qnh_inhg` (1/2) | `qnh_inhg` (2/2) | `reserved` (1/4) | `reserved` (2/4) | `reserved` (3/4) | `reserved` (4/4) |
 
 **Notes**
 
-- From the old Can Docs.md. No C++ firmware or EFIS handler exists yet.
+- Part of the QNH block 0x2C to 0x33. See 0x2E for the rules.
+
+### 0x031 QNH_ROUND_3
+
+**Altimeter setting from round display 3**
+
+| | |
+|---|---|
+| Sent by | Round backup EFIS |
+| Received by | AIR module, Pi EFIS, Backup display, Round backup EFIS |
+| Rate | Same rules as 0x2E |
+| Data length | 8 bytes |
+| Status | ✅ Active |
+
+| Bytes | Field | Type | Unit | Description |
+|:-----:|-------|------|------|-------------|
+| 0-1 | `qnh_hpa` | int16 | hPa | Informational |
+| 2-3 | `qnh_inhg` | int16 | inHg (raw × 0.0025) | inHg x 400 |
+| 4-7 | `reserved` | uint8 |  | Always 0 |
+
+**Byte layout**
+
+| Byte | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+|------|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| Field | `qnh_hpa` (1/2) | `qnh_hpa` (2/2) | `qnh_inhg` (1/2) | `qnh_inhg` (2/2) | `reserved` (1/4) | `reserved` (2/4) | `reserved` (3/4) | `reserved` (4/4) |
+
+**Notes**
+
+- Part of the QNH block 0x2C to 0x33. See 0x2E for the rules.
+
+### 0x032 QNH_ROUND_4
+
+**Altimeter setting from round display 4**
+
+| | |
+|---|---|
+| Sent by | Round backup EFIS |
+| Received by | AIR module, Pi EFIS, Backup display, Round backup EFIS |
+| Rate | Same rules as 0x2E |
+| Data length | 8 bytes |
+| Status | ✅ Active |
+
+| Bytes | Field | Type | Unit | Description |
+|:-----:|-------|------|------|-------------|
+| 0-1 | `qnh_hpa` | int16 | hPa | Informational |
+| 2-3 | `qnh_inhg` | int16 | inHg (raw × 0.0025) | inHg x 400 |
+| 4-7 | `reserved` | uint8 |  | Always 0 |
+
+**Byte layout**
+
+| Byte | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+|------|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| Field | `qnh_hpa` (1/2) | `qnh_hpa` (2/2) | `qnh_inhg` (1/2) | `qnh_inhg` (2/2) | `reserved` (1/4) | `reserved` (2/4) | `reserved` (3/4) | `reserved` (4/4) |
+
+**Notes**
+
+- Part of the QNH block 0x2C to 0x33. See 0x2E for the rules.
+- 0x32 was planned for an engine monitor's RPM (EMS_RPM), which was never built.
 
 ### 0x048 AHRS_ORIENT
 
@@ -1001,7 +1078,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 
 **Notes**
 
-- Speeds block 0x460 to 0x467: the older way, now for the backup display only, which follows and never changes them. The EFIS and the round display share them on 0x468 to 0x473, and either can change them. Every speed is indicated knots, 1 to 255. The EFIS sends 0x460 and 0x461 together.
+- Speeds block 0x460 to 0x467: the older way, now for the backup display only, which follows and never changes them. The EFIS and the round display share them on 0x480 to 0x497, and either can change them. Every speed is indicated knots, 1 to 255. The EFIS sends 0x460 and 0x461 together.
 - Rules. (1) Send: the EFIS sends both at once when a speed changes and then every 10 s. (2) Keep: a display that receives a sensible set different from its saved copy uses it at once and saves it in its flash; a set equal to its copy writes nothing. (3) Check: a receiver ignores a set that fails the EFIS's checks (every speed 1 to 255; vso <= vs1 < vno < vne; vso < vfe <= vne). (4) Never invent: the EFIS sends only speeds a person saved or that it took back from the bus (0x462); its built-in defaults are never sent, so they cannot overwrite the displays' copies. (5) A display starts with its saved copy, or its built-in defaults if it has never received one.
 
 **Code**
@@ -1128,7 +1205,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 
 - Same layout as 0x461. The backup display keeps the speeds but does not show them yet.
 
-### 0x46A SETTINGS_SUMMARY_EFIS
+### 0x482 SETTINGS_SUMMARY_EFIS
 
 **The Pi EFIS's copy of the shared settings, in short**
 
@@ -1156,22 +1233,22 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 
 **Notes**
 
-- The aircraft settings that every display shares, 0x468 to 0x473: four IDs for each kind of message, one per device (+1 backup display, +2 Pi EFIS, +3 round display), so two never send the same ID. Any display can change a group, on the ground (the Pi also changes the clock in the air). EFIS/settings_share.py and BackupEFIS SettingsShare.h hold the same rules.
-- Rules. (1) A version above its base was changed there since the displays last agreed. (2) Same checksum: in step, both take the higher version as version and base. (3) No copy, or not changed here and the other's is newer and made from this one: ask for it (0x470 block) and use it. (4) Changed on both: nothing is overwritten, both say they differ, and the pilot chooses; the copy chosen gets a new version, and for 10 s its summary says which copy it replaces. (5) Built-in values are never sent.
+- The aircraft settings that every display shares, 0x480 to 0x497: eight IDs for each kind of message, one per device (see Device numbers), so two never send the same ID. Any display can change a group, on the ground (the Pi also changes the clock in the air). EFIS/settings_share.py and BackupEFIS SettingsShare.h hold the same rules.
+- Rules. (1) A version above its base was changed there since the displays last agreed. (2) Same checksum: in step, both take the higher version as version and base. (3) No copy, or not changed here and the other's is newer and made from this one: ask for it (0x490 block) and use it. (4) Changed on both: nothing is overwritten, both say they differ, and the pilot chooses (with several, one at a time); the copy chosen gets a new version, and for 10 s its summary says which copy it replaces. (5) Built-in values are never sent.
 
 **Code**
 
 - Sender: speeds_can.py SpeedsShare (server 1.7.20, the engine speed settings 1.7.21, oil 1.7.22, cylinders 1.7.25, electrical 1.7.28, times, units, fuel and clock 1.7.29); BackupEFIS Speeds.ino (1.0.140, 1.0.144, 1.0.145, 1.0.148 to 1.0.150); checked on the bus 2026-12-24
 - Receiver: the same
 
-### 0x46B SETTINGS_SUMMARY_ROUND
+### 0x483 SETTINGS_SUMMARY_ROUND
 
-**The round display's copy of the shared settings, in short**
+**Round display 1's copy of the shared settings, in short**
 
 | | |
 |---|---|
 | Sent by | Round backup EFIS |
-| Received by | Pi EFIS |
+| Received by | Pi EFIS, Round backup EFIS |
 | Rate | 1 s (One group a second in turn, and at once on a change) |
 | Data length | 8 bytes |
 | Status | ✅ Active |
@@ -1192,9 +1269,99 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 
 **Notes**
 
-- The rules of 0x46A.
+- The rules of 0x482.
 
-### 0x46E SETTINGS_DATA_EFIS
+### 0x484 SETTINGS_SUMMARY_ROUND_2
+
+**Round display 2's copy of the shared settings, in short**
+
+| | |
+|---|---|
+| Sent by | Round backup EFIS |
+| Received by | Pi EFIS, Round backup EFIS |
+| Rate | As 0x483 |
+| Data length | 8 bytes |
+| Status | ✅ Active |
+
+| Bytes | Field | Type | Unit | Description |
+|:-----:|-------|------|------|-------------|
+| 0 | `group` | uint8 |  | 1 the engine speed settings, 2 oil pressure, 3 the cylinders, 4 the volts, amps and manifold pressure, 5 the times, 6 the airspeed limits, 7 the V-speeds, 8 the units, 9 the fuel, 10 the clock, 12 oil temperature, 13 and 14 the points of a custom oil pressure and oil temperature sender (SETTINGS.md 7.2) |
+| 1-2 | `version` | uint16 |  | One more at every change |
+| 3-4 | `base` | uint16 |  | The version last agreed with another display. With flag bit 2: the checksum of the copy that was not chosen |
+| 5-6 | `checksum` | uint16 |  | CRC-16 (CCITT, starting at 0xFFFF) of the group's bytes |
+| 7 | `flags` | uint8 |  | Bit 0 has a copy (0: only the built-in values), bit 1 differs from another display's, bit 2 just chosen by the pilot |
+
+**Byte layout**
+
+| Byte | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+|------|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| Field | `group` | `version` (1/2) | `version` (2/2) | `base` (1/2) | `base` (2/2) | `checksum` (1/2) | `checksum` (2/2) | `flags` |
+
+**Notes**
+
+- The rules of 0x482.
+
+### 0x485 SETTINGS_SUMMARY_ROUND_3
+
+**Round display 3's copy of the shared settings, in short**
+
+| | |
+|---|---|
+| Sent by | Round backup EFIS |
+| Received by | Pi EFIS, Round backup EFIS |
+| Rate | As 0x483 |
+| Data length | 8 bytes |
+| Status | ✅ Active |
+
+| Bytes | Field | Type | Unit | Description |
+|:-----:|-------|------|------|-------------|
+| 0 | `group` | uint8 |  | 1 the engine speed settings, 2 oil pressure, 3 the cylinders, 4 the volts, amps and manifold pressure, 5 the times, 6 the airspeed limits, 7 the V-speeds, 8 the units, 9 the fuel, 10 the clock, 12 oil temperature, 13 and 14 the points of a custom oil pressure and oil temperature sender (SETTINGS.md 7.2) |
+| 1-2 | `version` | uint16 |  | One more at every change |
+| 3-4 | `base` | uint16 |  | The version last agreed with another display. With flag bit 2: the checksum of the copy that was not chosen |
+| 5-6 | `checksum` | uint16 |  | CRC-16 (CCITT, starting at 0xFFFF) of the group's bytes |
+| 7 | `flags` | uint8 |  | Bit 0 has a copy (0: only the built-in values), bit 1 differs from another display's, bit 2 just chosen by the pilot |
+
+**Byte layout**
+
+| Byte | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+|------|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| Field | `group` | `version` (1/2) | `version` (2/2) | `base` (1/2) | `base` (2/2) | `checksum` (1/2) | `checksum` (2/2) | `flags` |
+
+**Notes**
+
+- The rules of 0x482.
+
+### 0x486 SETTINGS_SUMMARY_ROUND_4
+
+**Round display 4's copy of the shared settings, in short**
+
+| | |
+|---|---|
+| Sent by | Round backup EFIS |
+| Received by | Pi EFIS, Round backup EFIS |
+| Rate | As 0x483 |
+| Data length | 8 bytes |
+| Status | ✅ Active |
+
+| Bytes | Field | Type | Unit | Description |
+|:-----:|-------|------|------|-------------|
+| 0 | `group` | uint8 |  | 1 the engine speed settings, 2 oil pressure, 3 the cylinders, 4 the volts, amps and manifold pressure, 5 the times, 6 the airspeed limits, 7 the V-speeds, 8 the units, 9 the fuel, 10 the clock, 12 oil temperature, 13 and 14 the points of a custom oil pressure and oil temperature sender (SETTINGS.md 7.2) |
+| 1-2 | `version` | uint16 |  | One more at every change |
+| 3-4 | `base` | uint16 |  | The version last agreed with another display. With flag bit 2: the checksum of the copy that was not chosen |
+| 5-6 | `checksum` | uint16 |  | CRC-16 (CCITT, starting at 0xFFFF) of the group's bytes |
+| 7 | `flags` | uint8 |  | Bit 0 has a copy (0: only the built-in values), bit 1 differs from another display's, bit 2 just chosen by the pilot |
+
+**Byte layout**
+
+| Byte | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+|------|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| Field | `group` | `version` (1/2) | `version` (2/2) | `base` (1/2) | `base` (2/2) | `checksum` (1/2) | `checksum` (2/2) | `flags` |
+
+**Notes**
+
+- The rules of 0x482.
+
+### 0x48A SETTINGS_DATA_EFIS
 
 **A group of shared settings from the Pi EFIS**
 
@@ -1202,7 +1369,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 |---|---|
 | Sent by | Pi EFIS |
 | Received by | Round backup EFIS |
-| Rate | Only when asked (0x473) |
+| Rate | Only when asked (0x493) |
 | Data length | 8 bytes |
 | Status | ✅ Active |
 
@@ -1225,22 +1392,22 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 - The oil groups: a pressure is an int16 in 0.01 bar and a temperature an int16 in 0.5 C, 0x7FFF for off. Group 2, oil pressure, 13 bytes: 0-1 low alarm, 2-3 low caution, 4-5 high caution, 6-7 high alarm, 8-9 and 10-11 the gauge's bottom and top, 12 the sender (0 VDO 2 bar, 1 VDO 5 bar, 2 VDO 10 bar, 3 custom). Checks: the limits that are on are 0.07 to 10.34 bar (1 to 150 psi) and each is above the one before, the gauge covers at least 1.37 bar (20 psi).
 - Group 3, the cylinders, 20 bytes (temperatures as above): 0-1 EGT high caution, 2-3 EGT high alarm, 4-5 CHT high caution, 6-7 CHT high alarm; 8 to 11 the RDAC thermocouple input of EGT 1 to 4 (1 to 8, 0 not fitted); 12 the CHT probes (0 one on each head, 1 one for each cylinder); 13 to 16 the input of CHT 1 to 4, or with one on each head of the left head, the right head and two that are not used; 17 the CHT probes' type (0 K, 1 J); 18 and 19 lean mode: an EGT has peaked when it has risen this much and then fallen this much, in 0.5 C (6 to 33). Checks: EGT limits -18 to 982 C (0 to 1800 F), CHT limits -18 to 315.5 C (0 to 600 F), each caution below its alarm, no input used twice.
 - Group 4, the volts, amps and manifold pressure, 22 bytes: 0 to 3 volts low alarm, low caution, high caution and high alarm in 0.1 V (80 to 180, 255 off); 4 the volts correction, added to what is measured (int8, 0.1 V, -10 to 10); 5 alternator not charging: a caution below this (0.1 V, 80 to 180, 255 off) with the RPM above byte 6, in 50 RPM (10 to 120); 7 to 10 amps low alarm, low caution, high caution and high alarm (int8, -50 to 50 A, -128 off); 11-12 the RDAC's current number at 0 amps (uint16, 1500 to 2600, 0 not set); 13-14 amps for each count of it (uint16, 0.01 mA, 100 to 10000, 0 not set); 15 the current sensor's direction (0 normal, 1 reversed); 16 and 17 manifold pressure high caution and high alarm in 0.5 inHg (20 to 140, 255 off); 18 and 19 its gauge's bottom and top in inHg (0 to 70); 20-21 its correction (int16, 0.01 inHg, -150 to 150). Checks: the limits that are on are in order, the alternator's volts are below the high ones, and the gauge covers at least 10 inHg.
-- Group 5, the times, 2 bytes: 0 the engine hours count from this RPM, in 50 RPM (0 to 40; without RPM from 5 psi of oil pressure); 1 the hours from one oil change to the next (5 to 100). The hours themselves are in 0x47A.
+- Group 5, the times, 2 bytes: 0 the engine hours count from this RPM, in 50 RPM (0 to 40; without RPM from 5 psi of oil pressure); 1 the hours from one oil change to the next (5 to 100). The hours themselves are in 0x4A2.
 - Group 8, the units the displays show, 3 bytes: 0 engine temperatures (0 C, 1 F), 1 oil pressure (0 psi, 1 bar), 2 manifold pressure (0 inHg, 1 hPa). What is kept and sent does not change with them.
 - Group 9, the fuel, 9 bytes: 0 the level sender's input on the RDAC (1 or 2, 0 none); 1-2 the tank in 0.1 US gallon (uint16, 10 to 1000); 3-4 and 5-6 the sender's number with the tank empty and full (uint16, 0 to 3887, 65535 not set, at least 100 apart); 7-8 the flow sender's pulses a US gallon in 10 (uint16, 100 to 10000, 0 none).
 - Group 10, the clock, 2 bytes: 0 local time less UTC in half hours, without daylight saving (int8, -24 to 28); 1 daylight saving (0 off, 1 on: another hour).
 - Group 12, oil temperature, 15 bytes: 0-1 high caution, 2-3 high alarm, 4-5 the caution below this with the RPM above byte 12 (too cold for take-off), 6-7 the caution below this once the engine has run for byte 13, 8-9 and 10-11 the gauge's bottom and top, 12 RPM in 50 (10 to 120), 13 minutes (1 to 60), 14 the sender (0 VDO 120 C, 1 VDO 150 C, 2 custom). Checks: -18 to 176.5 C (0 to 350 F), the caution below the alarm, the two cold limits below them, the gauge covers at least 27.5 C (50 F).
 - Groups 13 and 14, the five points of a custom oil pressure and oil temperature sender, 20 bytes: for each point the resistance in 0.1 ohm (uint16, 1 to 50000) and the pressure or temperature. In any order. Points that do not rise or fall all the way are sent and kept, but give no reading.
 
-### 0x46F SETTINGS_DATA_ROUND
+### 0x48B SETTINGS_DATA_ROUND
 
-**A group of shared settings from the round display**
+**A group of shared settings from round display 1**
 
 | | |
 |---|---|
 | Sent by | Round backup EFIS |
-| Received by | Pi EFIS |
-| Rate | Only when asked (0x472) |
+| Received by | Pi EFIS, Round backup EFIS |
+| Rate | Only when asked (0x492) |
 | Data length | 8 bytes |
 | Status | ✅ Active |
 
@@ -1258,9 +1425,93 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 
 **Notes**
 
-- The rules of 0x46E.
+- The rules of 0x48A.
 
-### 0x472 SETTINGS_REQUEST_EFIS
+### 0x48C SETTINGS_DATA_ROUND_2
+
+**A group of shared settings from round display 2**
+
+| | |
+|---|---|
+| Sent by | Round backup EFIS |
+| Received by | Pi EFIS, Round backup EFIS |
+| Rate | As 0x48B |
+| Data length | 8 bytes |
+| Status | ✅ Active |
+
+| Bytes | Field | Type | Unit | Description |
+|:-----:|-------|------|------|-------------|
+| 0 | `group` | uint8 |  |  |
+| 1 | `piece` | uint8 |  | 0 the header, then 1, 2 ... with 6 bytes of the group each |
+| 2-7 | `content` | bytes |  | Piece 0: version (uint16), length in bytes (uint8), checksum (uint16), layout (uint8, 1). Others: the group's bytes. Groups 6 and 7 as 0x460 and 0x461, without the reserved bytes |
+
+**Byte layout**
+
+| Byte | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+|------|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| Field | `group` | `piece` | `content` (1/6) | `content` (2/6) | `content` (3/6) | `content` (4/6) | `content` (5/6) | `content` (6/6) |
+
+**Notes**
+
+- The rules of 0x48A.
+
+### 0x48D SETTINGS_DATA_ROUND_3
+
+**A group of shared settings from round display 3**
+
+| | |
+|---|---|
+| Sent by | Round backup EFIS |
+| Received by | Pi EFIS, Round backup EFIS |
+| Rate | As 0x48B |
+| Data length | 8 bytes |
+| Status | ✅ Active |
+
+| Bytes | Field | Type | Unit | Description |
+|:-----:|-------|------|------|-------------|
+| 0 | `group` | uint8 |  |  |
+| 1 | `piece` | uint8 |  | 0 the header, then 1, 2 ... with 6 bytes of the group each |
+| 2-7 | `content` | bytes |  | Piece 0: version (uint16), length in bytes (uint8), checksum (uint16), layout (uint8, 1). Others: the group's bytes. Groups 6 and 7 as 0x460 and 0x461, without the reserved bytes |
+
+**Byte layout**
+
+| Byte | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+|------|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| Field | `group` | `piece` | `content` (1/6) | `content` (2/6) | `content` (3/6) | `content` (4/6) | `content` (5/6) | `content` (6/6) |
+
+**Notes**
+
+- The rules of 0x48A.
+
+### 0x48E SETTINGS_DATA_ROUND_4
+
+**A group of shared settings from round display 4**
+
+| | |
+|---|---|
+| Sent by | Round backup EFIS |
+| Received by | Pi EFIS, Round backup EFIS |
+| Rate | As 0x48B |
+| Data length | 8 bytes |
+| Status | ✅ Active |
+
+| Bytes | Field | Type | Unit | Description |
+|:-----:|-------|------|------|-------------|
+| 0 | `group` | uint8 |  |  |
+| 1 | `piece` | uint8 |  | 0 the header, then 1, 2 ... with 6 bytes of the group each |
+| 2-7 | `content` | bytes |  | Piece 0: version (uint16), length in bytes (uint8), checksum (uint16), layout (uint8, 1). Others: the group's bytes. Groups 6 and 7 as 0x460 and 0x461, without the reserved bytes |
+
+**Byte layout**
+
+| Byte | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+|------|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| Field | `group` | `piece` | `content` (1/6) | `content` (2/6) | `content` (3/6) | `content` (4/6) | `content` (5/6) | `content` (6/6) |
+
+**Notes**
+
+- The rules of 0x48A.
+
+### 0x492 SETTINGS_REQUEST_EFIS
 
 **The Pi EFIS asks a display for its shared settings**
 
@@ -1275,7 +1526,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 | Bytes | Field | Type | Unit | Description |
 |:-----:|-------|------|------|-------------|
 | 0-1 | `wanted` | uint16 |  | A bit for each group: bit 1 the engine speed settings, bit 2 oil pressure, bit 3 the cylinders, bit 4 the volts, amps and manifold pressure, bit 5 the times, bit 6 the airspeed limits, bit 7 the V-speeds, bit 8 the units, bit 9 the fuel, bit 10 the clock, bit 12 oil temperature, bits 13 and 14 the custom oil senders' points |
-| 2 | `device` | uint8 |  | Who is asked: 1 backup display, 2 Pi EFIS, 3 round display. Only it answers |
+| 2 | `device` | uint8 |  | Who is asked: 1 backup display, 2 Pi EFIS, 3 to 6 round displays 1 to 4. Only it answers |
 | 3-7 | `reserved` | uint8 |  | Always 0 |
 
 **Byte layout**
@@ -1286,16 +1537,16 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 
 **Notes**
 
-- Answered at once on the 0x46C block.
+- Answered at once on the 0x488 block.
 
-### 0x473 SETTINGS_REQUEST_ROUND
+### 0x493 SETTINGS_REQUEST_ROUND
 
-**The round display asks a display for its shared settings**
+**Round display 1 asks a display for its shared settings**
 
 | | |
 |---|---|
 | Sent by | Round backup EFIS |
-| Received by | Pi EFIS |
+| Received by | Pi EFIS, Round backup EFIS |
 | Rate | When its own are older or missing: up to 3 times, 0.5 s apart |
 | Data length | 8 bytes |
 | Status | ✅ Active |
@@ -1303,7 +1554,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 | Bytes | Field | Type | Unit | Description |
 |:-----:|-------|------|------|-------------|
 | 0-1 | `wanted` | uint16 |  | A bit for each group: bit 1 the engine speed settings, bit 2 oil pressure, bit 3 the cylinders, bit 4 the volts, amps and manifold pressure, bit 5 the times, bit 6 the airspeed limits, bit 7 the V-speeds, bit 8 the units, bit 9 the fuel, bit 10 the clock, bit 12 oil temperature, bits 13 and 14 the custom oil senders' points |
-| 2 | `device` | uint8 |  | Who is asked: 1 backup display, 2 Pi EFIS, 3 round display. Only it answers |
+| 2 | `device` | uint8 |  | Who is asked: 1 backup display, 2 Pi EFIS, 3 to 6 round displays 1 to 4. Only it answers |
 | 3-7 | `reserved` | uint8 |  | Always 0 |
 
 **Byte layout**
@@ -1314,9 +1565,93 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 
 **Notes**
 
-- Answered at once on the 0x46C block.
+- Answered at once on the 0x488 block.
 
-### 0x476 LIVE_EFIS
+### 0x494 SETTINGS_REQUEST_ROUND_2
+
+**Round display 2 asks a display for its shared settings**
+
+| | |
+|---|---|
+| Sent by | Round backup EFIS |
+| Received by | Pi EFIS, Round backup EFIS |
+| Rate | As 0x493 |
+| Data length | 8 bytes |
+| Status | ✅ Active |
+
+| Bytes | Field | Type | Unit | Description |
+|:-----:|-------|------|------|-------------|
+| 0-1 | `wanted` | uint16 |  | A bit for each group: bit 1 the engine speed settings, bit 2 oil pressure, bit 3 the cylinders, bit 4 the volts, amps and manifold pressure, bit 5 the times, bit 6 the airspeed limits, bit 7 the V-speeds, bit 8 the units, bit 9 the fuel, bit 10 the clock, bit 12 oil temperature, bits 13 and 14 the custom oil senders' points |
+| 2 | `device` | uint8 |  | Who is asked: 1 backup display, 2 Pi EFIS, 3 to 6 round displays 1 to 4. Only it answers |
+| 3-7 | `reserved` | uint8 |  | Always 0 |
+
+**Byte layout**
+
+| Byte | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+|------|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| Field | `wanted` (1/2) | `wanted` (2/2) | `device` | `reserved` (1/5) | `reserved` (2/5) | `reserved` (3/5) | `reserved` (4/5) | `reserved` (5/5) |
+
+**Notes**
+
+- Answered at once on the 0x488 block.
+
+### 0x495 SETTINGS_REQUEST_ROUND_3
+
+**Round display 3 asks a display for its shared settings**
+
+| | |
+|---|---|
+| Sent by | Round backup EFIS |
+| Received by | Pi EFIS, Round backup EFIS |
+| Rate | As 0x493 |
+| Data length | 8 bytes |
+| Status | ✅ Active |
+
+| Bytes | Field | Type | Unit | Description |
+|:-----:|-------|------|------|-------------|
+| 0-1 | `wanted` | uint16 |  | A bit for each group: bit 1 the engine speed settings, bit 2 oil pressure, bit 3 the cylinders, bit 4 the volts, amps and manifold pressure, bit 5 the times, bit 6 the airspeed limits, bit 7 the V-speeds, bit 8 the units, bit 9 the fuel, bit 10 the clock, bit 12 oil temperature, bits 13 and 14 the custom oil senders' points |
+| 2 | `device` | uint8 |  | Who is asked: 1 backup display, 2 Pi EFIS, 3 to 6 round displays 1 to 4. Only it answers |
+| 3-7 | `reserved` | uint8 |  | Always 0 |
+
+**Byte layout**
+
+| Byte | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+|------|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| Field | `wanted` (1/2) | `wanted` (2/2) | `device` | `reserved` (1/5) | `reserved` (2/5) | `reserved` (3/5) | `reserved` (4/5) | `reserved` (5/5) |
+
+**Notes**
+
+- Answered at once on the 0x488 block.
+
+### 0x496 SETTINGS_REQUEST_ROUND_4
+
+**Round display 4 asks a display for its shared settings**
+
+| | |
+|---|---|
+| Sent by | Round backup EFIS |
+| Received by | Pi EFIS, Round backup EFIS |
+| Rate | As 0x493 |
+| Data length | 8 bytes |
+| Status | ✅ Active |
+
+| Bytes | Field | Type | Unit | Description |
+|:-----:|-------|------|------|-------------|
+| 0-1 | `wanted` | uint16 |  | A bit for each group: bit 1 the engine speed settings, bit 2 oil pressure, bit 3 the cylinders, bit 4 the volts, amps and manifold pressure, bit 5 the times, bit 6 the airspeed limits, bit 7 the V-speeds, bit 8 the units, bit 9 the fuel, bit 10 the clock, bit 12 oil temperature, bits 13 and 14 the custom oil senders' points |
+| 2 | `device` | uint8 |  | Who is asked: 1 backup display, 2 Pi EFIS, 3 to 6 round displays 1 to 4. Only it answers |
+| 3-7 | `reserved` | uint8 |  | Always 0 |
+
+**Byte layout**
+
+| Byte | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+|------|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| Field | `wanted` (1/2) | `wanted` (2/2) | `device` | `reserved` (1/5) | `reserved` (2/5) | `reserved` (3/5) | `reserved` (4/5) | `reserved` (5/5) |
+
+**Notes**
+
+- Answered at once on the 0x488 block.
+
+### 0x49A LIVE_EFIS
 
 **The pitch offset, altitude bug and heading bug from the Pi EFIS**
 
@@ -1324,7 +1659,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 |---|---|
 | Sent by | Pi EFIS |
 | Received by | Round backup EFIS |
-| Rate | At once when one is changed (at most one a 20 ms), and after 1040 ms with no frame of 0x474 to 0x477 |
+| Rate | At once when one is changed (at most one a 20 ms), and after 1040 ms with no frame of 0x498 to 0x49F |
 | Data length | 8 bytes |
 | Status | ✅ Active |
 
@@ -1345,22 +1680,22 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 
 **Notes**
 
-- Changed on any display, in the air too. 0x474 to 0x477, one ID per device as 0x468. The last bug heard is used, but one without its changed bit cannot undo a change made here in the last 500 ms. A later pitch change number (up to 127 more) wins; with the same one the higher offset. A device that hears an older pitch offset, or a frame without one it has, answers. Nothing is sent in the first 2 s after a start unless a person changes it or it is an answer. A frame with any value out of range is ignored. EFIS/live_values.py and BackupEFIS LiveValues.h hold the same rules.
+- Changed on any display, in the air too. 0x498 to 0x49F, one ID per device as 0x480. The last bug heard is used, but one without its changed bit cannot undo a change made here in the last 500 ms. A later pitch change number (up to 127 more) wins; with the same one the higher offset. A device that hears an older pitch offset, or a frame without one it has, answers. Nothing is sent in the first 2 s after a start unless a person changes it or it is an answer. A frame with any value out of range is ignored. EFIS/live_values.py and BackupEFIS LiveValues.h hold the same rules.
 
 **Code**
 
 - Sender: live_values.py, aio_server.py service_live() (server 1.7.30); checked on the bus 2026-12-24
 - Receiver: BackupEFIS LiveValues.h (1.0.151)
 
-### 0x477 LIVE_ROUND
+### 0x49B LIVE_ROUND
 
-**The pitch offset, altitude bug and heading bug from the round display**
+**The pitch offset, altitude bug and heading bug from round display 1**
 
 | | |
 |---|---|
 | Sent by | Round backup EFIS |
-| Received by | Pi EFIS |
-| Rate | At once when one is changed (at most one a 20 ms), and after 1060 ms with no frame of 0x474 to 0x477 |
+| Received by | Pi EFIS, Round backup EFIS |
+| Rate | At once when one is changed (at most one a 20 ms), and after 1060 ms with no frame of 0x498 to 0x49F |
 | Data length | 8 bytes |
 | Status | ✅ Active |
 
@@ -1381,9 +1716,102 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 
 **Notes**
 
-- The rules of 0x476.
+- The rules of 0x49A.
 
-### 0x47A TIMES_EFIS
+### 0x49C LIVE_ROUND_2
+
+**The pitch offset, altitude bug and heading bug from round display 2**
+
+| | |
+|---|---|
+| Sent by | Round backup EFIS |
+| Received by | Pi EFIS, Round backup EFIS |
+| Rate | As 0x49B |
+| Data length | 8 bytes |
+| Status | ✅ Active |
+
+| Bytes | Field | Type | Unit | Description |
+|:-----:|-------|------|------|-------------|
+| 0 | `set` | uint8 |  | A bit for each that is set: 0 pitch offset, 1 altitude bug, 2 heading bug. The bytes of one that is not set are not used |
+| 1 | `changed` | uint8 |  | The same bits: a person has just changed it |
+| 2 | `pitch_offset` | int8 | deg (raw × 0.1) | The aircraft symbol moved up (+) or down, -5.0 to 5.0 in steps of 0.5 |
+| 3 | `pitch_change` | uint8 |  | The pitch offset's change number: one more each time a person changes it (255 is followed by 1) |
+| 4-5 | `altitude_bug` | int16 | ft | -1000 to 12500 |
+| 6-7 | `heading_bug` | int16 | deg | Magnetic, 0 to 359 |
+
+**Byte layout**
+
+| Byte | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+|------|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| Field | `set` | `changed` | `pitch_offset` | `pitch_change` | `altitude_bug` (1/2) | `altitude_bug` (2/2) | `heading_bug` (1/2) | `heading_bug` (2/2) |
+
+**Notes**
+
+- The rules of 0x49A.
+
+### 0x49D LIVE_ROUND_3
+
+**The pitch offset, altitude bug and heading bug from round display 3**
+
+| | |
+|---|---|
+| Sent by | Round backup EFIS |
+| Received by | Pi EFIS, Round backup EFIS |
+| Rate | As 0x49B |
+| Data length | 8 bytes |
+| Status | ✅ Active |
+
+| Bytes | Field | Type | Unit | Description |
+|:-----:|-------|------|------|-------------|
+| 0 | `set` | uint8 |  | A bit for each that is set: 0 pitch offset, 1 altitude bug, 2 heading bug. The bytes of one that is not set are not used |
+| 1 | `changed` | uint8 |  | The same bits: a person has just changed it |
+| 2 | `pitch_offset` | int8 | deg (raw × 0.1) | The aircraft symbol moved up (+) or down, -5.0 to 5.0 in steps of 0.5 |
+| 3 | `pitch_change` | uint8 |  | The pitch offset's change number: one more each time a person changes it (255 is followed by 1) |
+| 4-5 | `altitude_bug` | int16 | ft | -1000 to 12500 |
+| 6-7 | `heading_bug` | int16 | deg | Magnetic, 0 to 359 |
+
+**Byte layout**
+
+| Byte | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+|------|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| Field | `set` | `changed` | `pitch_offset` | `pitch_change` | `altitude_bug` (1/2) | `altitude_bug` (2/2) | `heading_bug` (1/2) | `heading_bug` (2/2) |
+
+**Notes**
+
+- The rules of 0x49A.
+
+### 0x49E LIVE_ROUND_4
+
+**The pitch offset, altitude bug and heading bug from round display 4**
+
+| | |
+|---|---|
+| Sent by | Round backup EFIS |
+| Received by | Pi EFIS, Round backup EFIS |
+| Rate | As 0x49B |
+| Data length | 8 bytes |
+| Status | ✅ Active |
+
+| Bytes | Field | Type | Unit | Description |
+|:-----:|-------|------|------|-------------|
+| 0 | `set` | uint8 |  | A bit for each that is set: 0 pitch offset, 1 altitude bug, 2 heading bug. The bytes of one that is not set are not used |
+| 1 | `changed` | uint8 |  | The same bits: a person has just changed it |
+| 2 | `pitch_offset` | int8 | deg (raw × 0.1) | The aircraft symbol moved up (+) or down, -5.0 to 5.0 in steps of 0.5 |
+| 3 | `pitch_change` | uint8 |  | The pitch offset's change number: one more each time a person changes it (255 is followed by 1) |
+| 4-5 | `altitude_bug` | int16 | ft | -1000 to 12500 |
+| 6-7 | `heading_bug` | int16 | deg | Magnetic, 0 to 359 |
+
+**Byte layout**
+
+| Byte | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+|------|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| Field | `set` | `changed` | `pitch_offset` | `pitch_change` | `altitude_bug` (1/2) | `altitude_bug` (2/2) | `heading_bug` (1/2) | `heading_bug` (2/2) |
+
+**Notes**
+
+- The rules of 0x49A.
+
+### 0x4A2 TIMES_EFIS
 
 **The engine hours, oil change and flight time from the Pi EFIS**
 
@@ -1410,21 +1838,21 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 
 **Notes**
 
-- Every display counts for itself, and takes the others' as follows (0x478 to 0x47B, one ID per device as 0x468). A later set number (up to 127 more) wins with all it says; with the same one the higher engine time and the later oil change win. The flight time is taken only in the first 25 s after a start, so a display that restarts in flight gets it back. EFIS/engine_times.py and BackupEFIS EngineTimes.h hold the same rules.
+- Every display counts for itself, and takes the others' as follows (0x4A0 to 0x4A7, one ID per device as 0x480). A later set number (up to 127 more) wins with all it says; with the same one the higher engine time and the later oil change win. The flight time is taken only in the first 25 s after a start, so a display that restarts in flight gets it back. EFIS/engine_times.py and BackupEFIS EngineTimes.h hold the same rules.
 
 **Code**
 
 - Sender: engine_times.py, aio_server.py share_speeds() (server 1.7.29); checked on the bus 2026-12-24
 - Receiver: BackupEFIS EngineTimes.h (1.0.150)
 
-### 0x47B TIMES_ROUND
+### 0x4A3 TIMES_ROUND
 
-**The engine hours, oil change and flight time from the round display**
+**The engine hours, oil change and flight time from round display 1**
 
 | | |
 |---|---|
 | Sent by | Round backup EFIS |
-| Received by | Pi EFIS |
+| Received by | Pi EFIS, Round backup EFIS |
 | Rate | 10 s (And at once when one of them is set; a flight time set back to 0 is said twice, 1 s apart) |
 | Data length | 8 bytes |
 | Status | ✅ Active |
@@ -1444,7 +1872,94 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 
 **Notes**
 
-- The rules of 0x47A.
+- The rules of 0x4A2.
+
+### 0x4A4 TIMES_ROUND_2
+
+**The engine hours, oil change and flight time from round display 2**
+
+| | |
+|---|---|
+| Sent by | Round backup EFIS |
+| Received by | Pi EFIS, Round backup EFIS |
+| Rate | As 0x4A3 |
+| Data length | 8 bytes |
+| Status | ✅ Active |
+
+| Bytes | Field | Type | Unit | Description |
+|:-----:|-------|------|------|-------------|
+| 0-2 | `engine_time` | uint24 | min | At most 6500 hours |
+| 3 | `set_number` | uint8 |  | One more each time a person types in the engine hours (255 is followed by 0) |
+| 4-5 | `oil_changed_at` | uint16 | h (raw × 0.1) | The engine hours at the last oil change |
+| 6-7 | `flight_time` | uint16 | s | The engine running since the power came on. 65535: just set back to 0 |
+
+**Byte layout**
+
+| Byte | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+|------|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| Field | `engine_time` (1/3) | `engine_time` (2/3) | `engine_time` (3/3) | `set_number` | `oil_changed_at` (1/2) | `oil_changed_at` (2/2) | `flight_time` (1/2) | `flight_time` (2/2) |
+
+**Notes**
+
+- The rules of 0x4A2.
+
+### 0x4A5 TIMES_ROUND_3
+
+**The engine hours, oil change and flight time from round display 3**
+
+| | |
+|---|---|
+| Sent by | Round backup EFIS |
+| Received by | Pi EFIS, Round backup EFIS |
+| Rate | As 0x4A3 |
+| Data length | 8 bytes |
+| Status | ✅ Active |
+
+| Bytes | Field | Type | Unit | Description |
+|:-----:|-------|------|------|-------------|
+| 0-2 | `engine_time` | uint24 | min | At most 6500 hours |
+| 3 | `set_number` | uint8 |  | One more each time a person types in the engine hours (255 is followed by 0) |
+| 4-5 | `oil_changed_at` | uint16 | h (raw × 0.1) | The engine hours at the last oil change |
+| 6-7 | `flight_time` | uint16 | s | The engine running since the power came on. 65535: just set back to 0 |
+
+**Byte layout**
+
+| Byte | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+|------|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| Field | `engine_time` (1/3) | `engine_time` (2/3) | `engine_time` (3/3) | `set_number` | `oil_changed_at` (1/2) | `oil_changed_at` (2/2) | `flight_time` (1/2) | `flight_time` (2/2) |
+
+**Notes**
+
+- The rules of 0x4A2.
+
+### 0x4A6 TIMES_ROUND_4
+
+**The engine hours, oil change and flight time from round display 4**
+
+| | |
+|---|---|
+| Sent by | Round backup EFIS |
+| Received by | Pi EFIS, Round backup EFIS |
+| Rate | As 0x4A3 |
+| Data length | 8 bytes |
+| Status | ✅ Active |
+
+| Bytes | Field | Type | Unit | Description |
+|:-----:|-------|------|------|-------------|
+| 0-2 | `engine_time` | uint24 | min | At most 6500 hours |
+| 3 | `set_number` | uint8 |  | One more each time a person types in the engine hours (255 is followed by 0) |
+| 4-5 | `oil_changed_at` | uint16 | h (raw × 0.1) | The engine hours at the last oil change |
+| 6-7 | `flight_time` | uint16 | s | The engine running since the power came on. 65535: just set back to 0 |
+
+**Byte layout**
+
+| Byte | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+|------|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| Field | `engine_time` (1/3) | `engine_time` (2/3) | `engine_time` (3/3) | `set_number` | `oil_changed_at` (1/2) | `oil_changed_at` (2/2) | `flight_time` (1/2) | `flight_time` (2/2) |
+
+**Notes**
+
+- The rules of 0x4A2.
 
 ### 0x700 EFIS_HEARTBEAT
 
@@ -1654,7 +2169,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 | GPS module | Position, speed, track, time | `Sensors/GPS_Module/GPS_Module.ino` |
 | Pi EFIS | Display computer (Raspberry Pi). Listens to everything, shares the QNH. | `EFIS/aio_server.py` |
 | Backup display | Feather RP2040 with a 20x4 LCD and rotary encoder; shows the flight, GPS and system pages from the bus alone and sets the QNH | `Sensors/Backup_Display/Backup_Display.ino` |
-| Round backup EFIS | ESP32-S3 with a round display (Qualia with a 2.1" one, Waveshare with a 2.8" one; GI 275 style attitude indicator); shows the flight and engine data from the bus, sets the QNH, and calibrates the IMU's compass | `ESP32-S3_EFIS/BackupEFIS/BackupEFIS.ino` |
+| Round backup EFIS | Up to four on the bus, each with its own DISPLAY NUMBER. ESP32-S3 with a round display (Qualia with a 2.1" one, Waveshare with a 2.8" one; GI 275 style attitude indicator); shows the flight and engine data from the bus, sets the QNH, and calibrates the IMU's compass | `ESP32-S3_EFIS/BackupEFIS/BackupEFIS.ino` |
 | Future panel | Spare sender for the QNH ID 0x2C | — |
 | CAN display feather | The old KS0108 display design, superseded by the backup display (kept for reference) | `Legacy/CAN_Display_v1/CAN_Feather/CAN_Feather.ino` |
 | EMS module | Engine monitor (planned). Only a legacy CircuitPython version exists. | — |

@@ -20,7 +20,9 @@ MGL splits an ID into a device address (upper 7 bits) and a message type (lower 
 | `0x02D` | QNH_BACKUP | 2 | 13 | ⚠️ Reserved: Host / EFIS address space, no current use |
 | `0x02E` | QNH | 2 | 14 | ⚠️ Reserved: Host / EFIS address space, no current use |
 | `0x02F` | QNH_ROUND_EFIS | 2 | 15 | ⚠️ Reserved: Host / EFIS address space, no current use |
-| `0x032` | EMS_RPM | 3 | 2 | ⚠️ Reserved: Host / EFIS address space, no current use |
+| `0x030` | QNH_ROUND_2 | 3 | 0 | ⚠️ Reserved: Host / EFIS address space, no current use |
+| `0x031` | QNH_ROUND_3 | 3 | 1 | ⚠️ Reserved: Host / EFIS address space, no current use |
+| `0x032` | QNH_ROUND_4 | 3 | 2 | ⚠️ Reserved: Host / EFIS address space, no current use |
 | `0x048` | AHRS_ORIENT | 4 | 8 | ⚠️ Reserved: Host / EFIS address space, no current use |
 | `0x049` | AHRS_ACCEL | 4 | 9 | ⚠️ Reserved: Host / EFIS address space, no current use |
 | `0x051` | EMS_OIL | 5 | 1 | ⚠️ Reserved: Host / EFIS address space, no current use |
@@ -43,16 +45,31 @@ MGL splits an ID into a device address (upper 7 bits) and a message type (lower 
 | `0x462` | SPEEDS_REQUEST | 70 | 2 | ✅ Not used by MGL |
 | `0x466` | SPEEDS_LIMITS_BACKUP | 70 | 6 | ✅ Not used by MGL |
 | `0x467` | SPEEDS_VSPEEDS_BACKUP | 70 | 7 | ✅ Not used by MGL |
-| `0x46A` | SETTINGS_SUMMARY_EFIS | 70 | 10 | ✅ Not used by MGL |
-| `0x46B` | SETTINGS_SUMMARY_ROUND | 70 | 11 | ✅ Not used by MGL |
-| `0x46E` | SETTINGS_DATA_EFIS | 70 | 14 | ✅ Not used by MGL |
-| `0x46F` | SETTINGS_DATA_ROUND | 70 | 15 | ✅ Not used by MGL |
-| `0x472` | SETTINGS_REQUEST_EFIS | 71 | 2 | ✅ Not used by MGL |
-| `0x473` | SETTINGS_REQUEST_ROUND | 71 | 3 | ✅ Not used by MGL |
-| `0x476` | LIVE_EFIS | 71 | 6 | ✅ Not used by MGL |
-| `0x477` | LIVE_ROUND | 71 | 7 | ✅ Not used by MGL |
-| `0x47A` | TIMES_EFIS | 71 | 10 | ✅ Not used by MGL |
-| `0x47B` | TIMES_ROUND | 71 | 11 | ✅ Not used by MGL |
+| `0x482` | SETTINGS_SUMMARY_EFIS | 72 | 2 | ✅ Not used by MGL |
+| `0x483` | SETTINGS_SUMMARY_ROUND | 72 | 3 | ✅ Not used by MGL |
+| `0x484` | SETTINGS_SUMMARY_ROUND_2 | 72 | 4 | ✅ Not used by MGL |
+| `0x485` | SETTINGS_SUMMARY_ROUND_3 | 72 | 5 | ✅ Not used by MGL |
+| `0x486` | SETTINGS_SUMMARY_ROUND_4 | 72 | 6 | ✅ Not used by MGL |
+| `0x48A` | SETTINGS_DATA_EFIS | 72 | 10 | ✅ Not used by MGL |
+| `0x48B` | SETTINGS_DATA_ROUND | 72 | 11 | ✅ Not used by MGL |
+| `0x48C` | SETTINGS_DATA_ROUND_2 | 72 | 12 | ✅ Not used by MGL |
+| `0x48D` | SETTINGS_DATA_ROUND_3 | 72 | 13 | ✅ Not used by MGL |
+| `0x48E` | SETTINGS_DATA_ROUND_4 | 72 | 14 | ✅ Not used by MGL |
+| `0x492` | SETTINGS_REQUEST_EFIS | 73 | 2 | ✅ Not used by MGL |
+| `0x493` | SETTINGS_REQUEST_ROUND | 73 | 3 | ✅ Not used by MGL |
+| `0x494` | SETTINGS_REQUEST_ROUND_2 | 73 | 4 | ✅ Not used by MGL |
+| `0x495` | SETTINGS_REQUEST_ROUND_3 | 73 | 5 | ✅ Not used by MGL |
+| `0x496` | SETTINGS_REQUEST_ROUND_4 | 73 | 6 | ✅ Not used by MGL |
+| `0x49A` | LIVE_EFIS | 73 | 10 | ✅ Not used by MGL |
+| `0x49B` | LIVE_ROUND | 73 | 11 | ✅ Not used by MGL |
+| `0x49C` | LIVE_ROUND_2 | 73 | 12 | ✅ Not used by MGL |
+| `0x49D` | LIVE_ROUND_3 | 73 | 13 | ✅ Not used by MGL |
+| `0x49E` | LIVE_ROUND_4 | 73 | 14 | ✅ Not used by MGL |
+| `0x4A2` | TIMES_EFIS | 74 | 2 | ✅ Not used by MGL |
+| `0x4A3` | TIMES_ROUND | 74 | 3 | ✅ Not used by MGL |
+| `0x4A4` | TIMES_ROUND_2 | 74 | 4 | ✅ Not used by MGL |
+| `0x4A5` | TIMES_ROUND_3 | 74 | 5 | ✅ Not used by MGL |
+| `0x4A6` | TIMES_ROUND_4 | 74 | 6 | ✅ Not used by MGL |
 | `0x700` | EFIS_HEARTBEAT | 112 | 0 | ✅ Not used by MGL |
 | `0x701` | IMU_HEARTBEAT | 112 | 1 | ✅ Not used by MGL |
 | `0x702` | AIR_HEARTBEAT | 112 | 2 | ✅ Not used by MGL |
@@ -61,7 +78,7 @@ MGL splits an ID into a device address (upper 7 bits) and a message type (lower 
 
 ## Findings
 
-- ⚠️ 28 PiAvionics messages (`0x023`, `0x024`, `0x028`, `0x029`, `0x02A`, `0x02B`, `0x02C`, `0x02D`, `0x02E`, `0x02F`, `0x032`, `0x048`, `0x049`, `0x051`, `0x052`, `0x053`, `0x063`, `0x064`, `0x065`, `0x066`, `0x081`, `0x082`, `0x083`, `0x084`, `0x085`, `0x086`, `0x087`, `0x088`) sit in MGL's reserved host address space (addresses 2 to 15). No current MGL device uses them, but MGL may in future.
+- ⚠️ 30 PiAvionics messages (`0x023`, `0x024`, `0x028`, `0x029`, `0x02A`, `0x02B`, `0x02C`, `0x02D`, `0x02E`, `0x02F`, `0x030`, `0x031`, `0x032`, `0x048`, `0x049`, `0x051`, `0x052`, `0x053`, `0x063`, `0x064`, `0x065`, `0x066`, `0x081`, `0x082`, `0x083`, `0x084`, `0x085`, `0x086`, `0x087`, `0x088`) sit in MGL's reserved host address space (addresses 2 to 15). No current MGL device uses them, but MGL may in future.
 - ✅ No PiAvionics message overlaps an MGL **device** block (RDAC, compass, AHRS and the rest).
 - ℹ️ Lower IDs win arbitration, so every PiAvionics data ID (0x23 to 0x88) outranks all MGL device data (0x100 and up). That is harmless at this bus load.
 
@@ -84,7 +101,7 @@ MGL splits an ID into a device address (upper 7 bits) and a message type (lower 
 | `0x440`–`0x45F` | 68–69 | External MGL autopilot |
 | `0x460`–`0x7FF` | 70–127 | **Free.** Not used by MGL |
 
-PiAvionics IDs currently in use: `0x023`, `0x024`, `0x028`, `0x029`, `0x02A`, `0x02B`, `0x02C`, `0x02D`, `0x02E`, `0x02F`, `0x032`, `0x048`, `0x049`, `0x051`, `0x052`, `0x053`, `0x063`, `0x064`, `0x065`, `0x066`, `0x081`, `0x082`, `0x083`, `0x084`, `0x085`, `0x086`, `0x087`, `0x088`, `0x460`, `0x461`, `0x462`, `0x466`, `0x467`, `0x46A`, `0x46B`, `0x46E`, `0x46F`, `0x472`, `0x473`, `0x476`, `0x477`, `0x47A`, `0x47B`, `0x700`, `0x701`, `0x702`, `0x703`, `0x704`.
+PiAvionics IDs currently in use: `0x023`, `0x024`, `0x028`, `0x029`, `0x02A`, `0x02B`, `0x02C`, `0x02D`, `0x02E`, `0x02F`, `0x030`, `0x031`, `0x032`, `0x048`, `0x049`, `0x051`, `0x052`, `0x053`, `0x063`, `0x064`, `0x065`, `0x066`, `0x081`, `0x082`, `0x083`, `0x084`, `0x085`, `0x086`, `0x087`, `0x088`, `0x460`, `0x461`, `0x462`, `0x466`, `0x467`, `0x482`, `0x483`, `0x484`, `0x485`, `0x486`, `0x48A`, `0x48B`, `0x48C`, `0x48D`, `0x48E`, `0x492`, `0x493`, `0x494`, `0x495`, `0x496`, `0x49A`, `0x49B`, `0x49C`, `0x49D`, `0x49E`, `0x4A2`, `0x4A3`, `0x4A4`, `0x4A5`, `0x4A6`, `0x700`, `0x701`, `0x702`, `0x703`, `0x704`.
 
 ## Estimated bus load
 

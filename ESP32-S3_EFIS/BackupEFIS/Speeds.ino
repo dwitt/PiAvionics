@@ -5,7 +5,7 @@
  * tape's colours) and the V-speeds (Vr, Vx, Vy, Vg: its tags), a byte each in
  * knots. They can be changed here (SpeedsPage.ino) or on the Pi EFIS's Menu, on
  * the ground, and every display follows: the rules are in SettingsShare.h, on
- * CAN 0x468 to 0x473. These are groups 6 and 7 (SETTINGS.md 7.2).
+ * CAN 0x480 to 0x497. These are groups 6 and 7 (SETTINGS.md 7.2).
  *
  *    - This display's copy is in the flash, with its version, so it has the
  *      speeds from start up with nothing else on the bus.
@@ -144,6 +144,16 @@ void speedsInUse(uint8_t group, uint8_t *b) {
 	}
 }
 
+// The displays that share the settings, by device number (SettingsShare.h)
+const char *deviceName(uint8_t device) {
+	const char *const names[] = { "", "BACKUP", "PI EFIS", "ROUND 1", "ROUND 2", "ROUND 3", "ROUND 4", "SPARE" };
+	return names[device & DEVICE_MASK];
+}
+// The button on the DO NOT MATCH pages
+void useTheirsText(char *text, size_t size, uint8_t device) {
+	snprintf(text, size, "USE %s'S", device == DEVICE_PI ? "THE PI" : deviceName(device));
+}
+
 // Changed on two displays while they were apart: the pilot must choose
 bool speedsDiffer(uint8_t group) {
 	return settingsShare.find(group)->differs;
@@ -196,11 +206,13 @@ void drawSpeedsNotice() {
 	if (noticeAt == 0 || millis() - noticeAt >= SPEEDS_NOTICE_MS || inFlight) {
 		return;
 	}
-	const int halfWidth = 146, top = 270, height = 60;
+	const int halfWidth = 164, top = 270, height = 60;
 	canvas->fillRoundRect(CENTRE_X - halfWidth, top, 2 * halfWidth, height, BUG_BOX_RADIUS, rgb565(OUTLINE_COLOUR));
 	drawChoiceBox(CENTRE_X - halfWidth, top, 2 * halfWidth, height, true, false);
 	textMidAt(&FreeSans12pt7b, CENTRE_X, top + 18, speedsName(noticeGroup), rgb565(LINE_COLOUR));
-	textMidAt(&FreeSans12pt7b, CENTRE_X, top + 42, noticeFrom == DEVICE_PI ? "UPDATED FROM PI EFIS" : "UPDATED", rgb565(LINE_COLOUR));
+	char text[32];
+	snprintf(text, sizeof(text), "UPDATED FROM %s", deviceName(noticeFrom));
+	textMidAt(&FreeSans12pt7b, CENTRE_X, top + 42, text, rgb565(LINE_COLOUR));
 }
 
 //----------------------------------------------------------------------------

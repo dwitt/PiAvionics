@@ -4,8 +4,9 @@
  * The QNH (altimeter setting), shared with the other devices on the CAN bus
  * as EFIS/docs/QNH_PLAN.md describes, ported from the Backup_Display:
  *
- *    - This display sends on 0x2F (QNH_ID_SEND) and adopts a valid frame from
- *      any ID in 0x2C to 0x2F (but not its own, which the bus can echo back).
+ *    - This display sends on 0x2C + its device number (qnhIdSend: 0x2F to 0x32
+ *      for round displays 1 to 4) and adopts a valid frame from any ID in 0x2C
+ *      to 0x33 (but not its own, which the bus can echo back).
  *      A frame is 2 bytes hPa then 2 bytes inHg x 400, little endian; a frame
  *      outside 28.00 to 31.00 inHg, or whose two fields disagree by more
  *      than 1 hPa, is ignored.
@@ -25,7 +26,7 @@
  *      the GPS altitude (groundQnhFromGps).
  *****************************************************************************/
 
-const uint16_t QNH_ID_SEND = 0x2F;					// this display's QNH ID (spare in Protocol/can_messages.yaml)
+static uint16_t qnhIdSend = ID_QNH_FIRST + DEVICE_ROUND;	// this display's QNH ID (setDisplayNumber(), ScreenPage.ino)
 const uint32_t QNH_LISTEN_MS = 2000;
 const uint32_t QNH_SILENCE_MS = 1000;
 const uint32_t QNH_SILENCE_JITTER_MS = 20;			// plus or minus, drawn once for each silent period
@@ -67,10 +68,10 @@ void qnhShow() {
 }
 
 /*****************************************************************************
- * A QNH frame (0x2C to 0x2F) has arrived (called by handleCanFrame)
+ * A QNH frame (0x2C to 0x33) has arrived (called by handleCanFrame)
  *****************************************************************************/
 void qnhHeard(uint16_t id, const uint8_t *b) {
-	if (id == QNH_ID_SEND) {
+	if (id == qnhIdSend) {
 		return;									// our own frame, echoed back
 	}
 	int hpa = int16At(b, 0), x4 = int16At(b, 2);
@@ -97,7 +98,7 @@ void qnhSend(uint32_t now) {
 	int16_t hpa = lroundf(qnhValue * INHG_X100_TO_HPA);
 	int16_t x4 = qnhValue * 4;
 	const uint8_t frame[8] = { (uint8_t)(hpa & 0xFF), (uint8_t)(hpa >> 8), (uint8_t)(x4 & 0xFF), (uint8_t)(x4 >> 8), 0, 0, 0, 0 };
-	canSend(QNH_ID_SEND, frame);
+	canSend(qnhIdSend, frame);
 	qnhPending = false;
 	qnhEverSent = true;
 	qnhLastSend = now;

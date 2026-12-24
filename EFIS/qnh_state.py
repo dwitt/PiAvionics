@@ -2,7 +2,7 @@
 
 No CAN and no websocket in here, so every rule can be tested alone. The server feeds it what it hears and does the sending.
 
-Rules (see Protocol/can_messages.yaml, ID block 0x2C to 0x2F):
+Rules (see Protocol/can_messages.yaml, ID block 0x2C to 0x33):
   1. Change: a person changes the QNH, the new value is sent at once (at most one frame per 20 ms).
   2. Hear: a valid frame from any ID in the block is adopted. The last frame heard wins.
   3. Speak on silence: a held, set value is sent after 1000 ms +/- 20 ms without a QNH frame.
@@ -14,14 +14,14 @@ Nothing is stored. After a restart the value comes from the bus, or is 29.92 fla
 
 import random
 
-VERSION = "1.0.2"
+VERSION = "1.0.3"
 
 QNH_MIN = 2800                 # inHg x 100 (28.00)
 QNH_MAX = 3100                 # inHg x 100 (31.00)
 QNH_DEFAULT = 2992             # inHg x 100, the value of "not set"
 INHG_TO_HPA = 1 / 2.95299875   # hPa per (inHg x 100)
-ID_FIRST = 0x2C                # the block of sender IDs
-ID_LAST = 0x2F
+ID_FIRST = 0x2C                # the block of sender IDs: 0x2C + device (settings_share.py)
+ID_LAST = 0x33
 LISTEN_S = 2.0                 # at start, wait this long for a frame before settling on 29.92 not set
 SILENCE_S = 1.0                # a set value is sent after this much silence...
 SILENCE_JITTER_S = 0.020       # ...plus or minus this, drawn once for each silent period

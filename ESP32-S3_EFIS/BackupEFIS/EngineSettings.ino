@@ -1543,12 +1543,13 @@ bool fieldSame(const uint8_t *a, const uint8_t *b, const SettingField &f) {
 void drawEngineDiffer(const SettingPage &page) {
 	uint16_t white = rgb565(LINE_COLOUR), grey = rgb565(TAPE_TEXT_COLOUR), amber = rgb565(CAUTION_COLOUR);
 	const ShareGroup *g = settingsShare.find(page.group);
-	bool pi = g->theirDevice == DEVICE_PI;
+	char useTheirs[24];
+	useTheirsText(useTheirs, sizeof(useTheirs), g->theirDevice);
 	drawPageBackground("");
 	textMidAt(&FreeSans12pt7b, CENTRE_X, 50, settingGroup(page.group)->name, white);
 	textMidAt(&FreeSansBold12pt7b, CENTRE_X, 74, "DO NOT MATCH", amber);
 	textMidAt(&FreeSans7pt7b, 278, 98, "THIS DISPLAY", grey);
-	textMidAt(&FreeSans7pt7b, 374, 98, pi ? "PI EFIS" : "THE OTHER", grey);
+	textMidAt(&FreeSans7pt7b, 374, 98, deviceName(g->theirDevice), grey);
 	int y = 116, count = 0, shown = 0, more = 0;
 	for (const SettingPage &p : PAGES) {
 		for (int i = 0; p.group == page.group && i < p.fieldCount; i++) count += isSetting(p.fields[i]);
@@ -1583,13 +1584,13 @@ void drawEngineDiffer(const SettingPage &page) {
 		snprintf(text, sizeof(text), "+%d MORE", more);
 		textMidAt(&FreeSans7pt7b, 430, y - 17, text, amber);
 	}
-	const char *const choices[] = { "USE THIS DISPLAY'S", pi ? "USE THE PI'S" : "USE THE OTHER'S", "BACK" };
+	const char *const choices[] = { "USE THIS DISPLAY'S", useTheirs, "BACK" };
 	for (int i = 0; i < 3; i++) {
 		int y = 304 + i * 36;
 		drawChoiceBox(CENTRE_X - 135, y - 17, 270, 34, i == engineDifferRow, i == engineDifferRow && engineDifferHeld);
 		textMidAt(&FreeSans12pt7b, CENTRE_X, y, choices[i], white);
 	}
-	textMidAt(&FreeSans7pt7b, CENTRE_X, 410, engineDifferHeld ? "LET GO TO USE IT ON BOTH" : engineDifferRow == 2 ? "PUSH" : "HOLD 1 S TO CHOOSE", grey);
+	textMidAt(&FreeSans7pt7b, CENTRE_X, 410, engineDifferHeld ? "LET GO TO USE IT ON ALL" : engineDifferRow == 2 ? "PUSH" : "HOLD 1 S TO CHOOSE", grey);
 }
 
 /*****************************************************************************

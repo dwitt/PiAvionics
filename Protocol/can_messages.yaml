@@ -22,7 +22,7 @@ schema_version: 1
 
 protocol:
   name: PiAvionics CAN
-  version: 0.4.6
+  version: 0.5.0
   last_reviewed: 2026-12-24
   bitrate: 250000
   identifier: Standard 11-bit
@@ -33,13 +33,19 @@ protocol:
   summary: >
     Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens,
     shares the QNH with the AIR module and the other displays, and sends its own heartbeat (0x700). The only
-    command to a module is the 0x24 from the round EFIS to the IMU: compass calibrations, and asking for its extra data; there is no
+    command to a module is the 0x24 from a round EFIS to the IMU: compass calibrations, and asking for its extra data; there is no
     general way to address a module yet (see ISSUES.md issue 9).
   notes:
     - >
       Lower IDs win bus arbitration. The PiAvionics data IDs (0x23 to 0x88) are lower
-      than every MGL device ID (0x200 and up). The speed settings (0x460 to 0x467) and the heartbeats (0x700 to 0x704)
-      are not: they are sent rarely and can wait.
+      than every MGL device ID (0x200 and up). The speeds (0x460 to 0x467), the shared settings (0x480 to 0x4A7)
+      and the heartbeats (0x700 to 0x704) are not: they are sent rarely and can wait.
+    - >
+      Device numbers (protocol 0.5.0). Everything the displays share has a block of eight IDs, one per display, so two
+      never send the same ID: first ID + device number. 0 spare, 1 backup display, 2 Pi EFIS, 3 to 6 round displays 1 to
+      4, 7 not used (its IDs are free). The QNH block (0x2C) has the same numbers. DISPLAY NUMBER on a round display's
+      SCREEN page (1 to 4) sets its number. A round display that hears a settings summary (0x480 block) with its own
+      number says SAME DISPLAY NO. Until 0.4.6 the blocks had four IDs each, 0x468 to 0x47B, now free again.
     - >
       Modules send each message on a timer (period_ms). Each interval varies by a flat +/- 20 ms about the period, drawn
       once per send (SendTimer library; AIR_Module 1.0.37, IMU_AHRS 1.0.17, GPS_Module 1.0.10, measured on the bus
@@ -88,7 +94,7 @@ nodes:
   round_efis:
     name: Round backup EFIS
     description: >-
-      ESP32-S3 with a round display (Qualia with a 2.1" one, Waveshare with a 2.8" one; GI 275 style attitude indicator);
+      Up to four on the bus, each with its own DISPLAY NUMBER. ESP32-S3 with a round display (Qualia with a 2.1" one, Waveshare with a 2.8" one; GI 275 style attitude indicator);
       shows the flight and engine data from the bus, sets the QNH, and calibrates the IMU's compass
     code: ESP32-S3_EFIS/BackupEFIS/BackupEFIS.ino
   panel:
@@ -136,7 +142,7 @@ messages:
       - {bytes: "0", name: command, type: uint8, desc: "1 = one part of a calibration, 2 = save the twelve parts in a slot and use it, 3 = choose which slot to use, 4 = keep sending extra data"}
       - {bytes: "1", name: index, type: uint8, desc: "Command 1: which part, 0 to 11. Command 2: slot 1 or 2. Command 3: 0 = none, 1 = slot 1, 2 = slot 2. Command 4: bit 0 = compass (0x86, 0x87, 0x88), bit 1 = motion (0x84, 0x85)"}
       - {bytes: "2-3", name: key, type: uint16, desc: "Command 2: CRC-16 (0xA001, from 0xFFFF) of the twelve parts, 48 bytes. Commands 3 and 4: 0xCA1B"}
-      - {bytes: "4-7", name: part, type: bytes, desc: "Command 1: the part"}
+      - {bytes: "4-7", name: part, type: bytes, desc: "Command 1: the part. Command 4: byte 4 is 1 while the compass page is open there (BackupEFIS 1.0.152), else 0"}
     notes:
       - >
         Parts 0 to 9 are numbers (float32): the centre X, Y, Z (uT), the matrix xx, yy, zz, xy, xz, yz, and the field
@@ -145,6 +151,9 @@ messages:
       - >
         The IMU answers commands 2 and 3 with 0x88. It refuses them above 30 kt airspeed (0x28) or ground speed (0x64), and
         refuses to save in the slot that is in use: a new calibration goes in the other one. Without any speed it allows them.
+      - >
+        One round display at a time: one that opens its compass page while it hears another's (command 4, byte 4) waits
+        until that is closed. All use this one ID, so two must not send a calibration together. The IMU does not read byte 4.
       - >
         Command 4 is sent once a second for as long as the data is wanted. A group stops 3 s after it was last asked for.
         The IMU starts with none and never stores this. IMU_AHRS 1.0.25 onward (1.0.24-RAW took ten numbers, commands 1 to
@@ -161,7 +170,7 @@ messages:
     status: active
     fields:
       - {bytes: "0-1", name: airspeed,       type: int16, unit: kt,     invalid: 0x7FFF,     desc: Indicated airspeed from the pitot sensor}
-      - {bytes: "2-5", name: altitude,       type: int32, unit: ft,     invalid: 0x7FFFFFFF, desc: Altitude using the QNH block 0x2C to 0x2F. Invalid while the AIR module is in its 2 s start-up listen window}
+      - {bytes: "2-5", name: altitude,       type: int32, unit: ft,     invalid: 0x7FFFFFFF, desc: Altitude using the QNH block 0x2C to 0x33. Invalid while the AIR module is in its 2 s start-up listen window}
       - {bytes: "6-7", name: vertical_speed, type: int16, unit: ft/min, invalid: 0x7FFF,     desc: "Climb rate from the static pressure, positive = climbing. A steady value: smoothed over about 3 s and held until it moves 30 ft/min, in steps of 10 (0 at rest)"}
     timeout_ms: 500
     notes:
@@ -278,7 +287,7 @@ messages:
       - {bytes: "2-3", name: qnh_inhg, type: int16, unit: inHg, scale: 0.0025, desc: "inHg x 400"}
       - {bytes: "4-7", name: reserved, type: uint8, desc: "Always 0"}
     notes:
-      - Part of the QNH block 0x2C to 0x2F. See 0x2E for the rules.
+      - Part of the QNH block 0x2C to 0x33. See 0x2E for the rules.
 
   # ---------------------------------------------------------------------------
   - id: 0x2D
@@ -295,7 +304,7 @@ messages:
       - {bytes: "2-3", name: qnh_inhg, type: int16, unit: inHg, scale: 0.0025, desc: "inHg x 400"}
       - {bytes: "4-7", name: reserved, type: uint8, desc: "Always 0"}
     notes:
-      - Part of the QNH block 0x2C to 0x2F. See 0x2E for the rules.
+      - Part of the QNH block 0x2C to 0x33. See 0x2E for the rules.
     code:
       sender: "Backup_Display.ino (qnhService, qnhSend)"
       receiver: "AIR_Module.ino, aio_server.py"
@@ -316,10 +325,10 @@ messages:
       - {bytes: "4-7", name: reserved, type: uint8, desc: "Always 0"}
     notes:
       - >
-        QNH block 0x2C to 0x2F (decided 2026-10-20, see EFIS/docs/QNH_PLAN.md). Any device with a QNH control
+        QNH block 0x2C to 0x33 (decided 2026-10-20, see EFIS/docs/QNH_PLAN.md). Any device with a QNH control
         may set the QNH and every device holds the value. One device sends on one ID only (0x2E EFIS, 0x2D backup
-        display, 0x2C and 0x2F spare); two devices never send the same ID. The payload is the same on all four IDs.
-        Receivers use one hardware filter: ID 0x2C, mask 0x7FC.
+        display, 0x2F to 0x32 round displays 1 to 4, 0x2C spare); two devices never send the same ID. The payload is the
+        same on all of them. Receivers take 0x2C to 0x33; the AIR module's hardware filter is ID 0x20, mask 0x7E0.
       - >
         Rules. (1) Change: a person changes the QNH on a device, which sends the new value at once on its own ID,
         every change, at most one frame per 20 ms. (2) Hear: a device adopts a valid frame from any ID in the block;
@@ -342,9 +351,9 @@ messages:
   # ---------------------------------------------------------------------------
   - id: 0x2F
     name: QNH_ROUND_EFIS
-    title: Altimeter setting from the round backup EFIS
+    title: Altimeter setting from round display 1
     sender: round_efis
-    receivers: [air, efis, backup]
+    receivers: [air, efis, backup, round_efis]
     period_note: "Same rules as 0x2E"
     dlc: 8
     status: active
@@ -353,25 +362,59 @@ messages:
       - {bytes: "2-3", name: qnh_inhg, type: int16, unit: inHg, scale: 0.0025, desc: "inHg x 400"}
       - {bytes: "4-7", name: reserved, type: uint8, desc: "Always 0"}
     notes:
-      - Part of the QNH block 0x2C to 0x2F. See 0x2E for the rules.
+      - Part of the QNH block 0x2C to 0x33. See 0x2E for the rules.
       - >
-        Sent by the round backup EFIS (BackupEFIS 1.0.82 onward, Qnh.ino) from its own CAN controller. A copy built with
+        Sent by a round display with DISPLAY NUMBER 1, as it comes (BackupEFIS 1.0.82 onward, Qnh.ino) from its own CAN controller. A copy built with
         SIMULATE sends nothing; one built with SERIAL_CAN_BRIDGE sends through ESP32-S3_EFIS/can_bridge.sh instead.
 
   # ---------------------------------------------------------------------------
-  - id: 0x32
-    name: EMS_RPM
-    title: Engine RPM
-    sender: ems
-    receivers: []
-    period_ms: null
+  - id: 0x30
+    name: QNH_ROUND_2
+    title: Altimeter setting from round display 2
+    sender: round_efis
+    receivers: [air, efis, backup, round_efis]
+    period_note: "Same rules as 0x2E"
     dlc: 8
-    status: planned
+    status: active
     fields:
-      - {bytes: "0-1", name: rpm, type: uint16, unit: rpm}
-      - {bytes: "2-7", name: unused, type: uint8}
+      - {bytes: "0-1", name: qnh_hpa,  type: int16, unit: hPa,  desc: "Informational"}
+      - {bytes: "2-3", name: qnh_inhg, type: int16, unit: inHg, scale: 0.0025, desc: "inHg x 400"}
+      - {bytes: "4-7", name: reserved, type: uint8, desc: "Always 0"}
     notes:
-      - From the old Can Docs.md. No C++ firmware or EFIS handler exists yet.
+      - Part of the QNH block 0x2C to 0x33. See 0x2E for the rules.
+
+  # ---------------------------------------------------------------------------
+  - id: 0x31
+    name: QNH_ROUND_3
+    title: Altimeter setting from round display 3
+    sender: round_efis
+    receivers: [air, efis, backup, round_efis]
+    period_note: "Same rules as 0x2E"
+    dlc: 8
+    status: active
+    fields:
+      - {bytes: "0-1", name: qnh_hpa,  type: int16, unit: hPa,  desc: "Informational"}
+      - {bytes: "2-3", name: qnh_inhg, type: int16, unit: inHg, scale: 0.0025, desc: "inHg x 400"}
+      - {bytes: "4-7", name: reserved, type: uint8, desc: "Always 0"}
+    notes:
+      - Part of the QNH block 0x2C to 0x33. See 0x2E for the rules.
+
+  # ---------------------------------------------------------------------------
+  - id: 0x32
+    name: QNH_ROUND_4
+    title: Altimeter setting from round display 4
+    sender: round_efis
+    receivers: [air, efis, backup, round_efis]
+    period_note: "Same rules as 0x2E"
+    dlc: 8
+    status: active
+    fields:
+      - {bytes: "0-1", name: qnh_hpa,  type: int16, unit: hPa,  desc: "Informational"}
+      - {bytes: "2-3", name: qnh_inhg, type: int16, unit: inHg, scale: 0.0025, desc: "inHg x 400"}
+      - {bytes: "4-7", name: reserved, type: uint8, desc: "Always 0"}
+    notes:
+      - Part of the QNH block 0x2C to 0x33. See 0x2E for the rules.
+      - 0x32 was planned for an engine monitor's RPM (EMS_RPM), which was never built.
 
   # ---------------------------------------------------------------------------
   - id: 0x48
@@ -888,7 +931,7 @@ messages:
     notes:
       - >
         Speeds block 0x460 to 0x467: the older way, now for the backup display only, which follows and never changes
-        them. The EFIS and the round display share them on 0x468 to 0x473, and either can change them. Every speed is indicated knots, 1 to 255. The EFIS sends 0x460 and 0x461 together.
+        them. The EFIS and the round display share them on 0x480 to 0x497, and either can change them. Every speed is indicated knots, 1 to 255. The EFIS sends 0x460 and 0x461 together.
       - >
         Rules. (1) Send: the EFIS sends both at once when a speed changes and then every 10 s. (2) Keep: a display
         that receives a sensible set different from its saved copy uses it at once and saves it in its flash; a set
@@ -972,7 +1015,7 @@ messages:
       - Same layout as 0x461. The backup display keeps the speeds but does not show them yet.
 
   # ---------------------------------------------------------------------------
-  - id: 0x46A
+  - id: 0x482
     name: SETTINGS_SUMMARY_EFIS
     title: The Pi EFIS's copy of the shared settings, in short
     sender: efis
@@ -989,41 +1032,83 @@ messages:
       - {bytes: "7", name: flags, type: uint8, desc: "Bit 0 has a copy (0: only the built-in values), bit 1 differs from another display's, bit 2 just chosen by the pilot"}
     notes:
       - >
-        The aircraft settings that every display shares, 0x468 to 0x473: four IDs for each kind of message, one per
-        device (+1 backup display, +2 Pi EFIS, +3 round display), so two never send the same ID. Any display can
+        The aircraft settings that every display shares, 0x480 to 0x497: eight IDs for each kind of message, one per
+        device (see Device numbers), so two never send the same ID. Any display can
         change a group, on the ground (the Pi also changes the clock in the air). EFIS/settings_share.py and BackupEFIS SettingsShare.h hold the same rules.
       - >
         Rules. (1) A version above its base was changed there since the displays last agreed. (2) Same checksum: in
         step, both take the higher version as version and base. (3) No copy, or not changed here and the other's is
-        newer and made from this one: ask for it (0x470 block) and use it. (4) Changed on both: nothing is overwritten,
-        both say they differ, and the pilot chooses; the copy chosen gets a new version, and for 10 s its summary
+        newer and made from this one: ask for it (0x490 block) and use it. (4) Changed on both: nothing is overwritten,
+        both say they differ, and the pilot chooses (with several, one at a time); the copy chosen gets a new version, and for 10 s its summary
         says which copy it replaces. (5) Built-in values are never sent.
     code:
       sender: "speeds_can.py SpeedsShare (server 1.7.20, the engine speed settings 1.7.21, oil 1.7.22, cylinders 1.7.25, electrical 1.7.28, times, units, fuel and clock 1.7.29); BackupEFIS Speeds.ino (1.0.140, 1.0.144, 1.0.145, 1.0.148 to 1.0.150); checked on the bus 2026-12-24"
       receiver: the same
 
   # ---------------------------------------------------------------------------
-  - id: 0x46B
+  - id: 0x483
     name: SETTINGS_SUMMARY_ROUND
-    title: The round display's copy of the shared settings, in short
+    title: Round display 1's copy of the shared settings, in short
     sender: round_efis
-    receivers: [efis]
+    receivers: [efis, round_efis]
     period_ms: 1000
     period_note: "One group a second in turn, and at once on a change"
     dlc: 8
     status: active
     fields: *settings_summary_fields
     notes:
-      - The rules of 0x46A.
+      - The rules of 0x482.
 
   # ---------------------------------------------------------------------------
-  - id: 0x46E
+  - id: 0x484
+    name: SETTINGS_SUMMARY_ROUND_2
+    title: Round display 2's copy of the shared settings, in short
+    sender: round_efis
+    receivers: [efis, round_efis]
+    period_ms: null
+    period_note: "As 0x483"
+    dlc: 8
+    status: active
+    fields: *settings_summary_fields
+    notes:
+      - The rules of 0x482.
+
+  # ---------------------------------------------------------------------------
+  - id: 0x485
+    name: SETTINGS_SUMMARY_ROUND_3
+    title: Round display 3's copy of the shared settings, in short
+    sender: round_efis
+    receivers: [efis, round_efis]
+    period_ms: null
+    period_note: "As 0x483"
+    dlc: 8
+    status: active
+    fields: *settings_summary_fields
+    notes:
+      - The rules of 0x482.
+
+  # ---------------------------------------------------------------------------
+  - id: 0x486
+    name: SETTINGS_SUMMARY_ROUND_4
+    title: Round display 4's copy of the shared settings, in short
+    sender: round_efis
+    receivers: [efis, round_efis]
+    period_ms: null
+    period_note: "As 0x483"
+    dlc: 8
+    status: active
+    fields: *settings_summary_fields
+    notes:
+      - The rules of 0x482.
+
+  # ---------------------------------------------------------------------------
+  - id: 0x48A
     name: SETTINGS_DATA_EFIS
     title: A group of shared settings from the Pi EFIS
     sender: efis
     receivers: [round_efis]
     period_ms: null
-    period_note: "Only when asked (0x473)"
+    period_note: "Only when asked (0x493)"
     dlc: 8
     status: active
     fields: &settings_data_fields
@@ -1064,7 +1149,7 @@ messages:
         in order, the alternator's volts are below the high ones, and the gauge covers at least 10 inHg.
       - >
         Group 5, the times, 2 bytes: 0 the engine hours count from this RPM, in 50 RPM (0 to 40; without RPM from 5 psi
-        of oil pressure); 1 the hours from one oil change to the next (5 to 100). The hours themselves are in 0x47A.
+        of oil pressure); 1 the hours from one oil change to the next (5 to 100). The hours themselves are in 0x4A2.
       - >
         Group 8, the units the displays show, 3 bytes: 0 engine temperatures (0 C, 1 F), 1 oil pressure (0 psi, 1 bar), 2
         manifold pressure (0 inHg, 1 hPa). What is kept and sent does not change with them.
@@ -1087,21 +1172,63 @@ messages:
         rise or fall all the way are sent and kept, but give no reading.
 
   # ---------------------------------------------------------------------------
-  - id: 0x46F
+  - id: 0x48B
     name: SETTINGS_DATA_ROUND
-    title: A group of shared settings from the round display
+    title: A group of shared settings from round display 1
     sender: round_efis
-    receivers: [efis]
+    receivers: [efis, round_efis]
     period_ms: null
-    period_note: "Only when asked (0x472)"
+    period_note: "Only when asked (0x492)"
     dlc: 8
     status: active
     fields: *settings_data_fields
     notes:
-      - The rules of 0x46E.
+      - The rules of 0x48A.
 
   # ---------------------------------------------------------------------------
-  - id: 0x472
+  - id: 0x48C
+    name: SETTINGS_DATA_ROUND_2
+    title: A group of shared settings from round display 2
+    sender: round_efis
+    receivers: [efis, round_efis]
+    period_ms: null
+    period_note: "As 0x48B"
+    dlc: 8
+    status: active
+    fields: *settings_data_fields
+    notes:
+      - The rules of 0x48A.
+
+  # ---------------------------------------------------------------------------
+  - id: 0x48D
+    name: SETTINGS_DATA_ROUND_3
+    title: A group of shared settings from round display 3
+    sender: round_efis
+    receivers: [efis, round_efis]
+    period_ms: null
+    period_note: "As 0x48B"
+    dlc: 8
+    status: active
+    fields: *settings_data_fields
+    notes:
+      - The rules of 0x48A.
+
+  # ---------------------------------------------------------------------------
+  - id: 0x48E
+    name: SETTINGS_DATA_ROUND_4
+    title: A group of shared settings from round display 4
+    sender: round_efis
+    receivers: [efis, round_efis]
+    period_ms: null
+    period_note: "As 0x48B"
+    dlc: 8
+    status: active
+    fields: *settings_data_fields
+    notes:
+      - The rules of 0x48A.
+
+  # ---------------------------------------------------------------------------
+  - id: 0x492
     name: SETTINGS_REQUEST_EFIS
     title: The Pi EFIS asks a display for its shared settings
     sender: efis
@@ -1112,33 +1239,75 @@ messages:
     status: active
     fields: &settings_request_fields
       - {bytes: "0-1", name: wanted, type: uint16, desc: "A bit for each group: bit 1 the engine speed settings, bit 2 oil pressure, bit 3 the cylinders, bit 4 the volts, amps and manifold pressure, bit 5 the times, bit 6 the airspeed limits, bit 7 the V-speeds, bit 8 the units, bit 9 the fuel, bit 10 the clock, bit 12 oil temperature, bits 13 and 14 the custom oil senders' points"}
-      - {bytes: "2", name: device, type: uint8, desc: "Who is asked: 1 backup display, 2 Pi EFIS, 3 round display. Only it answers"}
+      - {bytes: "2", name: device, type: uint8, desc: "Who is asked: 1 backup display, 2 Pi EFIS, 3 to 6 round displays 1 to 4. Only it answers"}
       - {bytes: "3-7", name: reserved, type: uint8, desc: "Always 0"}
     notes:
-      - Answered at once on the 0x46C block.
+      - Answered at once on the 0x488 block.
 
   # ---------------------------------------------------------------------------
-  - id: 0x473
+  - id: 0x493
     name: SETTINGS_REQUEST_ROUND
-    title: The round display asks a display for its shared settings
+    title: Round display 1 asks a display for its shared settings
     sender: round_efis
-    receivers: [efis]
+    receivers: [efis, round_efis]
     period_ms: null
     period_note: "When its own are older or missing: up to 3 times, 0.5 s apart"
     dlc: 8
     status: active
     fields: *settings_request_fields
     notes:
-      - Answered at once on the 0x46C block.
+      - Answered at once on the 0x488 block.
 
   # ---------------------------------------------------------------------------
-  - id: 0x476
+  - id: 0x494
+    name: SETTINGS_REQUEST_ROUND_2
+    title: Round display 2 asks a display for its shared settings
+    sender: round_efis
+    receivers: [efis, round_efis]
+    period_ms: null
+    period_note: "As 0x493"
+    dlc: 8
+    status: active
+    fields: *settings_request_fields
+    notes:
+      - Answered at once on the 0x488 block.
+
+  # ---------------------------------------------------------------------------
+  - id: 0x495
+    name: SETTINGS_REQUEST_ROUND_3
+    title: Round display 3 asks a display for its shared settings
+    sender: round_efis
+    receivers: [efis, round_efis]
+    period_ms: null
+    period_note: "As 0x493"
+    dlc: 8
+    status: active
+    fields: *settings_request_fields
+    notes:
+      - Answered at once on the 0x488 block.
+
+  # ---------------------------------------------------------------------------
+  - id: 0x496
+    name: SETTINGS_REQUEST_ROUND_4
+    title: Round display 4 asks a display for its shared settings
+    sender: round_efis
+    receivers: [efis, round_efis]
+    period_ms: null
+    period_note: "As 0x493"
+    dlc: 8
+    status: active
+    fields: *settings_request_fields
+    notes:
+      - Answered at once on the 0x488 block.
+
+  # ---------------------------------------------------------------------------
+  - id: 0x49A
     name: LIVE_EFIS
     title: The pitch offset, altitude bug and heading bug from the Pi EFIS
     sender: efis
     receivers: [round_efis]
     period_ms: null
-    period_note: "At once when one is changed (at most one a 20 ms), and after 1040 ms with no frame of 0x474 to 0x477"
+    period_note: "At once when one is changed (at most one a 20 ms), and after 1040 ms with no frame of 0x498 to 0x49F"
     dlc: 8
     status: active
     fields: &live_fields
@@ -1150,7 +1319,7 @@ messages:
       - {bytes: "6-7", name: heading_bug, type: int16, unit: deg, desc: "Magnetic, 0 to 359"}
     notes:
       - >
-        Changed on any display, in the air too. 0x474 to 0x477, one ID per device as 0x468. The last bug heard is used, but
+        Changed on any display, in the air too. 0x498 to 0x49F, one ID per device as 0x480. The last bug heard is used, but
         one without its changed bit cannot undo a change made here in the last 500 ms. A later pitch change number (up to 127
         more) wins; with the same one the higher offset. A device that hears an older pitch offset, or a frame without one
         it has, answers. Nothing is sent in the first 2 s after a start unless a person changes it or it is an answer. A
@@ -1160,21 +1329,63 @@ messages:
       receiver: "BackupEFIS LiveValues.h (1.0.151)"
 
   # ---------------------------------------------------------------------------
-  - id: 0x477
+  - id: 0x49B
     name: LIVE_ROUND
-    title: The pitch offset, altitude bug and heading bug from the round display
+    title: The pitch offset, altitude bug and heading bug from round display 1
     sender: round_efis
-    receivers: [efis]
+    receivers: [efis, round_efis]
     period_ms: null
-    period_note: "At once when one is changed (at most one a 20 ms), and after 1060 ms with no frame of 0x474 to 0x477"
+    period_note: "At once when one is changed (at most one a 20 ms), and after 1060 ms with no frame of 0x498 to 0x49F"
     dlc: 8
     status: active
     fields: *live_fields
     notes:
-      - The rules of 0x476.
+      - The rules of 0x49A.
 
   # ---------------------------------------------------------------------------
-  - id: 0x47A
+  - id: 0x49C
+    name: LIVE_ROUND_2
+    title: The pitch offset, altitude bug and heading bug from round display 2
+    sender: round_efis
+    receivers: [efis, round_efis]
+    period_ms: null
+    period_note: "As 0x49B"
+    dlc: 8
+    status: active
+    fields: *live_fields
+    notes:
+      - The rules of 0x49A.
+
+  # ---------------------------------------------------------------------------
+  - id: 0x49D
+    name: LIVE_ROUND_3
+    title: The pitch offset, altitude bug and heading bug from round display 3
+    sender: round_efis
+    receivers: [efis, round_efis]
+    period_ms: null
+    period_note: "As 0x49B"
+    dlc: 8
+    status: active
+    fields: *live_fields
+    notes:
+      - The rules of 0x49A.
+
+  # ---------------------------------------------------------------------------
+  - id: 0x49E
+    name: LIVE_ROUND_4
+    title: The pitch offset, altitude bug and heading bug from round display 4
+    sender: round_efis
+    receivers: [efis, round_efis]
+    period_ms: null
+    period_note: "As 0x49B"
+    dlc: 8
+    status: active
+    fields: *live_fields
+    notes:
+      - The rules of 0x49A.
+
+  # ---------------------------------------------------------------------------
+  - id: 0x4A2
     name: TIMES_EFIS
     title: The engine hours, oil change and flight time from the Pi EFIS
     sender: efis
@@ -1190,7 +1401,7 @@ messages:
       - {bytes: "6-7", name: flight_time, type: uint16, unit: s, desc: "The engine running since the power came on. 65535: just set back to 0"}
     notes:
       - >
-        Every display counts for itself, and takes the others' as follows (0x478 to 0x47B, one ID per device as 0x468). A
+        Every display counts for itself, and takes the others' as follows (0x4A0 to 0x4A7, one ID per device as 0x480). A
         later set number (up to 127 more) wins with all it says; with the same one the higher engine time and the later oil
         change win. The flight time is taken only in the first 25 s after a start, so a display that restarts in flight
         gets it back. EFIS/engine_times.py and BackupEFIS EngineTimes.h hold the same rules.
@@ -1199,18 +1410,60 @@ messages:
       receiver: "BackupEFIS EngineTimes.h (1.0.150)"
 
   # ---------------------------------------------------------------------------
-  - id: 0x47B
+  - id: 0x4A3
     name: TIMES_ROUND
-    title: The engine hours, oil change and flight time from the round display
+    title: The engine hours, oil change and flight time from round display 1
     sender: round_efis
-    receivers: [efis]
+    receivers: [efis, round_efis]
     period_ms: 10000
     period_note: "And at once when one of them is set; a flight time set back to 0 is said twice, 1 s apart"
     dlc: 8
     status: active
     fields: *times_fields
     notes:
-      - The rules of 0x47A.
+      - The rules of 0x4A2.
+
+  # ---------------------------------------------------------------------------
+  - id: 0x4A4
+    name: TIMES_ROUND_2
+    title: The engine hours, oil change and flight time from round display 2
+    sender: round_efis
+    receivers: [efis, round_efis]
+    period_ms: null
+    period_note: "As 0x4A3"
+    dlc: 8
+    status: active
+    fields: *times_fields
+    notes:
+      - The rules of 0x4A2.
+
+  # ---------------------------------------------------------------------------
+  - id: 0x4A5
+    name: TIMES_ROUND_3
+    title: The engine hours, oil change and flight time from round display 3
+    sender: round_efis
+    receivers: [efis, round_efis]
+    period_ms: null
+    period_note: "As 0x4A3"
+    dlc: 8
+    status: active
+    fields: *times_fields
+    notes:
+      - The rules of 0x4A2.
+
+  # ---------------------------------------------------------------------------
+  - id: 0x4A6
+    name: TIMES_ROUND_4
+    title: The engine hours, oil change and flight time from round display 4
+    sender: round_efis
+    receivers: [efis, round_efis]
+    period_ms: null
+    period_note: "As 0x4A3"
+    dlc: 8
+    status: active
+    fields: *times_fields
+    notes:
+      - The rules of 0x4A2.
 
 
 # IDs that code refers to but which carry no CAN traffic

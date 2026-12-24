@@ -1,5 +1,5 @@
 """Keeps groups of aircraft settings the same on every display (SETTINGS.md sections 5 and 7,
-Protocol/can_messages.yaml 0x468 to 0x473). The rules only: nothing about the page, the file or the CAN bus.
+Protocol/can_messages.yaml 0x480 to 0x497). The rules only: nothing about the page, the file or the CAN bus.
 
 The same thing as the round display's SettingsShare.h; change both together (tests/test_settings_share.py runs the two
 against each other).
@@ -10,25 +10,30 @@ display sends a short summary of its groups in turn; one that finds it is behind
 group changed on two displays while they were apart is never overwritten: both show that they differ, and the pilot
 chooses. A display with only its built-in values says so and never sends them.
 
-    summary  0x468 + device: group, version (2), base (2), checksum (2), flags. Just after a choice, flagged CHOICE:
+    summary  0x480 + device: group, version (2), base (2), checksum (2), flags. Just after a choice, flagged CHOICE:
              the checksum of the copy that was not chosen in place of the base (which is the version), so that only
              that copy follows
-    data     0x46C + device: group, piece, then piece 0: version (2), length, checksum (2), layout; piece 1, 2 ...: 6 bytes
-    request  0x470 + device: the groups wanted (a bit each, 2 bytes), and the device asked
+    data     0x488 + device: group, piece, then piece 0: version (2), length, checksum (2), layout; piece 1, 2 ...: 6 bytes
+    request  0x490 + device: the groups wanted (a bit each, 2 bytes), and the device asked
 
 Numbers are little endian. Times are in milliseconds. Standard library only.
 """
 import struct
 
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 
-SUMMARY_ID = 0x468
-DATA_ID = 0x46C
-REQUEST_ID = 0x470
-FIRST_ID, LAST_ID = 0x468, 0x473
+SUMMARY_ID = 0x480
+DATA_ID = 0x488
+REQUEST_ID = 0x490
+FIRST_ID, LAST_ID = 0x480, 0x497
 
-BACKUP, PI, ROUND = 1, 2, 3     # the devices: added to the IDs above
-DEVICE_NAMES = {0: "PANEL", BACKUP: "BACKUP DISPLAY", PI: "PI EFIS", ROUND: "ROUND DISPLAY"}
+# The devices: added to the IDs above (and to the first QNH, live values and times IDs). Round displays 1 to 4 are 3 to 6,
+# 7 is spare, and 0 is nobody.
+BACKUP, PI, ROUND = 1, 2, 3
+DEVICE_MASK = 7
+ROUND_DISPLAYS = 4
+DEVICE_NAMES = {0: "NOBODY", BACKUP: "BACKUP DISPLAY", PI: "PI EFIS", 7: "SPARE DISPLAY",
+                **{ROUND + i: f"ROUND DISPLAY {i + 1}" for i in range(ROUND_DISPLAYS)}}
 
 LAYOUT = 1                      # the layout of the groups' bytes
 HAS_COPY, DIFFERS, CHOICE = 0x01, 0x02, 0x04    # the summary's flags
@@ -129,10 +134,10 @@ class SettingsShare:
         return True
 
     def heard(self, can_id, b, now):
-        """A frame from 0x468 to 0x473."""
+        """A frame from 0x480 to 0x497."""
         b = bytes(b).ljust(8, b"\0")
-        source, kind = can_id & 3, can_id & ~3
-        if source == self.device:
+        source, kind = can_id & DEVICE_MASK, can_id & ~DEVICE_MASK
+        if source in (self.device, 0):
             return
         if kind == REQUEST_ID:
             wanted, asked = struct.unpack_from("<HB", b)
@@ -216,15 +221,17 @@ class SettingsShare:
         elif answer == TAKE:
             self._ask(g, source, o, now)
         elif answer == MISMATCH:
-            if not g.differs or g.their_device != source or not g.theirs.same(o):
+            if g.differs and source != g.their_device:
+                return              # one at a time: the first, for as long as it is heard
+            if not g.differs or not g.theirs.same(o):
                 g.their_data = None
             g.differs, g.their_device, g.theirs, g.differs_at = True, source, o, now
             if g.their_data is None:
                 self._ask(g, source, o, now)
 
     def _ask(self, g, source, o, now):
-        if g.want_device == source and g.wanted.same(o):
-            return                  # already asked
+        if g.want_device and g.wanted.same(o):
+            return                  # already asked, this one or another with the same
         g.want_device, g.wanted, g.want_times = source, o, 0
         self._request(g, now)
 

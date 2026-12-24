@@ -21,8 +21,7 @@ Tell Claude: "Read RESUME.md and carry on."
 - **Before plugging it into the bus:**
   - Flash a build with SIMULATE off for the test: a simulated build transmits its QNH (0x2F) every second and the
     other displays would adopt it. Offered, awaiting David: make simulated builds never transmit (in canSend()).
-  - Only one BackupEFIS on the bus at a time (Qualia and Waveshare send the same IDs 0x2F, 0x464, 0x465). Flying two
-    would need separate IDs.
+  - Each BackupEFIS on the bus needs its own DISPLAY NUMBER (settings, SCREEN), 1 to 4 (since 1.0.152).
   - GPIO43 is the ESP32 boot console: the ROM prints at every reset, which would go out on the bus as garbage. Watch
     the bus from the Pi while David presses RESET. If it disturbs the bus: GPIO19/20 (lose native USB flashing) or
     silence the boot messages (some ways burn an eFuse: look carefully first).

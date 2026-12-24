@@ -1,7 +1,7 @@
 """Settings kept the same on every display: settings_share.py (the Pi) and SettingsShare.h (the round display) on a
 made up bus together, with frames lost, displays unplugged, switched off and changed while apart.
 Run:  python3 tests/test_settings_share.py     (the round display's part needs a C++ compiler; without one, Pi only)"""
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 
 import ctypes
 import os
@@ -105,7 +105,7 @@ class Bus:
                 node.service(self.now)
             queue, self.queue = self.queue, []
             for source, i, b in queue:
-                assert len(b) == 8 and i & 3 == source
+                assert len(b) == 8 and i & 7 == source
                 self.frames.append((i, b))
                 for d, node in self.nodes.items():
                     if d != source and self.on[source] and self.on[d] and self.random.random() >= self.loss:
@@ -150,7 +150,7 @@ class Rules(unittest.TestCase):
     def test_built_in_values_are_never_sent(self):
         for bus in self.pair():
             bus.run(10000)
-            self.assertFalse([i for i, b in bus.frames if i >= 0x46C or b[7]])
+            self.assertFalse([i for i, b in bus.frames if i >= ss.DATA_ID or b[7]])
             self.assertFalse(any(s.has for s in bus.states().values()))
 
     def test_changed_on_one_while_apart(self):
@@ -286,6 +286,76 @@ class Chance(unittest.TestCase):
             s = bus.states()
         self.assertFalse(s[2].differs or s[3].differs, f"seed {seed}")
         self.assertEqual((s[2].data, s[2].version, s[2].base), (s[3].data, s[3].version, s[3].base), f"seed {seed}")
+
+    def several(self, seed):
+        """The same with three to six displays, and only what matters in the end: nothing keeps asking or differing, and
+        after the pilot's choices every display has the same."""
+        r = random.Random(seed)
+        kinds = [PiNode, RoundNode] if LIBRARY is not None else [PiNode]
+        devices = [2] + sorted(r.sample((3, 4, 5, 6, 7), r.randrange(2, 6)))
+        bus = Bus({d: r.choice(kinds) for d in devices}, loss=r.choice((0, 0.1, 0.3)), seed=seed)
+        made = set()
+        for i in range(r.randrange(5, 40)):
+            what, d = r.random(), r.choice(devices)
+            if what < 0.35:
+                made.add(bytes([1 + i, 9, 9, 9, 9]))
+                bus.nodes[d].edit(6, bytes([1 + i, 9, 9, 9, 9]))
+            elif what < 0.55:
+                bus.on[d] = not bus.on[d]
+            elif what < 0.65:
+                bus.restart(d)
+            elif what < 0.75 and bus.nodes[d].state(6).theirs:
+                self.assertTrue(bus.nodes[d].choose(6, r.random() < 0.5, bus.now))
+            bus.run(r.randrange(80, 5000))
+        bus.on, bus.loss = {d: True for d in devices}, 0
+        bus.run(20000)
+        for choices in range(len(devices) + 1):
+            states = bus.states()
+            differing = [d for d, s in states.items() if s.theirs]
+            if not differing:
+                break
+            self.assertTrue(bus.nodes[r.choice(differing)].choose(6, r.random() < 0.5, bus.now), f"seed {seed}")
+            bus.run(20000)
+        s = list(bus.states().values())
+        self.assertFalse(any(x.differs for x in s), f"seed {seed}")
+        self.assertEqual(len({(x.data, x.version, x.base) for x in s if made}), 1 if made else 0, f"seed {seed}")
+        if made:
+            self.assertIn(s[0].data, made)
+
+    def test_several_displays_by_chance(self):
+        for seed in range(int(os.environ.get("SEEDS", "150"))):
+            self.several(seed)
+
+    def test_four_round_displays_follow_one_change(self):
+        for seed in range(20):
+            kinds = [PiNode, RoundNode] if LIBRARY is not None else [PiNode]
+            bus = Bus({d: random.Random(seed * 10 + d).choice(kinds) for d in (2, 3, 4, 5, 6)})
+            bus.nodes[2].load(6, A, 4, 4)
+            bus.run(15000)
+            for d, data in ((5, B), (3, C), (2, A), (6, B)):
+                bus.nodes[d].edit(6, data)
+                bus.run(1000)
+                self.assertEqual([(s.data, s.differs) for s in bus.states().values()], [(data, False)] * 5)
+
+    def test_two_that_agree_are_shown_as_one(self):
+        # a third that differs from both keeps showing the first it heard, so the page does not change back and forth
+        kinds = [PiNode, RoundNode] if LIBRARY is not None else [PiNode]
+        for kind in kinds:
+            bus = Bus({2: kind, 3: kind, 4: kind})
+            bus.nodes[2].load(6, A, 4, 4)
+            bus.run(3000)
+            bus.on[4] = False
+            bus.nodes[4].edit(6, C)
+            bus.nodes[2].edit(6, B)
+            bus.run(3000)
+            bus.on[4] = True
+            bus.run(5000)
+            for _ in range(200):
+                bus.run(80)
+                self.assertEqual(bus.nodes[4].state(6).theirs, B)
+            bus.nodes[4].choose(6, False, bus.now)
+            bus.run(3000)
+            self.assertEqual([(s.data, s.differs) for s in bus.states().values()], [(C, False)] * 3)
 
     def test_by_chance(self):
         for seed in range(int(os.environ.get("SEEDS", "150"))):

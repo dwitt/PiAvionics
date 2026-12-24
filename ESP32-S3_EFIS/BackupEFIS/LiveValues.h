@@ -7,7 +7,7 @@
  * live_values.py; change both together (EFIS/tests/test_live_values.py runs the
  * two against each other).
  *
- * All three go in one frame (0x474 + device, SETTINGS.md 7.6), at once when one
+ * All three go in one frame (0x498 + device, SETTINGS.md 7.6), at once when one
  * is changed, and after about 1 s with no such frame on the bus:
  *    0     which are set (bit 0 pitch offset, 1 altitude bug, 2 heading bug)
  *    1     which a person has just changed, the same bits
@@ -23,8 +23,8 @@
 #pragma once
 #include <stdint.h>
 
-const uint16_t ID_LIVE = 0x474;
-const uint16_t ID_LIVE_LAST = 0x477;
+const uint16_t ID_LIVE = 0x498;
+const uint16_t ID_LIVE_LAST = 0x49F;
 const uint32_t LIVE_LISTEN_MS = 2000;		// at the start, only listen for this long
 const uint32_t LIVE_SILENCE_MS = 1000;		// then speak after this much silence, and a little more...
 const uint32_t LIVE_SILENCE_STEP_MS = 20;	// ...for each device number, so two never speak together
@@ -43,6 +43,7 @@ public:
 	uint8_t number = 0;						// the pitch offset's change number (kept with it)
 
 	LiveValues(uint8_t device) : device(device) {}
+	void setDevice(uint8_t d) { device = d; }
 
 	uint16_t id() { return ID_LIVE + device; }
 	bool isSet(int item) { return set & (1 << item); }

@@ -190,7 +190,7 @@ class TestSpeedsShare(unittest.TestCase):
         self.round.edit(6, bytes([35, 40, 87, 112, 171]))
         self.run_for(0.5)
         self.assertEqual(self.settings.settings["airspeed"]["vno"], 112)
-        self.assertEqual(self.share.facts(self.now)["notice"]["from"], "ROUND DISPLAY")
+        self.assertEqual(self.share.facts(self.now)["notice"]["from"], "ROUND DISPLAY 1")
         self.run_for(10)
         self.assertIsNone(self.share.facts(self.now)["notice"])
         self.assertLessEqual(self.writes, 2)
@@ -247,7 +247,7 @@ class TestSpeedsShare(unittest.TestCase):
             self.on = True
             self.run_for(6)
             facts = self.share.facts(self.now)["airspeed"]
-            self.assertEqual((facts["other"], facts["theirs"]["vno"]), ("ROUND DISPLAY", 112))
+            self.assertEqual((facts["other"], facts["theirs"]["vno"]), ("ROUND DISPLAY 1", 112))
             self.assertEqual(self.share.choose("airspeed", use, self.now), (True, None))
             self.run_for(6)
             self.assertEqual((self.settings.settings["airspeed"]["vno"], self.round.groups[6].data[3]), (vno, vno))

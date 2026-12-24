@@ -3,7 +3,7 @@
 import { Container, Graphics, TextStyle, Text } from './pixi.mjs';
 import { unitsText } from './units.mjs';
 
-export const VERSION = '1.1.5';
+export const VERSION = '1.1.6';
 
 /*****************************************************************************
  * Speed pages in the Menu: Airspeed Limits (the speeds that colour the speed tape) and V-Speeds (its tags), in
@@ -25,7 +25,7 @@ export const VERSION = '1.1.5';
  *   saving    waiting for the server's answer (it checks the speeds and the ground rule again, then saves)
  *   message   saved, or why not
  *   differ    the speeds were changed here and on the round display while they were apart: both sets side by side,
- *             [Use this display's] [Use the round display's] [Close]. The choice is used on both.
+ *             [Use this display's] [Use the round display's] [Close]. The choice is used on all.
  *
  * The same checks as the server (aircraft_settings.py), so the page says what is wrong before Save.
  ****************************************************************************/
@@ -378,7 +378,7 @@ export class AirspeedLimitsPanel {
         this.render();
     }
 
-    /** Keep this display's speeds ('this') or the other's ('theirs'), on both */
+    /** Keep this display's speeds ('this') or the other's ('theirs'), on all */
     choose(use) {
         if (this.airborne || !this.sharing || !this.sharing.theirs) return;
         this.requestId = Date.now();
@@ -636,8 +636,8 @@ export class AirspeedLimitsPanel {
         const bw = boxWidth - 2 * padding;
         const enabled = !this.airborne && !!theirs;
         const buttons = [
-            { text: "Use the Pi's on both", accent: CYAN, enabled: enabled, onTap: () => this.choose('this') },
-            { text: "Use the " + other.toLowerCase() + "'s on both", accent: CYAN, enabled: enabled, onTap: () => this.choose('theirs') },
+            { text: "Use the Pi's on all", accent: CYAN, enabled: enabled, onTap: () => this.choose('this') },
+            { text: "Use " + other.toLowerCase() + "'s on all", accent: CYAN, enabled: enabled, onTap: () => this.choose('theirs') },
             { text: 'Close', onTap: () => this.close() },
         ];
         for (const b of buttons) {

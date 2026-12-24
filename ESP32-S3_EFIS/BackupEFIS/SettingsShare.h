@@ -2,7 +2,7 @@
  * SettingsShare.h - part of BackupEFIS (see VERSION in BackupEFIS.ino)
  *
  * Keeps groups of aircraft settings the same on every display (SETTINGS.md
- * sections 5 and 7, Protocol/can_messages.yaml 0x468 to 0x473). The rules
+ * sections 5 and 7, Protocol/can_messages.yaml 0x480 to 0x497). The rules
  * only: nothing about the screen, the flash or the CAN controller, so they
  * can be tested on the Mac. EFIS/settings_share.py is the same thing for the
  * Pi; change both together (EFIS/tests/test_settings_share.py runs the two
@@ -18,14 +18,14 @@
  * chooses. A display with only its built-in values says so and never sends
  * them.
  *
- *    summary  0x468 + device: group, version (2), base (2), checksum (2),
+ *    summary  0x480 + device: group, version (2), base (2), checksum (2),
  *                             flags. Just after a choice, flagged CHOICE: the
  *                             checksum of the copy that was not chosen in place
  *                             of the base (which is the version), so that only
  *                             that copy follows
- *    data     0x46C + device: group, piece, then piece 0: version (2), length,
+ *    data     0x488 + device: group, piece, then piece 0: version (2), length,
  *                             checksum (2), layout; piece 1, 2 ...: 6 bytes
- *    request  0x470 + device: the groups wanted (a bit each, 2 bytes), and the
+ *    request  0x490 + device: the groups wanted (a bit each, 2 bytes), and the
  *                             device asked
  * Numbers are little endian. Times are in milliseconds.
  *****************************************************************************/
@@ -33,13 +33,16 @@
 #include <stdint.h>
 #include <string.h>
 
-const uint16_t ID_SETTINGS_SUMMARY = 0x468;
-const uint16_t ID_SETTINGS_DATA = 0x46C;
-const uint16_t ID_SETTINGS_REQUEST = 0x470;
-const uint16_t ID_SETTINGS_LAST = 0x473;
+const uint16_t ID_SETTINGS_SUMMARY = 0x480;
+const uint16_t ID_SETTINGS_DATA = 0x488;
+const uint16_t ID_SETTINGS_REQUEST = 0x490;
+const uint16_t ID_SETTINGS_LAST = 0x497;
 
-// The devices: added to the IDs above
+// The devices: added to the IDs above (and to the first QNH, live values and
+// times IDs). Round displays 1 to 4 are 3 to 6, 7 is spare, and 0 is nobody.
 const uint8_t DEVICE_BACKUP = 1, DEVICE_PI = 2, DEVICE_ROUND = 3;
+const uint8_t DEVICE_MASK = 7;
+const int ROUND_DISPLAYS = 4;
 
 const uint8_t SHARE_LAYOUT = 1;				// the layout of the groups' bytes
 const uint8_t SHARE_MAX_LENGTH = 24;
@@ -98,6 +101,7 @@ public:
 	int count = 0;
 
 	SettingsShare(uint8_t device, Sender send) : device(device), send(send) {}
+	void setDevice(uint8_t d) { device = d; }
 
 	void add(uint8_t number, uint8_t length, bool (*good)(const uint8_t *)) {
 		ShareGroup &g = groups[count++];
@@ -151,11 +155,11 @@ public:
 		return true;
 	}
 
-	// A frame from 0x468 to 0x473
+	// A frame from 0x480 to 0x497
 	void heard(uint16_t id, const uint8_t *b, uint32_t now) {
-		uint8_t from = id & 3;
-		uint16_t kind = id & ~3;
-		if (from == device) return;
+		uint8_t from = id & DEVICE_MASK;
+		uint16_t kind = id & ~DEVICE_MASK;
+		if (from == device || from == 0) return;
 		if (kind == ID_SETTINGS_REQUEST) {
 			if (b[2] != device) return;
 			for (int i = 0; i < count; i++) {
@@ -254,7 +258,8 @@ private:
 		} else if (answer == SHARE_TAKE) {
 			ask(g, from, o, now);
 		} else if (answer == SHARE_MISMATCH) {
-			if (!g.differs || g.theirDevice != from || !same(g.theirs, o)) g.haveTheirData = false;
+			if (g.differs && from != g.theirDevice) return;		// one at a time: the first, for as long as it is heard
+			if (!g.differs || !same(g.theirs, o)) g.haveTheirData = false;
 			g.differs = true;
 			g.theirDevice = from;
 			g.theirs = o;
@@ -266,7 +271,7 @@ private:
 	static bool same(const ShareCopy &a, const ShareCopy &b) { return a.version == b.version && a.checksum == b.checksum; }
 
 	void ask(ShareGroup &g, uint8_t from, const ShareCopy &o, uint32_t now) {
-		if (g.wantDevice == from && same(g.wanted, o)) return;		// already asked
+		if (g.wantDevice && same(g.wanted, o)) return;		// already asked, this one or another with the same
 		g.wantDevice = from;
 		g.wanted = o;
 		g.wantTimes = 0;
