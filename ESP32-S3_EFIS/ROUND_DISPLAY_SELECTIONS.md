@@ -15,7 +15,7 @@ David, 2026-12-24: the knob and the button must work the same way on the Pi and 
 | Push | Go into the one chosen, or finish |
 | Hold 1 second, let go | Set or reset the thing being changed. Nothing if nothing is being changed |
 | Hold 3 seconds | Next screen |
-| Keep holding, 6 seconds | Full brightness (suggested, no. 31) |
+| Keep holding, 6 seconds | Full brightness (no. 31) |
 
 On the engine screen the pages are what you choose between, so turning still means "choose".
 
@@ -25,9 +25,9 @@ On the engine screen the pages are what you choose between, so turning still mea
 |---|---|---|---|---|
 | 24 | EFIS, item being changed | Thick cyan outline only. The Pi also fills the box with very dark teal. The pitch offset turns bold here, not on the Pi | **Change:** the same fill as the Pi, and no bold | **Yes**, the same as the Pi (2026-12-24) |
 | 25 | EFIS, left alone for 10 seconds | Goes back to QNH, which keeps a thin cyan outline. The Pi shows no outline | Keep | **Keep** (2026-12-24): with one knob, the item chosen must always be outlined. The Pi can drop it because QNH has its own knob |
-| 26 | Compass page, hold 1 second | Wipes the ball at once, or starts the turn test again. A 3 second hold let go too soon does this too | **Change:** START AGAIN becomes a line in the menu, and the hold does nothing | |
+| 26 | Compass page, hold 1 second | Wipes the ball at once, or starts the turn test again. A 3 second hold let go too soon does this too | **Change:** START AGAIN becomes a line in the menu, and the hold does nothing | **Yes** (2026-12-24) |
 | 27 | Compass page, turning | Turns the ball to look round it | Keep: there is nothing to choose until the menu is open | |
-| 28 | Compass menu, end of the list | Stops at the ends. The EFIS items go round | **Change:** go round | |
+| 28 | Compass menu, end of the list | Stops at the ends. The EFIS items go round | **Change:** go round | **Yes** (2026-12-24) |
 | 29 | Engine, Main: hold 1 second | The same as a push | Keep: it can only acknowledge an alarm or open and close the alert list | |
 
 ### Where the Pi has to be different
@@ -66,7 +66,7 @@ Turn to pick an item, push to edit it, turn to change it, push to finish. After 
 | 4 | Altitude box | GPS, pressure or density altitude | Nothing | Keep | |
 | 5 | Altitude bug | 25 ft, 100 when turned fast | Sets it to the current altitude | Keep | |
 | 6 | Pitch offset | 0.5 degree, up to 5 either way | Back to zero | Keep | |
-| 7 | Brightness | | | **Add:** the Waveshare can dim, but nothing on the knob does it yet | **Yes** (2026-12-23) |
+| 7 | Brightness | 2 percent, down to off | Nothing | **Add:** a small sun at the lower left, opposite the GPS box, chosen and changed like the other items. Between the altitude bug and the pitch offset, as on the Pi. What it looks like is decided later, from drawings | **Yes** (2026-12-24) |
 
 ### Getting the brightness back
 
@@ -75,10 +75,11 @@ up again. That is why holding 3 seconds there sets full brightness (David, 2026-
 
 | No. | Suggestion | Why | David |
 |---|---|---|---|
-| 30 | Brightness has a lowest setting that can still be read in the dark, never off. The number is found by trying it | It cannot be lost at night | |
-| 31 | Keep holding, to 6 seconds: full brightness, and back to the screen the hold started on, with a small brightness box over it, being changed. Turn it down, push to finish; it goes away by itself after 10 seconds | In daylight a dim screen looks off. On the engine screen it is also the way to dim without going to the EFIS | |
+| 30 | A lowest setting that can still be read | | **No** (2026-12-24): it must go right to off, because the displays are sometimes left powered overnight |
+| 31 | Keep holding, to 6 seconds: full brightness, from any screen, and back to the screen the hold started on. On the EFIS the sun is then being changed, as on the Pi | The way back from a dark screen, without seeing anything. Not the normal way to set the brightness | **Yes** to 6 seconds (2026-12-24) |
 | 31a | The Pi changes to 6 seconds too, on both knobs. Letting go between 3 and 6 seconds does nothing there, so a hold that is too long still does not sync | The same on both displays | **Yes**, the same on the Pi (2026-12-24) |
-| 32 | Always starts at full brightness | Turning it off and on brings it back too | |
+| 32 | Always starts at full brightness | Turning it off and on brings it back too | **Yes** (2026-12-24) |
+| 33 | Engine screen: no brightness of its own, so no fourth dot. The sun on the EFIS sets it for every screen | It is one backlight. The dots stay engine pages only, and the EFIS is one 3 second hold away | |
 
 ## 3. Engine screen
 
@@ -114,6 +115,7 @@ Turn to look round the ball, push for the menu. Opened from a line in Settings (
 | 19 | USE NONE | When the IMU answers | Keep, for testing | |
 | 20 | BACK TO THE BALL | Always | Keep | |
 | 21 | EXIT | | **Add:** back to Settings | |
+| 21a | START AGAIN | Always | **Add:** clears the ball and starts it again. TURN TEST AGAIN (no. 17) already does the test alone | **Yes** to the line (2026-12-24) |
 
 A green dot marks the calibration in use.
 
@@ -166,7 +168,7 @@ Colours, with the Pi's limits:
 
 2. **Brightness (no. 7): do you want it on the knob?**
 
-   David: Yes, on the EFIS screen (2026-12-23).
+   David: Yes, on the EFIS screen (2026-12-23), as a sun at the lower left (2026-12-24).
 
 3. **Is there anything you never use that could be dropped?**
 
