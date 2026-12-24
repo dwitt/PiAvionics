@@ -348,17 +348,17 @@ void usePoints(const uint8_t *b, float unit, SenderCurve *curve) {
 	for (int i = 0; i < CURVE_POINTS; i++) {
 		float ohms = (uint16_t)int16At(b, 4 * i) / 10.0f, value = int16At(b, 4 * i + 2) * unit;
 		int j = i;
-		for (; j > 0 && c.ohms[j - 1] > ohms; j--) {
-			c.ohms[j] = c.ohms[j - 1];
-			c.value[j] = c.value[j - 1];
+		for (; j > 0 && c.points[j - 1].ohms > ohms; j--) {
+			c.points[j].ohms = c.points[j - 1].ohms;
+			c.points[j].value = c.points[j - 1].value;
 		}
-		c.ohms[j] = ohms;
-		c.value[j] = value;
+		c.points[j].ohms = ohms;
+		c.points[j].value = value;
 	}
 	c.good = true;
-	bool rises = c.value[1] > c.value[0];
+	bool rises = c.points[1].value > c.points[0].value;
 	for (int i = 1; i < CURVE_POINTS; i++) {
-		if (c.ohms[i] == c.ohms[i - 1] || c.value[i] == c.value[i - 1] || (c.value[i] > c.value[i - 1]) != rises) c.good = false;
+		if (c.points[i].ohms == c.points[i - 1].ohms || c.points[i].value == c.points[i - 1].value || (c.points[i].value > c.points[i - 1].value) != rises) c.good = false;
 	}
 	*curve = c;
 }

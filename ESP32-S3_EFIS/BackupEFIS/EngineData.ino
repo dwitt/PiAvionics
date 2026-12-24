@@ -257,23 +257,22 @@ float senderOhms(int raw, float pullupOhm) {
 // EngineSettings.ino). Past the end points it is LO or HI, except a pressure
 // that has come down to 0. A temperature is worked out on 1/T against the
 // logarithm of the resistance, which is nearly a straight line for a
-// thermistor. NAN when the points make no curve.
-float curveReading(const SenderCurve &c, float ohms, bool temperature, int8_t *offScale) {
-	const int last = CURVE_POINTS - 1;
-	if (!c.good) return NAN;
-	if (ohms < c.ohms[0] || ohms > c.ohms[last]) {
-		const int end = ohms < c.ohms[0] ? 0 : last;
-		const bool top = c.value[end] > c.value[last - end];
-		*offScale = top ? 1 : !temperature && c.value[end] == 0 ? 0 : -1;
-		return c.value[end];
+// thermistor.
+float curveReading(const CurvePoint *c, int points, float ohms, bool temperature, int8_t *offScale) {
+	const int last = points - 1;
+	if (ohms < c[0].ohms || ohms > c[last].ohms) {
+		const int end = ohms < c[0].ohms ? 0 : last;
+		const bool top = c[end].value > c[last - end].value;
+		*offScale = top ? 1 : !temperature && c[end].value == 0 ? 0 : -1;
+		return c[end].value;
 	}
 	int i = 1;
-	while (i < last && ohms > c.ohms[i]) i++;
+	while (i < last && ohms > c[i].ohms) i++;
 	if (temperature) {
-		const float t0 = 1 / (c.value[i - 1] + 273.15f), t1 = 1 / (c.value[i] + 273.15f);
-		return 1 / (t0 + (t1 - t0) * logf(ohms / c.ohms[i - 1]) / logf(c.ohms[i] / c.ohms[i - 1])) - 273.15f;
+		const float t0 = 1 / (c[i - 1].value + 273.15f), t1 = 1 / (c[i].value + 273.15f);
+		return 1 / (t0 + (t1 - t0) * logf(ohms / c[i - 1].ohms) / logf(c[i].ohms / c[i - 1].ohms)) - 273.15f;
 	}
-	return c.value[i - 1] + (c.value[i] - c.value[i - 1]) * (ohms - c.ohms[i - 1]) / (c.ohms[i] - c.ohms[i - 1]);
+	return c[i - 1].value + (c[i].value - c[i - 1].value) * (ohms - c[i - 1].ohms) / (c[i].ohms - c[i - 1].ohms);
 }
 
 // The VDO pressure senders, 2, 5 and 10 bar: R = a p^2 + b p + c (VDO's curve
@@ -289,7 +288,7 @@ const PressureCurve OILP_CURVES[] = {
 float oilPressureBar(float ohms, int8_t *offScale) {
 	*offScale = 0;
 	if (ohms < 0) return NAN;
-	if (oilPressure.sender == OILP_CUSTOM) return curveReading(oilPCurve, ohms, false, offScale);
+	if (oilPressure.sender == OILP_CUSTOM) return oilPCurve.good ? curveReading(oilPCurve.points, CURVE_POINTS, ohms, false, offScale) : NAN;
 	if (ohms > OILP_FAILED_OHM) return NAN;
 	const PressureCurve &k = OILP_CURVES[oilPressure.sender];
 	const float a = k.a, b = k.b, c = k.c, top = k.top;
@@ -303,30 +302,24 @@ float oilPressureBar(float ohms, int8_t *offScale) {
 	return p;
 }
 
-// The VDO temperature senders, 120 C and 150 C: Steinhart-Hart through 50, 100
-// and 150 C of VDO's curve table 1, and 50, 120 and 150 C of table 2 (within
-// 0.7 C of the tables). Below 40 C it is LO (cold oil), above the top HI.
-struct TemperatureCurve { double a, b, c; float top; };
-const TemperatureCurve OILT_CURVES[] = {
-	{ 0.0017617524936273242, 0.000250962943419539, 4.4231683808556836e-08, 150 },
-	{ 0.0015525513345798962, 0.00028091203795547765, -4.1934592032947954e-07, 160 },
-};
+// The VDO temperature senders, 120 C and 150 C: ohm and degrees C every 10 C, from
+// VDO's curve tables 1 and 2. Below -40 C it is LO, above the top HI.
+#define POINTS_IN(table)	(int)(sizeof(table) / sizeof(table[0]))
+const CurvePoint OILT_VDO_120_POINTS[] = {
+	{ 10.96, 150 }, { 13.75, 140 }, { 17.44, 130 }, { 22.44, 120 }, { 29.12, 110 }, { 38.47, 100 }, { 51.21, 90 },
+	{ 70.12, 80 }, { 97.05, 70 }, { 134.03, 60 }, { 197.29, 50 }, { 291.46, 40 }, { 439.29, 30 }, { 676.95, 20 },
+	{ 1075.63, 10 }, { 1743.15, 0 }, { 2929.9, -10 }, { 5067.6, -20 }, { 9134.53, -30 }, { 17162.35, -40 } };
+const CurvePoint OILT_VDO_150_POINTS[] = {
+	{ 15.11, 160 }, { 18.59, 150 }, { 23.0, 140 }, { 28.81, 130 }, { 36.51, 120 },
+	{ 47.24, 110 }, { 61.92, 100 }, { 82.96, 90 }, { 112.08, 80 }, { 155.29, 70 }, { 221.17, 60 }, { 322.17, 50 },
+	{ 481.53, 40 }, { 739.98, 30 }, { 1168.64, 20 }, { 1905.87, 10 }, { 3240.18, 0 }, { 5720.88, -10 }, { 10540.68, -20 },
+	{ 19149.2, -30 }, { 36563.56, -40 } };
 float oilTempC(float ohms, int8_t *offScale) {
 	*offScale = 0;
 	if (ohms < 0) return NAN;
-	if (oilTemperature.sender == OILT_CUSTOM) return curveReading(oilTCurve, ohms, true, offScale);
-	const TemperatureCurve &k = OILT_CURVES[oilTemperature.sender];
-	const double ln = log((double)ohms);
-	const double t = 1.0 / (k.a + k.b * ln + k.c * ln * ln * ln) - 273.15;
-	if (t < 40) {
-		*offScale = -1;
-		return 40;
-	}
-	if (t > k.top) {
-		*offScale = 1;
-		return k.top;
-	}
-	return (float)t;
+	if (oilTemperature.sender == OILT_CUSTOM) return oilTCurve.good ? curveReading(oilTCurve.points, CURVE_POINTS, ohms, true, offScale) : NAN;
+	if (oilTemperature.sender == OILT_VDO_120) return curveReading(OILT_VDO_120_POINTS, POINTS_IN(OILT_VDO_120_POINTS), ohms, true, offScale);
+	return curveReading(OILT_VDO_150_POINTS, POINTS_IN(OILT_VDO_150_POINTS), ohms, true, offScale);
 }
 
 // The units the pages show
@@ -448,14 +441,14 @@ void simulateEngine() {
 	rdacRpmRaw[1] = e.rpm * 24 < 50000 ? lroundf(e.rpm * 24) : 50000 + lroundf((e.rpm * 24 - 50000) / 10);
 	e.rpm = shownRpm();
 	e.hasRpm = !isnan(e.rpm);
-	// through the sender conversions: the resistance of the VDO 5 bar and 150 C senders. A cold start: about 0 C (LO) and past 5.3 bar (HI)
+	// through the sender conversions: the resistance of the VDO 5 bar and 150 C senders. A cold start: about 22 F and past 5.3 bar (HI)
 	const float bar = oilPsi / 14.5038;
 	const float oilPOhms = engineScenario == SIM_COLD_START ? 210 : -0.3682 * bar * bar + 36.465 * bar + 10.648;
 	float oilTOhms = 4400, step = 2200;
 	if (engineScenario != SIM_COLD_START) {
 		for (oilTOhms = 2200; step > 0.01; step /= 2) {		// (halving: the resistance falls as it warms)
-			const double ln = log((double)oilTOhms);
-			const double f = (1.0 / (0.0015525513345798962 + 0.00028091203795547765 * ln - 4.1934592032947954e-07 * ln * ln * ln) - 273.15) * 1.8 + 32;
+			int8_t end;
+			const float f = cToF(curveReading(OILT_VDO_150_POINTS, POINTS_IN(OILT_VDO_150_POINTS), oilTOhms, true, &end));
 			oilTOhms += f > oilTF ? step / 2 : -step / 2;
 		}
 	}
@@ -742,7 +735,7 @@ void updateLean() {
  *    !e4   four alarms and a caution (more than the two annunciation lines)
  *    !e5   an alarm, a failed probe and two cautions
  *    !e6   nine annunciations, every kind (the alert list in two columns)
- *    !e7   a cold start: oil temperature LO and oil pressure HI (not failed),
+ *    !e7   a cold start: oil temperature 22 F and oil pressure HI (not failed),
  *          cold cylinders, the highest-this-flight values cleared
  *    !h86.4   set the engine hours (to match the Blaze's); the next oil
  *             change is then due OIL_CHANGE_HOURS later (kept in flash

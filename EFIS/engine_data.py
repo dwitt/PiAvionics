@@ -14,7 +14,7 @@ two agree:
     its limit by a dead band, so a value sitting on a limit does not flicker.
   - An oil sender past the end of its range is not failed (David, 2026-12-05: a cold start must not show red X's):
     its value is held at the end of the range and marked "lo" or "hi" (off_scale), and its limits are checked with
-    that value. With the VDO 5 bar and 150 C senders oil below 104 F is LO, pressure above about 77 psi HI
+    that value. With the VDO 5 bar and 150 C senders oil below -40 F is LO, pressure above about 77 psi HI
     and a temperature above 320 F HI.
   - A sender that is open or shorted (a broken or chafed wire), an oil pressure sender reading more than it can
     (past its end stop: a bad connection), or a thermocouple outside -50 to 1100 C has no value and is "failed" at
@@ -39,7 +39,7 @@ import struct
 
 import aircraft_settings
 
-VERSION = "1.0.4"
+VERSION = "1.0.5"
 
 # -----------------------------------------------------------------------------
 # The RDAC frames (address 32: ID = 0x200 + type, Protocol/mgl_can_messages.yaml)
@@ -68,11 +68,18 @@ OILP_CURVES = {
     "vdo_10": ((-0.4108, 21.475, 10.241), 10.6),
 }
 OILP_FAILED_OHM = 250       # more than the sender can read (its end stop is about 190 to 200 ohm): a bad connection
-# The VDO oil temperature senders: Steinhart-Hart through 50, 100 and 150 C of VDO's curve table 1, and 50, 120 and
-# 150 C of table 2 (within 0.7 C of the tables), and the range
+# The VDO oil temperature senders: (ohm, degrees C) every 10 C, from VDO's curve tables 1 (92-027-004) and 2 (92-027-006).
+# Between them as a custom sender's points (curve_reading()), within 0.2 C of the table's steps of 5 C.
 OILT_CURVES = {
-    "vdo_120": ((0.0017617524936273242, 0.000250962943419539, 4.4231683808556836e-08), (40, 150)),
-    "vdo_150": ((0.0015525513345798962, 0.00028091203795547765, -4.1934592032947954e-07), (40, 160)),
+    "vdo_120": [
+        (10.96, 150), (13.75, 140), (17.44, 130), (22.44, 120), (29.12, 110), (38.47, 100), (51.21, 90),
+        (70.12, 80), (97.05, 70), (134.03, 60), (197.29, 50), (291.46, 40), (439.29, 30), (676.95, 20),
+        (1075.63, 10), (1743.15, 0), (2929.9, -10), (5067.6, -20), (9134.53, -30), (17162.35, -40)],
+    "vdo_150": [
+        (15.11, 160), (18.59, 150), (23.0, 140), (28.81, 130), (36.51, 120),
+        (47.24, 110), (61.92, 100), (82.96, 90), (112.08, 80), (155.29, 70), (221.17, 60), (322.17, 50),
+        (481.53, 40), (739.98, 30), (1168.64, 20), (1905.87, 10), (3240.18, 0), (5720.88, -10), (10540.68, -20),
+        (19149.2, -30), (36563.56, -40)],
 }
 OFF_SCALE_BEYOND = 0.01     # LO is below the end of the sender's range and HI above it: a limit at the end counts
 SUPPLY_COUNTS_PER_VOLT = 57.3758
@@ -163,20 +170,9 @@ def oil_pressure_bar(ohms, sender="vdo_5", points=None):
 
 
 def oil_temp_c(ohms, sender="vdo_150", points=None):
-    """An oil temperature sender: (degrees C, off_scale). Outside its range the end of the range and "lo" or "hi";
-    (None, None) if open or shorted (a failed sender)."""
-    if sender == "custom":
-        return curve_reading(sender_curve(points, "c"), ohms, True)
-    if ohms is None:
-        return None, None
-    (a, b, c), (low, high) = OILT_CURVES[sender]
-    ln = math.log(ohms)
-    t = 1.0 / (a + b * ln + c * ln ** 3) - 273.15
-    if t < low:
-        return float(low), "lo"
-    if t > high:
-        return float(high), "hi"
-    return t, None
+    """An oil temperature sender: (degrees C, off_scale). Outside its range (VDO's tables start at -40 C) the end of the
+    range and "lo" or "hi"; (None, None) if open or shorted (a failed sender)."""
+    return curve_reading(sender_curve(points, "c") if sender == "custom" else OILT_CURVES[sender], ohms, True)
 
 
 def alarm_level(value, limits, before):

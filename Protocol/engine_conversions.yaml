@@ -9,7 +9,7 @@
 #         to be checked on the engine; pending = needs a decision or a calibration before it gives a number.
 # =============================================================================
 
-version: "1.1.5"
+version: "1.1.6"
 
 timeouts:
   # The RDAC sends no heartbeat, status or version (MGL CAN protocol), so a lost RDAC shows only as frames that stop.
@@ -63,18 +63,27 @@ oil_temp:
   #   1/T = A + B*ln(R) + C*ln(R)^3   (T in kelvin)
   steinhart_hart: {A: 0.0015525513345798962, B: 0.00028091203795547765, C: -4.1934592032947954e-07}
   points: [[322.8, 50], [36.5, 120], [18.6, 150]]
-  range_degC: [40, 160]
+  # The Pi EFIS and the round display use VDO's own curve table 2 (92-027-006) instead since 2026-12-24, ohm and degC every 10 degC,
+  # straight lines in 1/T against ln(R) between them. The formula above is the Feather backup display's (40 to 160 degC).
+  table: [[15.11, 160], [18.59, 150], [23.0, 140], [28.81, 130], [36.51, 120],
+          [47.24, 110], [61.92, 100], [82.96, 90], [112.08, 80], [155.29, 70], [221.17, 60], [322.17, 50],
+          [481.53, 40], [739.98, 30], [1168.64, 20], [1905.87, 10], [3240.18, 0], [5720.88, -10], [10540.68, -20],
+          [19149.2, -30], [36563.56, -40]]
+  range_degC: [40, 160]       # of the formula
   unit: degC
   status: fitted
   note: >
     The 120 degC point is from the VDO datasheet (TU00-0770-5104620). The 50 and 150 degC points are from a
     seller listing (322.8 to 18.6 ohm) and agree with Auber's guide. Compared 2026-12-24 with VDO's own table (curve type
-    2, 92-027-006): within 0.5 degC from 40 to 160 degC. That table goes on down to -40 degC (0 degC: 3240 ohm), so colder oil
-    than 40 degC could be shown; now it is LO. Check in hot water with a thermometer. 120 ohm reads 77.6 degC.
-  # The other sender that can be chosen (SETTINGS.md): VDO 120 degC, curve type 1 (92-027-004), Steinhart-Hart through 50, 100
-  # and 150 degC, within 0.7 degC of the table. Not checked with a sender.
+    2, 92-027-006): within 0.5 degC from 40 to 160 degC. That table goes on down to -40 degC, and so do the
+    two displays that use it; the Feather backup display shows LO below 40 degC. Check in hot water with a thermometer. 120 ohm reads 77.6 degC.
+  # The other sender that can be chosen (SETTINGS.md): VDO 120 degC, curve table 1 (92-027-004), as the table above.
+  # Not checked with a sender.
   other_senders:
-    vdo_120_c: {A: 0.0017617524936273242, B: 0.000250962943419539, C: 4.4231683808556836e-08, points: [[197.29, 50], [38.47, 100], [10.96, 150]], range_degC: [40, 150]}
+    vdo_120_c:
+      table: [[10.96, 150], [13.75, 140], [17.44, 130], [22.44, 120], [29.12, 110], [38.47, 100], [51.21, 90],
+              [70.12, 80], [97.05, 70], [134.03, 60], [197.29, 50], [291.46, 40], [439.29, 30], [676.95, 20],
+              [1075.63, 10], [1743.15, 0], [2929.9, -10], [5067.6, -20], [9134.53, -30], [17162.35, -40]]
 
 thresholds:
   # Four levels per item, any of them null (off). alarm = red / flashing, caution = amber. Values are in the display units.
@@ -87,7 +96,7 @@ thresholds:
   power_up_inhibit_s: 10
   rpm:          {low_alarm: null, low_caution: null, high_caution: 3800, high_alarm: 4000, note: "manual: max 4000; cruise 3200 +/- 200; idle 800 to 900"}
   oil_pressure: {unit: bar, low_alarm: 0.69, low_caution: 1.38, high_caution: null, high_alarm: null, note: "10 and 20 psi; manual: min 10 psi hot at idle, cruise 40 to 50 psi (2.8 to 3.4 bar), max 100 psi which the 5 bar sender cannot show"}
-  oil_temp:     {unit: degC, low_alarm: null, low_caution: null, high_caution: 110, high_alarm: 115.5, takeoff_below: 40, takeoff_rpm: 2500, running_below: 71, running_minutes: 10, note: "230 and 240 F; a caution below 104 F with the RPM above takeoff_rpm, and below 160 F once the engine has run running_minutes. Manual: max 240 F; min 160 F (80 F for take-off, which the sender's range from 104 F cannot show)"}
+  oil_temp:     {unit: degC, low_alarm: null, low_caution: null, high_caution: 110, high_alarm: 115.5, takeoff_below: 40, takeoff_rpm: 2500, running_below: 71, running_minutes: 10, note: "230 and 240 F; a caution below 104 F with the RPM above takeoff_rpm, and below 160 F once the engine has run running_minutes. Manual: max 240 F; min 160 F (80 F for take-off)"}
   cht:          {unit: degC, low_alarm: null, low_caution: null, high_caution: 216, high_alarm: 232, note: "manual: cruise 350 to 375 F, climb 420 F for 5 min, max 450 F"}
   egt:          {unit: degC, low_alarm: null, low_caution: null, high_caution: null, high_alarm: 760, note: "manual: max 1400 F. No caution, by decision (2026-10-26): the manual gives none and a 4 digit EGT leaves no room for a caution mark on the Cylinders page"}
   volts:        {unit: V, low_alarm: 11.0, low_caution: 12.0, high_caution: 14.8, high_alarm: 15.5, note: "chosen with David 2026-10-27 for a 12 V system with an alternator; the crowbar OVP (not yet set) must trip clearly above the high alarm, about 16 V"}

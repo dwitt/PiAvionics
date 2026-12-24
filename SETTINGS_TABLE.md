@@ -1,6 +1,6 @@
 # Settings table
 
-Version 1.0.13, 2026-12-24. **All groups agreed with David 2026-12-22.** Step 1 of the plan in SETTINGS.md: every setting worth considering, for David to mark up.
+Version 1.0.14, 2026-12-24. **All groups agreed with David 2026-12-22.** Step 1 of the plan in SETTINGS.md: every setting worth considering, for David to mark up.
 
 Read from: Blaze EMS-2 manual 1.23 (chapters 3, 4 and 8), Garmin AXIS installation manual rev. 5 (sections 5.2, 5.4, 5.5, 5.9 and appendix E), Garmin G5 installation manual rev. 12 (8.2 to 8.4) and pilot's guide rev. N (1.5, 2.1.7). Not the whole manuals.
 
@@ -37,7 +37,7 @@ Read from: Blaze EMS-2 manual 1.23 (chapters 3, 4 and 8), Garmin AXIS installati
 | 13 | Oil temperature high caution | 230 F | 0 to 350, step 5, or off | yes | yes | Keep |
 | 14 | Oil temperature high alarm | 240 F (241 until 2026-12-24) | same | yes | yes | Keep |
 | 15 | Oil temperature low cautions (two, David 2026-12-22) | both on | | one plain low limit | yes, conditional rules | Keep |
-| 15a | Too cold for take-off: oil below the limit with RPM above the take-off RPM | 40 C (the sender reads from about 40 C; manual says 27 C), 2500 RPM | limit and RPM settable, or off | no | yes | Keep |
+| 15a | Too cold for take-off: oil below the limit with RPM above the take-off RPM | 40 C (manual says 27 C, 80 F; the displays read that low since 2026-12-24), 2500 RPM | limit and RPM settable, or off | no | yes | Keep |
 | 15b | Running cold: oil below the limit after the engine has run this long | 71 C (160 F, manual minimum), 10 min | limit and time settable, or off | no | yes | Keep |
 | 16 | Oil temperature sender | VDO 150 C | VDO 120, VDO 150, or custom | yes | list or custom | Keep |
 | 17 | Gauge minimum, maximum | 0 to 80 psi, 100 to 260 F | | yes | yes | Keep |

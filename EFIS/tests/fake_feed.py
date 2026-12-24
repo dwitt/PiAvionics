@@ -16,7 +16,7 @@ screen orientation facts come from the real display_orientation.py with a preten
                                               (display_settings.py, kept in a temp file; /settings lists them)
 
 tests/page_shots.py drives a headless Chrome through the scenarios and saves a screenshot of each.
-VERSION 1.8.2"""
+VERSION 1.8.3"""
 import argparse
 import asyncio
 import copy
@@ -188,7 +188,7 @@ ENGINE_SCENARIOS = {
     "engine_alerts": {**ENGINE_CRUISE, "cht": [355, 434, 348, 364], "oil_p": 8, "oil_t": 233, "volts": 11.8},
     "engine_failed": {**ENGINE_CRUISE, "oil_t": None, "egt": [1290, 1323, 1310, None]},     # None: an open sender
     "engine_lost": None,                                                                     # no RDAC frames
-    "engine_cold": {**ENGINE_CRUISE, "oil_t": 50, "oil_p": 85},     # a cold start: oil T LO, oil P HI (not failed)
+    "engine_cold": {**ENGINE_CRUISE, "oil_t": 50, "oil_p": 85},     # a cold start: oil P HI (not failed)
 }
 COLD_JUNCTION_C = 20
 
@@ -200,15 +200,10 @@ def engine_frames(values):
     def oil_t_ohms(f):
         if f is None:
             return None
-        k_a, k_b, k_c = engine_data.OILT_CURVES["vdo_150"][0]
-
-        def celsius(ohms):
-            ln = math.log(ohms)
-            return 1.0 / (k_a + k_b * ln + k_c * ln ** 3) - 273.15
-        low, high = 15.0, 100000.0                  # the sender's resistance falls as it warms: halve the range
+        low, high = 15.0, 40000.0                  # the sender's resistance falls as it warms: halve the range
         for _ in range(60):
             mid = (low + high) / 2
-            if celsius(mid) > (f - 32) / 1.8:
+            if engine_data.oil_temp_c(mid)[0] > (f - 32) / 1.8:
                 low = mid
             else:
                 high = mid

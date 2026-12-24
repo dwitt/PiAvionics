@@ -82,8 +82,11 @@ struct OilTemperature {
 
 // A custom sender's points, in the order of their resistance
 #define CURVE_POINTS	5
+struct CurvePoint {
+	float ohms, value;
+};
 struct SenderCurve {
-	float ohms[CURVE_POINTS], value[CURVE_POINTS];
+	CurvePoint points[CURVE_POINTS];
 	bool good;				// they make a curve: the reading rises or falls all the way
 };
 

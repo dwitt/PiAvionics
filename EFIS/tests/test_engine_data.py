@@ -1,6 +1,6 @@
 """Tests for engine_data.py (standard library only; the table check needs PyYAML and is skipped without it):
     python3 -m unittest discover -s tests          (from the EFIS directory)"""
-VERSION = "1.0.5"
+VERSION = "1.0.6"
 
 import os
 import struct
@@ -64,7 +64,7 @@ class TestConversions(unittest.TestCase):
     def test_bench_120_ohm(self):
         r = ed.sender_ohms(428, ed.OILP_PULLUP_OHM)
         self.assertAlmostEqual(ed.oil_pressure_bar(r)[0], 3.1, delta=0.1)   # the Blaze showed 45 psi
-        self.assertAlmostEqual(ed.oil_temp_c(120.0)[0], 77.6, delta=0.2)
+        self.assertAlmostEqual(ed.oil_temp_c(120.0)[0], 77.9, delta=0.2)
         self.assertAlmostEqual(ed.oil_temp_c(36.5)[0], 120.0, delta=0.1)
 
     def test_open_shorted_and_past_range(self):
@@ -78,8 +78,7 @@ class TestConversions(unittest.TestCase):
         self.assertEqual(ed.oil_pressure_bar(250), (top, "hi"))
         self.assertEqual(ed.oil_pressure_bar(251), (None, None))        # past the end stop: a bad connection
         self.assertEqual(ed.oil_pressure_bar(None), (None, None))       # open or shorted
-        self.assertEqual(ed.oil_temp_c(1000), (40.0, "lo"))             # below 40 C: cold oil, LO
-        self.assertEqual(ed.oil_temp_c(23000), (40.0, "lo"))            # about -20 C
+        self.assertEqual(ed.oil_temp_c(40000), (-40.0, "lo"))           # below VDO's table
         self.assertEqual(ed.oil_temp_c(10), (160.0, "hi"))              # above 160 C
         self.assertEqual(ed.oil_temp_c(None), (None, None))
 
@@ -92,19 +91,17 @@ class TestConversions(unittest.TestCase):
             self.skipTest("Protocol/engine_conversions.yaml not here (the Pi has no Protocol folder)")
         with open(TABLE) as f:
             t = yaml.safe_load(f)
-        self.assertEqual(t["version"], "1.1.5", "the table changed: check the constants in engine_data.py")
+        self.assertEqual(t["version"], "1.1.6", "the table changed: check the constants in engine_data.py")
         self.assertEqual(t["resistive_input"]["full_scale"], ed.ADC_FULL_SCALE)
         self.assertEqual(t["resistive_input"]["pullup_ohm"]["oil_pressure"], ed.OILP_PULLUP_OHM)
         self.assertEqual(t["resistive_input"]["pullup_ohm"]["oil_temp"], ed.OILT_PULLUP_OHM)
         q = t["oil_pressure"]["quadratic"]
         self.assertEqual(((q["a"], q["b"], q["c"]), 5.3), ed.OILP_CURVES["vdo_5"])
-        k = t["oil_temp"]["steinhart_hart"]
-        self.assertEqual(((k["A"], k["B"], k["C"]), tuple(t["oil_temp"]["range_degC"])), ed.OILT_CURVES["vdo_150"])
+        self.assertEqual([tuple(p) for p in t["oil_temp"]["table"]], ed.OILT_CURVES["vdo_150"])
         for name, key in (("vdo_2_bar", "vdo_2"), ("vdo_10_bar", "vdo_10")):
             q = t["oil_pressure"]["other_senders"][name]
             self.assertEqual(((q["a"], q["b"], q["c"]), q["top_bar"]), ed.OILP_CURVES[key])
-        k = t["oil_temp"]["other_senders"]["vdo_120_c"]
-        self.assertEqual(((k["A"], k["B"], k["C"]), tuple(k["range_degC"])), ed.OILT_CURVES["vdo_120"])
+        self.assertEqual([tuple(p) for p in t["oil_temp"]["other_senders"]["vdo_120_c"]["table"]], ed.OILT_CURVES["vdo_120"])
         self.assertEqual(t["thresholds"]["power_up_inhibit_s"], ed.INHIBIT_S)
         names = {"volts": "volts", "egt": "egt", "cht": "cht"}
         for name, key in names.items():
@@ -133,8 +130,15 @@ class TestConversions(unittest.TestCase):
         self.assertEqual(ed.oil_pressure_bar(260, "vdo_2"), (None, None))
         for t, ohms in ((50, 197.29), (70, 97.05), (90, 51.21), (100, 38.47), (120, 22.44), (150, 10.97)):
             self.assertAlmostEqual(ed.oil_temp_c(ohms, "vdo_120")[0], t, delta=0.7)
-        self.assertEqual(ed.oil_temp_c(300, "vdo_120"), (40.0, "lo"))
+        self.assertEqual(ed.oil_temp_c(18000, "vdo_120"), (-40.0, "lo"))
         self.assertEqual(ed.oil_temp_c(10, "vdo_120"), (150.0, "hi"))
+
+    def test_vdos_tables_between_the_points(self):
+        # the 5 C steps of VDO's tables, which are not in engine_data.py
+        for sender, rows in (("vdo_150", [(26284.63, -35), (7721.35, -15), (4284.03, -5), (2473.6, 5), (1486.65, 15), (926.71, 25), (594.9, 35), (392.57, 45), (131.38, 75), (54.01, 105), (20.66, 145)]),
+                             ("vdo_120", [(12439.5, -35), (3833.89, -15), (2249.44, -5), (1364.07, 5), (850.09, 15), (543.54, 25), (356.64, 35), (239.56, 45), (82.36, 75), (33.4, 105), (12.26, 145)])):
+            for ohms, t in rows:
+                self.assertAlmostEqual(ed.oil_temp_c(ohms, sender)[0], t, delta=0.25, msg=(sender, t))
 
     def test_custom_points(self):
         p, t = aircraft_settings.DEFAULT_OIL_PRESSURE_POINTS, aircraft_settings.DEFAULT_OIL_TEMPERATURE_POINTS
@@ -163,7 +167,7 @@ class TestBenchFrames(unittest.TestCase):
         self.assertTrue(f["rdac"])
         self.assertEqual(f["egt_c"], [15, 15, 14, 15])
         self.assertEqual(f["cht_c"], [15, 14, 15, 15])
-        self.assertAlmostEqual(f["oil_t_c"], 76.8, delta=0.2)
+        self.assertAlmostEqual(f["oil_t_c"], 77.1, delta=0.2)
         self.assertAlmostEqual(f["oil_p_bar"], 0.54, delta=0.02)       # 7.9 psi
         self.assertAlmostEqual(f["volts"], 11.94, delta=0.01)
         self.assertEqual(f["rpm"], 0)                                  # no stator on the bench
@@ -284,12 +288,16 @@ class TestFailures(unittest.TestCase):
         f = feed.run(6)
         self.assertFalse(f["data_fault"])
 
-    def test_cold_oil_is_lo_not_failed(self):
+    def test_cold_oil_reads_and_lo_is_not_failed(self):
         feed = Feed()
         feed.run(11)
-        feed.frames[0x205] = analog(oil_t_raw=ohms_to_raw(4400, ed.OILT_PULLUP_OHM))     # about 0 C
+        feed.frames[0x205] = analog(oil_t_raw=ohms_to_raw(3240, ed.OILT_PULLUP_OHM))     # 0 C
         f = feed.run(3)
-        self.assertEqual(f["oil_t_c"], 40.0)
+        self.assertAlmostEqual(f["oil_t_c"], 0, delta=0.1)
+        self.assertIsNone(f["off_scale"]["oil_t"])
+        feed.frames[0x205] = analog(oil_t_raw=ohms_to_raw(60000, ed.OILT_PULLUP_OHM))    # below -40 C
+        f = feed.run(3)
+        self.assertEqual(f["oil_t_c"], -40.0)
         self.assertEqual(f["off_scale"]["oil_t"], "lo")
         self.assertFalse(f["failed"]["oil_t"])
         self.assertFalse(f["data_fault"])
@@ -301,9 +309,7 @@ class TestFailures(unittest.TestCase):
         low, high = 15.0, 5000.0
         for _ in range(50):
             mid = (low + high) / 2
-            k = ed.OILT_CURVES["vdo_150"][0]
-            ln = ed.math.log(mid)
-            low, high = (mid, high) if 1 / (k[0] + k[1] * ln + k[2] * ln ** 3) - 273.15 > celsius else (low, mid)
+            low, high = (mid, high) if ed.oil_temp_c(mid)[0] > celsius else (low, mid)
         self.feed.frames[0x205] = analog(oil_t_raw=ohms_to_raw(mid, ed.OILT_PULLUP_OHM), oil_p_raw=1500)
 
     def oil_level(self, celsius, rpm, seconds=1):
@@ -314,7 +320,7 @@ class TestFailures(unittest.TestCase):
         self.feed = Feed()
         self.oil_feed(20, 1500)
         self.feed.run(11)
-        self.assertEqual(self.oil_level(20, 2500), ed.NORMAL)          # LO, at the RPM and not above it
+        self.assertEqual(self.oil_level(20, 2500), ed.NORMAL)          # cold, at the RPM and not above it
         self.assertEqual(self.oil_level(20, 2550), ed.CAUTION)
         self.assertEqual(self.oil_level(20, 2490), ed.CAUTION)         # inside the dead band
         self.assertEqual(self.oil_level(20, 2450), ed.NORMAL)

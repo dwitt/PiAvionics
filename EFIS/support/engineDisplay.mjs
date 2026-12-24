@@ -1,6 +1,6 @@
 'use strict';
 
-export const VERSION = '1.0.14';
+export const VERSION = '1.0.15';
 
 import { Container, Graphics, TextStyle, Text } from './pixi.mjs';
 import { FAILURE_LOOK } from './failureLook.mjs';
@@ -153,7 +153,7 @@ export const ENGINE_TEST_DATA = {
         egt: [72, 72, 72, 72], maxEgt: [72, 72, 72, 72],
         cht: [72, 72, 72, 72], maxCht: [72, 72, 72, 72],
         egtLevel: [0, 0, 0, 0], chtLevel: [0, 0, 0, 0],
-        oilP: 0, oilPLevel: 0, oilT: 104, oilTLevel: 0, oilTOffScale: 'LO',     // cold oil: below its sender's range
+        oilP: 0, oilPLevel: 0, oilT: -40, oilTLevel: 0, oilTOffScale: 'LO',     // cold oil: below its sender's range
         volts: 12.4, voltsLevel: 0, amps: -3, flightMinutes: 0, oat: 9,
         alerts: [],
     },
