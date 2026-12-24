@@ -45,6 +45,7 @@ Agreed 2026-10-27. Item numbers are kept from the review so earlier references s
 13. Buy the EGT probes.
 13a. Test and set the crowbar OVP module (`Crowbar_OVP/`, trimmer RV1). It must trip clearly above the 15.5 V high alarm, about 16 V, so the display warns before the bus is shorted. Not yet tested or set.
 14. Set up the EMS-2 (including the oil T sender type VDO 150, so it agrees with the backup display). The checklist is `EMS2_SETUP.md`; do it when the EMS-2 is online.
+32. The knobs (Adafruit rotary encoders) can lock up and hold their I2C wires until the power is cut (2026-12-06 and 2026-12-24). What we know, the options (Pi-controlled knob power, patched knob firmware, another board) and what it takes to program a board are in `Electronics/Rotary_Encoder/ENCODER_NOTES.md`. Undecided; first look at what programming a board involves, on a spare.
 
 ## E. Docs
 

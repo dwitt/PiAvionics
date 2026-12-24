@@ -1,7 +1,7 @@
 """ Asynchronous I/O based webserver to handle page and websocket"""
 # pyright: reportMissingImports=false
 
-VERSION = "1.7.26"
+VERSION = "1.7.27"
 
 import asyncio
 import ipaddress
@@ -1878,6 +1878,7 @@ def open_seesaw(knob):
     The library resets the board by default. That is not a chip reset: the board's firmware stops its own tasks and
     starts them again, and one that did not come back answered 0xFF and then held both I2C wires low until its power
     was cut (2026-12-24). It starts fresh at power-up anyway, so it is only reset if it does not answer without.
+    More in Electronics/Rotary_Encoder/ENCODER_NOTES.md.
     """
     error = None
     started = time.monotonic()
