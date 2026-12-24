@@ -16,7 +16,7 @@ screen orientation facts come from the real display_orientation.py with a preten
                                               (display_settings.py, kept in a temp file; /settings lists them)
 
 tests/page_shots.py drives a headless Chrome through the scenarios and saves a screenshot of each.
-VERSION 1.8.0"""
+VERSION 1.8.1"""
 import argparse
 import asyncio
 import copy
@@ -223,7 +223,8 @@ def engine_frames(values):
         engine_data.ID_ANALOG: struct.pack("<HHHH", raw(oil_t_ohms(values["oil_t"]), engine_data.OILT_PULLUP_OHM),
                                            raw(a * p * p + b * p + c, engine_data.OILP_PULLUP_OHM), 3908, 3908),
         engine_data.ID_SUPPLY: struct.pack("<hH", COLD_JUNCTION_C, round(values["volts"] * engine_data.SUPPLY_COUNTS_PER_VOLT)),
-        engine_data.ID_RPM_MAP: struct.pack("<H", round(values["rpm"] * engine_data.RPM_PULSES_PER_REV)) + bytes(6),
+        engine_data.ID_RPM_MAP: struct.pack("<H", round(values["rpm"] * engine_data.aircraft_settings.DEFAULT_ENGINE_SPEED["pulses_1"])) +
+                               struct.pack("<H", 50000 + round(values["rpm"] * 24 - 50000) // 10) + bytes(4),     # RPM 2: 24 pulses
     }
 
 
@@ -240,7 +241,8 @@ def engine_facts(values):
 
 # The aircraft's speeds, on the ground: changed here and on the round display while apart, and new ones from there
 _SPEEDS = {"airspeed": {"vso": 35, "vs1": 40, "vfe": 87, "vno": 105, "vne": 171},
-           "vspeeds": {"vr": 52, "vx": 70, "vy": 74, "vg": 61}, "attitude": {"pitch_offset": 0.0}}
+           "vspeeds": {"vr": 52, "vx": 70, "vy": 74, "vg": 61}, "attitude": {"pitch_offset": 0.0},
+           "engine_speed": engine_data.aircraft_settings.DEFAULT_ENGINE_SPEED}
 SCENARIOS["speeds_differ"] = SCENARIOS["speeds_notice"] = lambda facts: None
 SCENARIO_DATA["speeds_differ"] = {"airspeed": 0, "gps_speed": 0, "aircraft": _SPEEDS, "aircraft_sharing": {
     "notice": None, "vspeeds": None,
@@ -248,6 +250,16 @@ SCENARIO_DATA["speeds_differ"] = {"airspeed": 0, "gps_speed": 0, "aircraft": _SP
 SCENARIO_DATA["speeds_notice"] = {"airspeed": 0, "gps_speed": 0, "aircraft": _SPEEDS, "aircraft_sharing": {
     "notice": {"id": 1, "group": "airspeed", "from": "ROUND DISPLAY"}, "vspeeds": None, "airspeed": None}}
 
+# The engine speed settings: the usual ones, changed ones, and changed here and on the round display while apart
+_ENGINE = dict(_SPEEDS["engine_speed"], low_alarm=700, low_caution=1200, green_from=2000, high_caution=3000, high_alarm=None,
+               gauge_bottom=500, gauge_top=5000, pulses_2=24)
+for _name in ("engine_set", "engine_changed", "engine_differ", "engine_notice"):
+    SCENARIOS[_name] = lambda facts: None
+    SCENARIO_DATA[_name] = {"airspeed": 0, "gps_speed": 0, "aircraft": _SPEEDS, "aircraft_sharing": {
+        "notice": None, "airspeed": None, "vspeeds": None, "engine_speed": None}}
+SCENARIO_DATA["engine_changed"]["aircraft"] = dict(_SPEEDS, engine_speed=_ENGINE)
+SCENARIO_DATA["engine_differ"]["aircraft_sharing"]["engine_speed"] = {"other": "ROUND DISPLAY", "theirs": _ENGINE}
+SCENARIO_DATA["engine_notice"]["aircraft_sharing"]["notice"] = {"id": 2, "group": "engine_speed", "from": "ROUND DISPLAY"}
 
 ENGINE_FACTS = {name: engine_facts(values) for name, values in ENGINE_SCENARIOS.items()}
 ENGINE_FACTS["cruise"] = engine_facts(ENGINE_CRUISE)

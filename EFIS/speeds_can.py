@@ -1,6 +1,6 @@
-"""The aircraft speeds shared on CAN (PLAN.md item 28; Protocol/can_messages.yaml 0x460 to 0x473).
+"""The aircraft speeds and engine settings shared on CAN (PLAN.md item 28; Protocol/can_messages.yaml 0x460 to 0x473).
 
-SpeedsShare: the airspeed limits and the V-speeds can be changed here (the Menu) or on the round display, and each
+SpeedsShare: the airspeed limits, the V-speeds and the engine speed settings can be changed here (the Menu) or on the round display, and each
 follows the other; the rules are in settings_share.py (0x468 to 0x473). It joins them to aircraft_settings.py:
 speeds changed on the page or in the file go out, and new ones from the bus are taken.
 
@@ -18,9 +18,10 @@ Standard library only, so it can be tested anywhere (tests/test_speeds_can.py). 
     answer = parse_answer(msg.arbitration_id, msg.data)    # (group, speeds, source) or None
 """
 
+import aircraft_settings
 import settings_share
 
-VERSION = "1.1.0"
+VERSION = "1.1.1"
 
 LIMITS_ID = 0x460
 VSPEEDS_ID = 0x461
@@ -43,7 +44,10 @@ ANSWER_IDS = {
 SEND_PERIOD = 10.0      # seconds between sends of the speeds when nothing changes
 REQUEST_PERIOD = 5.0    # seconds between requests while a group is missing from the file
 
-GROUP_NUMBER = {"airspeed": 6, "vspeeds": 7}    # the groups' numbers (SETTINGS.md 7.2)
+GROUP_NUMBER = {"airspeed": 6, "vspeeds": 7, "engine_speed": 1}     # the groups' numbers (SETTINGS.md 7.2)
+GROUP_LENGTH = {"airspeed": 5, "vspeeds": 4, "engine_speed": 12}    # and how many bytes each has
+ENGINE_RPMS = ("low_alarm", "low_caution", "green_from", "high_caution", "high_alarm", "gauge_bottom", "gauge_top")
+ENGINE_OFF = 255        # a limit that is off
 SAVE_DELAY = 2.0        # seconds after the last change before the file is written (few SD card writes)
 NOTICE_SECONDS = 5.0    # how long the page says that new speeds came from another display
 
@@ -66,6 +70,41 @@ def unpack(group, data):
     if data is None or len(data) < len(names):
         return None
     return {name: data[i] for i, name in enumerate(names)}
+
+
+def pack_engine_speed(values):
+    """The engine speed settings as the 12 bytes of their group (ESP32-S3_EFIS/BackupEFIS/EngineSettings.ino): the
+    pulses of RPM 1 and RPM 2 in halves (2 bytes each, 0 for off), which is shown, and the limits and the gauge in 50
+    RPM (255 for off)."""
+    data = bytearray()
+    for name in ("pulses_1", "pulses_2"):
+        data += int((values[name] or 0) / aircraft_settings.PULSES_STEP).to_bytes(2, "little")
+    data.append(aircraft_settings.ENGINE_SHOW.index(values["show"]))
+    for name in ENGINE_RPMS:
+        data.append(ENGINE_OFF if values[name] is None else int(values[name] // aircraft_settings.RPM_STEP))
+    return bytes(data)
+
+
+def unpack_engine_speed(data):
+    """The settings from the 12 bytes, not checked (aircraft_settings.check_engine_speed)."""
+    values = {}
+    for i, name in enumerate(("pulses_1", "pulses_2")):
+        halves = int.from_bytes(data[2 * i:2 * i + 2], "little")
+        pulses = halves * aircraft_settings.PULSES_STEP
+        values[name] = None if halves == 0 else int(pulses) if halves % 2 == 0 else pulses
+    values["show"] = dict(enumerate(aircraft_settings.ENGINE_SHOW)).get(data[4])
+    for i, name in enumerate(ENGINE_RPMS):
+        values[name] = None if data[5 + i] == ENGINE_OFF else data[5 + i] * aircraft_settings.RPM_STEP
+    return values
+
+
+def to_bytes(group, values):
+    """A group as it is shared (0x46C to 0x46F). Raises ValueError for a speed that does not fit."""
+    return pack_engine_speed(values) if group == "engine_speed" else pack(group, values)[:GROUP_LENGTH[group]]
+
+
+def from_bytes(group, data):
+    return unpack_engine_speed(data) if group == "engine_speed" else unpack(group, data)
 
 
 def pack_request(groups):
@@ -125,7 +164,7 @@ class SpeedsSharer:
 
 
 class SpeedsShare:
-    """The airspeed limits and V-speeds, kept the same as the round display's (settings_share.py)."""
+    """The airspeed limits, V-speeds and engine speed settings, kept the same as the round display's (settings_share.py)."""
 
     def __init__(self, settings, send, checks):
         """settings: aircraft_settings.AircraftSettings; send(can_id, payload); checks: group -> its check, which
@@ -136,8 +175,8 @@ class SpeedsShare:
         self._notice_until = 0.0
         self.share = settings_share.SettingsShare(settings_share.PI, send)
         for group, number in GROUP_NUMBER.items():
-            self.share.add(number, len(ORDER[group]),
-                           lambda data, group=group: checks[group](unpack(group, data)) is None)
+            self.share.add(number, GROUP_LENGTH[group],
+                           lambda data, group=group: checks[group](from_bytes(group, data)) is None)
             data = self._saved(group)
             if data is None:
                 continue
@@ -155,7 +194,7 @@ class SpeedsShare:
         if group not in self._settings.saved_groups:
             return None
         try:
-            return pack(group, self._settings.settings[group])[:len(ORDER[group])]
+            return to_bytes(group, self._settings.settings[group])
         except ValueError:
             return None
 
@@ -186,7 +225,7 @@ class SpeedsShare:
             if g.taken_from:
                 source = settings_share.DEVICE_NAMES[g.taken_from]
                 if g.data != self._saved(group):
-                    self._settings.take(group, unpack(group, g.data), source.lower())
+                    self._settings.take(group, from_bytes(group, g.data), source.lower())
                     self._notice = {"id": int(now * 1000), "group": group, "from": source}
                     self._notice_until = now + NOTICE_SECONDS
                 g.taken_from = 0
@@ -211,7 +250,7 @@ class SpeedsShare:
         if not self.share.choose(number, use == "theirs", int(now * 1000)):
             return False, "The other display is not there"
         if use == "theirs":
-            self._settings.take(group, unpack(group, g.data), source)
+            self._settings.take(group, from_bytes(group, g.data), source)
         self._apply(now)
         return True, None
 
@@ -228,5 +267,5 @@ class SpeedsShare:
         for group, number in GROUP_NUMBER.items():
             g = self.share.groups[number]
             facts[group] = {"other": settings_share.DEVICE_NAMES[g.their_device],
-                            "theirs": unpack(group, g.their_data)} if g.differs else None
+                            "theirs": from_bytes(group, g.their_data) if g.their_data else None} if g.differs else None
         return facts

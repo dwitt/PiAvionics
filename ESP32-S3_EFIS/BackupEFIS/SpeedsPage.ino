@@ -17,8 +17,6 @@
  * (David, 2026-12-24)
  *****************************************************************************/
 
-#define SPEEDS_EDIT_MS		10000
-#define SPEEDS_SAVED_MS		2000		// SAVED is shown this long
 #define SPEEDS_HALF_WIDTH	170
 #define SPEEDS_ROW_SPACING	40
 
@@ -28,7 +26,6 @@ const char *const LIMITS_ABOUT[LIMITS_COUNT] = { "STALL, LANDING", "STALL, CLEAN
 const char *const VSPEEDS_NAMES[VSPEED_COUNT] = { "Vr", "Vx", "Vy", "Vg" };
 const char *const VSPEEDS_ABOUT[VSPEED_COUNT] = { "ROTATION", "BEST ANGLE OF CLIMB", "BEST RATE OF CLIMB", "BEST GLIDE" };
 
-enum SpeedsStep { SPEEDS_CHOOSING, SPEEDS_CHANGING, SPEEDS_ASKING };
 static int speedsStep = SPEEDS_CHOOSING;
 static int speedsRow = 0;					// the speed chosen; after the last one, BACK
 static int speedsValue = 0;					// the speed being changed

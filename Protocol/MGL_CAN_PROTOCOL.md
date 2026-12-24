@@ -459,7 +459,7 @@ The device address is the upper 7 bits and the message type is the lower 4 bits,
 
 | Bytes | Field | Type | Unit | Description |
 |:-----:|-------|------|------|-------------|
-| 0-1 | `rpm1` | uint16 | rpm | 1 pulse per revolution; 50000 or more means RPM x 10 |
+| 0-1 | `rpm1` | uint16 | rpm | 1 pulse per revolution; from 50000 up it counts in tens (51000 = 60000 RPM) |
 | 2-3 | `rpm2` | uint16 | rpm |  |
 | 4-5 | `map` | uint16 |  | Raw ADC 0-4095 |
 | 6-7 | `current` | uint16 |  | Raw ADC 0-4095 |

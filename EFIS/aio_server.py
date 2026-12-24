@@ -1,7 +1,7 @@
 """ Asynchronous I/O based webserver to handle page and websocket"""
 # pyright: reportMissingImports=false
 
-VERSION = "1.7.20"
+VERSION = "1.7.21"
 
 import asyncio
 import ipaddress
@@ -660,14 +660,14 @@ class MyWebSocketResponse:
                     self.change_display_setting(setting.get('name'), setting.get('value'))
 
                 # New speeds from the Menu's Airspeed Limits or V-Speeds page (refused in the air):
-                # {"aircraft_settings": {"group": "airspeed" or "vspeeds", "speeds": {...}}, "request_id": n}
+                # {"aircraft_settings": {"group": "airspeed", "vspeeds" or "engine_speed", "speeds": {...}}, "request_id": n}
                 change = dict_object.get('aircraft_settings', None)
                 if isinstance(change, dict) and self.aircraft_settings is not None:
                     self._start_orientation(self.save_aircraft_settings(change.get('group'), change.get('speeds'),
                                                                         dict_object.get('request_id')))
 
                 # The speeds were changed here and on another display, and the pilot chose (refused in the air):
-                # {"aircraft_choose": {"group": "airspeed" or "vspeeds", "use": "this" or "theirs"}, "request_id": n}
+                # {"aircraft_choose": {"group": "airspeed", "vspeeds" or "engine_speed", "use": "this" or "theirs"}, "request_id": n}
                 choice = dict_object.get('aircraft_choose', None)
                 if isinstance(choice, dict) and self.speeds_share is not None:
                     self.choose_aircraft_settings(choice.get('group'), choice.get('use'), dict_object.get('request_id'))
@@ -1553,6 +1553,8 @@ async def monitor_status(data, last_received_times):
     while True:
         now = time.monotonic()
         update_status(data, last_received_times, now)
+        if data.aircraft is not None:
+            data._engine.speed = data.aircraft["engine_speed"]      # the RPM sensors and limits
         data.engine = data._engine.evaluate(now)
         await asyncio.sleep(STATUS_UPDATE_PERIOD)
 
@@ -1609,7 +1611,7 @@ async def monitor_aircraft_settings(data, settings):
         await asyncio.sleep(AIRCRAFT_SETTINGS_PERIOD)
 
 async def share_speeds(data, bus, settings, web_socket_response=None):
-    """Share the aircraft speeds on CAN (speeds_can.py, PLAN.md item 28): keep them the same as the round display's,
+    """Share the aircraft speeds and engine settings on CAN (speeds_can.py, PLAN.md item 28): keep them the same as the round display's,
     whichever they are changed on (SpeedsShare), and send them to the backup display the older way (SpeedsSharer), whose
     copy is taken for a group that is not in the file. A send that fails is counted and reported at most once every
     SPEEDS_LOG_PERIOD seconds."""
@@ -1626,7 +1628,8 @@ async def share_speeds(data, bus, settings, web_socket_response=None):
             send_errors.report(error, time.monotonic())
 
     share = speeds_can.SpeedsShare(settings, send, {"airspeed": aircraft_settings.check_airspeed,
-                                                    "vspeeds": aircraft_settings.check_vspeeds})
+                                                    "vspeeds": aircraft_settings.check_vspeeds,
+                                                    "engine_speed": aircraft_settings.check_engine_speed})
     if web_socket_response is not None:
         web_socket_response.speeds_share = share
     while True:

@@ -2,14 +2,14 @@
 
 import { Container, Graphics, TextStyle, Text } from './pixi.mjs';
 
-export const VERSION = '1.0.0';
+export const VERSION = '1.0.1';
 
 /*****************************************************************************
- * New aircraft speeds came from another display (the round one): a black box with a thin cyan border says so for a few
+ * New aircraft speeds or engine settings came from another display (the round one): a black box with a thin cyan border says so for a few
  * seconds, on the ground. The server says when (dataObject.aircraft_sharing.notice, speeds_can.py). The same words and
  * looks as on the round display.
  ****************************************************************************/
-const NAMES = { airspeed: 'AIRSPEED LIMITS', vspeeds: 'V-SPEEDS' };
+const NAMES = { airspeed: 'AIRSPEED LIMITS', vspeeds: 'V-SPEEDS', engine_speed: 'ENGINE SPEED' };
 const CYAN = 0x00ffff;
 
 export class SettingsNotice {

@@ -6,7 +6,7 @@ hears and publishes what evaluate() returns as "engine" in the JSON.
 The server keeps the facts; the web page decides what to show (wording, colours, flashing, the alert list),
 as in module_status.py. The rules are the round display's (ESP32-S3_EFIS/BackupEFIS/EngineData.ino), so the
 two agree:
-  - Conversions from Protocol/engine_conversions.yaml (version 1.1.3); the constants are copied here so the
+  - Conversions from Protocol/engine_conversions.yaml (version 1.1.4); the constants are copied here so the
     server needs no YAML (tests/test_engine_data.py checks them against the table where PyYAML is installed).
   - The RDAC sends by itself (nothing asks it). It sends no heartbeat, so it is lost when 0x208 stops.
   - Nothing alarms, and no sender counts as failed, for the first 10 s after start (the Blaze rule).
@@ -23,7 +23,9 @@ two agree:
   - Low oil pressure counts only with the engine running, once the RPM is known (until then always).
   - Running: by RPM once it is known, until then by oil pressure.
 Units are those of the table: bar, degrees C, volts, amps, inHg, rpm. The page converts to psi and F.
-MAP and amps are None until their senders are calibrated (PLAN items 10 and 11). RPM is RPM 1 (the stator).
+MAP and amps are None until their senders are calibrated (PLAN items 10 and 11). The RPM is
+from RPM 1 (the stator), RPM 2 (the ring gear) or the higher of the two: their pulses a revolution, which is used and
+the RPM limits are settings (aircraft_settings.py "engine_speed", set as EngineData.speed).
 
 How it is used (aio_server.py):
     engine = EngineData(time.monotonic())
@@ -34,7 +36,9 @@ How it is used (aio_server.py):
 import math
 import struct
 
-VERSION = "1.0.2"
+import aircraft_settings
+
+VERSION = "1.0.3"
 
 # -----------------------------------------------------------------------------
 # The RDAC frames (address 32: ID = 0x200 + type, Protocol/mgl_can_messages.yaml)
@@ -62,7 +66,7 @@ OILP_FAILED_OHM = 250       # more than the sender can read (its end stop is abo
 OILT_STEINHART_HART = (0.0015525513345798962, 0.00028091203795547765, -4.1934592032947954e-07)  # VDO 150 C
 OILT_RANGE_C = (40, 160)
 SUPPLY_COUNTS_PER_VOLT = 57.3758
-RPM_PULSES_PER_REV = 6      # RPM 1, the alternator stator (AeroVee manual); None: no RPM (dashes)
+RPM_SCALED_FROM = 50000     # an RPM reading from here up counts in tens: 51000 is 60000 (MGL CAN protocol, RDAC XF message 8)
 MAP_ZERO_RAW = None         # None: the MAP sensor is not calibrated yet
 MAP_INHG_PER_COUNT = None
 AMPS_ZERO_RAW = None        # None: the current sensor is not calibrated yet (PLAN item 11)
@@ -81,13 +85,15 @@ RUNNING_OILP_BAR = 0.35     # 5 psi: "running" until the RPM is known
 
 # (low alarm, low caution, high caution, high alarm, dead band)
 LIMITS = {
-    "rpm":   (None, None, 3800, 4000, 20),
+    # (the RPM limits are settings: aircraft_settings.DEFAULT_ENGINE_SPEED)
     "oil_p": (0.7, 1.4, None, None, 1 / 14.5038),     # dead band 1 psi
     "oil_t": (None, None, 110, 116, 2 / 1.8),         # 2 F
     "volts": (11.0, 12.0, 14.8, 15.5, 0.1),
     "egt":   (None, None, None, 760, 2 / 1.8),        # no EGT caution (decided 2026-10-26)
     "cht":   (None, None, 216, 232, 2 / 1.8),
 }
+
+RPM_DEAD_BAND = 20
 
 NORMAL, CAUTION, ALARM = 0, 1, 2
 
@@ -152,9 +158,16 @@ def alarm_level(value, limits, before):
     return max(level(0), min(before, level(dead_band)))
 
 
+def rpm_pulses(raw):
+    """Pulses a minute from an RPM reading; at most 205350."""
+    return raw if raw < RPM_SCALED_FROM else RPM_SCALED_FROM + (raw - RPM_SCALED_FROM) * 10
+
+
 class EngineData:
     def __init__(self, now):
         """now: time.monotonic() at start (the 10 s inhibit runs from here)."""
+        # the RPM sensors and limits in use (the server keeps them the same as the aircraft settings)
+        self.speed = dict(aircraft_settings.DEFAULT_ENGINE_SPEED)
         self._start = now
         self._frames = {}                 # CAN ID -> (data bytes, time it arrived)
         self._levels = {"rpm": 0, "oil_p": 0, "oil_t": 0, "volts": 0, "egt": [0] * 4, "cht": [0] * 4}
@@ -191,7 +204,7 @@ class EngineData:
     def _values(self, now):
         """The engine values from the frames, and which senders have no value because they are bad."""
         v = {"rdac": self._fresh(ID_RPM_MAP, now, RDAC_LOST_S),
-             "rpm": None, "map": None, "oil_p": None, "oil_t": None, "volts": None, "amps": None,
+             "rpm": None, "rpm_pulses": [None, None], "map": None, "oil_p": None, "oil_t": None, "volts": None, "amps": None,
              "egt": [None] * 4, "cht": [None] * 4, "off_scale": {"oil_p": None, "oil_t": None}}
         bad = {"oil_p": False, "oil_t": False, "egt": [False] * 4, "cht": [False] * 4}
         if not v["rdac"]:
@@ -218,11 +231,13 @@ class EngineData:
         if supply:
             raw = self._int16(ID_SUPPLY, 2, False)
             v["volts"] = None if raw is None else raw / SUPPLY_COUNTS_PER_VOLT
-        raw_rpm = self._int16(ID_RPM_MAP, 0, False)
+        v["rpm_pulses"] = [None if raw is None else rpm_pulses(raw)
+                           for raw in (self._int16(ID_RPM_MAP, 0, False), self._int16(ID_RPM_MAP, 2, False))]
         raw_map = self._int16(ID_RPM_MAP, 4, False)
         raw_amps = self._int16(ID_RPM_MAP, 6, False)
-        if RPM_PULSES_PER_REV and raw_rpm is not None:
-            v["rpm"] = raw_rpm / RPM_PULSES_PER_REV
+        rpms = [pulses / self.speed[f"pulses_{i}"] for i, pulses in enumerate(v["rpm_pulses"], 1)
+                if self.speed["show"] in (f"rpm{i}", "highest") and self.speed[f"pulses_{i}"] and pulses is not None]
+        v["rpm"] = max(rpms, default=None)
         if MAP_ZERO_RAW is not None and MAP_INHG_PER_COUNT is not None and raw_map is not None:
             v["map"] = (raw_map - MAP_ZERO_RAW) * MAP_INHG_PER_COUNT
         if AMPS_ZERO_RAW is not None and AMPS_PER_COUNT is not None and raw_amps is not None:
@@ -285,8 +300,11 @@ class EngineData:
             levels = {"rpm": 0, "oil_p": 0, "oil_t": 0, "volts": 0, "egt": [0] * 4, "cht": [0] * 4}
         else:
             oil_p_counts = v["rpm"] is None or running
+            s = self.speed          # the low RPM limits too: a stopped engine is not an alarm
+            rpm_limits = (s["low_alarm"] if running else None, s["low_caution"] if running else None,
+                          s["high_caution"], s["high_alarm"], RPM_DEAD_BAND)
             levels = {
-                "rpm": alarm_level(v["rpm"], LIMITS["rpm"], before["rpm"]),
+                "rpm": alarm_level(v["rpm"], rpm_limits, before["rpm"]),
                 "oil_p": alarm_level(v["oil_p"] if oil_p_counts else None, LIMITS["oil_p"], before["oil_p"]),
                 "oil_t": alarm_level(v["oil_t"], LIMITS["oil_t"], before["oil_t"]),
                 "volts": alarm_level(v["volts"], LIMITS["volts"], before["volts"]),
@@ -315,6 +333,7 @@ class EngineData:
             "version": VERSION,
             "rdac": v["rdac"],                  # the RDAC is heard
             "rpm": v["rpm"],
+            "rpm_pulses": v["rpm_pulses"],      # pulses a minute at RPM 1 and RPM 2, for the page of their settings
             "map_inhg": v["map"],
             "oil_p_bar": v["oil_p"],
             "oil_t_c": v["oil_t"],

@@ -87,7 +87,7 @@
 #include "SettingsShare.h"			// keeps the aircraft settings the same on every display (Speeds.ino)
 #include "EngineTypes.h"			// types for the engine pages (EngineData.ino, EngineDisplay.ino)		// the rotary encoder (Adafruit seesaw encoder on the STEMMA QT port)
 
-#define VERSION "1.0.143"
+#define VERSION "1.0.144"
 
 /*****************************************************************************
  * The board: the Waveshare ESP32-S3-LCD-2.8C with this on, the Qualia
@@ -875,9 +875,10 @@ static bool inFlight = false;			// see updateInFlight() (UserInput.ino)
 
 // The aircraft settings shared with the other displays (Speeds.ino): the
 // groups' numbers (SETTINGS.md 7.2)
-const uint8_t GROUP_LIMITS = 6, GROUP_VSPEEDS = 7;
+const uint8_t GROUP_ENGINE_SPEED = 1, GROUP_LIMITS = 6, GROUP_VSPEEDS = 7;
 void canSend(uint16_t id, const uint8_t *data);
 static SettingsShare settingsShare(DEVICE_ROUND, canSend);
+static EngineSpeed engineSpeed;				// the RPM limits, gauge and sensors in use (EngineSettings.ino)
 
 static int brightness = 100;				// of the backlight, 0 (off) to 100. Always 100 at power-up
 // How this screen looks (ScreenPage.ino), kept in flash
@@ -1031,7 +1032,7 @@ void setup() {
 	loadScreenSettings();		// how the screen looks, and which way up (ScreenPage.ino)
 	loadEngineTimers();
 	compassSetup();				// the compass calibration page (CompassCal.ino)
-	// The aircraft speeds saved in the flash, if any (Speeds.ino)
+	// The aircraft speeds and engine settings saved in the flash, if any (Speeds.ino)
 	loadSpeeds();
 
 #ifndef SERIAL_CAN_BRIDGE
@@ -1103,7 +1104,7 @@ void loop() {
 	readKnob();
 	askForExtraData();			// from the IMU, for the compass page and the recording (CompassCal.ino)
 	qnhService();
-	speedsService();			// the speeds, shared with the other displays (Speeds.ino)
+	speedsService();			// the settings shared with the other displays (Speeds.ino)
 	updateAltitudeAlert();
 	savePitchOffset();
 	updateEngine();				// in both modes: the EFIS shows ENGINE for an engine alert
@@ -1120,6 +1121,10 @@ void loop() {
 		drawSpeedsPage();			// (SpeedsPage.ino)
 	} else if (displayMode == MODE_SCREEN) {
 		drawScreenPage();			// (ScreenPage.ino)
+	} else if (displayMode == MODE_ENGINE_MENU) {
+		drawEngineMenu();			// (EngineSettings.ino)
+	} else if (displayMode == MODE_ENGINE_SPEED || displayMode == MODE_ENGINE_SENSORS) {
+		drawEngineSpeedPage();
 	} else {
 		drawEfis();
 	}

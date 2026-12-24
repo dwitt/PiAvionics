@@ -1,15 +1,17 @@
 """Tests for engine_data.py (standard library only; the table check needs PyYAML and is skipped without it):
     python3 -m unittest discover -s tests          (from the EFIS directory)"""
-VERSION = "1.0.3"
+VERSION = "1.0.4"
 
 import os
 import struct
 import sys
 import unittest
-from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+import aircraft_settings
 import engine_data as ed
+
+SPEED = aircraft_settings.DEFAULT_ENGINE_SPEED
 
 TABLE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "Protocol", "engine_conversions.yaml")
 
@@ -31,9 +33,9 @@ def analog(oil_t_raw=0x128, oil_p_raw=428):
     return struct.pack("<HHHH", oil_t_raw, oil_p_raw, 3868, 3868)
 
 
-def rpm_frame(rpm):
+def rpm_frame(rpm, raw_2=0):
     """0x208 with RPM 1 at this many revolutions a minute (the bench frame's MAP and current kept)"""
-    return struct.pack("<HH", round(rpm * ed.RPM_PULSES_PER_REV), 0) + BENCH[0x208][4:]
+    return struct.pack("<HH", round(rpm * SPEED["pulses_1"]), raw_2) + BENCH[0x208][4:]
 
 
 def tcs(values):
@@ -90,7 +92,7 @@ class TestConversions(unittest.TestCase):
             self.skipTest("Protocol/engine_conversions.yaml not here (the Pi has no Protocol folder)")
         with open(TABLE) as f:
             t = yaml.safe_load(f)
-        self.assertEqual(t["version"], "1.1.3", "the table changed: check the constants in engine_data.py")
+        self.assertEqual(t["version"], "1.1.4", "the table changed: check the constants in engine_data.py")
         self.assertEqual(t["resistive_input"]["full_scale"], ed.ADC_FULL_SCALE)
         self.assertEqual(t["resistive_input"]["pullup_ohm"]["oil_pressure"], ed.OILP_PULLUP_OHM)
         self.assertEqual(t["resistive_input"]["pullup_ohm"]["oil_temp"], ed.OILT_PULLUP_OHM)
@@ -100,11 +102,15 @@ class TestConversions(unittest.TestCase):
         self.assertEqual((k["A"], k["B"], k["C"]), ed.OILT_STEINHART_HART)
         self.assertEqual(tuple(t["oil_temp"]["range_degC"]), ed.OILT_RANGE_C)
         self.assertEqual(t["thresholds"]["power_up_inhibit_s"], ed.INHIBIT_S)
-        names = {"rpm": "rpm", "oil_pressure": "oil_p", "oil_temp": "oil_t", "volts": "volts", "egt": "egt", "cht": "cht"}
+        names = {"oil_pressure": "oil_p", "oil_temp": "oil_t", "volts": "volts", "egt": "egt", "cht": "cht"}
         for name, key in names.items():
             th = t["thresholds"][name]
             self.assertEqual((th["low_alarm"], th["low_caution"], th["high_caution"], th["high_alarm"]),
                              ed.LIMITS[key][:4], name)
+        rpm = t["thresholds"]["rpm"]
+        for name in ("low_alarm", "low_caution", "high_caution", "high_alarm"):
+            self.assertEqual(rpm[name], SPEED[name], name)
+        self.assertEqual(t["rpm"]["pulses_per_rev"], SPEED["pulses_1"])
         self.assertEqual(t["timeouts"]["rdac_lost"]["seconds"], ed.RDAC_LOST_S)
 
 
@@ -148,10 +154,41 @@ class TestBenchFrames(unittest.TestCase):
         self.assertEqual(f["levels"]["oil_p"], ed.NORMAL)
         self.assertEqual(f["running_s"], 0)
 
-    @mock.patch.object(ed, "RPM_PULSES_PER_REV", None)
+    def test_rpm_2_and_the_higher_of_the_two(self):
+        feed = Feed()
+        feed.frames[0x208] = rpm_frame(3200, 20000)
+        feed.engine.speed = dict(SPEED, pulses_2=10)
+        self.assertEqual(feed.run(1)["rpm"], 3200)
+        feed.frames[0x208] = rpm_frame(3200, 51000)                    # 60000 (MGL's example)
+        f = feed.run(1)
+        self.assertEqual(f["rpm_pulses"], [19200, 60000])
+        feed.engine.speed = dict(SPEED, pulses_2=10, show="rpm2")
+        self.assertEqual(feed.run(1)["rpm"], 6000)
+        feed.engine.speed = dict(SPEED, pulses_2=10, show="highest")
+        self.assertEqual(feed.run(1)["rpm"], 6000)
+        feed.engine.speed = dict(SPEED, pulses_2=100, show="highest")
+        self.assertEqual(feed.run(1)["rpm"], 3200)
+        feed.engine.speed = dict(SPEED, show="highest")                # RPM 2 is off
+        self.assertEqual(feed.run(1)["rpm"], 3200)
+        self.assertEqual(ed.rpm_pulses(49999), 49999)
+        self.assertEqual(ed.rpm_pulses(65535), 205350)
+
+    def test_rpm_limits_from_the_settings(self):
+        feed = Feed()
+        feed.engine.speed = dict(SPEED, low_alarm=700, low_caution=1000, high_caution=3000, high_alarm=3500)
+        for rpm, level in ((0, ed.NORMAL), (600, ed.ALARM), (900, ed.CAUTION), (2000, ed.NORMAL), (3100, ed.CAUTION),
+                           (3600, ed.ALARM), (300, ed.NORMAL)):       # (stopped: the low ones do not count)
+            feed.frames[0x208] = rpm_frame(rpm)
+            self.assertEqual(feed.run(11)["levels"]["rpm"], level, rpm)
+        feed.engine.speed = dict(SPEED, high_caution=None, high_alarm=None)
+        feed.frames[0x208] = rpm_frame(5000)
+        self.assertEqual(feed.run(1)["levels"]["rpm"], ed.NORMAL)
+
     def test_running_by_oil_pressure_counts_time(self):
         # with no RPM (dashes), running comes from the oil pressure
-        f = Feed().run(5)
+        feed = Feed()
+        feed.frames[0x208] = b""
+        f = feed.run(5)
         self.assertIsNone(f["rpm"])
         self.assertTrue(f["running"])                                  # 0.54 bar >= 0.35
         self.assertAlmostEqual(f["running_s"], 4.9, delta=0.11)

@@ -1,6 +1,6 @@
 'use strict';
 
-export const VERSION = '1.0.12';
+export const VERSION = '1.0.13';
 
 import { Container, Graphics, TextStyle, Text } from './pixi.mjs';
 import { FAILURE_LOOK } from './failureLook.mjs';
@@ -117,6 +117,7 @@ const PILLS_SHOWN = 4;                // two rows of two, then "+N"
 const PILL_COLUMN_GAP = 16;           // between the two columns
 
 // ---- scales (the round display's, in the units shown) ---------------------
+// RPM's comes with the values (rpmScale(), engineSpeedPages.mjs); this is for the fixed ones below
 const RPM_SCALE = { low: 0, high: 4400, redLine: 4000, tickEvery: 500, labelEvery: 1000, labelDivisor: 1000,
                     bands: [[800, 3800, GREEN], [3800, 4000, YELLOW]] };
 const MAP_SCALE = { low: 10, high: 32, redLine: null, tickEvery: 2, labelEvery: 10, labelDivisor: 1, bands: [] };
@@ -252,7 +253,7 @@ export class EngineDisplay {
         // ---- top band: MAP and RPM ------------------------------------------
         this._arcGauge(this.mapX, this.mapY, L.mapRadius, true, MAP_LOOK, MAP_SCALE, engine.map, 'MAP',
                        engine.map == null ? DASHES : engine.map.toFixed(1), 'IN', 0);
-        this._arcGauge(this.rpmX, L.rpmArcY, L.rpmRadius, false, RPM_LOOK, RPM_SCALE, engine.rpm, 'RPM',
+        this._arcGauge(this.rpmX, L.rpmArcY, L.rpmRadius, false, RPM_LOOK, engine.rpmScale || RPM_SCALE, engine.rpm, 'RPM',
                        engine.rpm == null ? DASHES : String(Math.round(engine.rpm / 10) * 10), '', engine.rpmLevel);
         this._rule(L.ruleTop);
 
@@ -381,8 +382,8 @@ export class EngineDisplay {
             arc(r - (bandOuter + bandInner) / 2, angle(low), angle(high), bandInner - bandOuter, colour);
         }
         if (scale.tickEvery > 0) {
-            for (let v = scale.low; v <= scale.high; v += scale.tickEvery) {
-                const numbered = (v - scale.low) % scale.labelEvery == 0;
+            for (let v = Math.ceil(scale.low / scale.tickEvery) * scale.tickEvery; v <= scale.high; v += scale.tickEvery) {
+                const numbered = v % scale.labelEvery == 0;
                 const a = angle(v);
                 g.moveTo(...at(r - 1, a)).lineTo(...at(r - (numbered ? look.tickLong : look.tickShort), a)).stroke({ color: WHITE, width: 2 });
                 if (numbered) {
@@ -390,8 +391,9 @@ export class EngineDisplay {
                 }
             }
         }
-        if (scale.redLine != null) {
-            const a = angle(scale.redLine);
+        for (const limit of [scale.lowRedLine, scale.redLine]) {
+            if (limit == null) continue;
+            const a = angle(limit);
             g.moveTo(...at(r + 2, a)).lineTo(...at(r - bandInner - 2, a)).stroke({ color: RED, width: look.redWidth });
         }
         // the pointer: outside the scale line, pointing in at it (none without a value)

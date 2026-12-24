@@ -50,7 +50,6 @@
 #define IN_FLIGHT_KT			30		// above this airspeed or ground speed no settings (the IMU's rule for a compass save)
 #define SYNC_FLASH_PERIOD_MS	250		// one on/off cycle of the flash while a long press is held
 #define MAX_CLICKS_PER_FRAME	20		// more than this between two frames is a bad read
-#define FAST_CLICKS				6		// this many clicks between two frames is a quick turn (as the Pi EFIS)
 
 // The ring of items, the brightness and the pitch offset last as on the Pi
 // EFIS. The Qualia's backlight can only be switched on or off, so it has no
@@ -216,6 +215,7 @@ void showScreen(DisplayMode screen) {
 	displayMode = screen;
 	if (screen == MODE_LIMITS || screen == MODE_VSPEEDS) enterSpeedsPage();
 	if (screen == MODE_SCREEN) enterScreenPage();
+	if (screen == MODE_ENGINE_SPEED || screen == MODE_ENGINE_SENSORS) enterEnginePage();
 	if (screen == MODE_EFIS || screen == MODE_ENGINE) {
 		lastFlightScreen = screen;
 		preferences.putUChar("displayMode", (uint8_t)screen);
@@ -227,7 +227,8 @@ void showScreen(DisplayMode screen) {
 	syncPending = false;
 	engineAlertArrived();
 #ifdef DEBUG
-	const char *const names[] = { "EFIS", "engine", "compass", "settings", "information", "airspeed limits", "V-speeds", "screen settings" };
+	const char *const names[] = { "EFIS", "engine", "compass", "settings", "information", "airspeed limits", "V-speeds", "screen settings",
+		"engine settings", "engine speed", "engine sensors" };
 	Serial.printf("%.1f s: screen %s\n", millis() / 1000.0, names[screen]);
 #endif
 }
@@ -374,6 +375,14 @@ void readKnob() {
 	}
 	if (displayMode == MODE_SCREEN) {
 		screenPageKnob(event, pressed ? 0 : clicks);	// (ScreenPage.ino)
+		return;
+	}
+	if (displayMode == MODE_ENGINE_MENU) {
+		engineMenuKnob(event, pressed ? 0 : clicks);	// (EngineSettings.ino)
+		return;
+	}
+	if (displayMode == MODE_ENGINE_SPEED || displayMode == MODE_ENGINE_SENSORS) {
+		engineSpeedKnob(event, pressed ? 0 : clicks);
 		return;
 	}
 	KnobItem item = KNOB_RING[ringIndex];

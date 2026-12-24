@@ -2,7 +2,7 @@
 
 > **Generated file. Do not edit.** Edit `Protocol/can_messages.yaml` and run `Protocol/.venv/bin/python Protocol/generate_can_docs.py`.
 
-Version 0.4.0 · reviewed 2026-12-23
+Version 0.4.1 · reviewed 2026-12-23
 
 Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares the QNH with the AIR module and the other displays, and sends its own heartbeat (0x700). The only command to a module is the 0x24 from the round EFIS to the IMU: compass calibrations, and asking for its extra data; there is no general way to address a module yet (see ISSUES.md issue 9).
 
@@ -1138,7 +1138,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 
 | Bytes | Field | Type | Unit | Description |
 |:-----:|-------|------|------|-------------|
-| 0 | `group` | uint8 |  | 6 the airspeed limits, 7 the V-speeds (SETTINGS.md 7.2) |
+| 0 | `group` | uint8 |  | 1 the engine speed settings, 6 the airspeed limits, 7 the V-speeds (SETTINGS.md 7.2) |
 | 1-2 | `version` | uint16 |  | One more at every change |
 | 3-4 | `base` | uint16 |  | The version last agreed with another display. With flag bit 2: the checksum of the copy that was not chosen |
 | 5-6 | `checksum` | uint16 |  | CRC-16 (CCITT, starting at 0xFFFF) of the group's bytes |
@@ -1157,7 +1157,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 
 **Code**
 
-- Sender: speeds_can.py SpeedsShare (server 1.7.20); BackupEFIS Speeds.ino (1.0.140); checked on the bus 2026-12-24
+- Sender: speeds_can.py SpeedsShare (server 1.7.20, the engine speed settings 1.7.21); BackupEFIS Speeds.ino (1.0.140, 1.0.144); checked on the bus 2026-12-24
 - Receiver: the same
 
 ### 0x46B SETTINGS_SUMMARY_ROUND
@@ -1174,7 +1174,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 
 | Bytes | Field | Type | Unit | Description |
 |:-----:|-------|------|------|-------------|
-| 0 | `group` | uint8 |  | 6 the airspeed limits, 7 the V-speeds (SETTINGS.md 7.2) |
+| 0 | `group` | uint8 |  | 1 the engine speed settings, 6 the airspeed limits, 7 the V-speeds (SETTINGS.md 7.2) |
 | 1-2 | `version` | uint16 |  | One more at every change |
 | 3-4 | `base` | uint16 |  | The version last agreed with another display. With flag bit 2: the checksum of the copy that was not chosen |
 | 5-6 | `checksum` | uint16 |  | CRC-16 (CCITT, starting at 0xFFFF) of the group's bytes |
@@ -1217,6 +1217,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 **Notes**
 
 - The receiver uses a group only when all its pieces came, the checksum is right and its values pass the checks.
+- Group 1, the engine speed settings, 12 bytes: 0-1 RPM 1 pulses a revolution in halves (uint16, 1 to 400); 2-3 RPM 2 the same, 0 for off; 4 the RPM shown (0 RPM 1, 1 RPM 2, 2 the higher of the two); 5 low alarm, 6 low caution, 7 green from, 8 high caution, 9 high alarm, each in 50 RPM (0 to 120), 255 for off; 10 and 11 the gauge's bottom and top in 50 RPM. Checks: the limits that are on are in order (the green may start at the low caution), RPM 2 is not shown when it is off, and the gauge covers at least 1000 RPM.
 
 ### 0x46F SETTINGS_DATA_ROUND
 
@@ -1260,7 +1261,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 
 | Bytes | Field | Type | Unit | Description |
 |:-----:|-------|------|------|-------------|
-| 0-1 | `wanted` | uint16 |  | A bit for each group: bit 6 the airspeed limits, bit 7 the V-speeds |
+| 0-1 | `wanted` | uint16 |  | A bit for each group: bit 1 the engine speed settings, bit 6 the airspeed limits, bit 7 the V-speeds |
 | 2 | `device` | uint8 |  | Who is asked: 1 backup display, 2 Pi EFIS, 3 round display. Only it answers |
 | 3-7 | `reserved` | uint8 |  | Always 0 |
 
@@ -1288,7 +1289,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 
 | Bytes | Field | Type | Unit | Description |
 |:-----:|-------|------|------|-------------|
-| 0-1 | `wanted` | uint16 |  | A bit for each group: bit 6 the airspeed limits, bit 7 the V-speeds |
+| 0-1 | `wanted` | uint16 |  | A bit for each group: bit 1 the engine speed settings, bit 6 the airspeed limits, bit 7 the V-speeds |
 | 2 | `device` | uint8 |  | Who is asked: 1 backup display, 2 Pi EFIS, 3 round display. Only it answers |
 | 3-7 | `reserved` | uint8 |  | Always 0 |
 

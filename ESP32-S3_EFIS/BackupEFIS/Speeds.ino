@@ -21,10 +21,14 @@
  * Before 1.0.140 the speeds came from the EFIS only (0x460 to 0x465). Speeds
  * saved then are kept, as version 0. The EFIS still sends 0x460 and 0x461 for
  * the backup display; they are not used here.
+ *
+ * The engine speed settings (group 1, EngineSettings.ino) are kept, sent and
+ * announced here in the same way, since 1.0.144.
  *****************************************************************************/
 
 #define LIMITS_COUNT	5
 #define SPEEDS_NOTICE_MS	5000				// how long the notice stays
+const uint8_t SHARED_GROUPS[] = { GROUP_LIMITS, GROUP_VSPEEDS, GROUP_ENGINE_SPEED };
 
 // The V-speeds in the order of their bytes, with their tag letters
 const char VSPEED_LETTERS[VSPEED_COUNT] = { 'R', 'X', 'Y', 'G' };
@@ -78,6 +82,8 @@ void useVSpeeds(const uint8_t *b) {
 void useSpeeds(uint8_t group, const uint8_t *b) {
 	if (group == GROUP_LIMITS) {
 		useLimits(b);
+	} else if (group == GROUP_ENGINE_SPEED) {
+		useEngineSpeed(b);
 	} else {
 		useVSpeeds(b);
 	}
@@ -88,19 +94,21 @@ void useSpeeds(uint8_t group, const uint8_t *b) {
  * any. A group is saved as its version (2 bytes), base (2) and values.
  *****************************************************************************/
 const char *speedsKey(uint8_t group) {
-	return group == GROUP_LIMITS ? "grpLimits" : "grpVSpeeds";
+	return group == GROUP_LIMITS ? "grpLimits" : group == GROUP_VSPEEDS ? "grpVSpeeds" : "grpEngSpeed";
 }
 
 void loadSpeeds() {
 	settingsShare.add(GROUP_LIMITS, LIMITS_COUNT, limitsGood);
 	settingsShare.add(GROUP_VSPEEDS, VSPEED_COUNT, vspeedsGood);
-	for (uint8_t group : { GROUP_LIMITS, GROUP_VSPEEDS }) {
+	settingsShare.add(GROUP_ENGINE_SPEED, ENGINE_SPEED_BYTES, engineSpeedGood);
+	useBuiltInEngineSpeed();
+	for (uint8_t group : SHARED_GROUPS) {
 		ShareGroup *g = settingsShare.find(group);
-		const char *before = group == GROUP_LIMITS ? "spdLimits" : "spdVSpeeds";	// saved before 1.0.140
+		const char *before = group == GROUP_LIMITS ? "spdLimits" : group == GROUP_VSPEEDS ? "spdVSpeeds" : NULL;	// saved before 1.0.140
 		uint8_t b[4 + SHARE_MAX_LENGTH];
 		if (preferences.isKey(speedsKey(group)) && preferences.getBytes(speedsKey(group), b, sizeof(b)) == 4u + g->length) {
 			settingsShare.load(group, b + 4, (uint16_t)int16At(b, 0), (uint16_t)int16At(b, 2));
-		} else if (preferences.isKey(before) && preferences.getBytes(before, b, sizeof(b)) == g->length) {
+		} else if (before && preferences.isKey(before) && preferences.getBytes(before, b, sizeof(b)) == g->length) {
 			settingsShare.load(group, b, 0, 0);
 		}
 		if (g->has) {
@@ -113,13 +121,17 @@ void loadSpeeds() {
 }
 
 const char *speedsName(uint8_t group) {
-	return group == GROUP_LIMITS ? "AIRSPEED LIMITS" : "V-SPEEDS";
+	return group == GROUP_LIMITS ? "AIRSPEED LIMITS" : group == GROUP_VSPEEDS ? "V-SPEEDS" : "ENGINE SPEED";
 }
 
 // The group's values in use, whether a person set them or they are built in
 void speedsInUse(uint8_t group, uint8_t *b) {
 	if (group == GROUP_LIMITS) {
 		b[0] = settings.vso; b[1] = settings.vs1; b[2] = settings.vfe; b[3] = settings.vno; b[4] = settings.vne;
+		return;
+	}
+	if (group == GROUP_ENGINE_SPEED) {
+		memcpy(b, engineSpeedBytes, ENGINE_SPEED_BYTES);
 		return;
 	}
 	for (int i = 0; i < VSPEED_COUNT; i++) {
@@ -134,7 +146,7 @@ bool speedsDiffer(uint8_t group) {
 	return settingsShare.find(group)->differs;
 }
 bool anySpeedsDiffer() {
-	return speedsDiffer(GROUP_LIMITS) || speedsDiffer(GROUP_VSPEEDS);
+	return speedsDiffer(GROUP_LIMITS) || speedsDiffer(GROUP_VSPEEDS) || speedsDiffer(GROUP_ENGINE_SPEED);
 }
 
 /*****************************************************************************
@@ -143,7 +155,7 @@ bool anySpeedsDiffer() {
  *****************************************************************************/
 void speedsService() {
 	settingsShare.service(millis());
-	for (uint8_t group : { GROUP_LIMITS, GROUP_VSPEEDS }) {
+	for (uint8_t group : SHARED_GROUPS) {
 		ShareGroup *g = settingsShare.find(group);
 		if (g->takenFrom) {
 			uint8_t before[SHARE_MAX_LENGTH];
@@ -153,6 +165,7 @@ void speedsService() {
 				noticeGroup = group;
 				noticeFrom = g->takenFrom;
 				speedsPageCancel();			// (a change being made was to the old ones)
+				enginePageCancel();
 			}
 			useSpeeds(group, g->data);
 			g->takenFrom = 0;

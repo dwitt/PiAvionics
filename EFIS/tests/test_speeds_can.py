@@ -1,6 +1,6 @@
 """Tests for speeds_can.py (standard library only; run anywhere):
     python3 -m unittest tests.test_speeds_can       (from the EFIS directory)
-VERSION 1.1.0
+VERSION 1.1.1
 """
 import json
 import os
@@ -34,6 +34,19 @@ class TestPacking(unittest.TestCase):
             sc.pack("vspeeds", dict(VS, vr=256))
         with self.assertRaises(ValueError):
             sc.pack("vspeeds", dict(VS, vr=0))
+
+    def test_engine_speed(self):
+        d = aircraft_settings.DEFAULT_ENGINE_SPEED
+        data = bytes([12, 0, 0, 0, 0, 255, 255, 16, 76, 80, 0, 88])     # the round display's built-in ones
+        self.assertEqual(sc.pack_engine_speed(d), data)
+        self.assertEqual(sc.unpack_engine_speed(data), d)
+        other = dict(d, pulses_1=0.5, pulses_2=132.5, show="highest", low_alarm=50, low_caution=600, green_from=None,
+                     high_caution=None, high_alarm=6000, gauge_bottom=500, gauge_top=6000)
+        self.assertIsNone(aircraft_settings.check_engine_speed(other))
+        self.assertEqual(sc.from_bytes("engine_speed", sc.to_bytes("engine_speed", other)), other)
+        bad = bytearray(data)
+        bad[4] = 9
+        self.assertIsNotNone(aircraft_settings.check_engine_speed(sc.unpack_engine_speed(bad)))
 
     def test_request(self):
         self.assertEqual(sc.pack_request(["airspeed"]), bytes([1, 0, 0, 0, 0, 0, 0, 0]))
@@ -89,8 +102,8 @@ class TestSpeedsShare(unittest.TestCase):
         self.path = os.path.join(self.dir.name, "aircraft_settings.json")
         self.now, self.on, self.writes = 100.0, True, 0
         self.round = ss.SettingsShare(ss.ROUND, lambda i, b: self.on and self.share.heard(i, b, self.now))
-        for number, length in ((6, 5), (7, 4)):
-            self.round.add(number, length, lambda d: all(d))
+        for number, length in ((6, 5), (7, 4), (1, 12)):
+            self.round.add(number, length, lambda d, number=number: number == 1 or all(d))
 
     def tearDown(self):
         self.dir.cleanup()
@@ -101,7 +114,8 @@ class TestSpeedsShare(unittest.TestCase):
                 json.dump(saved, f)
         self.settings = aircraft_settings.AircraftSettings(self.path, log=lambda text: None)
         self.share = sc.SpeedsShare(self.settings, lambda i, b: self.on and self.round.heard(i, b, int(self.now * 1000)),
-                                    {"airspeed": aircraft_settings.check_airspeed, "vspeeds": aircraft_settings.check_vspeeds})
+                                    {"airspeed": aircraft_settings.check_airspeed, "vspeeds": aircraft_settings.check_vspeeds,
+                                     "engine_speed": aircraft_settings.check_engine_speed})
 
     def run_for(self, seconds):
         for _ in range(round(seconds * 10)):
@@ -152,6 +166,24 @@ class TestSpeedsShare(unittest.TestCase):
         self.run_for(6)
         self.assertEqual(self.round.groups[6].data[4], 165)
         self.assertEqual(self.round.groups[7].data, bytes([52, 70, 76, 61]))
+
+    def test_engine_speed_both_ways(self):
+        self.start(self.SAVED)
+        self.run_for(6)
+        self.assertFalse(self.round.groups[1].has)          # the built-in settings are never sent
+        d = aircraft_settings.DEFAULT_ENGINE_SPEED
+        self.assertEqual(self.settings.change("engine_speed", dict(d, high_caution=3700)), (True, None))
+        self.run_for(1)
+        self.assertEqual(self.round.groups[1].data, sc.pack_engine_speed(dict(d, high_caution=3700)))
+        self.round.edit(1, sc.pack_engine_speed(dict(d, pulses_2=100, show="highest", low_caution=700)))
+        self.run_for(1)
+        self.assertEqual(self.settings.settings["engine_speed"], dict(d, pulses_2=100, show="highest", low_caution=700))
+        self.assertEqual(self.share.facts(self.now)["notice"]["group"], "engine_speed")
+        self.run_for(6)
+        self.start()                                        # after a restart, from the file
+        self.assertEqual(self.settings.settings["engine_speed"]["pulses_2"], 100)
+        self.run_for(6)
+        self.assertEqual(self.share.share.groups[1].version, self.round.groups[1].version)
 
     def test_changed_on_both_while_apart(self):
         for use, vno in (("this", 105), ("theirs", 112)):

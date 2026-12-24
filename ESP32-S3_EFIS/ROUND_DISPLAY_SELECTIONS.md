@@ -122,7 +122,8 @@ Turn to choose a line, push to open it or to switch it on or off. A number: push
 | 14 | Information | Software versions, and which modules are on the bus | **Add** | |
 | 15a | Airspeed limits, and V-speeds | A page each. Turn to choose a speed, push to change it, push when done: SAVE or UNDO, on SAVE. The Pi follows, and the other way round. If both were changed while apart, the page shows both sets and a 1 second hold chooses | **Built** in 1.0.140 | **Yes** (2026-12-24) |
 | 15b | Screen: V-speed tags, standard rate marks, slip (both, ball or trapezoid), vertical flip for the bezel | A page. A push changes a line to its next choice, at once. For this display only | **Built** in 1.0.141 | **Yes** (2026-12-24) |
-| 15 | Engine and other aircraft settings | The shared settings already agreed (`SETTINGS_TABLE.md`) | **Later** | |
+| 15c | Engine, engine speed | The RPM limits (any of them can be OFF), and a page for the sensors and the gauge: pulses per revolution of RPM 1 and RPM 2, which is shown, the gauge's ends, and what each input reads now. Changed and shared as 15a | **Built** in 1.0.144 | **Yes** (2026-12-24) |
+| 15 | The other engine and aircraft settings | The shared settings already agreed (`SETTINGS_TABLE.md`) | **Later** | |
 
 ## 5. Compass page
 

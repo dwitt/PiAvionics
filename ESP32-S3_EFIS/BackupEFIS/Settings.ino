@@ -10,6 +10,7 @@
  *    AIRSPEED LIMITS       opens the page of Vso, Vs1, Vfe, Vno and Vne
  *    V-SPEEDS              opens the page of Vr, Vx, Vy and Vg (SpeedsPage.ino).
  *                          DIFFER in amber: not the same as the Pi EFIS's
+ *    ENGINE                opens the menu of the engine settings (EngineSettings.ino)
  *    SCREEN                opens the page of how this screen looks (ScreenPage.ino)
  *    COMPASS CALIBRATION   opens the ball (CompassCal.ino)
  *    RECORD                OFF, ON (the CAN bus is recorded on the card) or RAW
@@ -21,12 +22,12 @@
  *    INFORMATION           the versions, what is on the bus, and the GPS
  *****************************************************************************/
 
-#define SETTINGS_ROW_SPACING	46
+#define SETTINGS_ROW_SPACING	40
 #define SETTINGS_HALF_WIDTH		165
 
 const char *const RECORD_NAMES[] = { "OFF", "ON", "RAW" };
 
-enum SettingsRow { SETTINGS_LIMITS, SETTINGS_VSPEEDS, SETTINGS_SCREEN, SETTINGS_COMPASS, SETTINGS_RECORD, SETTINGS_INFORMATION, SETTINGS_ROWS };
+enum SettingsRow { SETTINGS_LIMITS, SETTINGS_VSPEEDS, SETTINGS_ENGINE, SETTINGS_SCREEN, SETTINGS_COMPASS, SETTINGS_RECORD, SETTINGS_INFORMATION, SETTINGS_ROWS };
 static int settingsRow = 0;
 
 /*****************************************************************************
@@ -41,6 +42,8 @@ void settingsKnob(int event, int clicks) {
 			showScreen(MODE_LIMITS);
 		} else if (settingsRow == SETTINGS_VSPEEDS) {
 			showScreen(MODE_VSPEEDS);
+		} else if (settingsRow == SETTINGS_ENGINE) {
+			showScreen(MODE_ENGINE_MENU);
 		} else if (settingsRow == SETTINGS_SCREEN) {
 			showScreen(MODE_SCREEN);
 		} else if (settingsRow == SETTINGS_COMPASS) {
@@ -77,21 +80,22 @@ void drawPageBackground(const char *title) {
 void drawSettings() {
 	uint16_t white = rgb565(LINE_COLOUR), grey = rgb565(TAPE_TEXT_COLOUR), cyan = rgb565(SETTING_COLOUR);
 	drawPageBackground("SETTINGS");
-	const int top = CENTRE_Y - (SETTINGS_ROWS - 1) * SETTINGS_ROW_SPACING / 2;
-	const char *const names[SETTINGS_ROWS] = { "AIRSPEED LIMITS", "V-SPEEDS", "SCREEN", "COMPASS CALIBRATION", "RECORD", "INFORMATION" };
+	const int top = 116;
+	const char *const names[SETTINGS_ROWS] = { "AIRSPEED LIMITS", "V-SPEEDS", "ENGINE", "SCREEN", "COMPASS CALIBRATION", "RECORD", "INFORMATION" };
 	for (int i = 0; i < SETTINGS_ROWS; i++) {
 		int y = top + i * SETTINGS_ROW_SPACING;
-		drawChoiceBox(CENTRE_X - SETTINGS_HALF_WIDTH, y - 20, 2 * SETTINGS_HALF_WIDTH, 40, i == settingsRow, false);
-		textAt(&FreeSans12pt7b, CENTRE_X - SETTINGS_HALF_WIDTH + 16, y + 8, names[i], white);
+		drawChoiceBox(CENTRE_X - SETTINGS_HALF_WIDTH, y - 18, 2 * SETTINGS_HALF_WIDTH, 36, i == settingsRow, false);
+		textAt(&FreeSans12pt7b, CENTRE_X - SETTINGS_HALF_WIDTH + 14, y + 8, names[i], white);
 		if (i == SETTINGS_RECORD) {
 			const char *value = RECORD_NAMES[recordMode];
-			textAt(&FreeSans12pt7b, CENTRE_X + SETTINGS_HALF_WIDTH - 16 - textAdvance(&FreeSans12pt7b, value), y + 8, value, cyan);
+			textAt(&FreeSans12pt7b, CENTRE_X + SETTINGS_HALF_WIDTH - 14 - textAdvance(&FreeSans12pt7b, value), y + 8, value, cyan);
 		}
-		if ((i == SETTINGS_LIMITS && speedsDiffer(GROUP_LIMITS)) || (i == SETTINGS_VSPEEDS && speedsDiffer(GROUP_VSPEEDS))) {
-			textAt(&FreeSans12pt7b, CENTRE_X + SETTINGS_HALF_WIDTH - 16 - textAdvance(&FreeSans12pt7b, "DIFFER"), y + 8, "DIFFER", rgb565(CAUTION_COLOUR));
+		if ((i == SETTINGS_LIMITS && speedsDiffer(GROUP_LIMITS)) || (i == SETTINGS_VSPEEDS && speedsDiffer(GROUP_VSPEEDS)) ||
+				(i == SETTINGS_ENGINE && speedsDiffer(GROUP_ENGINE_SPEED))) {
+			textAt(&FreeSans12pt7b, CENTRE_X + SETTINGS_HALF_WIDTH - 14 - textAdvance(&FreeSans12pt7b, "DIFFER"), y + 8, "DIFFER", rgb565(CAUTION_COLOUR));
 		}
 	}
-	textMidAt(&FreeSans7pt7b, CENTRE_X, 396, "HOLD THE KNOB 3 S FOR THE EFIS", grey);
+	textMidAt(&FreeSans7pt7b, CENTRE_X, 402, "HOLD THE KNOB 3 S FOR THE EFIS", grey);
 }
 
 // The outline of a line that is chosen, or being changed (as the EFIS's boxes)

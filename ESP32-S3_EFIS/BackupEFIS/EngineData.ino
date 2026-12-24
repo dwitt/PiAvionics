@@ -16,7 +16,9 @@
  *      everything is missing when 0x208 is late (the RDAC is lost: it has no
  *      heartbeat). An open or shorted oil sender, or a thermocouple reading
  *      that cannot be real, is a failed sender.
- *    - RPM is RPM 1, the alternator stator (RPM_PULSES_PER_REV). MAP and amps
+ *    - RPM 1 is the alternator stator and RPM 2 the ring gear. Their pulses a
+ *      revolution, which of them is shown, and the RPM limits are settings
+ *      (engineSpeed, EngineSettings.ino). MAP and amps
  *      are not calibrated yet (the MAP sensor's scale and the current
  *      sensor's zero and gain are still to be measured, see MAP_... and
  *      AMPS_...): until they are, they show dashes, which is not a failure.
@@ -55,7 +57,6 @@ const uint16_t ID_RDAC_RPM_MAP = 0x208;		// rpm, MAP (raw), current (raw); every
 #define OILT_PULLUP_OHM			1500
 #define OILP_FAILED_OHM			250		// more than the oil pressure sender can read: a bad connection
 #define RDAC_SUPPLY_COUNTS_PER_VOLT	57.3758
-#define RPM_PULSES_PER_REV		6		// RPM 1, the alternator stator (AeroVee manual); 0: no RPM (dashes)
 #define MAP_ZERO_RAW			-1		// -1: the MAP sensor is not calibrated yet, so MAP shows dashes
 #define MAP_INHG_PER_COUNT		0.0
 #define AMPS_ZERO_RAW			-1		// -1: the current sensor is not calibrated yet, so amps shows dashes
@@ -66,6 +67,7 @@ const uint16_t ID_RDAC_RPM_MAP = 0x208;		// rpm, MAP (raw), current (raw); every
 //----------------------------------------------------------------------------
 // Limits, in bar and degrees C as in Protocol/engine_conversions.yaml
 // (thresholds), the same as the Backup_Display. NAN is a limit that is off.
+// The RPM limits are settings (engineSpeed, EngineSettings.ino).
 //----------------------------------------------------------------------------
 #define ENGINE_INHIBIT_MS		10000	// no caution or alarm for 10 s after power-up (the Blaze rule)
 #define SENDER_FAILED_MS		1000	// a sender failed this long has failed (longer than the RDAC's 500 ms between
@@ -73,7 +75,6 @@ const uint16_t ID_RDAC_RPM_MAP = 0x208;		// rpm, MAP (raw), current (raw); every
 #define SENDER_GOOD_MS			10000	// and good this long is working again (so a loose one is not a new failure
 										// every time it comes and goes)
 #define ENGINE_FLASH_MS			250		// an alarm not yet acknowledged blanks its digits this long, then shows them this long
-const float RPM_HIGH_CAUTION = 3800, RPM_HIGH_ALARM = 4000;
 const float OILP_LOW_ALARM_BAR = 0.7, OILP_LOW_CAUTION_BAR = 1.4;
 const float OILT_HIGH_CAUTION_C = 110, OILT_HIGH_ALARM_C = 116;
 const float CHT_HIGH_CAUTION_C = 216, CHT_HIGH_ALARM_C = 232;
@@ -105,7 +106,7 @@ const float VOLTS_DEAD_BAND = 0.1;
 static int16_t rdacTc[8];
 static int16_t rdacColdJunction = 0;
 static uint16_t rdacSupplyRaw = 0, rdacOilTRaw = 0, rdacOilPRaw = 0;
-static uint16_t rdacRpmRaw = 0, rdacMapRaw = 0, rdacCurrentRaw = 0;
+static uint16_t rdacRpmRaw[2] = {}, rdacMapRaw = 0, rdacCurrentRaw = 0;
 static uint32_t timeTc14 = 0, timeTc58 = 0, timeAnalog = 0, timeSupply = 0, timeRpmMap = 0;
 
 //----------------------------------------------------------------------------
@@ -228,7 +229,8 @@ void handleRdacFrame(uint16_t id, const uint8_t *b) {
 		rdacSupplyRaw = (uint16_t)int16At(b, 2);
 		timeSupply = now;
 	} else if (id == ID_RDAC_RPM_MAP) {
-		rdacRpmRaw = (uint16_t)int16At(b, 0);
+		rdacRpmRaw[0] = (uint16_t)int16At(b, 0);
+		rdacRpmRaw[1] = (uint16_t)int16At(b, 2);
 		rdacMapRaw = (uint16_t)int16At(b, 4);
 		rdacCurrentRaw = (uint16_t)int16At(b, 6);
 		timeRpmMap = now;
@@ -290,6 +292,24 @@ float barToPsi(float bar) { return bar * 14.5038; }
 float cToF(float c) { return c * 1.8 + 32.0; }
 float cDeltaToF(float c) { return c * 1.8; }
 
+// The pulses a minute at an RPM input (0 or 1). From 50000 up the RDAC counts
+// in tens: 51000 is 60000 (MGL CAN protocol, RDAC XF message 8), so the most
+// it can say is 205350.
+float rdacPulses(int input) {
+	uint16_t raw = rdacRpmRaw[input];
+	return raw < 50000 ? raw : 50000 + (raw - 50000) * 10.0f;
+}
+
+// The RPM shown: RPM 1, RPM 2 or the higher of the two. NAN when there is none
+float shownRpm() {
+	float rpm = NAN;
+	for (int i = 0; i < 2; i++) {
+		if (engineSpeed.pulses[i] <= 0 || (engineSpeed.show != 2 && engineSpeed.show != i)) continue;
+		rpm = fmaxf(rpm, rdacPulses(i) / engineSpeed.pulses[i]);		// (of a number and NAN: the number)
+	}
+	return rpm;
+}
+
 /*****************************************************************************
  * The engine values from the raw ones (or simulated)
  *****************************************************************************/
@@ -321,8 +341,8 @@ void engineFromFrames() {
 		e.failOilP = !e.hasOilP;
 		e.hasVolts = fresh(timeSupply, RDAC_FRAME_TIMEOUT_MS);
 		e.volts = rdacSupplyRaw / RDAC_SUPPLY_COUNTS_PER_VOLT;
-		e.hasRpm = RPM_PULSES_PER_REV > 0;
-		e.rpm = RPM_PULSES_PER_REV > 0 ? rdacRpmRaw / (float)RPM_PULSES_PER_REV : 0;
+		e.rpm = shownRpm();
+		e.hasRpm = !isnan(e.rpm);
 		e.hasMap = MAP_ZERO_RAW >= 0;
 		e.map = (rdacMapRaw - MAP_ZERO_RAW) * MAP_INHG_PER_COUNT;
 		e.hasAmps = AMPS_ZERO_RAW >= 0;
@@ -381,6 +401,11 @@ void simulateEngine() {
 		chtAdd[3] = 70;			// cylinder 4 over the caution (421 F)
 		chtSwing[1] = chtSwing[2] = chtSwing[3] = 0;
 	}
+	// through the RPM inputs: 6 pulses a revolution on RPM 1 and 24 on RPM 2
+	rdacRpmRaw[0] = lroundf(e.rpm * 6);
+	rdacRpmRaw[1] = e.rpm * 24 < 50000 ? lroundf(e.rpm * 24) : 50000 + lroundf((e.rpm * 24 - 50000) / 10);
+	e.rpm = shownRpm();
+	e.hasRpm = !isnan(e.rpm);
 	e.oilP = oilPsi / 14.5038;
 	e.oilT = (oilTF - 32) / 1.8;
 	if (engineScenario == SIM_COLD_START) {
@@ -506,7 +531,9 @@ void updateEngineAlarms(uint32_t now) {
 	// Low oil pressure only counts with the engine running, once the RPM is
 	// known (until then it counts all the time, as on the Backup_Display)
 	bool oilPCounts = !engine.hasRpm || engine.running;
-	alarmNow[ALARM_RPM] = alarmLevel(engine.hasRpm, engine.rpm, NAN, NAN, RPM_HIGH_CAUTION, RPM_HIGH_ALARM,
+	// Low RPM too: a stopped engine is not an alarm
+	alarmNow[ALARM_RPM] = alarmLevel(engine.hasRpm, engine.rpm, engine.running ? engineSpeed.lowAlarm : NAN,
+		engine.running ? engineSpeed.lowCaution : NAN, engineSpeed.highCaution, engineSpeed.highAlarm,
 		RPM_DEAD_BAND, before[ALARM_RPM], now);
 	alarmNow[ALARM_OILP] = alarmLevel(engine.hasOilP && oilPCounts, engine.oilP, OILP_LOW_ALARM_BAR, OILP_LOW_CAUTION_BAR, NAN, NAN,
 		OILP_DEAD_BAND_BAR, before[ALARM_OILP], now);

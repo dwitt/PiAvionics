@@ -18,7 +18,8 @@ Started 2026-12-20. A working list for settings that can be changed from the rou
 | QNH (0x2F) | sent on change | either knob | each device |
 | Pitch offset | not shared | each display its own | each device |
 | Brightness, page, Menu settings | not shared | each screen | each device |
-| Engine limits, pulses per rev, sender constants | not shared: written in the code of each device | code changes | code (kept in step by hand) |
+| Engine speed: pulses per rev, RPM limits, gauge (0x468-0x473) | sections 5 and 7, built 2026-12-24 | Pi or round display | Pi file, round display flash. The Feather backup display keeps its built-in values |
+| The other engine limits, sender constants | not shared: written in the code of each device | code changes | code (kept in step by hand) |
 
 - [ ] Check this table is right and complete.
 
@@ -231,5 +232,6 @@ Done 2026-12-24: the speeds are groups 6 and 7. The Pi keeps sending 0x460/0x461
 - [x] Message layout and storage design (built for the speeds, 2026-12-24).
 - [x] Airspeed limits and V-speeds changed on the round display (1.0.140) or the Pi (server 1.7.20, page 0.8.63), 2026-12-24.
 - [x] The round display's own settings that only the Pi had: V-speed tags, standard rate marks, slip cue, orientation (round display 1.0.141, Settings, SCREEN, 2026-12-24).
-- [ ] Menu on the round display; first engine group end to end (pulses per rev and limits), Pi engine page using it.
+- [x] Menu on the round display; first engine group end to end (pulses per rev and limits), Pi engine page using it (round display 1.0.144, server 1.7.21, page 0.8.64, 2026-12-24). The byte layout is in Protocol/can_messages.yaml, 0x46E.
+- [ ] The Feather backup display follows the engine speed group (its RPM limits are still in its code).
 - [ ] The rest, one group at a time.

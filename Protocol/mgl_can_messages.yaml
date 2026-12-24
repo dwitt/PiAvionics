@@ -233,7 +233,7 @@ messages:
 
   - {address_of: rdac, type: 8, name: RDAC_RPM_MAP, title: "RDAC XF RPM, MAP and current", from: rdac, period_ms: 200, dlc: 8,
      fields: [
-       {bytes: "0-1", name: rpm1, type: uint16, unit: rpm, desc: "1 pulse per revolution; 50000 or more means RPM x 10"},
+       {bytes: "0-1", name: rpm1, type: uint16, unit: rpm, desc: "1 pulse per revolution; from 50000 up it counts in tens (51000 = 60000 RPM)"},
        {bytes: "2-3", name: rpm2, type: uint16, unit: rpm},
        {bytes: "4-5", name: map,  type: uint16, desc: "Raw ADC 0-4095"},
        {bytes: "6-7", name: current, type: uint16, desc: "Raw ADC 0-4095"}]}

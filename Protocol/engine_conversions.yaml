@@ -9,7 +9,7 @@
 #         to be checked on the engine; pending = needs a decision or a calibration before it gives a number.
 # =============================================================================
 
-version: "1.1.3"
+version: "1.1.4"
 
 timeouts:
   # The RDAC sends no heartbeat, status or version (MGL CAN protocol), so a lost RDAC shows only as frames that stop.
@@ -122,12 +122,14 @@ current:
 
 rpm:
   from: [rpm1, rpm2]          # RDAC_RPM_MAP bytes 0-1 and 2-3
-  formula: "rpm = rpm1 * (1 pulse per revolution / pulses_per_rev); 50000 or more means RPM x 10"
+  formula: "rpm = rpm1 * (1 pulse per revolution / pulses_per_rev); from 50000 up the count is in tens: 51000 is 60000, so 65535 is 205350, the most it can say"
   pulses_per_rev: 6           # rpm1: the alternator stator, 6 pulses a revolution (AeroVee manual)
   unit: rpm
   status: fitted
   note: >
     RPM 1 is the alternator stator (6 pulses a revolution, AeroVee manual; decided 2026-10-30). Check against idle (800 to
     900) or a hand tachometer on the first engine run. RPM 2 (the Littelfuse Hall sensor on the ring gear, one pulse a
-    tooth) is not used yet: the tooth count is unknown. David (2026-12-06): in the end the pulses per revolution should be
-    a setting, not a constant.
+    tooth) is not used yet: the tooth count is unknown. Since 2026-12-24 the pulses per revolution of both, which is
+    shown, and the RPM limits are settings on the Pi EFIS and the round display (SETTINGS.md); the values here are the
+    built-in ones, which the Feather backup display still always uses. The most the RDAC can send, 205350 pulses a
+    minute, is reached at 205350 / teeth RPM: about 1580 RPM with 130 teeth.

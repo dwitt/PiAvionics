@@ -1,7 +1,7 @@
 """Tests for aircraft_settings.py (standard library only; run anywhere):
     python3 -m unittest tests.test_aircraft_settings       (from the EFIS directory)
 or  python3 -m unittest discover -s tests
-VERSION 1.0.4
+VERSION 1.0.5
 """
 import json
 import os
@@ -40,7 +40,7 @@ class TestAircraftSettings(unittest.TestCase):
         self.assertEqual(settings["airspeed"]["vne"], 170)
         self.assertEqual(settings["vspeeds"], ac.DEFAULT_VSPEEDS)    # a file saved before the V-speeds
         self.assertIn("vspeeds defaults (not in", note)
-        self.write({"airspeed": GOOD, "vspeeds": dict(VS, vy=75), "attitude": ATT})
+        self.write({"airspeed": GOOD, "vspeeds": dict(VS, vy=75), "engine_speed": ac.DEFAULT_ENGINE_SPEED, "attitude": ATT})
         settings, note = ac.load(self.path)
         self.assertEqual(settings["vspeeds"]["vy"], 75)
         self.assertEqual(note, "from aircraft_settings.json")
@@ -194,6 +194,20 @@ class TestAircraftSettings(unittest.TestCase):
         self.assertTrue(ok)
         loaded, _ = ac.load(self.path)
         self.assertEqual(loaded["attitude"]["pitch_offset"], -2.0)
+
+    def test_engine_speed_checks(self):
+        d, check = ac.DEFAULT_ENGINE_SPEED, ac.check_engine_speed
+        self.assertIsNone(check(d))
+        for good in ({"pulses_2": 200, "show": "rpm2"}, {"show": "highest"}, {"low_caution": 800, "low_alarm": 700},
+                     {n: None for n in ("low_alarm", "low_caution", "green_from", "high_caution", "high_alarm")},
+                     {"green_from": 0}, {"gauge_bottom": 3400}, {"pulses_1": 0.5}):
+            self.assertIsNone(check(dict(d, **good)), good)
+        for bad in ({"show": "rpm2"}, {"show": "both"}, {"pulses_1": None}, {"pulses_1": 0}, {"pulses_1": 6.3}, {"pulses_1": True},
+                    {"pulses_2": 200.5}, {"high_caution": 4000}, {"high_caution": 3810}, {"high_alarm": 6050}, {"low_caution": 850},
+                    {"low_alarm": 0}, {"low_alarm": 800, "low_caution": 800}, {"green_from": None, "low_caution": 3800},
+                    {"gauge_bottom": 3450}, {"gauge_top": float("nan")}, {"high_alarm": "4000"}):
+            self.assertIsNotNone(check(dict(d, **bad)), bad)
+        self.assertIsNotNone(check({n: v for n, v in d.items() if n != "low_alarm"}))      # a missing one is not off
 
     def test_attitude_not_changed_through_the_speed_pages(self):
         settings = ac.AircraftSettings(self.path, log=self.lines.append)

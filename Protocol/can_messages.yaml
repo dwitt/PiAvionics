@@ -22,7 +22,7 @@ schema_version: 1
 
 protocol:
   name: PiAvionics CAN
-  version: 0.4.0
+  version: 0.4.1
   last_reviewed: 2026-12-23
   bitrate: 250000
   identifier: Standard 11-bit
@@ -982,7 +982,7 @@ messages:
     dlc: 8
     status: active
     fields: &settings_summary_fields
-      - {bytes: "0", name: group, type: uint8, desc: "6 the airspeed limits, 7 the V-speeds (SETTINGS.md 7.2)"}
+      - {bytes: "0", name: group, type: uint8, desc: "1 the engine speed settings, 6 the airspeed limits, 7 the V-speeds (SETTINGS.md 7.2)"}
       - {bytes: "1-2", name: version, type: uint16, desc: "One more at every change"}
       - {bytes: "3-4", name: base, type: uint16, desc: "The version last agreed with another display. With flag bit 2: the checksum of the copy that was not chosen"}
       - {bytes: "5-6", name: checksum, type: uint16, desc: "CRC-16 (CCITT, starting at 0xFFFF) of the group's bytes"}
@@ -999,7 +999,7 @@ messages:
         both say they differ, and the pilot chooses; the copy chosen gets a new version, and for 10 s its summary
         says which copy it replaces. (5) Built-in values are never sent.
     code:
-      sender: "speeds_can.py SpeedsShare (server 1.7.20); BackupEFIS Speeds.ino (1.0.140); checked on the bus 2026-12-24"
+      sender: "speeds_can.py SpeedsShare (server 1.7.20, the engine speed settings 1.7.21); BackupEFIS Speeds.ino (1.0.140, 1.0.144); checked on the bus 2026-12-24"
       receiver: the same
 
   # ---------------------------------------------------------------------------
@@ -1032,6 +1032,12 @@ messages:
       - {bytes: "2-7", name: content, type: bytes, desc: "Piece 0: version (uint16), length in bytes (uint8), checksum (uint16), layout (uint8, 1). Others: the group's bytes. Groups 6 and 7 as 0x460 and 0x461, without the reserved bytes"}
     notes:
       - The receiver uses a group only when all its pieces came, the checksum is right and its values pass the checks.
+      - >
+        Group 1, the engine speed settings, 12 bytes: 0-1 RPM 1 pulses a revolution in halves (uint16, 1 to 400); 2-3
+        RPM 2 the same, 0 for off; 4 the RPM shown (0 RPM 1, 1 RPM 2, 2 the higher of the two); 5 low alarm, 6 low
+        caution, 7 green from, 8 high caution, 9 high alarm, each in 50 RPM (0 to 120), 255 for off; 10 and 11 the
+        gauge's bottom and top in 50 RPM. Checks: the limits that are on are in order (the green may start at the low
+        caution), RPM 2 is not shown when it is off, and the gauge covers at least 1000 RPM.
 
   # ---------------------------------------------------------------------------
   - id: 0x46F
@@ -1058,7 +1064,7 @@ messages:
     dlc: 8
     status: active
     fields: &settings_request_fields
-      - {bytes: "0-1", name: wanted, type: uint16, desc: "A bit for each group: bit 6 the airspeed limits, bit 7 the V-speeds"}
+      - {bytes: "0-1", name: wanted, type: uint16, desc: "A bit for each group: bit 1 the engine speed settings, bit 6 the airspeed limits, bit 7 the V-speeds"}
       - {bytes: "2", name: device, type: uint8, desc: "Who is asked: 1 backup display, 2 Pi EFIS, 3 round display. Only it answers"}
       - {bytes: "3-7", name: reserved, type: uint8, desc: "Always 0"}
     notes:

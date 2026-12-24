@@ -98,11 +98,9 @@ static bool engineLongPending = false;	// a long press is held: what it resets f
 //----------------------------------------------------------------------------
 // The scales, in the units shown, from the limits in EngineData.ino
 //----------------------------------------------------------------------------
-const GaugeBand RPM_BANDS[] = {
-	{ 800, RPM_HIGH_CAUTION, SPEED_GREEN_COLOUR },
-	{ RPM_HIGH_CAUTION, RPM_HIGH_ALARM, GAUGE_YELLOW_COLOUR },
-};
-const GaugeScale RPM_SCALE = { 0, 4400, RPM_BANDS, 2, RPM_HIGH_ALARM, 500, 1000, 1000 };	// ticks every 500, numbered in thousands
+// RPM: from the settings (setRpmScale()), ticks every 500, numbered in thousands
+static GaugeBand rpmBands[3];
+static GaugeScale rpmScale = { 0, 4400, rpmBands, 0, NAN, 500, 1000, 1000 };
 const GaugeScale MAP_SCALE = { 10, 32, nullptr, 0, NAN };
 const GaugeBand OILP_BANDS[] = {
 	{ 0, OILP_LOW_ALARM_BAR * 14.5038f, GAUGE_RED_COLOUR },
@@ -185,6 +183,26 @@ uint32_t levelPointer(int level) {
 	return level == 2 ? WARNING_COLOUR : level == 1 ? CAUTION_COLOUR : LINE_COLOUR;
 }
 
+// The RPM gauge from the engine speed settings (useEngineSpeed(),
+// EngineSettings.ino). A limit that is off has no band and no red line.
+void setRpmScale() {
+	const EngineSpeed &s = engineSpeed;
+	rpmScale.low = s.gaugeBottom;
+	rpmScale.high = s.gaugeTop;
+	rpmScale.redLine = s.highAlarm;
+	rpmScale.lowRedLine = s.lowAlarm;
+	rpmScale.bandCount = 0;
+	auto band = [&](float low, float high, uint32_t colour) {
+		low = max(low, rpmScale.low);
+		high = min(high, rpmScale.high);
+		if (low < high) rpmBands[rpmScale.bandCount++] = { low, high, colour };
+	};
+	auto either = [](float a, float b) { return isnan(a) ? b : a; };
+	if (!isnan(s.lowCaution)) band(either(s.lowAlarm, s.gaugeBottom), s.lowCaution, GAUGE_YELLOW_COLOUR);
+	if (!isnan(s.greenFrom)) band(s.greenFrom, either(s.highCaution, either(s.highAlarm, s.gaugeTop)), SPEED_GREEN_COLOUR);
+	if (!isnan(s.highCaution)) band(s.highCaution, either(s.highAlarm, s.gaugeTop), GAUGE_YELLOW_COLOUR);
+}
+
 /*****************************************************************************
  * An arc gauge (MAP, RPM), as the GI 275's top band in the EFIS colours: the
  * scale line, its coloured bands just inside it with the ticks over them, a
@@ -213,8 +231,8 @@ void drawArcGauge(int cx, int boxY, int r, bool small, const GaugeScale &scale, 
 	// inside them
 	if (scale.tickEvery > 0) {
 		uint16_t white = rgb565(LINE_COLOUR);
-		for (float v = scale.low; v <= scale.high + 0.5; v += scale.tickEvery) {
-			bool numbered = scale.labelEvery > 0 && fmodf(v - scale.low + 0.5, scale.labelEvery) < 1;
+		for (float v = ceilf(scale.low / scale.tickEvery) * scale.tickEvery; v <= scale.high + 0.5; v += scale.tickEvery) {
+			bool numbered = scale.labelEvery > 0 && fmodf(v + 0.5, scale.labelEvery) < 1;
 			float a = arcAngle(scale, v) * DEG_TO_RAD;
 			float c = cosf(a), s = sinf(a);
 			int length = numbered ? 17 : 11;
@@ -226,8 +244,9 @@ void drawArcGauge(int cx, int boxY, int r, bool small, const GaugeScale &scale, 
 			}
 		}
 	}
-	if (!isnan(scale.redLine)) {
-		float a = arcAngle(scale, scale.redLine) * DEG_TO_RAD;
+	for (float limit : { scale.lowRedLine, scale.redLine }) {
+		if (!(limit >= scale.low && limit <= scale.high)) continue;		// off (NAN), or not on this scale
+		float a = arcAngle(scale, limit) * DEG_TO_RAD;
 		drawThickLine(cx + (r + 2) * cosf(a), cy + (r + 2) * sinf(a), cx + (r - bandInner - 2) * cosf(a), cy + (r - bandInner - 2) * sinf(a),
 			small ? 2 : 4, rgb565(GAUGE_RED_COLOUR));
 	}
@@ -433,7 +452,7 @@ void drawEngineTop() {
 	} else {
 		snprintf(text, sizeof(text), "----");
 	}
-	drawArcGauge(RPM_ARC_X, RPM_ARC_Y, RPM_ARC_RADIUS, false, RPM_SCALE, engine.hasRpm, engine.rpm, "RPM", text, "", alarmNow[ALARM_RPM],
+	drawArcGauge(RPM_ARC_X, RPM_ARC_Y, RPM_ARC_RADIUS, false, rpmScale, engine.hasRpm, engine.rpm, "RPM", text, "", alarmNow[ALARM_RPM],
 		alarmFlashedOff(ALARM_RPM, 1));
 	engineRule(ENGINE_RULE_TOP);
 }

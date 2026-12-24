@@ -2,12 +2,13 @@
 
 import { Container, Graphics, TextStyle, Text } from './pixi.mjs';
 
-export const VERSION = '1.1.0';
+export const VERSION = '1.1.1';
 
 /*****************************************************************************
  * Speed pages in the Menu: Airspeed Limits (the speeds that colour the speed tape) and V-Speeds (its tags), in
  * knots, kept on the Pi (aircraft_settings.py). One panel for each, made with AIRSPEED_LIMITS or V_SPEEDS. Opened
- * from the Menu on the controller (the Pi's own page).
+ * from the Menu on the controller (the Pi's own page). The engine speed settings use the same panel, with their own
+ * pages (engineSpeedPages.mjs): there a value can be OFF, or one of a few choices (a tap changes it to the next).
  *
  *   edit      the speeds; tap one (or Tab / arrows on a USB keyboard) and type with the keypad or keyboard.
  *             Only on the ground: in the air the speeds are shown but cannot be changed.
@@ -20,8 +21,18 @@ export const VERSION = '1.1.0';
  * The same checks as the server (aircraft_settings.py), so the page says what is wrong before Save.
  ****************************************************************************/
 
+// What the two speed pages have in common
+const SPEEDS = {
+    unit: ' kt',
+    askText: 'Save these speeds?',
+    checkText: 'Check them against the flight manual.',
+    hintText: 'Tap a speed, then type it',
+    doneText: 'The speed tape now shows them.',
+};
+
 /** Airspeed limits: the "airspeed" group (aircraft_settings.check_airspeed) */
 export const AIRSPEED_LIMITS = {
+    ...SPEEDS,
     group: 'airspeed',
     title: 'Airspeed Limits (kt)',
     savedTitle: 'Airspeed limits',
@@ -41,6 +52,7 @@ export const AIRSPEED_LIMITS = {
 
 /** V-speeds: the "vspeeds" group, the speed tape's tags (aircraft_settings.check_vspeeds) */
 export const V_SPEEDS = {
+    ...SPEEDS,
     group: 'vspeeds',
     title: 'V-Speeds (kt)',
     savedTitle: 'V-speeds',
@@ -68,12 +80,13 @@ export class AirspeedLimitsPanel {
     /*************************************************************************
      * @param {object} app - PixiJS Application (the primary canvas)
      * @param {function} sendCommand - sends a command object to the server
-     * @param {object} page - AIRSPEED_LIMITS or V_SPEEDS
+     * @param {object} page - AIRSPEED_LIMITS or V_SPEEDS, or a page of engineSpeedPages.mjs
      *************************************************************************/
     constructor(app, sendCommand, page) {
         this.app = app;
         this.page = page;
         this.fields = page.fields;
+        this.groupFields = page.differFields || page.fields;    // all of the group's (this page may have only some)
         this.sendCommand = sendCommand;
         this.state = 'idle';
         this.saved = null;          // the limits when the page was opened
@@ -86,6 +99,8 @@ export class AirspeedLimitsPanel {
         this.saveStartedAt = 0;
         this.answer = null;         // the server's answer to the save
         this.message = null;
+        this.engine = null;         // the engine's facts, for the page's line of what is read now
+        this.readingText = null;
         this.overlay = new Container();
         window.addEventListener('keydown', (e) => this.onKey(e));
     }
@@ -96,8 +111,8 @@ export class AirspeedLimitsPanel {
      */
     show(limits) {
         if (this.state !== 'idle' || !limits) return;
-        this.saved = Object.fromEntries(this.fields.map(f => [f.name, limits[f.name]]));
-        this.values = Object.fromEntries(this.fields.map(f => [f.name, String(limits[f.name])]));
+        this.saved = Object.fromEntries(this.groupFields.map(f => [f.name, limits[f.name]]));
+        this.values = Object.fromEntries(this.fields.map(f => [f.name, limits[f.name] === null ? 'OFF' : String(limits[f.name])]));
         this.selected = 0;
         this.fresh = true;
         this.state = this.sharing ? 'differ' : 'edit';
@@ -111,11 +126,14 @@ export class AirspeedLimitsPanel {
      * @param {object|null} saveAnswer dataObject.aircraft_save: {id, ok, reason}
      * @param {object|null} limits The speeds in use, by name
      * @param {object|null} sharing dataObject.aircraft_sharing for these speeds: {other, theirs} when they differ
+     * @param {object|null} engine dataObject.engine, for the page of the RPM sensors
      */
-    update(airspeed, groundSpeed, saveAnswer, limits, sharing) {
+    update(airspeed, groundSpeed, saveAnswer, limits, sharing, engine) {
         const differ = JSON.stringify(sharing || null) !== JSON.stringify(this.sharing);
         this.sharing = sharing || null;
         if (this.state === 'idle') return;
+        this.engine = engine;
+        if (this.state === 'edit' && this.readingText) this.readingText.text = this.page.reading(this.values, engine);
         const airborne = [airspeed, groundSpeed].some(s => typeof s === 'number' && s > AIRBORNE_KT);
         if (airborne !== this.airborne) {
             this.airborne = airborne;
@@ -123,7 +141,7 @@ export class AirspeedLimitsPanel {
         }
         // The two displays' speeds differ, or no longer do; or new ones came while the page was open
         if (['edit', 'confirm', 'differ'].includes(this.state) && limits) {
-            const changed = this.fields.some(f => limits[f.name] !== this.saved[f.name]);
+            const changed = this.groupFields.some(f => limits[f.name] !== this.saved[f.name]);
             if (differ || changed) {
                 this.state = 'idle';
                 this.show(limits);
@@ -139,12 +157,18 @@ export class AirspeedLimitsPanel {
     }
 
     // ------------------------------------------------------------------ checks
-    /** The speeds as numbers, or null if one is empty */
+    /** A value as it is shown */
+    shown(f, value) {
+        if (value === null || value === 'OFF') return 'OFF';
+        return f.choices ? f.choices[value] : String(value);
+    }
+
+    /** The page's speeds as numbers (null for one that is off), or null if one is empty */
     numbers() {
         const n = {};
         for (const f of this.fields) {
             if (this.values[f.name] === '') return null;
-            n[f.name] = Number(this.values[f.name]);
+            n[f.name] = this.values[f.name] === 'OFF' ? null : f.choices ? this.values[f.name] : Number(this.values[f.name]);
         }
         return n;
     }
@@ -154,9 +178,13 @@ export class AirspeedLimitsPanel {
         for (const f of this.fields) {
             if (this.values[f.name] === '') return f.label + ' is empty';
             const v = Number(this.values[f.name]);
-            if (!(v > 0 && v < MAX_KT)) return f.label + ' must be 1 to ' + (MAX_KT - 1) + ' kt';
+            if (f.choices || this.values[f.name] === 'OFF') continue;
+            if (f.step) {
+                if (!(v >= f.lowest && v <= f.highest)) return f.label + ' must be ' + f.lowest + ' to ' + f.highest;
+                if (v % f.step !== 0) return f.label + ' must be in steps of ' + f.step;
+            } else if (!(v > 0 && v < MAX_KT)) return f.label + ' must be 1 to ' + (MAX_KT - 1) + ' kt';
         }
-        return this.page.problem(this.numbers());
+        return this.page.problem({ ...this.saved, ...this.numbers() });
     }
 
     changes() {
@@ -172,16 +200,44 @@ export class AirspeedLimitsPanel {
         this.render();
     }
 
+    /** A tap on a line: choose it. On one with a few choices: the next of them */
+    tap(index) {
+        const f = this.fields[index];
+        if (f.choices) {
+            const choices = Object.keys(f.choices);
+            this.values[f.name] = choices[(choices.indexOf(this.values[f.name]) + 1) % choices.length];
+        }
+        this.select(index);
+    }
+
+    /** True if the key can be used on the chosen line */
+    keyFits(key) {
+        const f = this.fields[this.selected];
+        if (key === 'Next') return true;
+        if (key === 'Off') return !!f.off;
+        if (key === '.') return !!f.decimals;
+        return !f.choices;
+    }
+
+    off() {
+        if (!this.keyFits('Off')) return;
+        this.values[this.fields[this.selected].name] = 'OFF';
+        this.fresh = true;
+        this.render();
+    }
+
     digit(d) {
-        const name = this.fields[this.selected].name;
+        if (!this.keyFits(d)) return;
+        const { name, maxDigits } = this.fields[this.selected];
         const current = this.fresh ? '' : this.values[name];
-        if (current.length >= MAX_DIGITS) return;
+        if (current.length >= (maxDigits || MAX_DIGITS) || (d === '.' && current.includes('.'))) return;
         this.values[name] = (current + d).replace(/^0+(?=\d)/, '');
         this.fresh = false;
         this.render();
     }
 
     deleteDigit() {
+        if (!this.keyFits('Del')) return;
         const name = this.fields[this.selected].name;
         this.values[name] = this.fresh ? '' : this.values[name].slice(0, -1);
         this.fresh = false;
@@ -202,7 +258,7 @@ export class AirspeedLimitsPanel {
         if (!this.canSave()) return;
         this.requestId = Date.now();
         this.saveStartedAt = Date.now();
-        this.sendCommand({ aircraft_settings: { group: this.page.group, speeds: this.numbers() }, request_id: this.requestId });
+        this.sendCommand({ aircraft_settings: { group: this.page.group, speeds: { ...this.saved, ...this.numbers() } }, request_id: this.requestId });
         this.state = 'saving';
         this.render();
     }
@@ -241,7 +297,8 @@ export class AirspeedLimitsPanel {
         if (this.state === 'edit') {
             if (key === 'Escape') this.close();
             else if (this.airborne) return;
-            else if (/^[0-9]$/.test(key)) this.digit(key);
+            else if (/^[0-9.]$/.test(key)) this.digit(key);
+            else if (key === 'o' && this.keyFits('Off')) this.off();
             else if (key === 'Backspace') this.deleteDigit();
             else if (key === 'ArrowUp' || (key === 'Tab' && e.shiftKey)) this.select(this.selected - 1);
             else if (key === 'ArrowDown' || key === 'Tab') this.select(this.selected + 1);
@@ -334,15 +391,21 @@ export class AirspeedLimitsPanel {
             if (selected) rowBg.stroke();
             row.addChild(rowBg);
             const mid = (rowHeight - 6) / 2;
-            row.addChild(this.makeText(f.label, 12, mid, 20, 0xffffff, true, 0));
-            row.addChild(this.makeText(f.text, 62, mid, 15, GREY, false, 0));
+            if (f.mark) {
+                const mark = new Graphics();
+                mark.rect(10, mid - 10, 6, 20);
+                mark.fill({ color: f.mark });
+                row.addChild(mark);
+            }
+            row.addChild(this.makeText(f.label, f.mark ? 26 : 12, mid, 20, 0xffffff, true, 0));
+            if (f.text) row.addChild(this.makeText(f.text, 62, mid, 15, GREY, false, 0));
             const value = this.values[f.name];
-            const shown = (selected && !this.fresh) ? value + '_' : (value === '' ? '---' : value);
+            const shown = (selected && !this.fresh) ? value + '_' : (value === '' ? '---' : this.shown(f, value));
             row.addChild(this.makeText(shown, fieldWidth - 12, mid, 22, editable ? CYAN : DIM, true, 1));
             if (editable) {
                 row.eventMode = 'static';
                 row.cursor = 'pointer';
-                row.on('pointerdown', (e) => { e.stopPropagation(); this.select(i); });
+                row.on('pointerdown', (e) => { e.stopPropagation(); this.tap(i); });
             }
             box.addChild(row);
         });
@@ -351,24 +414,38 @@ export class AirspeedLimitsPanel {
         const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'Del', '0', 'Next'];
         const gap = 6;
         const keyWidth = (keypadWidth - 2 * gap) / 3;
-        const keyHeight = (this.fields.length * rowHeight - 6 - 3 * gap) / 4;
+        const extra = this.page.extraKeys || [];
+        const keyRows = extra.length > 0 ? 5 : 4;
+        const keyHeight = (this.fields.length * rowHeight - 6 - (keyRows - 1) * gap) / keyRows;
         keys.forEach((k, j) => {
             const x = keypadX + (j % 3) * (keyWidth + gap);
             const y = top + Math.floor(j / 3) * (keyHeight + gap);
             const onTap = (k === 'Del') ? () => this.deleteDigit()
                         : (k === 'Next') ? () => this.select(this.selected + 1)
                         : () => this.digit(k);
-            box.addChild(this.makeButton({ text: k, enabled: editable, onTap: onTap, size: k.length > 1 ? 18 : 24 },
+            box.addChild(this.makeButton({ text: k, enabled: editable && this.keyFits(k), onTap: onTap, size: k.length > 1 ? 18 : 24 },
                 x, y, keyWidth, keyHeight));
+        });
+        const extraWidth = (keypadWidth - (extra.length - 1) * gap) / extra.length;
+        extra.forEach((k, j) => {
+            box.addChild(this.makeButton({ text: k, enabled: editable && this.keyFits(k), size: k.length > 1 ? 18 : 24,
+                                           onTap: () => k === 'Off' ? this.off() : this.digit(k) },
+                keypadX + j * (extraWidth + gap), top + 4 * (keyHeight + gap), extraWidth, keyHeight));
         });
 
         // status line: why it cannot be saved yet
-        const statusY = top + this.fields.length * rowHeight;
+        let statusY = top + this.fields.length * rowHeight;
+        this.readingText = null;
+        if (this.page.reading) {
+            this.readingText = this.makeText(this.page.reading(this.values, this.engine), boxWidth / 2, statusY + 14, 18, 0xffffff, false, 0.5);
+            box.addChild(this.readingText);
+            statusY += 26;
+        }
         const problem = this.problem();
         let status, colour;
         if (this.airborne) { status = 'Editing only on the ground'; colour = AMBER; }
         else if (problem) { status = problem; colour = AMBER; }
-        else if (this.changes().length === 0) { status = 'Tap a speed, then type it'; colour = GREY; }
+        else if (this.changes().length === 0) { status = this.page.hintText; colour = GREY; }
         else { status = this.changes().length + ' changed'; colour = GREY; }
         box.addChild(this.makeText(status, boxWidth / 2, statusY + 18, 18, colour, false, 0.5));
 
@@ -387,21 +464,22 @@ export class AirspeedLimitsPanel {
     differContent(boxWidth) {
         const box = new Container();
         const padding = 10;
-        const lineHeight = 32;
+        const lineHeight = this.groupFields.length > 6 ? 25 : 32;
+        const size = this.groupFields.length > 6 ? 18 : 22;
         const theirs = this.sharing && this.sharing.theirs;
         const other = (this.sharing && this.sharing.other) || 'OTHER DISPLAY';
         const x1 = boxWidth * 0.50, x2 = boxWidth * 0.80;
-        box.addChild(this.makeText(this.page.title, boxWidth / 2, padding + 18, 22, 0xffffff, true, 0.5));
+        box.addChild(this.makeText(this.page.differTitle || this.page.title, boxWidth / 2, padding + 18, 22, 0xffffff, true, 0.5));
         box.addChild(this.makeText('Do not match', boxWidth / 2, padding + 48, 22, AMBER, true, 0.5));
         let y = padding + 82;
         box.addChild(this.makeText('PI EFIS', x1, y, 15, GREY, false, 0.5));
         box.addChild(this.makeText(other, x2, y, 15, GREY, false, 0.5));
-        for (const f of this.fields) {
+        for (const f of this.groupFields) {
             y += lineHeight;
             const same = theirs && theirs[f.name] === this.saved[f.name];
-            box.addChild(this.makeText(f.label, boxWidth * 0.14, y, 20, GREY, true, 0));
-            box.addChild(this.makeText(String(this.saved[f.name]), x1, y, 22, same ? 0xffffff : AMBER, true, 0.5));
-            box.addChild(this.makeText(theirs ? String(theirs[f.name]) : '---', x2, y, 22, same ? 0xffffff : AMBER, true, 0.5));
+            box.addChild(this.makeText(f.label, boxWidth * (size < 22 ? 0.06 : 0.14), y, size - 2, GREY, true, 0));
+            box.addChild(this.makeText(this.shown(f, this.saved[f.name]), x1, y, size, same ? 0xffffff : AMBER, true, 0.5));
+            box.addChild(this.makeText(theirs ? this.shown(f, theirs[f.name]) : '---', x2, y, size, same ? 0xffffff : AMBER, true, 0.5));
         }
         y += lineHeight - 6;
         const bw = boxWidth - 2 * padding;
@@ -422,13 +500,13 @@ export class AirspeedLimitsPanel {
     rowsContent(boxWidth) {
         const rows = [];
         if (this.state === 'confirm') {
-            rows.push({ type: 'title', text: 'Save these speeds?' });
+            rows.push({ type: 'title', text: this.page.askText });
             const n = this.numbers();
             for (const f of this.changes()) {
-                rows.push({ type: 'text', text: f.label + '   ' + this.saved[f.name] + '  →  ' + n[f.name] + ' kt',
+                rows.push({ type: 'text', text: f.label + '   ' + this.shown(f, this.saved[f.name]) + '  →  ' + this.shown(f, n[f.name]) + this.page.unit,
                             color: CYAN, size: 22 });
             }
-            rows.push({ type: 'text', text: 'Check them against the flight manual.' });
+            rows.push({ type: 'text', text: this.page.checkText });
             rows.push({ type: 'buttons', buttons: [
                 { text: 'Save', accent: CYAN, enabled: this.canSave(), onTap: () => this.save() },
                 { text: 'Back', onTap: () => this.back() },
@@ -439,7 +517,7 @@ export class AirspeedLimitsPanel {
         } else {
             const ok = this.message && this.message.ok;
             rows.push({ type: 'title', text: this.page.savedTitle + (ok ? ' saved' : ' not saved') });
-            rows.push(ok ? { type: 'text', text: 'The speed tape now shows them.' }
+            rows.push(ok ? { type: 'text', text: this.page.doneText }
                          : { type: 'text', text: (this.message && this.message.reason) || '', color: AMBER });
             rows.push({ type: 'button', text: 'OK', onTap: () => this.close() });
         }

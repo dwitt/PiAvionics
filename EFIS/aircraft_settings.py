@@ -1,4 +1,5 @@
-"""Aircraft settings kept on the Pi: the airspeed limits (the speed tape's colours) and the V-speeds (its tags), in
+"""Aircraft settings kept on the Pi: the engine speed settings (RPM limits, gauge and sensors), and the airspeed limits
+(the speed tape's colours) and the V-speeds (its tags), in
 knots (indicated, taken as calibrated until the airspeed correction table is filled in from flight testing).
 
 The file is aircraft_settings.json beside this module. It is not in copytopiefis.sh, so a deploy never overwrites
@@ -10,6 +11,8 @@ from half a set of speeds; a file that cannot be read gives the defaults for eve
 
     {"airspeed": {"vso": 35, "vs1": 40, "vfe": 87, "vno": 108, "vne": 171},
      "vspeeds": {"vr": 52, "vx": 70, "vy": 74, "vg": 61},
+     "engine_speed": {"pulses_1": 6, "pulses_2": null, "show": "rpm1", "low_alarm": null, "low_caution": null,
+                      "green_from": 800, "high_caution": 3800, "high_alarm": 4000, "gauge_bottom": 0, "gauge_top": 4400},
      "attitude": {"pitch_offset": 0.0},
      "sharing": {"airspeed": {"version": 4, "base": 4, "checksum": 12345}, ...}}
 
@@ -26,7 +29,7 @@ import json
 import os
 import threading
 
-VERSION = "1.0.6"
+VERSION = "1.0.7"
 
 SAVE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "aircraft_settings.json")
 
@@ -77,6 +80,67 @@ def check_vspeeds(speeds):
     return check_speeds(speeds, DEFAULT_VSPEEDS, "vspeeds")
 
 
+# The RPM sensors, limits and gauge (Protocol/engine_conversions.yaml); None is off
+DEFAULT_ENGINE_SPEED = {
+    "pulses_1": 6,          # pulses a revolution on the RDAC's RPM 1: the alternator stator (AeroVee manual)
+    "pulses_2": None,       # RPM 2, the ring gear: not used yet
+    "show": "rpm1",         # the RPM used: "rpm1", "rpm2" or "highest" (of the two)
+    "low_alarm": None,      # RPM; the low limits only count with the engine running
+    "low_caution": None,
+    "green_from": 800,
+    "high_caution": 3800,
+    "high_alarm": 4000,
+    "gauge_bottom": 0,
+    "gauge_top": 4400,
+}
+ENGINE_SHOW = ("rpm1", "rpm2", "highest")   # in the order of their numbers on CAN
+RPM_STEP = 50               # the limits and the gauge are in steps of this, up to RPM_MAX
+RPM_MAX = 6000
+GAUGE_SPAN = 1000           # the gauge covers at least this much
+PULSES_STEP = 0.5
+PULSES_MAX = 200
+
+
+def check_engine_speed(values):
+    """Return None if the engine speed settings are usable, otherwise why not (as engineSpeedGood() on the round
+    display). The limits that are on are in order, each above the one before; the green may start at the low caution."""
+    if not isinstance(values, dict):
+        return "engine_speed is not a set of settings"
+
+    def number(name, low, high, step, off=False):
+        value = values.get(name)
+        if value is None and off and name in values:
+            return None
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return f"{name} is missing or not a number"
+        if not low <= value <= high or value % step:
+            return f"{name} {value} is not {low} to {high} in steps of {step}"
+        return None
+
+    limits = ("low_alarm", "low_caution", "green_from", "high_caution", "high_alarm")
+    problem = number("pulses_1", PULSES_STEP, PULSES_MAX, PULSES_STEP) or \
+        number("pulses_2", PULSES_STEP, PULSES_MAX, PULSES_STEP, off=True) or \
+        number("gauge_bottom", 0, RPM_MAX, RPM_STEP) or number("gauge_top", 0, RPM_MAX, RPM_STEP)
+    for name in limits:
+        problem = problem or number(name, 0 if name == "green_from" else RPM_STEP, RPM_MAX, RPM_STEP, off=True)
+    if problem:
+        return problem
+    if values.get("show") not in ENGINE_SHOW:
+        return "show must be one of " + ", ".join(ENGINE_SHOW)
+    if values["show"] == "rpm2" and values["pulses_2"] is None:
+        return "RPM 2 is off, so it cannot be shown"
+    before = None
+    for name in limits:
+        if values[name] is None:
+            continue
+        if before and (values[name] < values[before] or (values[name] == values[before] and name != "green_from")):
+            return f"{name} must be above {before}"
+        before = name
+    if values["gauge_top"] - values["gauge_bottom"] < GAUGE_SPAN:
+        return f"the gauge must cover at least {GAUGE_SPAN} RPM"
+    return None
+
+
 DEFAULT_ATTITUDE = {
     "pitch_offset": 0.0,    # degrees the aircraft symbol is moved up (+) or down (-)
 }
@@ -108,6 +172,7 @@ def clean_pitch_offset(value):
 GROUPS = {
     "airspeed": (DEFAULT_AIRSPEED, check_airspeed),
     "vspeeds": (DEFAULT_VSPEEDS, check_vspeeds),
+    "engine_speed": (DEFAULT_ENGINE_SPEED, check_engine_speed),
     "attitude": (DEFAULT_ATTITUDE, check_attitude),
 }
 
@@ -217,10 +282,11 @@ class AircraftSettings:
         return True
 
     def change(self, group, speeds, speeds_kt=()):
-        """Save a new set of speeds for one group ("airspeed" or "vspeeds", from the Menu's pages). `speeds_kt` are
+        """Save a new set of speeds for one group ("airspeed", "vspeeds" or "engine_speed", from the
+        Menu's pages). `speeds_kt` are
         the airspeed and ground speed in knots (None entries ignored): any above AIRBORNE_KT refuses the change.
         Returns (True, None) or (False, reason); the reason is shown on the page."""
-        if group not in ("airspeed", "vspeeds"):      # the attitude group is set with the knob (set_pitch_offset)
+        if group not in ("airspeed", "vspeeds", "engine_speed"):      # the attitude group is set with the knob (set_pitch_offset)
             return False, f"Unknown settings {group}"
         if any(s is not None and s > AIRBORNE_KT for s in speeds_kt):
             return False, "Not while flying"
