@@ -1,18 +1,26 @@
-"""The aircraft speeds shared on CAN (PLAN.md item 28; Protocol/can_messages.yaml 0x460 to 0x467).
+"""The aircraft speeds shared on CAN (PLAN.md item 28; Protocol/can_messages.yaml 0x460 to 0x473).
 
-The EFIS is the only place the speeds are edited (aircraft_settings.py). It sends the airspeed limits (0x460) and the
-V-speeds (0x461) at once when they change and every SEND_PERIOD seconds; the round display and the backup display keep
-the last copy in their flash. Only a group that came from aircraft_settings.json is sent, never the built-in defaults,
-so a lost file cannot overwrite the displays' copies. For a group that is not in the file the EFIS asks instead
-(0x462, every REQUEST_PERIOD seconds), and a display answers with its copy on its own IDs (0x464 to 0x467).
+SpeedsShare: the airspeed limits and the V-speeds can be changed here (the Menu) or on the round display, and each
+follows the other; the rules are in settings_share.py (0x468 to 0x473). It joins them to aircraft_settings.py:
+speeds changed on the page or in the file go out, and new ones from the bus are taken.
 
-Standard library only, so it can be tested anywhere (tests/test_speeds_can.py). How it is used (aio_server.py):
+SpeedsSharer: the way before that (0x460 to 0x467), kept for the backup display, which only follows. The EFIS sends the
+airspeed limits (0x460) and the V-speeds (0x461) at once when they change and every SEND_PERIOD seconds, and the backup
+display keeps them in its flash. Only a group that came from a person is sent, never the built-in defaults, so a lost
+file cannot overwrite its copy. For a group that is not in the file the EFIS asks (0x462, every REQUEST_PERIOD seconds),
+and it answers with its copy (0x466, 0x467).
+
+Standard library only, so it can be tested anywhere (tests/test_speeds_can.py). How they are used (aio_server.py):
+    share = SpeedsShare(settings, send)
+    share.heard(can_id, payload, now); share.service(now); if share.save_due(now): settings.save()
     sharer = SpeedsSharer()
     for can_id, payload in sharer.frames(settings.settings, settings.saved_groups, time.monotonic()): send it
     answer = parse_answer(msg.arbitration_id, msg.data)    # (group, speeds, source) or None
 """
 
-VERSION = "1.0.0"
+import settings_share
+
+VERSION = "1.1.0"
 
 LIMITS_ID = 0x460
 VSPEEDS_ID = 0x461
@@ -28,14 +36,16 @@ REQUEST_BIT = {"airspeed": 0x01, "vspeeds": 0x02}
 
 # The displays' answers: ID -> (group, who sent it)
 ANSWER_IDS = {
-    0x464: ("airspeed", "round display"),
-    0x465: ("vspeeds", "round display"),
     0x466: ("airspeed", "backup display"),
     0x467: ("vspeeds", "backup display"),
 }
 
 SEND_PERIOD = 10.0      # seconds between sends of the speeds when nothing changes
 REQUEST_PERIOD = 5.0    # seconds between requests while a group is missing from the file
+
+GROUP_NUMBER = {"airspeed": 6, "vspeeds": 7}    # the groups' numbers (SETTINGS.md 7.2)
+SAVE_DELAY = 2.0        # seconds after the last change before the file is written (few SD card writes)
+NOTICE_SECONDS = 5.0    # how long the page says that new speeds came from another display
 
 
 def pack(group, speeds):
@@ -112,3 +122,111 @@ class SpeedsSharer:
             out.append((REQUEST_ID, pack_request(missing)))
             self._next_request = now + REQUEST_PERIOD
         return out
+
+
+class SpeedsShare:
+    """The airspeed limits and V-speeds, kept the same as the round display's (settings_share.py)."""
+
+    def __init__(self, settings, send, checks):
+        """settings: aircraft_settings.AircraftSettings; send(can_id, payload); checks: group -> its check, which
+        returns None for good speeds (aircraft_settings.check_airspeed, check_vspeeds)."""
+        self._settings = settings
+        self._save_at = None
+        self._notice = None         # {"id", "group", "from"} and until when
+        self._notice_until = 0.0
+        self.share = settings_share.SettingsShare(settings_share.PI, send)
+        for group, number in GROUP_NUMBER.items():
+            self.share.add(number, len(ORDER[group]),
+                           lambda data, group=group: checks[group](unpack(group, data)) is None)
+            data = self._saved(group)
+            if data is None:
+                continue
+            was = settings.sharing.get(group)
+            if was is None:
+                self.share.load(number, data, 1, 1)             # a file from before the versions
+            elif was["checksum"] == settings_share.checksum(data):
+                self.share.load(number, data, was["version"], was["base"])
+            else:                                               # changed in the file while the server was not running
+                self.share.load(number, data, was["version"] + 1, was["base"])
+                self.share.groups[number].save = True
+
+    def _saved(self, group):
+        """The group's bytes if a person's speeds are in use, None if they are the defaults (or do not fit)."""
+        if group not in self._settings.saved_groups:
+            return None
+        try:
+            return pack(group, self._settings.settings[group])[:len(ORDER[group])]
+        except ValueError:
+            return None
+
+    def adopt(self, group):
+        """The backup display's copy was taken: it has no version, so any other display's copy is newer."""
+        self.share.load(GROUP_NUMBER[group], self._saved(group), 0, 0)
+
+    def heard(self, can_id, payload, now):
+        self.share.heard(can_id, payload, int(now * 1000))
+
+    def service(self, now):
+        """Often. Not while the file is being written (settings.lock), when the settings may be the old ones."""
+        for group, number in GROUP_NUMBER.items():
+            g, data = self.share.groups[number], self._saved(group)
+            if g.taken_from:
+                continue
+            if data is None:
+                if g.has:           # its file was removed: as at start up, any other display's copy is taken
+                    g.has, g.version, g.base, g.differs = False, 0, 0, False
+            elif not g.has or data != g.data:
+                self.share.edit(number, data)       # changed on the page or in the file
+        self.share.service(int(now * 1000))
+        self._apply(now)
+
+    def _apply(self, now):
+        for group, number in GROUP_NUMBER.items():
+            g = self.share.groups[number]
+            if g.taken_from:
+                source = settings_share.DEVICE_NAMES[g.taken_from]
+                if g.data != self._saved(group):
+                    self._settings.take(group, unpack(group, g.data), source.lower())
+                    self._notice = {"id": int(now * 1000), "group": group, "from": source}
+                    self._notice_until = now + NOTICE_SECONDS
+                g.taken_from = 0
+            if g.save:
+                g.save = False
+                self._settings.sharing = {name: {"version": s.version, "base": s.base,
+                                                 "checksum": settings_share.checksum(s.data)}
+                                          for name, s in ((n, self.share.groups[i]) for n, i in GROUP_NUMBER.items())
+                                          if s.has}
+                self._save_at = now + SAVE_DELAY
+
+    def choose(self, group, use, now):
+        """The speeds were changed on two displays, and the pilot chose on the page: "this" or "theirs".
+        Returns (ok, reason)."""
+        number = GROUP_NUMBER.get(group)
+        if number is None or use not in ("this", "theirs"):
+            return False, "Unknown settings"
+        if self._settings.lock.locked():
+            return False, "Busy, try again"
+        g = self.share.groups[number]
+        source = settings_share.DEVICE_NAMES[g.their_device].lower()
+        if not self.share.choose(number, use == "theirs", int(now * 1000)):
+            return False, "The other display is not there"
+        if use == "theirs":
+            self._settings.take(group, unpack(group, g.data), source)
+        self._apply(now)
+        return True, None
+
+    def save_due(self, now):
+        """True once when the file is to be written."""
+        if self._save_at is None or now < self._save_at:
+            return False
+        self._save_at = None
+        return True
+
+    def facts(self, now):
+        """For the page: the groups that differ, with the other display's speeds, and the notice of new speeds."""
+        facts = {"notice": self._notice if now < self._notice_until else None}
+        for group, number in GROUP_NUMBER.items():
+            g = self.share.groups[number]
+            facts[group] = {"other": settings_share.DEVICE_NAMES[g.their_device],
+                            "theirs": unpack(group, g.their_data)} if g.differs else None
+        return facts

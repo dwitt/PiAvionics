@@ -84,9 +84,10 @@
 #include "MagBall.h"				// the sums for the compass calibration page (CompassCal.ino)
 #include "TurnTest.h"				// and for its turn test
 #include "CompassLink.h"			// sends the calibration to the IMU
+#include "SettingsShare.h"			// keeps the aircraft settings the same on every display (Speeds.ino)
 #include "EngineTypes.h"			// types for the engine pages (EngineData.ino, EngineDisplay.ino)		// the rotary encoder (Adafruit seesaw encoder on the STEMMA QT port)
 
-#define VERSION "1.0.139"
+#define VERSION "1.0.140"
 
 /*****************************************************************************
  * The board: the Waveshare ESP32-S3-LCD-2.8C with this on, the Qualia
@@ -416,7 +417,7 @@ static uint16_t *sendingBuffer = NULL;
 // V-speed is never hidden behind it. 15 pixels high, so the tags for Vx and
 // Vy (4 knots, 15 pixels apart) just touch. The speeds below are the built-in
 // ones (the Pi EFIS's defaults, aircraft_settings.py, David's Sonex); the
-// EFIS's own come over CAN and are kept in the flash (Speeds.ino).
+// ones set by a person are kept in the flash (Speeds.ino).
 #define VSPEED_TAG_HEIGHT	15
 #define VSPEED_TAG_POINT	5		// length of the point
 #define VSPEED_TAG_WIDTH	19		// from the point (at the edge of the circle) to the flag's right side
@@ -664,8 +665,8 @@ const int VSPEED_COUNT = sizeof(vspeeds) / sizeof(vspeeds[0]);
 /*****************************************************************************
  * Aircraft settings
  * The values that belong to the aircraft rather than to the display. These
- * are the built-in ones; the Pi EFIS sends its own over CAN and the display
- * keeps the last ones in the flash (Speeds.ino).
+ * are the built-in ones; the ones set by a person, here or on the Pi EFIS, are
+ * kept in the flash (Speeds.ino).
  * The names match the Pi's aircraft_settings.py (EFIS folder).
  *****************************************************************************/
 struct AircraftSettings {
@@ -862,6 +863,13 @@ static Preferences preferences;
 // (kept in flash for the next power-up)
 static DisplayMode displayMode = MODE_EFIS;
 static DisplayMode lastFlightScreen = MODE_EFIS;
+static bool inFlight = false;			// see updateInFlight() (UserInput.ino)
+
+// The aircraft settings shared with the other displays (Speeds.ino): the
+// groups' numbers (SETTINGS.md 7.2)
+const uint8_t GROUP_LIMITS = 6, GROUP_VSPEEDS = 7;
+void canSend(uint16_t id, const uint8_t *data);
+static SettingsShare settingsShare(DEVICE_ROUND, canSend);
 
 static int brightness = 100;				// of the backlight, 0 (off) to 100. Always 100 at power-up
 static bool recordRawData = false;			// keep asking the IMU for its raw data (Settings.ino), kept in flash
@@ -1007,7 +1015,7 @@ void setup() {
 	recordRawData = preferences.getBool("rawData", false);
 	loadEngineTimers();
 	compassSetup();				// the compass calibration page (CompassCal.ino)
-	// The speeds last received from the EFIS, if any (Speeds.ino)
+	// The aircraft speeds saved in the flash, if any (Speeds.ino)
 	loadSpeeds();
 
 #ifndef SERIAL_CAN_BRIDGE
@@ -1079,7 +1087,7 @@ void loop() {
 	readKnob();
 	askForExtraData();			// from the IMU, for the compass page and the recording (CompassCal.ino)
 	qnhService();
-	speedsService();			// answers to the EFIS's request for the speeds (Speeds.ino)
+	speedsService();			// the speeds, shared with the other displays (Speeds.ino)
 	updateAltitudeAlert();
 	savePitchOffset();
 	updateEngine();				// in both modes: the EFIS shows ENGINE for an engine alert
@@ -1092,9 +1100,12 @@ void loop() {
 		drawSettings();				// (Settings.ino)
 	} else if (displayMode == MODE_INFORMATION) {
 		drawInformation();
+	} else if (displayMode == MODE_LIMITS || displayMode == MODE_VSPEEDS) {
+		drawSpeedsPage();			// (SpeedsPage.ino)
 	} else {
 		drawEfis();
 	}
+	drawSpeedsNotice();			// new speeds from another display (Speeds.ino)
 	drawHoldMessage();			// over everything, on every screen (UserInput.ino)
 	drawTopMark();
 

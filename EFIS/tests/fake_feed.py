@@ -16,7 +16,7 @@ screen orientation facts come from the real display_orientation.py with a preten
                                               (display_settings.py, kept in a temp file; /settings lists them)
 
 tests/page_shots.py drives a headless Chrome through the scenarios and saves a screenshot of each.
-VERSION 1.7.4"""
+VERSION 1.8.0"""
 import argparse
 import asyncio
 import copy
@@ -236,6 +236,17 @@ def engine_facts(values):
         facts = engine.evaluate(t)
     facts["running_s"] = 47 * 60.0
     return facts
+
+
+# The aircraft's speeds, on the ground: changed here and on the round display while apart, and new ones from there
+_SPEEDS = {"airspeed": {"vso": 35, "vs1": 40, "vfe": 87, "vno": 105, "vne": 171},
+           "vspeeds": {"vr": 52, "vx": 70, "vy": 74, "vg": 61}, "attitude": {"pitch_offset": 0.0}}
+SCENARIOS["speeds_differ"] = SCENARIOS["speeds_notice"] = lambda facts: None
+SCENARIO_DATA["speeds_differ"] = {"airspeed": 0, "gps_speed": 0, "aircraft": _SPEEDS, "aircraft_sharing": {
+    "notice": None, "vspeeds": None,
+    "airspeed": {"other": "ROUND DISPLAY", "theirs": dict(_SPEEDS["airspeed"], vno=112)}}}
+SCENARIO_DATA["speeds_notice"] = {"airspeed": 0, "gps_speed": 0, "aircraft": _SPEEDS, "aircraft_sharing": {
+    "notice": {"id": 1, "group": "airspeed", "from": "ROUND DISPLAY"}, "vspeeds": None, "airspeed": None}}
 
 
 ENGINE_FACTS = {name: engine_facts(values) for name, values in ENGINE_SCENARIOS.items()}

@@ -68,7 +68,6 @@ static bool buttonDown = false;
 static uint32_t pressStart = 0;
 static int holdStage = 3;					// 0 pressed, 1 past LONG_PRESS_MS, 2 past LONG_HOLD_MS, 3 past FULL_HOLD_MS
 static uint32_t lastActivity = 0;			// millis() of the last turn or push
-static bool inFlight = false;				// see updateInFlight()
 
 // From the Mac (DEBUG): clicks waiting to be used, and the button
 static int debugClicks = 0;
@@ -216,6 +215,7 @@ void showScreen(DisplayMode screen) {
 	if (displayMode == MODE_COMPASS) leaveCompassPage();
 	if (displayMode == MODE_SETTINGS) leaveSettings();
 	displayMode = screen;
+	if (screen == MODE_LIMITS || screen == MODE_VSPEEDS) enterSpeedsPage();
 	if (screen == MODE_EFIS || screen == MODE_ENGINE) {
 		lastFlightScreen = screen;
 		preferences.putUChar("displayMode", (uint8_t)screen);
@@ -227,7 +227,7 @@ void showScreen(DisplayMode screen) {
 	syncPending = false;
 	engineAlertArrived();
 #ifdef DEBUG
-	const char *const names[] = { "EFIS", "engine", "compass", "settings", "information" };
+	const char *const names[] = { "EFIS", "engine", "compass", "settings", "information", "airspeed limits", "V-speeds" };
 	Serial.printf("%.1f s: screen %s\n", millis() / 1000.0, names[screen]);
 #endif
 }
@@ -366,6 +366,10 @@ void readKnob() {
 	}
 	if (displayMode == MODE_INFORMATION) {
 		informationKnob(event);
+		return;
+	}
+	if (displayMode == MODE_LIMITS || displayMode == MODE_VSPEEDS) {
+		speedsKnob(event, pressed ? 0 : clicks);		// (SpeedsPage.ino)
 		return;
 	}
 	KnobItem item = KNOB_RING[ringIndex];

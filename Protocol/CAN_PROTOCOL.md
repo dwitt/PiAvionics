@@ -62,13 +62,17 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 | `0x086` | [RAW_MAG](#0x086-raw_mag) | IMU / AHRS module | Round backup EFIS | 50 ms | 8 | ✅ Active |
 | `0x087` | [CLEAN_MAG](#0x087-clean_mag) | IMU / AHRS module | Round backup EFIS | 50 ms | 8 | ✅ Active |
 | `0x088` | [COMPASS_ANSWER](#0x088-compass_answer) | IMU / AHRS module | Round backup EFIS | 1 s | 8 | ✅ Active |
-| `0x460` | [SPEEDS_LIMITS](#0x460-speeds_limits) | Pi EFIS | Round backup EFIS, Backup display | 10 s | 8 | ✅ Active |
-| `0x461` | [SPEEDS_VSPEEDS](#0x461-speeds_vspeeds) | Pi EFIS | Round backup EFIS, Backup display | 10 s | 8 | ✅ Active |
-| `0x462` | [SPEEDS_REQUEST](#0x462-speeds_request) | Pi EFIS | Round backup EFIS, Backup display | 5 s | 8 | ✅ Active |
-| `0x464` | [SPEEDS_LIMITS_ROUND](#0x464-speeds_limits_round) | Round backup EFIS | Pi EFIS | — | 8 | ✅ Active |
-| `0x465` | [SPEEDS_VSPEEDS_ROUND](#0x465-speeds_vspeeds_round) | Round backup EFIS | Pi EFIS | — | 8 | ✅ Active |
+| `0x460` | [SPEEDS_LIMITS](#0x460-speeds_limits) | Pi EFIS | Backup display | 10 s | 8 | ✅ Active |
+| `0x461` | [SPEEDS_VSPEEDS](#0x461-speeds_vspeeds) | Pi EFIS | Backup display | 10 s | 8 | ✅ Active |
+| `0x462` | [SPEEDS_REQUEST](#0x462-speeds_request) | Pi EFIS | Backup display | 5 s | 8 | ✅ Active |
 | `0x466` | [SPEEDS_LIMITS_BACKUP](#0x466-speeds_limits_backup) | Backup display | Pi EFIS | — | 8 | ✅ Active |
 | `0x467` | [SPEEDS_VSPEEDS_BACKUP](#0x467-speeds_vspeeds_backup) | Backup display | Pi EFIS | — | 8 | ✅ Active |
+| `0x46A` | [SETTINGS_SUMMARY_EFIS](#0x46a-settings_summary_efis) | Pi EFIS | Round backup EFIS | 1 s | 8 | ✅ Active |
+| `0x46B` | [SETTINGS_SUMMARY_ROUND](#0x46b-settings_summary_round) | Round backup EFIS | Pi EFIS | 1 s | 8 | ✅ Active |
+| `0x46E` | [SETTINGS_DATA_EFIS](#0x46e-settings_data_efis) | Pi EFIS | Round backup EFIS | — | 8 | ✅ Active |
+| `0x46F` | [SETTINGS_DATA_ROUND](#0x46f-settings_data_round) | Round backup EFIS | Pi EFIS | — | 8 | ✅ Active |
+| `0x472` | [SETTINGS_REQUEST_EFIS](#0x472-settings_request_efis) | Pi EFIS | Round backup EFIS | — | 8 | ✅ Active |
+| `0x473` | [SETTINGS_REQUEST_ROUND](#0x473-settings_request_round) | Round backup EFIS | Pi EFIS | — | 8 | ✅ Active |
 | `0x700` | [EFIS_HEARTBEAT](#0x700-efis_heartbeat) | Pi EFIS | Backup display, Round backup EFIS | 1 s | 8 | ✅ Active |
 | `0x701` | [IMU_HEARTBEAT](#0x701-imu_heartbeat) | IMU / AHRS module | Pi EFIS, Backup display, Round backup EFIS | 1 s | 8 | ✅ Active |
 | `0x702` | [AIR_HEARTBEAT](#0x702-air_heartbeat) | AIR module | Pi EFIS, Backup display, Round backup EFIS | 1 s | 8 | ✅ Active |
@@ -971,7 +975,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 | | |
 |---|---|
 | Sent by | Pi EFIS |
-| Received by | Round backup EFIS, Backup display |
+| Received by | Backup display |
 | Rate | 10 s (Sent at once when the speeds change on the EFIS, then every 10 s; not sent while the EFIS has no saved limits of its own) |
 | Data length | 8 bytes |
 | Status | ✅ Active |
@@ -993,13 +997,13 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 
 **Notes**
 
-- Speeds block 0x460 to 0x467. The EFIS is the only place the speeds are edited (the Menu, on the ground only, EFIS/aircraft_settings.py). Every speed is indicated knots, 1 to 255. The EFIS sends 0x460 and 0x461 together.
+- Speeds block 0x460 to 0x467: the older way, now for the backup display only, which follows and never changes them. The EFIS and the round display share them on 0x468 to 0x473, and either can change them. Every speed is indicated knots, 1 to 255. The EFIS sends 0x460 and 0x461 together.
 - Rules. (1) Send: the EFIS sends both at once when a speed changes and then every 10 s. (2) Keep: a display that receives a sensible set different from its saved copy uses it at once and saves it in its flash; a set equal to its copy writes nothing. (3) Check: a receiver ignores a set that fails the EFIS's checks (every speed 1 to 255; vso <= vs1 < vno < vne; vso < vfe <= vne). (4) Never invent: the EFIS sends only speeds a person saved or that it took back from the bus (0x462); its built-in defaults are never sent, so they cannot overwrite the displays' copies. (5) A display starts with its saved copy, or its built-in defaults if it has never received one.
 
 **Code**
 
 - Sender: aio_server.py share_speeds (speeds_can.py), EFIS server 1.7.16 onward; checked on the bus 2026-12-06
-- Receiver: BackupEFIS Speeds.ino (1.0.117), Backup_Display speedsHeard (1.7.44); checked 2026-12-06: the EFIS took the backup display's copy back when its file was removed
+- Receiver: Backup_Display speedsHeard (1.7.44); checked 2026-12-06: the EFIS took the backup display's copy back when its file was removed
 
 ### 0x461 SPEEDS_VSPEEDS
 
@@ -1008,7 +1012,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 | | |
 |---|---|
 | Sent by | Pi EFIS |
-| Received by | Round backup EFIS, Backup display |
+| Received by | Backup display |
 | Rate | 10 s (Sent with 0x460: at once on a change, then every 10 s) |
 | Data length | 8 bytes |
 | Status | ✅ Active |
@@ -1038,7 +1042,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 | | |
 |---|---|
 | Sent by | Pi EFIS |
-| Received by | Round backup EFIS, Backup display |
+| Received by | Backup display |
 | Rate | 5 s (Only while the EFIS has no saved copy of a group (its file is missing or damaged): every 5 s until it has one) |
 | Data length | 8 bytes |
 | Status | ✅ Active |
@@ -1058,67 +1062,6 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 
 - A display answers within about 100 ms (a random delay of 0 to 50 ms) on its own IDs, with each wanted group it has received from the EFIS. A display that has only its built-in defaults stays silent. Each display has its own answer IDs, so two answers never collide on one ID.
 - The EFIS takes the first sensible answer for each group, saves it in aircraft_settings.json and then sends it on 0x460 / 0x461 as usual.
-
-### 0x464 SPEEDS_LIMITS_ROUND
-
-**The round display's copy of the airspeed limits**
-
-| | |
-|---|---|
-| Sent by | Round backup EFIS |
-| Received by | Pi EFIS |
-| Rate | Only in answer to 0x462 |
-| Data length | 8 bytes |
-| Status | ✅ Active |
-
-| Bytes | Field | Type | Unit | Description |
-|:-----:|-------|------|------|-------------|
-| 0 | `vso` | uint8 | kt | Stall, landing configuration: bottom of the white strip, top of the low speed red |
-| 1 | `vs1` | uint8 | kt | Stall, clean: bottom of the green strip |
-| 2 | `vfe` | uint8 | kt | Maximum flap extended: top of the white strip |
-| 3 | `vno` | uint8 | kt | Maximum structural cruising: green to yellow |
-| 4 | `vne` | uint8 | kt | Never exceed: red above it |
-| 5-7 | `reserved` | uint8 |  | Always 0 |
-
-**Byte layout**
-
-| Byte | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
-|------|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
-| Field | `vso` | `vs1` | `vfe` | `vno` | `vne` | `reserved` (1/3) | `reserved` (2/3) | `reserved` (3/3) |
-
-**Notes**
-
-- Same layout as 0x460.
-
-### 0x465 SPEEDS_VSPEEDS_ROUND
-
-**The round display's copy of the V-speeds**
-
-| | |
-|---|---|
-| Sent by | Round backup EFIS |
-| Received by | Pi EFIS |
-| Rate | Only in answer to 0x462 |
-| Data length | 8 bytes |
-| Status | ✅ Active |
-
-| Bytes | Field | Type | Unit | Description |
-|:-----:|-------|------|------|-------------|
-| 0 | `vr` | uint8 | kt | Rotation |
-| 1 | `vx` | uint8 | kt | Best angle of climb |
-| 2 | `vy` | uint8 | kt | Best rate of climb |
-| 3 | `vg` | uint8 | kt | Best glide |
-| 4-7 | `reserved` | uint8 |  | Always 0 |
-
-**Byte layout**
-
-| Byte | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
-|------|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
-| Field | `vr` | `vx` | `vy` | `vg` | `reserved` (1/4) | `reserved` (2/4) | `reserved` (3/4) | `reserved` (4/4) |
-
-**Notes**
-
-- Same layout as 0x461.
 
 ### 0x466 SPEEDS_LIMITS_BACKUP
 
@@ -1180,6 +1123,184 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 **Notes**
 
 - Same layout as 0x461. The backup display keeps the speeds but does not show them yet.
+
+### 0x46A SETTINGS_SUMMARY_EFIS
+
+**The Pi EFIS's copy of the shared settings, in short**
+
+| | |
+|---|---|
+| Sent by | Pi EFIS |
+| Received by | Round backup EFIS |
+| Rate | 1 s (One group a second in turn, and at once on a change) |
+| Data length | 8 bytes |
+| Status | ✅ Active |
+
+| Bytes | Field | Type | Unit | Description |
+|:-----:|-------|------|------|-------------|
+| 0 | `group` | uint8 |  | 6 the airspeed limits, 7 the V-speeds (SETTINGS.md 7.2) |
+| 1-2 | `version` | uint16 |  | One more at every change |
+| 3-4 | `base` | uint16 |  | The version last agreed with another display. With flag bit 2: the checksum of the copy that was not chosen |
+| 5-6 | `checksum` | uint16 |  | CRC-16 (CCITT, starting at 0xFFFF) of the group's bytes |
+| 7 | `flags` | uint8 |  | Bit 0 has a copy (0: only the built-in values), bit 1 differs from another display's, bit 2 just chosen by the pilot |
+
+**Byte layout**
+
+| Byte | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+|------|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| Field | `group` | `version` (1/2) | `version` (2/2) | `base` (1/2) | `base` (2/2) | `checksum` (1/2) | `checksum` (2/2) | `flags` |
+
+**Notes**
+
+- The aircraft settings that every display shares, 0x468 to 0x473: four IDs for each kind of message, one per device (+1 backup display, +2 Pi EFIS, +3 round display), so two never send the same ID. Any display can change a group, on the ground. EFIS/settings_share.py and BackupEFIS SettingsShare.h hold the same rules.
+- Rules. (1) A version above its base was changed there since the displays last agreed. (2) Same checksum: in step, both take the higher version as version and base. (3) No copy, or not changed here and the other's is newer and made from this one: ask for it (0x470 block) and use it. (4) Changed on both: nothing is overwritten, both say they differ, and the pilot chooses; the copy chosen gets a new version, and for 10 s its summary says which copy it replaces. (5) Built-in values are never sent.
+
+**Code**
+
+- Sender: speeds_can.py SpeedsShare (server 1.7.20); BackupEFIS Speeds.ino (1.0.140); checked on the bus 2026-12-24
+- Receiver: the same
+
+### 0x46B SETTINGS_SUMMARY_ROUND
+
+**The round display's copy of the shared settings, in short**
+
+| | |
+|---|---|
+| Sent by | Round backup EFIS |
+| Received by | Pi EFIS |
+| Rate | 1 s (One group a second in turn, and at once on a change) |
+| Data length | 8 bytes |
+| Status | ✅ Active |
+
+| Bytes | Field | Type | Unit | Description |
+|:-----:|-------|------|------|-------------|
+| 0 | `group` | uint8 |  | 6 the airspeed limits, 7 the V-speeds (SETTINGS.md 7.2) |
+| 1-2 | `version` | uint16 |  | One more at every change |
+| 3-4 | `base` | uint16 |  | The version last agreed with another display. With flag bit 2: the checksum of the copy that was not chosen |
+| 5-6 | `checksum` | uint16 |  | CRC-16 (CCITT, starting at 0xFFFF) of the group's bytes |
+| 7 | `flags` | uint8 |  | Bit 0 has a copy (0: only the built-in values), bit 1 differs from another display's, bit 2 just chosen by the pilot |
+
+**Byte layout**
+
+| Byte | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+|------|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| Field | `group` | `version` (1/2) | `version` (2/2) | `base` (1/2) | `base` (2/2) | `checksum` (1/2) | `checksum` (2/2) | `flags` |
+
+**Notes**
+
+- The rules of 0x46A.
+
+### 0x46E SETTINGS_DATA_EFIS
+
+**A group of shared settings from the Pi EFIS**
+
+| | |
+|---|---|
+| Sent by | Pi EFIS |
+| Received by | Round backup EFIS |
+| Rate | Only when asked (0x473) |
+| Data length | 8 bytes |
+| Status | ✅ Active |
+
+| Bytes | Field | Type | Unit | Description |
+|:-----:|-------|------|------|-------------|
+| 0 | `group` | uint8 |  |  |
+| 1 | `piece` | uint8 |  | 0 the header, then 1, 2 ... with 6 bytes of the group each |
+| 2-7 | `content` | bytes |  | Piece 0: version (uint16), length in bytes (uint8), checksum (uint16), layout (uint8, 1). Others: the group's bytes. Groups 6 and 7 as 0x460 and 0x461, without the reserved bytes |
+
+**Byte layout**
+
+| Byte | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+|------|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| Field | `group` | `piece` | `content` (1/6) | `content` (2/6) | `content` (3/6) | `content` (4/6) | `content` (5/6) | `content` (6/6) |
+
+**Notes**
+
+- The receiver uses a group only when all its pieces came, the checksum is right and its values pass the checks.
+
+### 0x46F SETTINGS_DATA_ROUND
+
+**A group of shared settings from the round display**
+
+| | |
+|---|---|
+| Sent by | Round backup EFIS |
+| Received by | Pi EFIS |
+| Rate | Only when asked (0x472) |
+| Data length | 8 bytes |
+| Status | ✅ Active |
+
+| Bytes | Field | Type | Unit | Description |
+|:-----:|-------|------|------|-------------|
+| 0 | `group` | uint8 |  |  |
+| 1 | `piece` | uint8 |  | 0 the header, then 1, 2 ... with 6 bytes of the group each |
+| 2-7 | `content` | bytes |  | Piece 0: version (uint16), length in bytes (uint8), checksum (uint16), layout (uint8, 1). Others: the group's bytes. Groups 6 and 7 as 0x460 and 0x461, without the reserved bytes |
+
+**Byte layout**
+
+| Byte | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+|------|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| Field | `group` | `piece` | `content` (1/6) | `content` (2/6) | `content` (3/6) | `content` (4/6) | `content` (5/6) | `content` (6/6) |
+
+**Notes**
+
+- The rules of 0x46E.
+
+### 0x472 SETTINGS_REQUEST_EFIS
+
+**The Pi EFIS asks a display for its shared settings**
+
+| | |
+|---|---|
+| Sent by | Pi EFIS |
+| Received by | Round backup EFIS |
+| Rate | When its own are older or missing: up to 3 times, 0.5 s apart |
+| Data length | 8 bytes |
+| Status | ✅ Active |
+
+| Bytes | Field | Type | Unit | Description |
+|:-----:|-------|------|------|-------------|
+| 0-1 | `wanted` | uint16 |  | A bit for each group: bit 6 the airspeed limits, bit 7 the V-speeds |
+| 2 | `device` | uint8 |  | Who is asked: 1 backup display, 2 Pi EFIS, 3 round display. Only it answers |
+| 3-7 | `reserved` | uint8 |  | Always 0 |
+
+**Byte layout**
+
+| Byte | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+|------|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| Field | `wanted` (1/2) | `wanted` (2/2) | `device` | `reserved` (1/5) | `reserved` (2/5) | `reserved` (3/5) | `reserved` (4/5) | `reserved` (5/5) |
+
+**Notes**
+
+- Answered at once on the 0x46C block.
+
+### 0x473 SETTINGS_REQUEST_ROUND
+
+**The round display asks a display for its shared settings**
+
+| | |
+|---|---|
+| Sent by | Round backup EFIS |
+| Received by | Pi EFIS |
+| Rate | When its own are older or missing: up to 3 times, 0.5 s apart |
+| Data length | 8 bytes |
+| Status | ✅ Active |
+
+| Bytes | Field | Type | Unit | Description |
+|:-----:|-------|------|------|-------------|
+| 0-1 | `wanted` | uint16 |  | A bit for each group: bit 6 the airspeed limits, bit 7 the V-speeds |
+| 2 | `device` | uint8 |  | Who is asked: 1 backup display, 2 Pi EFIS, 3 round display. Only it answers |
+| 3-7 | `reserved` | uint8 |  | Always 0 |
+
+**Byte layout**
+
+| Byte | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+|------|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| Field | `wanted` (1/2) | `wanted` (2/2) | `device` | `reserved` (1/5) | `reserved` (2/5) | `reserved` (3/5) | `reserved` (4/5) | `reserved` (5/5) |
+
+**Notes**
+
+- Answered at once on the 0x46C block.
 
 ### 0x700 EFIS_HEARTBEAT
 

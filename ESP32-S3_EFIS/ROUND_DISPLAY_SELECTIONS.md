@@ -120,7 +120,8 @@ Turn to choose a line, push to open it or change it, turn to change it, push to 
 | 12 | Compass calibration | Opens the ball page. Always there; the readings start when it opens | **Add** | |
 | 13 | Record raw data, on or off | Remembered after a power-off. RAW shows on the EFIS while the data arrives | **Add** | |
 | 14 | Information | Software versions, and which modules are on the bus | **Add** | |
-| 15 | Engine and aircraft settings | The shared settings already agreed (`SETTINGS_TABLE.md`) | **Later** | |
+| 15a | Airspeed limits, and V-speeds | A page each. Turn to choose a speed, push to change it, push when done: SAVE or UNDO, on SAVE. The Pi follows, and the other way round. If both were changed while apart, the page shows both sets and a 1 second hold chooses | **Built** in 1.0.140 | **Yes** (2026-12-24) |
+| 15 | Engine and other aircraft settings | The shared settings already agreed (`SETTINGS_TABLE.md`) | **Later** | |
 
 ## 5. Compass page
 

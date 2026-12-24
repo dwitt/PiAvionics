@@ -1,12 +1,16 @@
 """Tests for speeds_can.py (standard library only; run anywhere):
     python3 -m unittest tests.test_speeds_can       (from the EFIS directory)
-VERSION 1.0.0
+VERSION 1.1.0
 """
+import json
 import os
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import aircraft_settings       # noqa: E402
+import settings_share as ss    # noqa: E402
 import speeds_can as sc        # noqa: E402
 
 LIMITS = {"vso": 35, "vs1": 40, "vfe": 87, "vno": 108, "vne": 171}
@@ -36,7 +40,7 @@ class TestPacking(unittest.TestCase):
         self.assertEqual(sc.pack_request(["airspeed", "vspeeds"])[0], 3)
 
     def test_parse_answer(self):
-        self.assertEqual(sc.parse_answer(0x465, bytes([52, 70, 74, 61, 0, 0, 0, 0])), ("vspeeds", VS, "round display"))
+        self.assertEqual(sc.parse_answer(0x467, bytes([52, 70, 74, 61, 0, 0, 0, 0])), ("vspeeds", VS, "backup display"))
         self.assertEqual(sc.parse_answer(0x466, sc.pack("airspeed", LIMITS)), ("airspeed", LIMITS, "backup display"))
         self.assertIsNone(sc.parse_answer(0x460, sc.pack("airspeed", LIMITS)))       # the EFIS's own message
         self.assertIsNone(sc.parse_answer(0x464, bytes([1])))
@@ -75,6 +79,110 @@ class TestSharer(unittest.TestCase):
         sharer = sc.SpeedsSharer()
         frames = sharer.frames(dict(SETTINGS, vspeeds=dict(VS, vg=255.7)), BOTH, 100.0)
         self.assertEqual([i for i, _ in frames], [0x460])
+
+
+class TestSpeedsShare(unittest.TestCase):
+    """The Pi's file, its page and the bus, against a round display (settings_share.py stands in for it)."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.path = os.path.join(self.dir.name, "aircraft_settings.json")
+        self.now, self.on, self.writes = 100.0, True, 0
+        self.round = ss.SettingsShare(ss.ROUND, lambda i, b: self.on and self.share.heard(i, b, self.now))
+        for number, length in ((6, 5), (7, 4)):
+            self.round.add(number, length, lambda d: all(d))
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def start(self, saved=None):
+        if saved is not None:
+            with open(self.path, "w") as f:
+                json.dump(saved, f)
+        self.settings = aircraft_settings.AircraftSettings(self.path, log=lambda text: None)
+        self.share = sc.SpeedsShare(self.settings, lambda i, b: self.on and self.round.heard(i, b, int(self.now * 1000)),
+                                    {"airspeed": aircraft_settings.check_airspeed, "vspeeds": aircraft_settings.check_vspeeds})
+
+    def run_for(self, seconds):
+        for _ in range(round(seconds * 10)):
+            self.now += 0.1
+            self.settings.reload_if_changed()
+            self.share.service(self.now)
+            self.round.service(int(self.now * 1000))
+            if self.share.save_due(self.now):
+                self.writes += 1
+                self.assertEqual(self.settings.save(), (True, None))
+
+    SAVED = {"airspeed": {"vso": 35, "vs1": 40, "vfe": 87, "vno": 108, "vne": 171}, "vspeeds": dict(VS)}
+
+    def test_the_first_time_the_round_display_gets_the_pis(self):
+        self.start(self.SAVED)
+        self.run_for(6)
+        self.assertEqual((self.round.groups[6].data, self.round.groups[7].data),
+                         (bytes([35, 40, 87, 108, 171]), bytes([52, 70, 74, 61])))
+        self.assertEqual(self.writes, 0)
+
+    def test_changed_on_the_round_display(self):
+        self.start(self.SAVED)
+        self.run_for(6)
+        self.round.edit(6, bytes([35, 40, 87, 112, 171]))
+        self.run_for(0.5)
+        self.assertEqual(self.settings.settings["airspeed"]["vno"], 112)
+        self.assertEqual(self.share.facts(self.now)["notice"]["from"], "ROUND DISPLAY")
+        self.run_for(10)
+        self.assertIsNone(self.share.facts(self.now)["notice"])
+        self.assertLessEqual(self.writes, 2)
+        self.start()                            # after a restart, from the file
+        self.assertEqual(self.settings.settings["airspeed"]["vno"], 112)
+        self.run_for(6)
+        self.assertEqual(self.share.share.groups[6].version, self.round.groups[6].version)
+        self.assertIsNone(self.share.facts(self.now)["airspeed"])
+
+    def test_changed_on_the_page_and_in_the_file(self):
+        self.start(self.SAVED)
+        self.run_for(6)
+        self.assertEqual(self.settings.change("vspeeds", dict(VS, vy=76)), (True, None))
+        self.run_for(1)
+        self.assertEqual(self.round.groups[7].data, bytes([52, 70, 76, 61]))
+        self.run_for(6)
+        with open(self.path) as f:
+            saved = json.load(f)
+        saved["airspeed"]["vne"] = 165
+        self.start(saved)                       # edited while the server was not running
+        self.run_for(6)
+        self.assertEqual(self.round.groups[6].data[4], 165)
+        self.assertEqual(self.round.groups[7].data, bytes([52, 70, 76, 61]))
+
+    def test_changed_on_both_while_apart(self):
+        for use, vno in (("this", 105), ("theirs", 112)):
+            self.start(self.SAVED)
+            self.round.groups[6].has = False
+            self.round.groups[6].version = self.round.groups[6].base = 0
+            self.run_for(6)
+            self.on = False
+            self.settings.change("airspeed", dict(self.SAVED["airspeed"], vno=105))
+            self.round.edit(6, bytes([35, 40, 87, 112, 171]))
+            self.run_for(6)
+            self.assertFalse(self.share.choose("airspeed", use, self.now)[0])
+            self.on = True
+            self.run_for(6)
+            facts = self.share.facts(self.now)["airspeed"]
+            self.assertEqual((facts["other"], facts["theirs"]["vno"]), ("ROUND DISPLAY", 112))
+            self.assertEqual(self.share.choose("airspeed", use, self.now), (True, None))
+            self.run_for(6)
+            self.assertEqual((self.settings.settings["airspeed"]["vno"], self.round.groups[6].data[3]), (vno, vno))
+            self.assertIsNone(self.share.facts(self.now)["airspeed"])
+
+    def test_no_file_takes_the_round_displays_and_never_sends_the_defaults(self):
+        self.start()
+        self.run_for(6)
+        self.assertFalse(self.round.groups[6].has)
+        self.round.edit(6, bytes([36, 41, 88, 109, 172]))
+        self.run_for(6)
+        self.assertEqual(self.settings.settings["airspeed"]["vso"], 36)
+        self.assertIn("airspeed", self.settings.saved_groups)
+        self.assertNotIn("vspeeds", self.settings.saved_groups)
+        self.assertFalse(self.round.groups[7].has)
 
 
 if __name__ == "__main__":

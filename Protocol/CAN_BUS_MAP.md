@@ -41,10 +41,14 @@ MGL splits an ID into a device address (upper 7 bits) and a message type (lower 
 | `0x460` | SPEEDS_LIMITS | 70 | 0 | ✅ Not used by MGL |
 | `0x461` | SPEEDS_VSPEEDS | 70 | 1 | ✅ Not used by MGL |
 | `0x462` | SPEEDS_REQUEST | 70 | 2 | ✅ Not used by MGL |
-| `0x464` | SPEEDS_LIMITS_ROUND | 70 | 4 | ✅ Not used by MGL |
-| `0x465` | SPEEDS_VSPEEDS_ROUND | 70 | 5 | ✅ Not used by MGL |
 | `0x466` | SPEEDS_LIMITS_BACKUP | 70 | 6 | ✅ Not used by MGL |
 | `0x467` | SPEEDS_VSPEEDS_BACKUP | 70 | 7 | ✅ Not used by MGL |
+| `0x46A` | SETTINGS_SUMMARY_EFIS | 70 | 10 | ✅ Not used by MGL |
+| `0x46B` | SETTINGS_SUMMARY_ROUND | 70 | 11 | ✅ Not used by MGL |
+| `0x46E` | SETTINGS_DATA_EFIS | 70 | 14 | ✅ Not used by MGL |
+| `0x46F` | SETTINGS_DATA_ROUND | 70 | 15 | ✅ Not used by MGL |
+| `0x472` | SETTINGS_REQUEST_EFIS | 71 | 2 | ✅ Not used by MGL |
+| `0x473` | SETTINGS_REQUEST_ROUND | 71 | 3 | ✅ Not used by MGL |
 | `0x700` | EFIS_HEARTBEAT | 112 | 0 | ✅ Not used by MGL |
 | `0x701` | IMU_HEARTBEAT | 112 | 1 | ✅ Not used by MGL |
 | `0x702` | AIR_HEARTBEAT | 112 | 2 | ✅ Not used by MGL |
@@ -76,7 +80,7 @@ MGL splits an ID into a device address (upper 7 bits) and a message type (lower 
 | `0x440`–`0x45F` | 68–69 | External MGL autopilot |
 | `0x460`–`0x7FF` | 70–127 | **Free.** Not used by MGL |
 
-PiAvionics IDs currently in use: `0x023`, `0x024`, `0x028`, `0x029`, `0x02A`, `0x02B`, `0x02C`, `0x02D`, `0x02E`, `0x02F`, `0x032`, `0x048`, `0x049`, `0x051`, `0x052`, `0x053`, `0x063`, `0x064`, `0x065`, `0x066`, `0x081`, `0x082`, `0x083`, `0x084`, `0x085`, `0x086`, `0x087`, `0x088`, `0x460`, `0x461`, `0x462`, `0x464`, `0x465`, `0x466`, `0x467`, `0x700`, `0x701`, `0x702`, `0x703`, `0x704`.
+PiAvionics IDs currently in use: `0x023`, `0x024`, `0x028`, `0x029`, `0x02A`, `0x02B`, `0x02C`, `0x02D`, `0x02E`, `0x02F`, `0x032`, `0x048`, `0x049`, `0x051`, `0x052`, `0x053`, `0x063`, `0x064`, `0x065`, `0x066`, `0x081`, `0x082`, `0x083`, `0x084`, `0x085`, `0x086`, `0x087`, `0x088`, `0x460`, `0x461`, `0x462`, `0x466`, `0x467`, `0x46A`, `0x46B`, `0x46E`, `0x46F`, `0x472`, `0x473`, `0x700`, `0x701`, `0x702`, `0x703`, `0x704`.
 
 ## Estimated bus load
 
@@ -87,9 +91,10 @@ Worst case (every frame at maximum bit stuffing) at 250 kbit/s. Only messages th
 | PiAvionics: AIR module | 26.0 | 1.4 % |
 | PiAvionics: IMU / AHRS module | 21.0 | 1.1 % |
 | PiAvionics: GPS module | 5.0 | 0.3 % |
-| PiAvionics: Pi EFIS | 2.4 | 0.1 % |
+| PiAvionics: Pi EFIS | 3.4 | 0.2 % |
 | PiAvionics: Backup display | 2.0 | 0.1 % |
-| **PiAvionics total** | **56.4** | **3.0 %** |
+| PiAvionics: Round backup EFIS | 1.0 | 0.1 % |
+| **PiAvionics total** | **58.4** | **3.2 %** |
 | MGL: RDAC XF engine unit | 17.2 | 0.9 % |
 | MGL: SP-6 compass | 20.0 | 1.1 % |
 | MGL: SP-7 / SP-9 AHRS | 60.0 | 3.2 % |
@@ -97,7 +102,7 @@ Worst case (every frame at maximum bit stuffing) at 250 kbit/s. Only messages th
 | MGL: SP-10 flap/trim/motor controller | 3.0 | 0.1 % |
 | MGL: ECB electronic breakers | 0.5 | 0.0 % |
 | MGL: iEFIS extender | 24.0 | 1.2 % |
-| **All of the above on one bus** | **181.7** | **9.7 %** |
+| **All of the above on one bus** | **183.7** | **9.8 %** |
 | Extra from the IMU while a display asks for all of it (0x24) | 241.0 | 13.0 % |
 
 A healthy CAN bus stays below about 30 to 40 % load.

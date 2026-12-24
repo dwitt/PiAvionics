@@ -10,19 +10,23 @@ from half a set of speeds; a file that cannot be read gives the defaults for eve
 
     {"airspeed": {"vso": 35, "vs1": 40, "vfe": 87, "vno": 108, "vne": 171},
      "vspeeds": {"vr": 52, "vx": 70, "vy": 74, "vg": 61},
-     "attitude": {"pitch_offset": 0.0}}
+     "attitude": {"pitch_offset": 0.0},
+     "sharing": {"airspeed": {"version": 4, "base": 4, "checksum": 12345}, ...}}
 
-The speeds are shared on CAN (speeds_can.py, Protocol/can_messages.yaml 0x460 to 0x467): the EFIS sends only a group
-that came from this file, never its defaults, and asks the displays for a copy of a group that is missing or bad here
-(adopt()). So a group is only written to the file when a person saved it or it was taken back from the bus.
+The speeds are shared on CAN and can be changed on the round display too (settings_share.py, speeds_can.py SpeedsShare):
+new ones from there are taken into the settings in memory (take()) and written a moment later, with each group's version
+("sharing"; a file without it is version 1, and speeds edited in the file by hand count as a change). Only a group that
+came from this file or from another display is ever sent, never the defaults. adopt() takes the backup display's copy
+when a group is missing here.
 
 The attitude group holds the pitch offset of the yellow aircraft symbol (degrees, + is up, -5 to 5 in 0.5 steps). It
 is set with the knob (the last knob item) and may be changed in the air, unlike the speeds.
 """
 import json
 import os
+import threading
 
-VERSION = "1.0.5"
+VERSION = "1.0.6"
 
 SAVE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "aircraft_settings.json")
 
@@ -146,10 +150,21 @@ def load_with_groups(path=SAVE_FILE):
     return settings, "; ".join(notes) or f"from {name}", groups
 
 
-def save(settings, path=SAVE_FILE):
+def load_sharing(path=SAVE_FILE):
+    """Each group's version, base and checksum as they were saved: {group: {...}}, empty if there are none."""
+    try:
+        with open(path) as f:
+            sharing = json.load(f)["sharing"]
+        return {group: {n: int(sharing[group][n]) & 0xFFFF for n in ("version", "base", "checksum")}
+                for group in sharing if group in GROUPS}
+    except (OSError, ValueError, KeyError, TypeError):
+        return {}
+
+
+def save(settings, path=SAVE_FILE, sharing=None):
     """Write the groups in `settings` atomically (a power cut leaves the old file or the new one, never half); the
-    old file is kept as .bak. A group left out is not written (it loads as its defaults). Raises ValueError if a group
-    fails its checks or none is known."""
+    old file is kept as .bak. A group left out is not written (it loads as its defaults). `sharing` is
+    written with them. Raises ValueError if a group fails its checks or none is known."""
     settings = {group: settings[group] for group in GROUPS if group in settings}
     if not settings:
         raise ValueError("no settings to save")
@@ -158,6 +173,8 @@ def save(settings, path=SAVE_FILE):
             problem = check(settings[group])
             if problem:
                 raise ValueError(problem)
+    if sharing:
+        settings["sharing"] = sharing
     tmp = path + ".tmp"
     with open(tmp, "w") as f:
         json.dump(settings, f, indent=2)
@@ -177,6 +194,8 @@ class AircraftSettings:
         self._stamp = None
         self.settings = None
         self.saved_groups = set()       # the groups that came from the file (the others are defaults)
+        self.sharing = {}               # each group's version, base and checksum (speeds_can.SpeedsShare)
+        self.lock = threading.Lock()    # held while the file is written: saves run in threads
         self.reload_if_changed()
 
     def _file_stamp(self):
@@ -193,6 +212,7 @@ class AircraftSettings:
             return False
         self._stamp = stamp
         self.settings, note, self.saved_groups = load_with_groups(self._path)
+        self.sharing = load_sharing(self._path)
         self._log(f"aircraft settings {note}: {self.settings}")
         return True
 
@@ -224,19 +244,32 @@ class AircraftSettings:
 
     def _save_group(self, group, speeds, source):
         """Save one group of speeds (already checked) with the other groups from the file. Returns (ok, reason)."""
+        with self.lock:
+            return self._save_group_locked(group, speeds, source)
+
+    def _save_group_locked(self, group, speeds, source):
         default = GROUPS[group][0]
         old = dict(self.settings[group])
         new = {name: speeds[name] for name in default}
         written = {g: self.settings[g] for g in self.saved_groups | {"attitude"}}
         written[group] = new
         try:
-            save(written, self._path)
+            save(written, self._path, self.sharing)
         except OSError as e:
             return False, f"The file could not be written: {e}"
         changes = ", ".join(f"{n} {old[n]} -> {new[n]}" for n in default if old[n] != new[n]) or "no change"
         self._log(f"aircraft settings: {group} saved {source} ({changes})")
         self.reload_if_changed()
         return True, None
+
+    def take(self, group, speeds, source):
+        """Use new speeds from another display (already checked), allowed in the air: in memory at once; save() writes
+        the file, which share_speeds() does a moment later."""
+        old = self.settings[group]
+        changes = ", ".join(f"{n} {old[n]} -> {speeds[n]}" for n in speeds if old[n] != speeds[n]) or "no change"
+        self.settings = dict(self.settings, **{group: dict(speeds)})
+        self.saved_groups = self.saved_groups | {group}
+        self._log(f"aircraft settings: {group} from the {source} ({changes})")
 
     def set_pitch_offset(self, value):
         """Take a new pitch offset from the knob (allowed in the air). It is kept in memory at once (the pages see it
@@ -252,9 +285,10 @@ class AircraftSettings:
 
     def save(self):
         """Write the settings in memory to the file (in a thread: it waits for the SD card). Returns (ok, reason)."""
-        try:
-            save({g: self.settings[g] for g in self.saved_groups | {"attitude"}}, self._path)
-        except (OSError, ValueError) as e:
-            return False, str(e)
-        self._stamp = self._file_stamp()    # our own write: no reload needed
-        return True, None
+        with self.lock:
+            try:
+                save({g: self.settings[g] for g in self.saved_groups | {"attitude"}}, self._path, self.sharing)
+            except (OSError, ValueError) as e:
+                return False, str(e)
+            self._stamp = self._file_stamp()    # our own write: no reload needed
+            return True, None

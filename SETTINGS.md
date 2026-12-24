@@ -14,7 +14,7 @@ Started 2026-12-20. A working list for settings that can be changed from the rou
 
 | Item | How | Who edits | Stored |
 |---|---|---|---|
-| V-speeds (0x460-0x467) | sent on change and on request | Pi only | Pi file, round display flash, Feather flash |
+| Airspeed limits and V-speeds (0x468-0x473) | sections 5 and 7, built 2026-12-24 | Pi or round display | Pi file, round display flash, Feather flash (follows the Pi, 0x460-0x467) |
 | QNH (0x2F) | sent on change | either knob | each device |
 | Pitch offset | not shared | each display its own | each device |
 | Brightness, page, Menu settings | not shared | each screen | each device |
@@ -83,7 +83,7 @@ Two kinds of shared setting (2026-12-20):
   - on a change the edited group is sent in full at once;
   - a device that is behind or empty asks for a group, and whoever has the newest copy answers;
   - the summary repeats about every 10 s, so a device plugged in later catches up; whole groups only go out when needed.
-- [ ] The speeds today: Pi is the only editor and there is no version-from or aircraft ID. Move them to the new rules (round display can then edit them too).
+- [x] The speeds: moved to the new rules 2026-12-24 (David: the round display must be usable on its own). Both displays can change them.
 
 ## 6. Storage on each device
 
@@ -99,7 +99,9 @@ Agreed 2026-12-20 (David).
 
 ## 7. On the bus
 
-Draft 2026-12-22 for David to check. Sending as decided in section 5 (David confirmed 2026-12-22: summary always, whole groups only on a change or a request; nothing stops when the engine runs).
+**Built 2026-12-24 for the speeds** (summary, group data and request; `EFIS/settings_share.py` and the round display's `SettingsShare.h`). Live values and timers (7.6, 7.7) are still a draft. What changed from the draft in building it: a request names the one device asked, so only that one answers, at once; a change sends the summary and the others ask, rather than the group going out unasked; and just after a choice the summary names the copy it replaces, so any other change is never overwritten (random tests showed that it could be).
+
+Draft 2026-12-22. Sending as decided in section 5 (David confirmed 2026-12-22: summary always, whole groups only on a change or a request; nothing stops when the engine runs).
 
 ### 7.1 The one hard rule, and the IDs
 
@@ -179,7 +181,7 @@ A typical group is 20 to 30 bytes, so 4 to 6 frames. The receiver collects the p
 
 ### 7.5 Request
 
-Bytes 0-1: a bit per wanted group. Any device holding the newest copy answers after a random 0 to 50 ms; two answers cannot collide because each uses its own ID.
+Bytes 0-1: a bit per wanted group. Byte 2: the device asked, which answers at once.
 
 ### 7.6 Live values (pitch offset, selected altitude, heading bug)
 
@@ -202,13 +204,13 @@ Today the bus carries a few hundred frames a second. This adds, per device: 1 su
 
 ### 7.9 Moving the speeds over
 
-The speeds become groups 6 and 7. Until every device has the new software, the Pi keeps sending 0x460/0x461 as well; then the old IDs are retired.
+Done 2026-12-24: the speeds are groups 6 and 7. The Pi keeps sending 0x460/0x461 for the Feather backup display, which only follows; 0x464/0x465 are retired.
 
 ### Checklist
 
 - [ ] David checks 7.1 to 7.9.
 - [x] Free CAN IDs: 0x468 to 0x47F are unused (checked Protocol/can_messages.yaml and the code, 2026-12-22).
-- [ ] Add the messages to Protocol/can_messages.yaml once agreed.
+- [x] The messages used so far are in Protocol/can_messages.yaml (2026-12-24).
 
 ## 8. Safety
 
@@ -216,16 +218,18 @@ The speeds become groups 6 and 7. Until every device has the new software, the P
   - [x] **Decided 2026-12-22 (David): changes are blocked above 30 kt airspeed or ground speed**, the same as the Pi's speed settings today.
   - [x] **Decided 2026-12-22 (David): with neither airspeed nor ground speed, treat the aircraft as stopped and allow changes.** The lock is only there to stop fiddling with setup while flying; losing both speeds in the air is a major failure, and nobody would be changing settings then. No engine-stopped condition.
 - [x] Risky items (alarm limits, calibration) need a hold of about 1 s to confirm. **Decided 2026-12-22 (David).**
-- [x] Undo of the last change to each group. **Decided 2026-12-22 (David).**
+- [x] Undo of the last change to each group. **Decided 2026-12-22 (David). Replaced 2026-12-24 (David):** a push after a change asks SAVE or UNDO, on SAVE, so two pushes save it. Not changed: nothing is asked or saved. Left alone for 10 seconds: the old value. The same for every number. A hold of 1 second is for choosing between two sets that do not match, and for resetting to defaults.
 - [x] Temperatures in C (David's preference), stored in 0.5 C steps (David, 2026-12-22). A 0.5 C step is 0.9 F, so any whole-F limit stored to the nearest 0.5 C comes back as the same whole F (today's 116 C, typed as whole degrees, shows 240 F as 241). Pressures likewise in fine enough steps (0.01 bar is 0.15 psi).
 - [x] Fuel: no sender planned for now (David, 2026-12-22); might be added later to match the Blaze.
-- [ ] A shared setting changed on one screen shows on the other at once, so nobody is surprised.
+- [x] A shared setting changed on one screen shows on the other at once, so nobody is surprised (done for the speeds, with a notice, 2026-12-24).
 - [ ] The aircraft build refuses test settings (as AIRCRAFT_BUILD does now).
 
 ## 9. Next steps after this list
 
 - [x] Read the Blaze 1.23 setup chapters and the Garmin engine configuration (AXIS and G5 manuals, 2026-12-21).
 - [x] Full settings table: SETTINGS_TABLE.md, gone through group by group with David 2026-12-22. Everything Keep except tach time (dropped); fuel built in but off until a sender is fitted.
-- [ ] Message layout and storage design.
-- [ ] Menu on the round display; first group end to end (pulses per rev and limits), Pi engine page using it.
+- [x] Message layout and storage design (built for the speeds, 2026-12-24).
+- [x] Airspeed limits and V-speeds changed on the round display (1.0.140) or the Pi (server 1.7.20, page 0.8.63), 2026-12-24.
+- [ ] The round display's own settings that only the Pi has: V-speed tags, standard rate marks, slip cue, orientation (David, 2026-12-24).
+- [ ] Menu on the round display; first engine group end to end (pulses per rev and limits), Pi engine page using it.
 - [ ] The rest, one group at a time.

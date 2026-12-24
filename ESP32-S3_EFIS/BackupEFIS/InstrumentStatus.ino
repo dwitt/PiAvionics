@@ -79,12 +79,14 @@ static bool alignGaveUp = false;
 //----------------------------------------------------------------------------
 enum AnnunciationId {
 	ANN_NO_DATA, ANN_NO_AIR_DATA, ANN_PITOT, ANN_STATIC, ANN_NO_IMU, ANN_ATT_FAIL, ANN_ENGINE,	// warnings
-	ANN_ENGINE_CAUTION, ANN_OAT, ANN_AOA, ANN_HDG_GYRO, ANN_IMU_NO_CAL, ANN_GPS_NO_DATA, ANN_MODULE_RESTARTED,	// cautions
+	ANN_ENGINE_CAUTION, ANN_OAT, ANN_AOA, ANN_HDG_GYRO, ANN_IMU_NO_CAL, ANN_GPS_NO_DATA, ANN_MODULE_RESTARTED,
+	ANN_SETTINGS_DIFFER,	// cautions
 	ANN_COUNT
 };
 const char *const ANNUNCIATION_TEXT[ANN_COUNT] = {
 	"NO DATA", "NO AIR DATA", "PITOT", "STATIC", "NO IMU", "ATT FAIL", "ENGINE",
-	"ENGINE", "OAT", "AOA", "HDG GYRO", "IMU NO CAL", "GPS NO DATA", "MODULE RESTARTED"
+	"ENGINE", "OAT", "AOA", "HDG GYRO", "IMU NO CAL", "GPS NO DATA", "MODULE RESTARTED",
+	"SETTINGS DIFFER"
 };
 #define FIRST_CAUTION	ANN_ENGINE_CAUTION
 static bool annunciationOn[ANN_COUNT] = {};
@@ -255,6 +257,10 @@ void updateStatus() {
 	int engineLevel = engineAlertLevel();
 	active[ANN_ENGINE] = (engineLevel == 2);
 	active[ANN_ENGINE_CAUTION] = (engineLevel == 1) || (engineLevel == 0 && !busQuiet && engineDataFault());
+
+	// Settings changed on two displays while they were apart: to be chosen in
+	// the settings, so only shown on the ground
+	active[ANN_SETTINGS_DIFFER] = anySpeedsDiffer() && !inFlight;
 
 	// Note when each one came on (it flashes for FLASH_SECONDS); one that went
 	// away flashes again if it comes back

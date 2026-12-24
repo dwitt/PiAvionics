@@ -873,7 +873,7 @@ messages:
     name: SPEEDS_LIMITS
     title: Airspeed limits from the Pi EFIS (the speed tape's colours)
     sender: efis
-    receivers: [round_efis, backup]
+    receivers: [backup]
     period_ms: 10000
     period_note: "Sent at once when the speeds change on the EFIS, then every 10 s; not sent while the EFIS has no saved limits of its own"
     dlc: 8
@@ -887,8 +887,8 @@ messages:
       - {bytes: "5-7", name: reserved, type: uint8, desc: "Always 0"}
     notes:
       - >
-        Speeds block 0x460 to 0x467. The EFIS is the only place the speeds are edited (the Menu, on the ground only,
-        EFIS/aircraft_settings.py). Every speed is indicated knots, 1 to 255. The EFIS sends 0x460 and 0x461 together.
+        Speeds block 0x460 to 0x467: the older way, now for the backup display only, which follows and never changes
+        them. The EFIS and the round display share them on 0x468 to 0x473, and either can change them. Every speed is indicated knots, 1 to 255. The EFIS sends 0x460 and 0x461 together.
       - >
         Rules. (1) Send: the EFIS sends both at once when a speed changes and then every 10 s. (2) Keep: a display
         that receives a sensible set different from its saved copy uses it at once and saves it in its flash; a set
@@ -899,14 +899,14 @@ messages:
         it has never received one.
     code:
       sender: "aio_server.py share_speeds (speeds_can.py), EFIS server 1.7.16 onward; checked on the bus 2026-12-06"
-      receiver: "BackupEFIS Speeds.ino (1.0.117), Backup_Display speedsHeard (1.7.44); checked 2026-12-06: the EFIS took the backup display's copy back when its file was removed"
+      receiver: "Backup_Display speedsHeard (1.7.44); checked 2026-12-06: the EFIS took the backup display's copy back when its file was removed"
 
   # ---------------------------------------------------------------------------
   - id: 0x461
     name: SPEEDS_VSPEEDS
     title: V-speeds from the Pi EFIS (the speed tape's tags)
     sender: efis
-    receivers: [round_efis, backup]
+    receivers: [backup]
     period_ms: 10000
     period_note: "Sent with 0x460: at once on a change, then every 10 s"
     dlc: 8
@@ -926,7 +926,7 @@ messages:
     name: SPEEDS_REQUEST
     title: The Pi EFIS asks for the displays' copies of the speeds
     sender: efis
-    receivers: [round_efis, backup]
+    receivers: [backup]
     period_ms: 5000
     period_note: "Only while the EFIS has no saved copy of a group (its file is missing or damaged): every 5 s until it has one"
     dlc: 8
@@ -942,34 +942,6 @@ messages:
       - >
         The EFIS takes the first sensible answer for each group, saves it in aircraft_settings.json and then sends it
         on 0x460 / 0x461 as usual.
-
-  # ---------------------------------------------------------------------------
-  - id: 0x464
-    name: SPEEDS_LIMITS_ROUND
-    title: The round display's copy of the airspeed limits
-    sender: round_efis
-    receivers: [efis]
-    period_ms: null
-    period_note: "Only in answer to 0x462"
-    dlc: 8
-    status: active
-    fields: *speeds_limits_fields
-    notes:
-      - Same layout as 0x460.
-
-  # ---------------------------------------------------------------------------
-  - id: 0x465
-    name: SPEEDS_VSPEEDS_ROUND
-    title: The round display's copy of the V-speeds
-    sender: round_efis
-    receivers: [efis]
-    period_ms: null
-    period_note: "Only in answer to 0x462"
-    dlc: 8
-    status: active
-    fields: *speeds_vspeeds_fields
-    notes:
-      - Same layout as 0x461.
 
   # ---------------------------------------------------------------------------
   - id: 0x466
@@ -998,6 +970,114 @@ messages:
     fields: *speeds_vspeeds_fields
     notes:
       - Same layout as 0x461. The backup display keeps the speeds but does not show them yet.
+
+  # ---------------------------------------------------------------------------
+  - id: 0x46A
+    name: SETTINGS_SUMMARY_EFIS
+    title: The Pi EFIS's copy of the shared settings, in short
+    sender: efis
+    receivers: [round_efis]
+    period_ms: 1000
+    period_note: "One group a second in turn, and at once on a change"
+    dlc: 8
+    status: active
+    fields: &settings_summary_fields
+      - {bytes: "0", name: group, type: uint8, desc: "6 the airspeed limits, 7 the V-speeds (SETTINGS.md 7.2)"}
+      - {bytes: "1-2", name: version, type: uint16, desc: "One more at every change"}
+      - {bytes: "3-4", name: base, type: uint16, desc: "The version last agreed with another display. With flag bit 2: the checksum of the copy that was not chosen"}
+      - {bytes: "5-6", name: checksum, type: uint16, desc: "CRC-16 (CCITT, starting at 0xFFFF) of the group's bytes"}
+      - {bytes: "7", name: flags, type: uint8, desc: "Bit 0 has a copy (0: only the built-in values), bit 1 differs from another display's, bit 2 just chosen by the pilot"}
+    notes:
+      - >
+        The aircraft settings that every display shares, 0x468 to 0x473: four IDs for each kind of message, one per
+        device (+1 backup display, +2 Pi EFIS, +3 round display), so two never send the same ID. Any display can
+        change a group, on the ground. EFIS/settings_share.py and BackupEFIS SettingsShare.h hold the same rules.
+      - >
+        Rules. (1) A version above its base was changed there since the displays last agreed. (2) Same checksum: in
+        step, both take the higher version as version and base. (3) No copy, or not changed here and the other's is
+        newer and made from this one: ask for it (0x470 block) and use it. (4) Changed on both: nothing is overwritten,
+        both say they differ, and the pilot chooses; the copy chosen gets a new version, and for 10 s its summary
+        says which copy it replaces. (5) Built-in values are never sent.
+    code:
+      sender: "speeds_can.py SpeedsShare (server 1.7.20); BackupEFIS Speeds.ino (1.0.140); checked on the bus 2026-12-24"
+      receiver: the same
+
+  # ---------------------------------------------------------------------------
+  - id: 0x46B
+    name: SETTINGS_SUMMARY_ROUND
+    title: The round display's copy of the shared settings, in short
+    sender: round_efis
+    receivers: [efis]
+    period_ms: 1000
+    period_note: "One group a second in turn, and at once on a change"
+    dlc: 8
+    status: active
+    fields: *settings_summary_fields
+    notes:
+      - The rules of 0x46A.
+
+  # ---------------------------------------------------------------------------
+  - id: 0x46E
+    name: SETTINGS_DATA_EFIS
+    title: A group of shared settings from the Pi EFIS
+    sender: efis
+    receivers: [round_efis]
+    period_ms: null
+    period_note: "Only when asked (0x473)"
+    dlc: 8
+    status: active
+    fields: &settings_data_fields
+      - {bytes: "0", name: group, type: uint8}
+      - {bytes: "1", name: piece, type: uint8, desc: "0 the header, then 1, 2 ... with 6 bytes of the group each"}
+      - {bytes: "2-7", name: content, type: bytes, desc: "Piece 0: version (uint16), length in bytes (uint8), checksum (uint16), layout (uint8, 1). Others: the group's bytes. Groups 6 and 7 as 0x460 and 0x461, without the reserved bytes"}
+    notes:
+      - The receiver uses a group only when all its pieces came, the checksum is right and its values pass the checks.
+
+  # ---------------------------------------------------------------------------
+  - id: 0x46F
+    name: SETTINGS_DATA_ROUND
+    title: A group of shared settings from the round display
+    sender: round_efis
+    receivers: [efis]
+    period_ms: null
+    period_note: "Only when asked (0x472)"
+    dlc: 8
+    status: active
+    fields: *settings_data_fields
+    notes:
+      - The rules of 0x46E.
+
+  # ---------------------------------------------------------------------------
+  - id: 0x472
+    name: SETTINGS_REQUEST_EFIS
+    title: The Pi EFIS asks a display for its shared settings
+    sender: efis
+    receivers: [round_efis]
+    period_ms: null
+    period_note: "When its own are older or missing: up to 3 times, 0.5 s apart"
+    dlc: 8
+    status: active
+    fields: &settings_request_fields
+      - {bytes: "0-1", name: wanted, type: uint16, desc: "A bit for each group: bit 6 the airspeed limits, bit 7 the V-speeds"}
+      - {bytes: "2", name: device, type: uint8, desc: "Who is asked: 1 backup display, 2 Pi EFIS, 3 round display. Only it answers"}
+      - {bytes: "3-7", name: reserved, type: uint8, desc: "Always 0"}
+    notes:
+      - Answered at once on the 0x46C block.
+
+  # ---------------------------------------------------------------------------
+  - id: 0x473
+    name: SETTINGS_REQUEST_ROUND
+    title: The round display asks a display for its shared settings
+    sender: round_efis
+    receivers: [efis]
+    period_ms: null
+    period_note: "When its own are older or missing: up to 3 times, 0.5 s apart"
+    dlc: 8
+    status: active
+    fields: *settings_request_fields
+    notes:
+      - Answered at once on the 0x46C block.
+
 
 # IDs that code refers to but which carry no CAN traffic
 reserved_ids:

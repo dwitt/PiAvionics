@@ -45,6 +45,7 @@ import { WindEstimate } from './windEstimate.mjs';
 import { RouteOverlay } from './routeOverlay.mjs';
 import { OrientationPanel } from './orientationPanel.mjs';
 import { AirspeedLimitsPanel, AIRSPEED_LIMITS, V_SPEEDS } from './airspeedLimitsPanel.mjs';
+import { SettingsNotice } from './settingsNotice.mjs';
 import { InstrumentStatus, describeModule, WARNING, CAUTION } from './instrumentStatus.mjs';
 import { ModulePanel } from './modulePanel.mjs';
 import { FailureFlag } from './failureFlag.mjs';
@@ -58,7 +59,7 @@ import { DisplaySettings, fetchSaved } from './displaySettings.mjs';
 
 // ----------------------------------------------------------------------------
 
-const VERSION = "0.8.62";
+const VERSION = "0.8.63";
 
 // Viewer mode: a page that is not the Pi's own display only watches. It sends
 // nothing to the server, ignores the encoder, and shows the QNH and brightness
@@ -432,6 +433,7 @@ var attitudeIndicator,
     orientationPanel,
     airspeedLimitsPanel,
     vspeedsPanel,
+    settingsNotice,
     modulePanel,
     annunciators,
     asiFlag,
@@ -815,13 +817,13 @@ function setup() {
         airspeedLimitsPanel = new AirspeedLimitsPanel(app, sendCommand, AIRSPEED_LIMITS);
         aircraftDefs.push({
             label: "Airspeed Limits",
-            getValue: () => "",
+            getValue: () => speedsDiffer('airspeed') ? "Differ" : "",
             action: () => airspeedLimitsPanel.show(airspeedRibbon.limits),
         });
         vspeedsPanel = new AirspeedLimitsPanel(app, sendCommand, V_SPEEDS);
         aircraftDefs.push({
             label: "V-Speeds",
-            getValue: () => "",
+            getValue: () => speedsDiffer('vspeeds') ? "Differ" : "",
             action: () => vspeedsPanel.show(airspeedRibbon.vspeeds),
         });
     }
@@ -916,6 +918,9 @@ function setup() {
     // from the bottom, ball and tube about 22 pixels tall)
     // The widest line may use the space between the two tapes (90 pixels on the left, 125 on the right).
     annunciators = new Annunciators(app, y - 50 - 22, x - 90 - 125);
+
+    // New speeds from the round display (speeds_can.py)
+    settingsNotice = new SettingsNotice(app, x / 2, y / 2 + 60);
 
     // The lower knob: it rests on the heading bug
     userInput.registerCallback(headingIndicator);
@@ -1151,13 +1156,18 @@ function DisplayUpdateLoop(delta) {
     // The server's orientation facts drive the choose / confirm / Keep panels (controller only)
     if (orientationPanel) orientationPanel.update(dataObject.display);
 
-    // The airspeed limits page (when it is open): the ground rule and the server's answer to a save
+    // The airspeed limits page (when it is open): the ground rule, the server's answer to a save, and the round
+    // display's speeds when they differ
     for (const panel of [airspeedLimitsPanel, vspeedsPanel]) {
         if (panel) {
+            const group = panel.page.group;
             panel.update(valid.airspeed ? dataObject.airspeed : null,
-                         valid.gps ? dataObject.gps_speed : null, dataObject.aircraft_save);
+                         valid.gps ? dataObject.gps_speed : null, dataObject.aircraft_save,
+                         dataObject.aircraft && dataObject.aircraft[group],
+                         dataObject.aircraft_sharing && dataObject.aircraft_sharing[group]);
         }
     }
+    settingsNotice.update(dataObject.aircraft_sharing && dataObject.aircraft_sharing.notice, isAirborne(valid));
 
     // The module status page (when it is open)
     modulePanel.update(dataObject.modules, dataObject.efis);
@@ -1324,6 +1334,16 @@ function createCover(app, x, y, width, height) {
     return cover;
 }
 
+/** True while a group of the aircraft's speeds is not the same as the round display's (speeds_can.py) */
+function speedsDiffer(group) {
+    return !!(dataObject.aircraft_sharing && dataObject.aircraft_sharing[group]);
+}
+
+/** Above 30 kt by the airspeed or the GPS (as airspeedLimitsPanel.mjs) */
+function isAirborne(valid) {
+    return (valid.airspeed && dataObject.airspeed > 30) || (valid.gps && dataObject.gps_speed > 30);
+}
+
 /**
  * Show the failure flags, blank the failed instruments and draw the annunciators
  * @param {InstrumentStatus} status what can be trusted and what to announce
@@ -1372,6 +1392,10 @@ function updateFailureDisplay(status) {
         } else if (engine.alert_level == 1 || engine.data_fault) {
             annunciations.push({ text: 'ENGINE', level: CAUTION });
         }
+    }
+    // The speeds were changed here and on the round display while apart: to be chosen in the Menu, on the ground
+    if ((speedsDiffer('airspeed') || speedsDiffer('vspeeds')) && !isAirborne(valid)) {
+        annunciations.push({ text: 'SETTINGS DIFFER', level: CAUTION });
     }
     annunciators.update(annunciations, Date.now());
 }

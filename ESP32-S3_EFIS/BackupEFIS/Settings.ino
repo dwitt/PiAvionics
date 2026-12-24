@@ -8,6 +8,9 @@
  * The knob works as on the EFIS's items: a turn chooses a line (a thin cyan
  * outline), a push opens it or starts changing it (a thick outline and the
  * dark teal fill), a turn then changes it, and a push finishes.
+ *    AIRSPEED LIMITS       opens the page of Vso, Vs1, Vfe, Vno and Vne
+ *    V-SPEEDS              opens the page of Vr, Vx, Vy and Vg (SpeedsPage.ino).
+ *                          DIFFER in amber: not the same as the Pi EFIS's
  *    COMPASS CALIBRATION   opens the ball (CompassCal.ino)
  *    RECORD RAW DATA       on: this display keeps asking the IMU for its raw
  *                          readings, whatever is shown, so that the recording
@@ -17,10 +20,10 @@
  *****************************************************************************/
 
 #define SETTINGS_EDIT_MS		10000	// a line left alone while it is changed: finished
-#define SETTINGS_ROW_SPACING	50
+#define SETTINGS_ROW_SPACING	46
 #define SETTINGS_HALF_WIDTH		165
 
-enum SettingsRow { SETTINGS_COMPASS, SETTINGS_RAW_DATA, SETTINGS_INFORMATION, SETTINGS_ROWS };
+enum SettingsRow { SETTINGS_LIMITS, SETTINGS_VSPEEDS, SETTINGS_COMPASS, SETTINGS_RAW_DATA, SETTINGS_INFORMATION, SETTINGS_ROWS };
 static int settingsRow = 0;
 static bool settingsEditing = false;
 static uint32_t settingsTime = 0;			// the last turn or push
@@ -43,7 +46,11 @@ void settingsKnob(int event, int clicks) {
 		}
 	}
 	if (event == BUTTON_PUSH) {
-		if (settingsRow == SETTINGS_COMPASS) {
+		if (settingsRow == SETTINGS_LIMITS) {
+			showScreen(MODE_LIMITS);
+		} else if (settingsRow == SETTINGS_VSPEEDS) {
+			showScreen(MODE_VSPEEDS);
+		} else if (settingsRow == SETTINGS_COMPASS) {
 			showScreen(MODE_COMPASS);
 		} else if (settingsRow == SETTINGS_INFORMATION) {
 			showScreen(MODE_INFORMATION);
@@ -80,7 +87,7 @@ void drawSettings() {
 	uint16_t white = rgb565(LINE_COLOUR), grey = rgb565(TAPE_TEXT_COLOUR), cyan = rgb565(SETTING_COLOUR);
 	drawPageBackground("SETTINGS");
 	const int top = CENTRE_Y - (SETTINGS_ROWS - 1) * SETTINGS_ROW_SPACING / 2;
-	const char *const names[SETTINGS_ROWS] = { "COMPASS CALIBRATION", "RECORD RAW DATA", "INFORMATION" };
+	const char *const names[SETTINGS_ROWS] = { "AIRSPEED LIMITS", "V-SPEEDS", "COMPASS CALIBRATION", "RECORD RAW DATA", "INFORMATION" };
 	for (int i = 0; i < SETTINGS_ROWS; i++) {
 		int y = top + i * SETTINGS_ROW_SPACING;
 		bool selected = i == settingsRow, editing = selected && settingsEditing;
@@ -89,6 +96,9 @@ void drawSettings() {
 		if (i == SETTINGS_RAW_DATA) {
 			const char *value = recordRawData ? "ON" : "OFF";
 			textAt(&FreeSans12pt7b, CENTRE_X + SETTINGS_HALF_WIDTH - 16 - textAdvance(&FreeSans12pt7b, value), y + 8, value, cyan);
+		}
+		if ((i == SETTINGS_LIMITS && speedsDiffer(GROUP_LIMITS)) || (i == SETTINGS_VSPEEDS && speedsDiffer(GROUP_VSPEEDS))) {
+			textAt(&FreeSans12pt7b, CENTRE_X + SETTINGS_HALF_WIDTH - 16 - textAdvance(&FreeSans12pt7b, "DIFFER"), y + 8, "DIFFER", rgb565(CAUTION_COLOUR));
 		}
 	}
 	textMidAt(&FreeSans7pt7b, CENTRE_X, 396, "HOLD THE KNOB 3 S FOR THE EFIS", grey);

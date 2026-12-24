@@ -12,7 +12,8 @@
 // What the display shows: the EFIS, the engine pages, or on the ground the
 // settings (a hold of the knob goes to the next, see UserInput.ino) and the
 // pages opened from them
-enum DisplayMode { MODE_EFIS = 0, MODE_ENGINE = 1, MODE_COMPASS = 2, MODE_SETTINGS = 3, MODE_INFORMATION = 4 };
+enum DisplayMode { MODE_EFIS = 0, MODE_ENGINE = 1, MODE_COMPASS = 2, MODE_SETTINGS = 3, MODE_INFORMATION = 4,
+	MODE_LIMITS = 5, MODE_VSPEEDS = 6 };
 
 // What the knob's button did this frame (see buttonEvent() in UserInput.ino)
 enum ButtonEvent {

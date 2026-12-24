@@ -1,7 +1,7 @@
 """ Asynchronous I/O based webserver to handle page and websocket"""
 # pyright: reportMissingImports=false
 
-VERSION = "1.7.19"
+VERSION = "1.7.20"
 
 import asyncio
 import ipaddress
@@ -53,6 +53,7 @@ import display_settings
 import efis_heartbeat
 import qnh_state
 import engine_data
+import settings_share
 import speeds_can
 import collections
 
@@ -194,7 +195,7 @@ MARKER_INSTRUMENT = {
 }
 ORIENTATION_UPDATE_PERIOD = 0.2  # seconds between display orientation checks (trial timeout)
 AIRCRAFT_SETTINGS_PERIOD = 2     # seconds between checks for a changed aircraft settings file
-SPEEDS_SERVICE_PERIOD = 0.5      # seconds between checks of the speeds shared on CAN (speeds_can.py)
+SPEEDS_SERVICE_PERIOD = 0.1      # seconds between checks of the speeds shared on CAN (speeds_can.py)
 SPEEDS_LOG_PERIOD = 60.0         # failed speeds sends are reported at most this often, with a count
 PITCH_OFFSET_SAVE_DELAY = 3      # seconds after the last pitch offset change before it is written to the SD card
 DISPLAY_SETTINGS_SAVE_DELAY = 3  # seconds after the last display setting change before it is written to the SD card
@@ -312,6 +313,7 @@ class AvionicsData:
         self.display = None         # screen orientation, saved setting and any trial (display_orientation.py)
         self.aircraft = None        # aircraft settings: airspeed limits and V-speeds in knots (aircraft_settings.py)
         self.aircraft_save = None   # answer to the page's last save: {"id", "ok", "reason"}
+        self.aircraft_sharing = None  # speeds that differ from the round display's, and new ones (speeds_can.SpeedsShare)
         self.engine = None          # engine values, levels and failures from the RDAC (engine_data.py), about every 0.1 s
         # The web page decides what to show (wording, colours, flashing) from these facts.
         # Navigation (computed from flight plan + GPS position)
@@ -335,7 +337,8 @@ class AvionicsData:
         self._qnh = qnh_state.QnhState(time.monotonic())  # the shared QNH: adopt, send, mismatch
         self._engine = engine_data.EngineData(time.monotonic())  # the RDAC frames and the engine alarm rules
         self._modules_ok_mask = 0  # bit 0 AIR, 1 IMU, 2 GPS seen healthy (for the EFIS heartbeat 0x700)
-        self._speeds_answers = collections.deque(maxlen=16)  # the displays' copies of the speeds (0x464-0x467), unread
+        self._speeds_answers = collections.deque(maxlen=16)  # the backup display's copies of the speeds (0x466, 0x467), unread
+        self._settings_frames = collections.deque(maxlen=128)  # the shared settings' frames (0x468-0x473), unread
 
 # *****************************************************************************
 
@@ -366,6 +369,7 @@ class MyWebSocketResponse:
         self.qnh_send_errors = RepeatedErrorReporter("QNH send", QNH_SEND_LOG_PERIOD)
         self.orientation = None     # display_orientation.DisplayOrientation, set in main()
         self._orientation_tasks = set()   # keeps the orientation commands from being garbage collected
+        self.speeds_share = None          # speeds_can.SpeedsShare, set by share_speeds()
         self.aircraft_settings = None     # aircraft_settings.AircraftSettings, set in main()
         self._pitch_offset_save = None    # the pending save of a pitch offset change (a task)
         self.display_settings = None      # display_settings.DisplaySettings, set in main()
@@ -662,6 +666,12 @@ class MyWebSocketResponse:
                     self._start_orientation(self.save_aircraft_settings(change.get('group'), change.get('speeds'),
                                                                         dict_object.get('request_id')))
 
+                # The speeds were changed here and on another display, and the pilot chose (refused in the air):
+                # {"aircraft_choose": {"group": "airspeed" or "vspeeds", "use": "this" or "theirs"}, "request_id": n}
+                choice = dict_object.get('aircraft_choose', None)
+                if isinstance(choice, dict) and self.speeds_share is not None:
+                    self.choose_aircraft_settings(choice.get('group'), choice.get('use'), dict_object.get('request_id'))
+
             except (KeyError, ValueError, TypeError) as e:
                 # Data not received or invalid format, ignore it
                 if DEBUG:
@@ -750,6 +760,16 @@ class MyWebSocketResponse:
         if self.data is not None:
             self.data.aircraft = self.aircraft_settings.settings
             self.data.aircraft_save = {"id": request_id, "ok": ok, "reason": reason}
+
+    def choose_aircraft_settings(self, group, use, request_id):
+        """Keep this display's speeds or the other's, for both, and answer the page"""
+        speeds_kt = (self.data.airspeed, self.data.gps_speed)
+        if any(s is not None and s > aircraft_settings.AIRBORNE_KT for s in speeds_kt):
+            ok, reason = False, "Not while flying"
+        else:
+            ok, reason = self.speeds_share.choose(group, use, time.monotonic())
+        self.data.aircraft = self.aircraft_settings.settings
+        self.data.aircraft_save = {"id": request_id, "ok": ok, "reason": reason}
 
     async def orientation_keep(self):
         if await self.orientation.keep():
@@ -1344,8 +1364,14 @@ async def process_rdac_message(msg, data, last_received_times):
 # Message handler dispatch table - maps CAN message IDs to handler functions
 # Note: Some handlers require last_received_times parameter, handled in process_can_messages
 async def process_speeds_answer(msg, data, last_received_times):
-    """A display's copy of the speeds (0x464 to 0x467), sent when the EFIS asked: kept for share_speeds()."""
+    """The backup display's copy of the speeds (0x466, 0x467), sent when the EFIS asked: kept for share_speeds()."""
     data._speeds_answers.append((msg.arbitration_id, bytes(msg.data)))
+    return True
+
+
+async def process_settings_frame(msg, data, last_received_times):
+    """The settings the displays share (0x468 to 0x473, settings_share.py): kept for share_speeds()."""
+    data._settings_frames.append((msg.arbitration_id, bytes(msg.data)))
     return True
 
 
@@ -1369,6 +1395,7 @@ CAN_MESSAGE_HANDLERS = {
     CAN_MSG_ID.BACKUP_HEARTBEAT.value: process_heartbeat_message,
     **{rdac_id: process_rdac_message for rdac_id in engine_data.RDAC_IDS},
     **{answer_id: process_speeds_answer for answer_id in speeds_can.ANSWER_IDS},
+    **{settings_id: process_settings_frame for settings_id in range(settings_share.FIRST_ID, settings_share.LAST_ID + 1)},
 }
 
 # -----------------------------------------------------------------------------
@@ -1581,26 +1608,46 @@ async def monitor_aircraft_settings(data, settings):
         data.aircraft = settings.settings
         await asyncio.sleep(AIRCRAFT_SETTINGS_PERIOD)
 
-async def share_speeds(data, bus, settings):
-    """Share the aircraft speeds on CAN (speeds_can.py, PLAN.md item 28): send the groups saved in
-    aircraft_settings.json at once on a change and every 10 s, ask the displays for a group that is not in the file,
-    and save the first sensible copy that comes back. A send that fails is counted and reported at most once every
+async def share_speeds(data, bus, settings, web_socket_response=None):
+    """Share the aircraft speeds on CAN (speeds_can.py, PLAN.md item 28): keep them the same as the round display's,
+    whichever they are changed on (SpeedsShare), and send them to the backup display the older way (SpeedsSharer), whose
+    copy is taken for a group that is not in the file. A send that fails is counted and reported at most once every
     SPEEDS_LOG_PERIOD seconds."""
     sharer = speeds_can.SpeedsSharer()
     send_errors = RepeatedErrorReporter("Speeds send", SPEEDS_LOG_PERIOD)
+
+    def send(can_id, payload):
+        if bus is None:
+            return
+        try:
+            bus.send(can.Message(arbitration_id=can_id, data=payload, is_extended_id=False),
+                     timeout=EFIS_HEARTBEAT_SEND_TIMEOUT)
+        except (can.CanError, OSError) as error:
+            send_errors.report(error, time.monotonic())
+
+    share = speeds_can.SpeedsShare(settings, send, {"airspeed": aircraft_settings.check_airspeed,
+                                                    "vspeeds": aircraft_settings.check_vspeeds})
+    if web_socket_response is not None:
+        web_socket_response.speeds_share = share
     while True:
         now = time.monotonic()
         while data._speeds_answers:
             answer = speeds_can.parse_answer(*data._speeds_answers.popleft())
-            if answer is not None:
-                settings.adopt(*answer)
+            if answer is not None and settings.adopt(*answer):
+                share.adopt(answer[0])
+        if not settings.lock.locked():      # (a save is running in a thread: next time)
+            while data._settings_frames:
+                share.heard(*data._settings_frames.popleft(), now)
+            share.service(now)
+            data.aircraft = settings.settings
+            data.aircraft_sharing = share.facts(now)
+            if share.save_due(now):
+                ok, reason = await asyncio.to_thread(settings.save)
+                if not ok:
+                    print(f"Aircraft settings from the bus not saved: {reason}", flush=True)
         if bus is not None:
             for can_id, payload in sharer.frames(settings.settings, settings.saved_groups, now):
-                try:
-                    bus.send(can.Message(arbitration_id=can_id, data=payload, is_extended_id=False),
-                             timeout=EFIS_HEARTBEAT_SEND_TIMEOUT)
-                except (can.CanError, OSError) as error:
-                    send_errors.report(error, now)
+                send(can_id, payload)
         await asyncio.sleep(SPEEDS_SERVICE_PERIOD)
 
 # -----------------------------------------------------------------------------
@@ -2025,7 +2072,7 @@ async def main():
         monitor_flight_plan(avionics_data),
         monitor_orientation(avionics_data, orientation),
         monitor_aircraft_settings(avionics_data, settings),
-        share_speeds(avionics_data, bus, settings),
+        share_speeds(avionics_data, bus, settings, web_socket_response),
         monitor_qnh(web_socket_response),
         send_efis_heartbeat(avionics_data, bus, efis_heartbeat.EfisHeartbeat(VERSION, time.monotonic())),
     ]

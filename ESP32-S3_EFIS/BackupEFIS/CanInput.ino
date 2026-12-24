@@ -224,8 +224,8 @@ void handleCanFrame(uint16_t id, const uint8_t *b) {
 	} else if (id >= ID_HEARTBEAT_EFIS && id <= ID_HEARTBEAT_GPS) {
 		heartbeatHeard(id - 0x700, b);			// see InstrumentStatus.ino
 
-	} else if (id >= 0x460 && id <= 0x462) {
-		speedsHeard(id, b);						// the speeds from the EFIS (Speeds.ino)
+	} else if (id >= ID_SETTINGS_SUMMARY && id <= ID_SETTINGS_LAST) {
+		settingsShare.heard(id, b, millis());	// the settings the displays share (SettingsShare.h, Speeds.ino)
 
 	} else if (id >= 0x201 && id <= 0x209) {
 		handleRdacFrame(id, b);					// the engine (MGL RDAC XF), see EngineData.ino
