@@ -249,7 +249,7 @@ void drawHoldMessage() {
 		return;
 	}
 	const int halfWidth = 122, top = 270, height = 60;
-	drawChoiceBox(CENTRE_X - halfWidth, top, 2 * halfWidth, height, true, true);
+	canvas->fillRoundRect(CENTRE_X - halfWidth, top, 2 * halfWidth, height, BUG_BOX_RADIUS, rgb565(OUTLINE_COLOUR));
 	textMidAt(&FreeSans12pt7b, CENTRE_X, top + 18, "RELEASE TO", rgb565(LINE_COLOUR));
 	textMidAt(&FreeSans12pt7b, CENTRE_X, top + 42, "CHANGE SCREENS", rgb565(LINE_COLOUR));
 }
