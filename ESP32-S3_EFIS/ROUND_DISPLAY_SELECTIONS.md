@@ -5,11 +5,54 @@ first, then it is built.
 
 Write in the **David** column: keep, change, drop, or a note.
 
+## The rule for the knob, on every screen
+
+David, 2026-12-24: the knob and the button must work the same way on the Pi and on every screen here.
+
+| Action | Always means |
+|---|---|
+| Turn | Choose the next one: an item, a page or a line. While changing something, change its value |
+| Push | Go into the one chosen, or finish |
+| Hold 1 second, let go | Set or reset the thing being changed. Nothing if nothing is being changed |
+| Hold 3 seconds | Next screen |
+
+On the engine screen the pages are what you choose between, so turning still means "choose".
+
+### Where the knob does not follow this now
+
+| No. | Where | Now | Suggestion | David |
+|---|---|---|---|---|
+| 24 | EFIS, item being changed | Thick cyan outline only. The Pi also fills the box with very dark teal | **Change:** the same fill as the Pi | **Yes**, the same as the Pi (2026-12-24) |
+| 25 | EFIS, left alone for 10 seconds | QNH keeps a thin cyan outline. The Pi shows no outline, and the first click only brings it back | **Change:** the same as the Pi, resting on QNH | |
+| 26 | Compass page, hold 1 second | Wipes the ball at once, or starts the turn test again. A 3 second hold let go too soon does this too | **Change:** START AGAIN becomes a line in the menu, and the hold does nothing | |
+| 27 | Compass page, turning | Turns the ball to look round it | Keep: there is nothing to choose until the menu is open | |
+| 28 | Compass menu, end of the list | Stops at the ends. The EFIS items go round | **Change:** go round | |
+| 29 | Engine, Main: hold 1 second | The same as a push | Keep: it can only acknowledge an alarm or open and close the alert list | |
+
+### Where the Pi has to be different
+
+- The Pi has a knob just for QNH, so turning it changes the QNH without a push. Its lower knob does the same for the heading bug.
+  With one knob here, everything needs a push first.
+- Holding 3 seconds on the Pi sets full brightness. Here it changes screen.
+- The Pi's engine page is chosen from its touch menu, and the knobs do nothing on it, so there is nothing there to match.
+
 ## 1. Changing screen: hold the knob for 3 seconds
 
-| No. | Now | Suggestion | David |
+Now: EFIS, Engine, Compass (only while compass data arrives), then EFIS again.
+
+| No. | When | Hold goes | David |
 |---|---|---|---|
-| 1 | EFIS, then Engine, then Compass (only while compass data arrives), then EFIS again | **Change:** EFIS and Engine only. Compass moves to a new Setup page (no. 11), so it is never in the way in flight | |
+| 1 | In flight, above 30 knots | EFIS, Engine, EFIS | **Yes** (2026-12-24) |
+| 1a | On the ground | EFIS, Engine, Settings, EFIS | **Yes** (2026-12-24) |
+
+Agreed with it (2026-12-24):
+
+- In flight means airspeed or GPS ground speed above 30 knots, the same rule the IMU uses to refuse a compass save.
+- Speed lost in flight: it stays in flight until a speed of 30 knots or less is seen.
+- No speed since power-up counts as on the ground.
+- Going above 30 knots in Settings, or on a page opened from it, goes back to EFIS or Engine, whichever was used last. Raw data
+  recording carries on.
+- It starts on EFIS or Engine, whichever was used last, never in Settings.
 
 ## 2. EFIS screen
 
@@ -33,9 +76,11 @@ Turn to change page. After 30 seconds untouched it goes back to Main, except in 
 | 8 | Main | Acknowledges alarms. With more than two alerts, lists them all | Same as a push | Keep | |
 | 9 | Cylinders | Acknowledges an alarm if there is one, else starts or stops lean mode | Starts lean mode again | Keep | |
 | 10 | Timers | Acknowledges an alarm if there is one, else picks what to reset: flight time, oil change, or this flight's highs and lows | Resets the one picked | Keep | |
-| 11 | Setup | Opens the Setup menu | | **Add** as the fourth page | |
+| 11 | Setup | | | **Dropped:** Settings is its own screen (no. 1a) | **Yes** (2026-12-24) |
 
-## 4. Setup menu (new)
+## 4. Settings screen (new, on the ground only)
+
+Turn to choose a line, push to open it or change it, turn to change it, push to finish: the same as the EFIS items.
 
 | No. | Choice | What it does | Suggestion | David |
 |---|---|---|---|---|
@@ -46,7 +91,7 @@ Turn to change page. After 30 seconds untouched it goes back to Main, except in 
 
 ## 5. Compass page
 
-Turn to look round the ball, push for the menu, hold 1 second to start again. During the turn test the same hold starts only the test again.
+Turn to look round the ball, push for the menu. Opened from a line in Settings (no. 12). Holding 3 seconds goes to the next screen, as everywhere.
 
 | No. | Menu row now | When it is there | Suggestion | David |
 |---|---|---|---|---|
@@ -55,7 +100,7 @@ Turn to look round the ball, push for the menu, hold 1 second to start again. Du
 | 18 | USE NEW, USE OLD | When the IMU has them | **Change:** SLOT 1 and SLOT 2, each with its date and fit | |
 | 19 | USE NONE | When the IMU answers | Keep, for testing | |
 | 20 | BACK TO THE BALL | Always | Keep | |
-| 21 | EXIT | | **Add:** back to Setup | |
+| 21 | EXIT | | **Add:** back to Settings | |
 
 A green dot marks the calibration in use.
 
@@ -72,7 +117,7 @@ satellites, HDOP and VDOP.
 | No. | Idea | Suggestion | David |
 |---|---|---|---|
 | 22 | A small box on the EFIS screen, always there, for reference: 3D, 2D, or GPS in red with a red line through it when there is no fix | **Add** | **Yes**, at the lower right beside the slip ball (2026-12-23) |
-| 23 | The rest under Setup, Information (no. 14): WAAS, VAR, satellites, HDOP, VDOP | **Add** | **Yes** for WAAS there (2026-12-23), if it is needed at all |
+| 23 | The rest under Settings, Information (no. 14): WAAS, VAR, satellites, HDOP, VDOP | **Add** | **Yes** for WAAS there (2026-12-23), if it is needed at all |
 
 As it will look: 3D in green, white and amber, then 2D. The last picture, NO, was replaced on 2026-12-24.
 
@@ -102,9 +147,9 @@ Colours, with the Pi's limits:
 
 ## 7. Questions
 
-1. **Setup as a fourth engine page (no. 11): is that a good place?** You get there with a hold and a few clicks, and there is no new knob action to remember.
+1. **Where does Setup go?**
 
-   David:
+   David: Its own screen, Settings, on the ground only (2026-12-24).
 
 2. **Brightness (no. 7): do you want it on the knob?**
 
