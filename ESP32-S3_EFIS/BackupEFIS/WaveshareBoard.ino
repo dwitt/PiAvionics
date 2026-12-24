@@ -140,6 +140,39 @@ void wsPanelWord(bool data, uint8_t value) {
 }
 
 /*****************************************************************************
+ * The SPI bus to the display's set up registers (GPIO1 and 2). Returns false
+ * if it cannot be used.
+ *****************************************************************************/
+bool wsOpenPanelBus() {
+	if (wsPanelSpi != NULL) {
+		return true;
+	}
+	spi_bus_config_t bus = {};
+	bus.mosi_io_num = WS_LCD_SDA;
+	bus.miso_io_num = -1;
+	bus.sclk_io_num = WS_LCD_SCK;
+	bus.quadwp_io_num = -1;
+	bus.quadhd_io_num = -1;
+	bus.max_transfer_sz = 64;
+	if (spi_bus_initialize(SPI2_HOST, &bus, SPI_DMA_CH_AUTO) != ESP_OK) {
+		return false;
+	}
+	spi_device_interface_config_t device = {};
+	device.command_bits = 1;
+	device.address_bits = 8;
+	device.mode = SPI_MODE0;
+	device.clock_speed_hz = 40000000;
+	device.spics_io_num = -1;
+	device.queue_size = 1;
+	if (spi_bus_add_device(SPI2_HOST, &device, &wsPanelSpi) != ESP_OK) {
+		wsPanelSpi = NULL;
+		spi_bus_free(SPI2_HOST);
+		return false;
+	}
+	return true;
+}
+
+/*****************************************************************************
  * Start the I2C bus and the expander, reset the display and send it its set
  * up commands (step 1 of setupDisplay()). Returns false if the expander does
  * not answer.
@@ -159,34 +192,36 @@ bool wsStartPanel() {
 	delay(50);
 	wsExpanderBit(WS_EXPANDER_CS_BIT, false);
 
-	// The SPI bus, used only now
-	spi_bus_config_t bus = {};
-	bus.mosi_io_num = WS_LCD_SDA;
-	bus.miso_io_num = -1;
-	bus.sclk_io_num = WS_LCD_SCK;
-	bus.quadwp_io_num = -1;
-	bus.quadhd_io_num = -1;
-	bus.max_transfer_sz = 64;
-	spi_bus_initialize(SPI2_HOST, &bus, SPI_DMA_CH_AUTO);
-	spi_device_interface_config_t device = {};
-	device.command_bits = 1;
-	device.address_bits = 8;
-	device.mode = SPI_MODE0;
-	device.clock_speed_hz = 40000000;
-	device.spics_io_num = -1;
-	device.queue_size = 1;
-	spi_bus_add_device(SPI2_HOST, &device, &wsPanelSpi);
-
+	if (!wsOpenPanelBus()) {
+		return false;
+	}
 	wsPanelOperations(waveshare_2_8c_init_operations, sizeof(waveshare_2_8c_init_operations));
 	wsExpanderBit(WS_EXPANDER_CS_BIT, true);	// done: release the display's CS
 	return true;
 }
 
-// The same later on, with the display's CS
-void wsSendToPanel(const uint8_t *ops, size_t length) {
-	wsExpanderBit(WS_EXPANDER_CS_BIT, false);
-	wsPanelOperations(ops, length);
-	wsExpanderBit(WS_EXPANDER_CS_BIT, true);
+// The same later on, with the display's CS. The card recorder (CanLogger.ino)
+// uses the same two wires: it stops and lets go of them first, and then carries
+// on with a new file. Returns false if nothing was sent.
+bool wsSendToPanel(const uint8_t *ops, size_t length) {
+#ifdef CAN_LOGGER
+	if (!logPause()) {
+		return false;
+	}
+#endif
+	bool open = wsOpenPanelBus();
+	if (open) {
+		wsExpanderBit(WS_EXPANDER_CS_BIT, false);
+		wsPanelOperations(ops, length);
+		wsExpanderBit(WS_EXPANDER_CS_BIT, true);
+	}
+#ifdef CAN_LOGGER
+	if (logRunning()) {
+		wsReleasePanelBus();
+	}
+	logResume();
+#endif
+	return open;
 }
 
 /*****************************************************************************

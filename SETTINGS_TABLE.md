@@ -102,7 +102,7 @@ Read from: Blaze EMS-2 manual 1.23 (chapters 3, 4 and 8), Garmin AXIS installati
 |---|---|---|---|
 | 42 | Brightness | any time | Keep (the Qualia's backlight is only on or off) |
 | 43 | EFIS or engine at start-up | any time | Keep, as now: it remembers the last one |
-| 44 | Turned over for the bezel | on the ground | Built 2026-12-24 (was a build switch) |
+| 44 | Vertical flip for the bezel | on the ground | Built 2026-12-24 (was a build switch) |
 | 44a | V-speed tags, standard rate marks, slip cue (ball, trapezoid or both) | on the ground (round), any time (Pi) | Built 2026-12-24 |
 
 **Live values** (any time, shared, not in the menus): QNH, pitch offset, selected altitude, heading bug.

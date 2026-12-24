@@ -8,7 +8,7 @@
  *                         has failed
  *    STANDARD RATE MARKS  the green marks on the bank arc
  *    SLIP                 the ball, the trapezoid, or both
- *    TURNED OVER          on: for the bezel, with the knob at the lower right
+ *    VERTICAL FLIP        on: for the bezel, with the knob at the lower right
  *                         (turnDisplayOver(), BackupEFIS.ino)
  * A turn chooses a line, and a push changes it to its next choice, at once and
  * kept in the flash.
@@ -53,8 +53,9 @@ void screenPageKnob(int event, int clicks) {
 		slipCue = (slipCue + 1) % 3;
 		preferences.putUChar("slipCue", slipCue);
 	} else if (screenRow == SCREEN_TURNED_OVER) {
-		turnDisplayOver(!displayTurnedOver);
-		preferences.putBool("turnedOver", displayTurnedOver);
+		if (turnDisplayOver(!displayTurnedOver)) {
+			preferences.putBool("turnedOver", displayTurnedOver);
+		}
 	} else {
 		showScreen(MODE_SETTINGS);
 		return;
@@ -68,7 +69,7 @@ void screenPageKnob(int event, int clicks) {
 void drawScreenPage() {
 	uint16_t white = rgb565(LINE_COLOUR), grey = rgb565(TAPE_TEXT_COLOUR), cyan = rgb565(SETTING_COLOUR);
 	drawPageBackground("SCREEN");
-	const char *const names[] = { "V-SPEED TAGS", "STANDARD RATE", "SLIP", "TURNED OVER" };
+	const char *const names[] = { "V-SPEED TAGS", "STANDARD RATE", "SLIP", "VERTICAL FLIP" };
 	const char *const slips[] = { "BOTH", "BALL", "TRAPEZOID" };
 	const char *const values[] = { vspeedTagsShown ? "ON" : "OFF", rateMarksShown ? "ON" : "OFF", slips[slipCue], displayTurnedOver ? "ON" : "OFF" };
 	const int left = CENTRE_X - SCREEN_PAGE_HALF_WIDTH, top = CENTRE_Y - (SCREEN_ROWS - 1) * SCREEN_PAGE_SPACING / 2;

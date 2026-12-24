@@ -87,7 +87,7 @@
 #include "SettingsShare.h"			// keeps the aircraft settings the same on every display (Speeds.ino)
 #include "EngineTypes.h"			// types for the engine pages (EngineData.ino, EngineDisplay.ino)		// the rotary encoder (Adafruit seesaw encoder on the STEMMA QT port)
 
-#define VERSION "1.0.141"
+#define VERSION "1.0.142"
 
 /*****************************************************************************
  * The board: the Waveshare ESP32-S3-LCD-2.8C with this on, the Qualia
@@ -109,7 +109,7 @@
  * bottom first (fillBounceBuffer()). The display's own setting for the
  * rows (MADCTL, 0x36) does nothing on these panels. The driver only lets the
  * sketch fill the bounce buffer when it has no picture buffers of its own,
- * so the sketch makes the three buffers itself. TURNED OVER on the screen
+ * so the sketch makes the three buffers itself. VERTICAL FLIP on the screen
  * page of the settings switches it (ScreenPage.ino, turnDisplayOver()).
  *****************************************************************************/
 
@@ -1297,16 +1297,21 @@ static bool IRAM_ATTR fillBounceBuffer(esp_lcd_panel_handle_t panel, void *bounc
 
 //----------------------------------------------------------------------------
 // Turn the picture over, or back: the columns by the display itself, the rows
-// as they are sent (fillBounceBuffer())
+// as they are sent (fillBounceBuffer()). Both or neither: one without the
+// other is a mirror picture. Returns false if the display could not be told.
 //----------------------------------------------------------------------------
-void turnDisplayOver(bool over) {
+bool turnDisplayOver(bool over) {
 	const uint8_t *operations = over ? upside_down_operations : right_way_up_operations;
 #ifdef BOARD_WAVESHARE_2_8C
-	wsSendToPanel(operations, sizeof(upside_down_operations));
+	if (!wsSendToPanel(operations, sizeof(upside_down_operations))) {
+		Serial.println("Vertical flip: the display could not be told");
+		return false;
+	}
 #else
 	expander->batchOperation(operations, sizeof(upside_down_operations));
 #endif
 	displayTurnedOver = over;
+	return true;
 }
 
 //----------------------------------------------------------------------------

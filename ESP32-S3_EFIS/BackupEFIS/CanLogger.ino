@@ -21,6 +21,9 @@
  *      stop for a few tenths of a second (0.3 s measured), and the queue holds
  *      over 10 seconds of a busy bus. The file is saved every second, so
  *      pulling the power loses about the last second.
+ * To flip the picture the display needs its set up wires back (wsSendToPanel(),
+ * WaveshareBoard.ino): the file is closed, the frames wait in the queue, and
+ * they go into a new file after it.
  * Without a card, or when writing fails, it tries again every few seconds
  * with a new file. The card is never formatted.
  *
@@ -46,6 +49,7 @@
 #define LOG_TEXT_SIZE			4096	// written to the card when this full
 #define LOG_SAVE_MS				1000
 #define LOG_RETRY_MS			3000
+#define LOG_PAUSE_MS			3000	// the longest wait for the card to be closed
 
 struct LoggedFrame {
 	int64_t micros;
@@ -66,6 +70,8 @@ static volatile uint32_t displayLost = 0;	// frames the display did not take in 
 static volatile uint32_t logMostWaiting = 0;	// most frames waiting for the card
 static volatile uint32_t logLongestMs = 0;	// the card's longest write or save
 static char logName[32] = "";
+static volatile bool logPauseWanted = false;	// the display wants the wires
+static volatile bool logPaused = false;		// the card is closed, the display can use them
 static File logFile;						// only the writing task uses it
 
 /*****************************************************************************
@@ -126,15 +132,57 @@ bool logOpen() {
 }
 
 /*****************************************************************************
+ * Lending the wires to the display. logPause() and logResume() are called from
+ * the drawing side; logRest() by the writing task when the card is closed.
+ *****************************************************************************/
+bool logRunning() {
+	return logQueue != NULL;
+}
+
+bool logPause() {
+	if (!logRunning()) {
+		return true;				// at start up, before the logger
+	}
+	logPauseWanted = true;
+	uint32_t start = millis();
+	while (!logPaused) {
+		if (millis() - start > LOG_PAUSE_MS) {
+			logPauseWanted = false;
+			return false;
+		}
+		delay(5);
+	}
+	return true;
+}
+
+void logResume() {
+	logPauseWanted = false;
+	while (logPaused) {				// so that another pause cannot start before this one is over
+		delay(1);
+	}
+}
+
+// Wait this long, and for as long as the display has the wires
+void logRest(uint32_t ms) {
+	uint32_t start = millis();
+	while (logPauseWanted || millis() - start < ms) {
+		logPaused = logPauseWanted;
+		vTaskDelay(pdMS_TO_TICKS(10));
+	}
+	logPaused = false;
+}
+
+/*****************************************************************************
  * The writing task
  *****************************************************************************/
 void logWriteTask(void *) {
 	static char text[LOG_TEXT_SIZE + LOG_LINE_MAX];
 	while (true) {
+		logRest(0);
 		if (!logOpen()) {
 			if (logState != LOG_FAILED) logState = LOG_NO_CARD;
 			xQueueReset(logQueue);
-			vTaskDelay(pdMS_TO_TICKS(LOG_RETRY_MS));
+			logRest(LOG_RETRY_MS);
 			continue;
 		}
 		logStartMs = millis();
@@ -144,7 +192,7 @@ void logWriteTask(void *) {
 		uint32_t framesInText = 0;
 		uint32_t savedMs = millis();
 		bool good = true;
-		while (good) {
+		while (good && !(logPauseWanted && length == 0)) {
 			LoggedFrame frame;
 			logMostWaiting = max((uint32_t)logMostWaiting, (uint32_t)uxQueueMessagesWaiting(logQueue));
 			if (xQueueReceive(logQueue, &frame, pdMS_TO_TICKS(100)) == pdTRUE) {
@@ -156,7 +204,7 @@ void logWriteTask(void *) {
 				text[length++] = '\n';
 				framesInText++;
 			}
-			bool save = millis() - savedMs >= LOG_SAVE_MS;
+			bool save = logPauseWanted || millis() - savedMs >= LOG_SAVE_MS;
 			if (length >= LOG_TEXT_SIZE || (save && length > 0)) {
 				uint32_t start = millis();
 				good = logFile.write((const uint8_t *)text, length) == (size_t)length;
@@ -171,11 +219,16 @@ void logWriteTask(void *) {
 				framesInText = 0;
 			}
 		}
+		if (good) {					// the display wants the wires: a new file after it
+			logFile.close();
+			SD_MMC.end();
+			continue;
+		}
 		// The card was taken out, is full, or failed: try again with a new file
 		logState = LOG_FAILED;
 		logFile.close();
 		SD_MMC.end();
-		vTaskDelay(pdMS_TO_TICKS(LOG_RETRY_MS));
+		logRest(LOG_RETRY_MS);
 	}
 }
 
