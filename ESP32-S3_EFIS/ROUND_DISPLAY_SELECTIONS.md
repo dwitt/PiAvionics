@@ -69,11 +69,11 @@ Turn to pick an item, push to edit it, turn to change it, push to finish. After 
 | 6 | Pitch offset | 0.5 degree, up to 5 either way | Back to zero | Keep | |
 | 7 | Brightness | 2 percent, down to off | Nothing | **Add:** a small sun at the lower left, opposite the GPS box, chosen and changed like the other items. Between the altitude bug and the pitch offset, as on the Pi. What it looks like is decided later, from drawings | **Yes** (2026-12-24) |
 
-The sun, then no fix, a 2D fix, the sun chosen, being changed, and the last two in a steep bank. The arc fills up as it
+The sun, then chosen, being changed, and chosen in a steep bank. The arc fills up as it
 gets brighter. The slider above the sun, as on the Pi, was not drawn: the dial does the same in less room.
 
 No boxes (David, 2026-12-24, BackupEFIS 1.0.134): the sun and the GPS words stand alone, with a thin dark edge on the words. The sun
-gets its box only when it is chosen, as on the Pi, and opens into the dial when pushed. This replaces the boxes in the pictures of
+gets its box, a square one, only when it is chosen, as on the Pi, and opens into the dial when pushed. This replaces the boxes in the pictures of
 section 6.
 
 ![The sun and the GPS words, alone, chosen and being changed](brightness_sun.png)
@@ -130,6 +130,11 @@ Turn to look round the ball, push for the menu. Opened from a line in Settings (
 A green dot marks the calibration in use.
 
 ## 6. GPS status
+
+**As built (David, 2026-12-24, BackupEFIS 1.0.135):** the Pi's words, 3D FIX, 2D FIX and NO FIX, with no box. NO FIX also shows when
+nothing arrives from the GPS. The colours are in the table at the end of this section. The rest of the section is how we got there.
+
+![3D FIX, 2D FIX and NO FIX](gps_fix_words.png)
 
 David, 2026-12-23: wants to see whether the GPS data is good.
 

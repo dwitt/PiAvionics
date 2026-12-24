@@ -86,7 +86,7 @@
 #include "CompassLink.h"			// sends the calibration to the IMU
 #include "EngineTypes.h"			// types for the engine pages (EngineData.ino, EngineDisplay.ino)		// the rotary encoder (Adafruit seesaw encoder on the STEMMA QT port)
 
-#define VERSION "1.0.134"
+#define VERSION "1.0.135"
 
 /*****************************************************************************
  * The board: the Waveshare ESP32-S3-LCD-2.8C with this on, the Qualia
@@ -534,12 +534,11 @@ const int VSPEED_COUNT = sizeof(vspeeds) / sizeof(vspeeds[0]);
 // The places either side of it: the GPS fix on the right, and the sun (the
 // brightness) opposite, which gets a box when it is chosen and turns into a
 // dial while it is being changed.
-#define SMALL_BOX_TOP			440
-#define SMALL_BOX_WIDTH			36
-#define SMALL_BOX_HEIGHT		19
-#define SMALL_BOX_RADIUS		4
-#define GPS_FIX_BOX_LEFT		302
-#define SUN_BOX_LEFT			(SCREEN_SIZE - GPS_FIX_BOX_LEFT - SMALL_BOX_WIDTH)	// 142
+#define GPS_FIX_CENTRE_X		323
+#define GPS_FIX_CENTRE_Y		447
+#define SUN_CENTRE_X			160
+#define SUN_CENTRE_Y			447
+#define SUN_BOX_HALF			12		// the box is square, as on the Pi EFIS
 #define DIAL_CENTRE_X			157
 #define DIAL_CENTRE_Y			433
 #define DIAL_RADIUS				25
@@ -1167,7 +1166,7 @@ void drawEfis() {
 	if (valid.slip) {
 		drawSlipBall();
 	}
-	drawGpsBox();
+	drawGpsFix();
 	drawBrightness();
 	drawAnnunciations();		// on top of everything
 	headingMicros += micros() - startMicros;
@@ -3167,47 +3166,37 @@ void drawSlipBall() {
 }
 
 /*****************************************************************************
- * The GPS fix, right of the slip ball: 3D or 2D, coloured by the horizontal
- * dilution with the Pi EFIS's limits (hsi.mjs _dopColor; its cyan is white
- * here, where cyan means chosen with the knob), or GPS in red with a line
- * through it when there is no fix or no word from the GPS.
+ * The GPS fix, right of the slip ball, in the Pi EFIS's words: 3D FIX, 2D FIX
+ * or NO FIX (also when there is no word from the GPS). 3D FIX is coloured by
+ * the horizontal dilution with the Pi EFIS's limits (hsi.mjs _dopColor; its
+ * cyan is white here, where cyan means chosen with the knob).
  *****************************************************************************/
-// The words and their colour, NULL when there is no fix
+// The words and their colour
 const char *gpsFixText(uint32_t &colour) {
 	colour = WARNING_COLOUR;
 	if (!gpsStatusFresh() || gpsFix3d < 2) {
-		return NULL;
+		return "NO FIX";
 	}
 	if (gpsFix3d == 2) {
 		colour = CAUTION_COLOUR;
-		return "2D";
+		return "2D FIX";
 	}
 	colour = gpsHdop < 1.5 ? STANDARD_RATE_COLOUR : gpsHdop < 3 ? LINE_COLOUR : gpsHdop < 5 ? CAUTION_COLOUR : WARNING_COLOUR;
-	return "3D";
+	return "3D FIX";
 }
 
-void drawGpsBox() {
-	const int x = GPS_FIX_BOX_LEFT, y = SMALL_BOX_TOP, w = SMALL_BOX_WIDTH, h = SMALL_BOX_HEIGHT;
+void drawGpsFix() {
 	uint32_t colour;
 	const char *text = gpsFixText(colour);
-	bool fix = text != NULL;
-	if (!fix) {
-		text = "GPS";
-	}
-	// No box: a dark edge, to read on the sky and the ground
+	// A dark edge, to read on the sky and the ground
 	for (int dy = -1; dy <= 1; dy++) {
 		for (int dx = -1; dx <= 1; dx++) {
 			if (dx != 0 || dy != 0) {
-				textMidAt(&FreeSans7pt7b, x + w / 2 + dx, y + h / 2 + dy, text, rgb565(OUTLINE_COLOUR));
+				textMidAt(&FreeSans7pt7b, GPS_FIX_CENTRE_X + dx, GPS_FIX_CENTRE_Y + dy, text, rgb565(OUTLINE_COLOUR));
 			}
 		}
 	}
-	textMidAt(&FreeSans7pt7b, x + w / 2, y + h / 2, text, rgb565(colour));
-	if (!fix) {
-		for (int i = 0; i <= 1; i++) {
-			canvas->drawLine(x + 3 + i, y + h - 3, x + w - 5 + i, y + 2, rgb565(colour));
-		}
-	}
+	textMidAt(&FreeSans7pt7b, GPS_FIX_CENTRE_X, GPS_FIX_CENTRE_Y, text, rgb565(colour));
 }
 
 /*****************************************************************************
@@ -3244,9 +3233,8 @@ void drawBrightness() {
 	uint16_t cyan = rgb565(SETTING_COLOUR), white = rgb565(LINE_COLOUR);
 	bool selected = knobItem == ITEM_BRIGHTNESS;
 	if (!selected || !knobEditing) {
-		const int x = SUN_BOX_LEFT, y = SMALL_BOX_TOP, w = SMALL_BOX_WIDTH, h = SMALL_BOX_HEIGHT;
-		drawChoiceBox(x - 1, y - 1, w + 2, h + 2, selected, false);
-		drawSun(x + w / 2, y + h / 2, white);
+		drawChoiceBox(SUN_CENTRE_X - SUN_BOX_HALF, SUN_CENTRE_Y - SUN_BOX_HALF, 2 * SUN_BOX_HALF + 1, 2 * SUN_BOX_HALF + 1, selected, false);
+		drawSun(SUN_CENTRE_X, SUN_CENTRE_Y, white);
 		return;
 	}
 	// The dial: open at the bottom, from off at the lower left round to full

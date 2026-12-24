@@ -151,16 +151,16 @@ void drawInformation() {
 	y += 8;
 	canvas->drawFastHLine(left, y - 21, right - left, rgb565(TURN_RULE_COLOUR));
 	uint32_t colour;
-	const char *fix = gpsFixText(colour);
-	bool heard = gpsStatusFresh();
-	line("FIX", fix ? fix : "NONE", heard && gpsFixQuality == 2 ? "WAAS" : NULL, heard && gpsFixQuality == 2 ? green : rgb565(colour));
+	gpsFixText(colour);
+	bool heard = gpsStatusFresh(), fixed = heard && gpsFix3d >= 2;
+	line("FIX", !fixed ? "NONE" : gpsFix3d == 2 ? "2D" : "3D", heard && gpsFixQuality == 2 ? "WAAS" : NULL, heard && gpsFixQuality == 2 ? green : rgb565(colour));
 	auto number = [&](const char *name, const char *format, float value, bool known) {
 		snprintf(text, sizeof(text), format, value);
 		line(name, known ? text : "---", NULL, white);
 	};
 	number("SATELLITES", "%.0f", gpsSatellites, heard);
-	number("HDOP", "%.1f", gpsHdop, heard && fix);
-	number("VDOP", "%.1f", gpsVdop, heard && fix);
+	number("HDOP", "%.1f", gpsHdop, fixed);
+	number("VDOP", "%.1f", gpsVdop, fixed);
 	snprintf(text, sizeof(text), "%d %s", abs(gpsDeclination), gpsDeclination < 0 ? "W" : "E");
 	line("VARIATION", heard && gpsDeclination != GPS_NO_DECLINATION ? text : "---", NULL, white);
 	textMidAt(&FreeSans7pt7b, CENTRE_X, 420, "PUSH: BACK TO SETTINGS", grey);
