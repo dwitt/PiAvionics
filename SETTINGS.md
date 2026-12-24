@@ -19,7 +19,8 @@ Started 2026-12-20. A working list for settings that can be changed from the rou
 | Pitch offset | not shared | each display its own | each device |
 | Brightness, page, Menu settings | not shared | each screen | each device |
 | Engine speed: pulses per rev, RPM limits, gauge (0x468-0x473) | sections 5 and 7, built 2026-12-24 | Pi or round display | Pi file, round display flash. The Feather backup display keeps its built-in values |
-| The other engine limits, sender constants | not shared: written in the code of each device | code changes | code (kept in step by hand) |
+| Oil: limits, cold oil cautions, senders, gauges (0x468-0x473) | sections 5 and 7, built 2026-12-24 | Pi or round display | as the engine speed |
+| The other engine limits | not shared: written in the code of each device | code changes | code (kept in step by hand) |
 
 - [ ] Check this table is right and complete.
 
@@ -135,7 +136,7 @@ Each setup group is a small block of bytes with its own number. Shared, ground o
 | No. | Group | Table rows |
 |---|---|---|
 | 1 | Engine speed | 1 to 8 |
-| 2 | Oil | 9 to 17 (custom sender tables may become their own group) |
+| 2 | Oil pressure | 9 to 12, 17 |
 | 3 | Cylinders | 18 to 24 |
 | 4 | Electrical and MAP | 25 to 32 |
 | 5 | Engine timing rules | 34, 35 |
@@ -145,6 +146,9 @@ Each setup group is a small block of bytes with its own number. Shared, ground o
 | 9 | Fuel | 41 |
 | 10 | Clock: UTC offset, daylight saving | 37, **any time** (only changes the clock shown) |
 | 11 | Setup password | 49 |
+| 12 | Oil temperature, with the cold oil cautions | 13 to 17 |
+| 13 | Points of a custom oil pressure sender | 12 |
+| 14 | Points of a custom oil temperature sender | 16 |
 
 Temperatures in 0.5 C steps, pressures in 0.01 bar (or 0.1 psi) steps, as agreed.
 
@@ -233,5 +237,6 @@ Done 2026-12-24: the speeds are groups 6 and 7. The Pi keeps sending 0x460/0x461
 - [x] Airspeed limits and V-speeds changed on the round display (1.0.140) or the Pi (server 1.7.20, page 0.8.63), 2026-12-24.
 - [x] The round display's own settings that only the Pi had: V-speed tags, standard rate marks, slip cue, orientation (round display 1.0.141, Settings, SCREEN, 2026-12-24).
 - [x] Menu on the round display; first engine group end to end (pulses per rev and limits), Pi engine page using it (round display 1.0.144, server 1.7.21, page 0.8.64, 2026-12-24). The byte layout is in Protocol/can_messages.yaml, 0x46E.
-- [ ] The Feather backup display follows the engine speed group (its RPM limits are still in its code).
+- [x] Oil: pressure and temperature limits, the two cold oil cautions, the senders with custom points, the gauges (round display 1.0.145, server 1.7.22, page 0.8.65, 2026-12-24). In F and psi until the units group is built.
+- [ ] The Feather backup display follows the engine speed and oil groups (their limits are still in its code, and it has no cold oil caution).
 - [ ] The rest, one group at a time.

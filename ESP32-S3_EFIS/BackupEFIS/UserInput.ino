@@ -215,7 +215,7 @@ void showScreen(DisplayMode screen) {
 	displayMode = screen;
 	if (screen == MODE_LIMITS || screen == MODE_VSPEEDS) enterSpeedsPage();
 	if (screen == MODE_SCREEN) enterScreenPage();
-	if (screen == MODE_ENGINE_SPEED || screen == MODE_ENGINE_SENSORS) enterEnginePage();
+	if (onSettingPage()) enterEnginePage();
 	if (screen == MODE_EFIS || screen == MODE_ENGINE) {
 		lastFlightScreen = screen;
 		preferences.putUChar("displayMode", (uint8_t)screen);
@@ -228,7 +228,8 @@ void showScreen(DisplayMode screen) {
 	engineAlertArrived();
 #ifdef DEBUG
 	const char *const names[] = { "EFIS", "engine", "compass", "settings", "information", "airspeed limits", "V-speeds", "screen settings",
-		"engine settings", "engine speed", "engine sensors" };
+		"engine settings", "engine speed", "engine sensors", "oil pressure", "oil pressure sender", "oil pressure points",
+		"oil temperature", "cold oil", "oil temperature sender", "oil temperature points" };
 	Serial.printf("%.1f s: screen %s\n", millis() / 1000.0, names[screen]);
 #endif
 }
@@ -381,8 +382,8 @@ void readKnob() {
 		engineMenuKnob(event, pressed ? 0 : clicks);	// (EngineSettings.ino)
 		return;
 	}
-	if (displayMode == MODE_ENGINE_SPEED || displayMode == MODE_ENGINE_SENSORS) {
-		engineSpeedKnob(event, pressed ? 0 : clicks);
+	if (onSettingPage()) {
+		enginePageKnob(event, pressed ? 0 : clicks);
 		return;
 	}
 	KnobItem item = KNOB_RING[ringIndex];

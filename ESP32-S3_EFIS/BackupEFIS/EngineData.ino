@@ -67,7 +67,7 @@ const uint16_t ID_RDAC_RPM_MAP = 0x208;		// rpm, MAP (raw), current (raw); every
 //----------------------------------------------------------------------------
 // Limits, in bar and degrees C as in Protocol/engine_conversions.yaml
 // (thresholds), the same as the Backup_Display. NAN is a limit that is off.
-// The RPM limits are settings (engineSpeed, EngineSettings.ino).
+// The RPM and oil limits are settings (EngineSettings.ino).
 //----------------------------------------------------------------------------
 #define ENGINE_INHIBIT_MS		10000	// no caution or alarm for 10 s after power-up (the Blaze rule)
 #define SENDER_FAILED_MS		1000	// a sender failed this long has failed (longer than the RDAC's 500 ms between
@@ -75,8 +75,6 @@ const uint16_t ID_RDAC_RPM_MAP = 0x208;		// rpm, MAP (raw), current (raw); every
 #define SENDER_GOOD_MS			10000	// and good this long is working again (so a loose one is not a new failure
 										// every time it comes and goes)
 #define ENGINE_FLASH_MS			250		// an alarm not yet acknowledged blanks its digits this long, then shows them this long
-const float OILP_LOW_ALARM_BAR = 0.7, OILP_LOW_CAUTION_BAR = 1.4;
-const float OILT_HIGH_CAUTION_C = 110, OILT_HIGH_ALARM_C = 116;
 const float CHT_HIGH_CAUTION_C = 216, CHT_HIGH_ALARM_C = 232;
 const float EGT_HIGH_ALARM_C = 760;
 const float VOLTS_LOW_ALARM = 11.0, VOLTS_LOW_CAUTION = 12.0, VOLTS_HIGH_CAUTION = 14.8, VOLTS_HIGH_ALARM = 15.5;
@@ -86,6 +84,8 @@ const float RPM_DEAD_BAND = 20;
 const float OILP_DEAD_BAND_BAR = 1 / 14.5038;	// 1 psi
 const float TEMP_DEAD_BAND_C = 2 / 1.8;			// 2 F (oil, CHT and EGT)
 const float VOLTS_DEAD_BAND = 0.1;
+// LO is below the end of the sender's range and HI above it: a limit at the end counts
+const float OFF_SCALE_BEYOND = 0.01;
 
 // The engine is running (for the timers, and for the low oil pressure alarm
 // once the RPM is known): RPM at or above this, or until the RPM is
@@ -253,12 +253,46 @@ float senderOhms(int raw, float pullupOhm) {
 // the Pi EFIS (EFIS/engine_data.py). NAN (a failed sender, the red X) only
 // when open or shorted, or for oil pressure past what the sender can read.
 
-// VDO 5 bar (80 psi) sender: R = a p^2 + b p + c. Past 5.3 bar it is HI; past
-// OILP_FAILED_OHM (its end stop is about 190 to 200 ohm) a bad connection.
+// A custom sender: the reading at a resistance, between its points (usePoints(),
+// EngineSettings.ino). Past the end points it is LO or HI, except a pressure
+// that has come down to 0. A temperature is worked out on 1/T against the
+// logarithm of the resistance, which is nearly a straight line for a
+// thermistor. NAN when the points make no curve.
+float curveReading(const SenderCurve &c, float ohms, bool temperature, int8_t *offScale) {
+	const int last = CURVE_POINTS - 1;
+	if (!c.good) return NAN;
+	if (ohms < c.ohms[0] || ohms > c.ohms[last]) {
+		const int end = ohms < c.ohms[0] ? 0 : last;
+		const bool top = c.value[end] > c.value[last - end];
+		*offScale = top ? 1 : !temperature && c.value[end] == 0 ? 0 : -1;
+		return c.value[end];
+	}
+	int i = 1;
+	while (i < last && ohms > c.ohms[i]) i++;
+	if (temperature) {
+		const float t0 = 1 / (c.value[i - 1] + 273.15f), t1 = 1 / (c.value[i] + 273.15f);
+		return 1 / (t0 + (t1 - t0) * logf(ohms / c.ohms[i - 1]) / logf(c.ohms[i] / c.ohms[i - 1])) - 273.15f;
+	}
+	return c.value[i - 1] + (c.value[i] - c.value[i - 1]) * (ohms - c.ohms[i - 1]) / (c.ohms[i] - c.ohms[i - 1]);
+}
+
+// The VDO pressure senders, 2, 5 and 10 bar: R = a p^2 + b p + c (VDO's curve
+// tables I, III and IV). A little past the range still reads, beyond it is HI;
+// past OILP_FAILED_OHM (the end stop is about 190 to 200 ohm) it is a bad
+// connection.
+struct PressureCurve { float a, b, c, top; };
+const PressureCurve OILP_CURVES[] = {
+	{ -3.1515, 93.686, 9.6307, 2.12 },
+	{ -0.3682, 36.465, 10.648, 5.3 },
+	{ -0.4108, 21.475, 10.241, 10.6 },
+};
 float oilPressureBar(float ohms, int8_t *offScale) {
 	*offScale = 0;
-	if (ohms < 0 || ohms > OILP_FAILED_OHM) return NAN;
-	const float a = -0.3682, b = 36.465, c = 10.648, top = 5.3;
+	if (ohms < 0) return NAN;
+	if (oilPressure.sender == OILP_CUSTOM) return curveReading(oilPCurve, ohms, false, offScale);
+	if (ohms > OILP_FAILED_OHM) return NAN;
+	const PressureCurve &k = OILP_CURVES[oilPressure.sender];
+	const float a = k.a, b = k.b, c = k.c, top = k.top;
 	if (ohms <= c) return 0;
 	const float disc = b * b - 4 * a * (c - ohms);
 	const float p = disc < 0 ? top + 1 : (-b + sqrtf(disc)) / (2 * a);
@@ -269,20 +303,28 @@ float oilPressureBar(float ohms, int8_t *offScale) {
 	return p;
 }
 
-// VDO 150 C (300 F) sender: Steinhart-Hart through 322.8 ohm at 50 C, 36.5
-// at 120 and 18.6 at 150. Below 40 C it is LO (cold oil), above 160 C HI.
+// The VDO temperature senders, 120 C and 150 C: Steinhart-Hart through 50, 100
+// and 150 C of VDO's curve table 1, and 50, 120 and 150 C of table 2 (within
+// 0.7 C of the tables). Below 40 C it is LO (cold oil), above the top HI.
+struct TemperatureCurve { double a, b, c; float top; };
+const TemperatureCurve OILT_CURVES[] = {
+	{ 0.0017617524936273242, 0.000250962943419539, 4.4231683808556836e-08, 150 },
+	{ 0.0015525513345798962, 0.00028091203795547765, -4.1934592032947954e-07, 160 },
+};
 float oilTempC(float ohms, int8_t *offScale) {
 	*offScale = 0;
 	if (ohms < 0) return NAN;
+	if (oilTemperature.sender == OILT_CUSTOM) return curveReading(oilTCurve, ohms, true, offScale);
+	const TemperatureCurve &k = OILT_CURVES[oilTemperature.sender];
 	const double ln = log((double)ohms);
-	const double t = 1.0 / (0.0015525513345798962 + 0.00028091203795547765 * ln - 4.1934592032947954e-07 * ln * ln * ln) - 273.15;
+	const double t = 1.0 / (k.a + k.b * ln + k.c * ln * ln * ln) - 273.15;
 	if (t < 40) {
 		*offScale = -1;
 		return 40;
 	}
-	if (t > 160) {
+	if (t > k.top) {
 		*offScale = 1;
-		return 160;
+		return k.top;
 	}
 	return (float)t;
 }
@@ -406,13 +448,25 @@ void simulateEngine() {
 	rdacRpmRaw[1] = e.rpm * 24 < 50000 ? lroundf(e.rpm * 24) : 50000 + lroundf((e.rpm * 24 - 50000) / 10);
 	e.rpm = shownRpm();
 	e.hasRpm = !isnan(e.rpm);
-	e.oilP = oilPsi / 14.5038;
-	e.oilT = (oilTF - 32) / 1.8;
-	if (engineScenario == SIM_COLD_START) {
-		// through the sender conversions: about 0 C (4400 ohm, LO) and past 5.3 bar (210 ohm, HI)
-		e.oilT = oilTempC(4400, &e.oilTOffScale);
-		e.oilP = oilPressureBar(210, &e.oilPOffScale);
+	// through the sender conversions: the resistance of the VDO 5 bar and 150 C senders. A cold start: about 0 C (LO) and past 5.3 bar (HI)
+	const float bar = oilPsi / 14.5038;
+	const float oilPOhms = engineScenario == SIM_COLD_START ? 210 : -0.3682 * bar * bar + 36.465 * bar + 10.648;
+	float oilTOhms = 4400, step = 2200;
+	if (engineScenario != SIM_COLD_START) {
+		for (oilTOhms = 2200; step > 0.01; step /= 2) {		// (halving: the resistance falls as it warms)
+			const double ln = log((double)oilTOhms);
+			const double f = (1.0 / (0.0015525513345798962 + 0.00028091203795547765 * ln - 4.1934592032947954e-07 * ln * ln * ln) - 273.15) * 1.8 + 32;
+			oilTOhms += f > oilTF ? step / 2 : -step / 2;
+		}
 	}
+	rdacOilPRaw = lroundf(RDAC_ADC_FULL_SCALE * oilPOhms / (oilPOhms + OILP_PULLUP_OHM));
+	rdacOilTRaw = lroundf(RDAC_ADC_FULL_SCALE * oilTOhms / (oilTOhms + OILT_PULLUP_OHM));
+	e.oilP = oilPressureBar(senderOhms(rdacOilPRaw, OILP_PULLUP_OHM), &e.oilPOffScale);
+	e.oilT = oilTempC(senderOhms(rdacOilTRaw, OILT_PULLUP_OHM), &e.oilTOffScale);
+	e.hasOilP = !isnan(e.oilP);
+	e.failOilP = !e.hasOilP;
+	e.hasOilT = !isnan(e.oilT);
+	e.failOilT = !e.hasOilT;
 	for (int i = 0; i < 4; i++) {
 		float f = egtF[i] + egtAdd[i] + 15 * sinf(2 * PI * s / (30 + 7 * i));
 		if (lean.active) {
@@ -525,6 +579,22 @@ int alarmLevel(bool has, float value, float lowAlarm, float lowCaution, float hi
 	return max(level(0), min(before, level(deadBand)));
 }
 
+// The oil temperature that is too cold now: for take-off with the RPM up, and
+// for running once the engine has run a while. NAN when neither counts. The
+// RPM has the dead band too, so it does not come and go at the limit. While the
+// RDAC is lost the time goes on.
+float coldOilLimit(uint32_t now) {
+	static uint32_t runningSince = 0;		// 0: not running
+	static bool rpmUp = false;
+	if (engine.rdac) {
+		if (!engine.running) runningSince = 0;
+		else if (runningSince == 0) runningSince = stampFor(true);
+	}
+	rpmUp = engine.hasRpm && engine.rpm > oilTemperature.takeoffRpm - (rpmUp ? RPM_DEAD_BAND : 0);
+	bool longEnough = runningSince != 0 && now - runningSince >= oilTemperature.runningMinutes * 60000UL && now >= runningSince;
+	return fmaxf(rpmUp ? oilTemperature.takeoffBelow : NAN, longEnough ? oilTemperature.runningBelow : NAN);	// (of a number and NAN: the number)
+}
+
 void updateEngineAlarms(uint32_t now) {
 	int before[ALARM_CHANNELS];
 	memcpy(before, alarmNow, sizeof(before));
@@ -535,9 +605,10 @@ void updateEngineAlarms(uint32_t now) {
 	alarmNow[ALARM_RPM] = alarmLevel(engine.hasRpm, engine.rpm, engine.running ? engineSpeed.lowAlarm : NAN,
 		engine.running ? engineSpeed.lowCaution : NAN, engineSpeed.highCaution, engineSpeed.highAlarm,
 		RPM_DEAD_BAND, before[ALARM_RPM], now);
-	alarmNow[ALARM_OILP] = alarmLevel(engine.hasOilP && oilPCounts, engine.oilP, OILP_LOW_ALARM_BAR, OILP_LOW_CAUTION_BAR, NAN, NAN,
+	const OilPressure &p = oilPressure;
+	alarmNow[ALARM_OILP] = alarmLevel(engine.hasOilP, engine.oilP + engine.oilPOffScale * OFF_SCALE_BEYOND, oilPCounts ? p.lowAlarm : NAN, oilPCounts ? p.lowCaution : NAN, p.highCaution, p.highAlarm,
 		OILP_DEAD_BAND_BAR, before[ALARM_OILP], now);
-	alarmNow[ALARM_OILT] = alarmLevel(engine.hasOilT, engine.oilT, NAN, NAN, OILT_HIGH_CAUTION_C, OILT_HIGH_ALARM_C,
+	alarmNow[ALARM_OILT] = alarmLevel(engine.hasOilT, engine.oilT + engine.oilTOffScale * OFF_SCALE_BEYOND, NAN, coldOilLimit(now), oilTemperature.highCaution, oilTemperature.highAlarm,
 		TEMP_DEAD_BAND_C, before[ALARM_OILT], now);
 	alarmNow[ALARM_VOLTS] = alarmLevel(engine.hasVolts, engine.volts, VOLTS_LOW_ALARM, VOLTS_LOW_CAUTION, VOLTS_HIGH_CAUTION, VOLTS_HIGH_ALARM,
 		VOLTS_DEAD_BAND, before[ALARM_VOLTS], now);

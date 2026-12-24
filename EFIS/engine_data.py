@@ -14,8 +14,8 @@ two agree:
     its limit by a dead band, so a value sitting on a limit does not flicker.
   - An oil sender past the end of its range is not failed (David, 2026-12-05: a cold start must not show red X's):
     its value is held at the end of the range and marked "lo" or "hi" (off_scale), and its limits are checked with
-    that value. Cold oil below 104 F is LO (no alarm); oil pressure above about 77 psi is HI (no alarm); oil
-    temperature above 320 F is HI (an alarm).
+    that value. With the VDO 5 bar and 150 C senders oil below 104 F is LO, pressure above about 77 psi HI
+    and a temperature above 320 F HI.
   - A sender that is open or shorted (a broken or chafed wire), an oil pressure sender reading more than it can
     (past its end stop: a bad connection), or a thermocouple outside -50 to 1100 C has no value and is "failed" at
     once (the red X). For the ENGINE annunciation it must stay failed 1 s, and good again 10 s, so a loose one is
@@ -25,7 +25,8 @@ two agree:
 Units are those of the table: bar, degrees C, volts, amps, inHg, rpm. The page converts to psi and F.
 MAP and amps are None until their senders are calibrated (PLAN items 10 and 11). The RPM is
 from RPM 1 (the stator), RPM 2 (the ring gear) or the higher of the two: their pulses a revolution, which is used and
-the RPM limits are settings (aircraft_settings.py "engine_speed", set as EngineData.speed).
+the RPM limits are settings (aircraft_settings.py "engine_speed"), and so are the oil limits, gauges and senders
+(EngineData.use()). Two cautions are for cold oil: with the RPM up for take-off, and once the engine has run a while.
 
 How it is used (aio_server.py):
     engine = EngineData(time.monotonic())
@@ -38,7 +39,7 @@ import struct
 
 import aircraft_settings
 
-VERSION = "1.0.3"
+VERSION = "1.0.4"
 
 # -----------------------------------------------------------------------------
 # The RDAC frames (address 32: ID = 0x200 + type, Protocol/mgl_can_messages.yaml)
@@ -59,12 +60,21 @@ FRAME_TIMEOUT_S = 1.5   # the other frames (every 500 ms)
 ADC_FULL_SCALE = 3908   # an open input reads this
 OILP_PULLUP_OHM = 1000
 OILT_PULLUP_OHM = 1500
-OILP_QUADRATIC = (-0.3682, 36.465, 10.648)     # VDO 5 bar: ohm = a p^2 + b p + c, p in bar
-OILP_RANGE_BAR = (0, 5)
-OILP_RANGE_MARGIN_BAR = 0.3                    # a little past 5 bar still reads; beyond is HI
+# The VDO oil pressure senders: (a, b, c) of ohm = a p^2 + b p + c, p in bar (VDO's curve tables I, III and IV), and the
+# highest that still reads, a little past the range; beyond is HI
+OILP_CURVES = {
+    "vdo_2": ((-3.1515, 93.686, 9.6307), 2.12),
+    "vdo_5": ((-0.3682, 36.465, 10.648), 5.3),
+    "vdo_10": ((-0.4108, 21.475, 10.241), 10.6),
+}
 OILP_FAILED_OHM = 250       # more than the sender can read (its end stop is about 190 to 200 ohm): a bad connection
-OILT_STEINHART_HART = (0.0015525513345798962, 0.00028091203795547765, -4.1934592032947954e-07)  # VDO 150 C
-OILT_RANGE_C = (40, 160)
+# The VDO oil temperature senders: Steinhart-Hart through 50, 100 and 150 C of VDO's curve table 1, and 50, 120 and
+# 150 C of table 2 (within 0.7 C of the tables), and the range
+OILT_CURVES = {
+    "vdo_120": ((0.0017617524936273242, 0.000250962943419539, 4.4231683808556836e-08), (40, 150)),
+    "vdo_150": ((0.0015525513345798962, 0.00028091203795547765, -4.1934592032947954e-07), (40, 160)),
+}
+OFF_SCALE_BEYOND = 0.01     # LO is below the end of the sender's range and HI above it: a limit at the end counts
 SUPPLY_COUNTS_PER_VOLT = 57.3758
 RPM_SCALED_FROM = 50000     # an RPM reading from here up counts in tens: 51000 is 60000 (MGL CAN protocol, RDAC XF message 8)
 MAP_ZERO_RAW = None         # None: the MAP sensor is not calibrated yet
@@ -85,15 +95,15 @@ RUNNING_OILP_BAR = 0.35     # 5 psi: "running" until the RPM is known
 
 # (low alarm, low caution, high caution, high alarm, dead band)
 LIMITS = {
-    # (the RPM limits are settings: aircraft_settings.DEFAULT_ENGINE_SPEED)
-    "oil_p": (0.7, 1.4, None, None, 1 / 14.5038),     # dead band 1 psi
-    "oil_t": (None, None, 110, 116, 2 / 1.8),         # 2 F
+    # (the RPM and oil limits are settings: aircraft_settings.py)
     "volts": (11.0, 12.0, 14.8, 15.5, 0.1),
     "egt":   (None, None, None, 760, 2 / 1.8),        # no EGT caution (decided 2026-10-26)
     "cht":   (None, None, 216, 232, 2 / 1.8),
 }
 
 RPM_DEAD_BAND = 20
+OILP_DEAD_BAND = 1 / 14.5038        # 1 psi
+OILT_DEAD_BAND = 2 / 1.8            # 2 F
 
 NORMAL, CAUTION, ALARM = 0, 1, 2
 
@@ -108,15 +118,43 @@ def sender_ohms(raw, pullup_ohm):
     return pullup_ohm * raw / (ADC_FULL_SCALE - raw)
 
 
-def oil_pressure_bar(ohms):
-    """VDO 5 bar sender: (bar, off_scale). 0 below its zero resistance; past the range (5 bar and a margin) the
-    end of the range and "hi"; (None, None) if open, shorted or past what the sender can read (a failed sender)."""
+def sender_curve(points, unit):
+    """A custom sender's points ("ohms_1", unit + "_1" ...) as [(ohms, reading), ...] in the order of the resistance, or
+    None if they make no curve (the reading does not rise, or fall, all the way)."""
+    curve = sorted((points[f"ohms_{i}"], points[f"{unit}_{i}"]) for i in range(1, aircraft_settings.CURVE_POINTS + 1))
+    steps = [(b[0] - a[0], b[1] - a[1]) for a, b in zip(curve, curve[1:])]
+    if any(ohms == 0 for ohms, _ in steps) or not (all(v > 0 for _, v in steps) or all(v < 0 for _, v in steps)):
+        return None
+    return curve
+
+
+def curve_reading(curve, ohms, temperature):
+    """A custom sender's (reading, off_scale) at a resistance, between its points. Past the end points it is "lo" or
+    "hi", except a pressure that has come down to 0. A temperature is worked out on 1/T against the logarithm of the
+    resistance, which is nearly a straight line for a thermistor."""
+    if ohms is None or curve is None:
+        return None, None
+    if ohms < curve[0][0] or ohms > curve[-1][0]:
+        end, other = (curve[0][1], curve[-1][1]) if ohms < curve[0][0] else (curve[-1][1], curve[0][1])
+        return float(end), "hi" if end > other else None if end == 0 and not temperature else "lo"
+    i = next(i for i in range(1, len(curve)) if ohms <= curve[i][0])
+    (r0, v0), (r1, v1) = curve[i - 1], curve[i]
+    if temperature:
+        t0, t1 = 1 / (v0 + 273.15), 1 / (v1 + 273.15)
+        return 1 / (t0 + (t1 - t0) * math.log(ohms / r0) / math.log(r1 / r0)) - 273.15, None
+    return v0 + (v1 - v0) * (ohms - r0) / (r1 - r0), None
+
+
+def oil_pressure_bar(ohms, sender="vdo_5", points=None):
+    """An oil pressure sender: (bar, off_scale). 0 below its zero resistance; past the range (and a margin) the end of
+    the range and "hi"; (None, None) if open, shorted or past what the sender can read (a failed sender)."""
+    if sender == "custom":
+        return curve_reading(sender_curve(points, "bar"), ohms, False)
     if ohms is None or ohms > OILP_FAILED_OHM:
         return None, None
-    a, b, c = OILP_QUADRATIC
+    (a, b, c), top = OILP_CURVES[sender]
     if ohms <= c:
         return 0.0, None
-    top = OILP_RANGE_BAR[1] + OILP_RANGE_MARGIN_BAR
     disc = b * b - 4 * a * (c - ohms)
     if disc < 0:
         return top, "hi"        # past the top of the quadratic: far past the range
@@ -124,18 +162,20 @@ def oil_pressure_bar(ohms):
     return (top, "hi") if p > top else (p, None)
 
 
-def oil_temp_c(ohms):
-    """VDO 150 C sender (Steinhart-Hart): (degrees C, off_scale). Outside 40 to 160 C the end of the range and
-    "lo" or "hi"; (None, None) if open or shorted (a failed sender)."""
+def oil_temp_c(ohms, sender="vdo_150", points=None):
+    """An oil temperature sender: (degrees C, off_scale). Outside its range the end of the range and "lo" or "hi";
+    (None, None) if open or shorted (a failed sender)."""
+    if sender == "custom":
+        return curve_reading(sender_curve(points, "c"), ohms, True)
     if ohms is None:
         return None, None
-    a, b, c = OILT_STEINHART_HART
+    (a, b, c), (low, high) = OILT_CURVES[sender]
     ln = math.log(ohms)
     t = 1.0 / (a + b * ln + c * ln ** 3) - 273.15
-    if t < OILT_RANGE_C[0]:
-        return float(OILT_RANGE_C[0]), "lo"
-    if t > OILT_RANGE_C[1]:
-        return float(OILT_RANGE_C[1]), "hi"
+    if t < low:
+        return float(low), "lo"
+    if t > high:
+        return float(high), "hi"
     return t, None
 
 
@@ -166,8 +206,9 @@ def rpm_pulses(raw):
 class EngineData:
     def __init__(self, now):
         """now: time.monotonic() at start (the 10 s inhibit runs from here)."""
-        # the RPM sensors and limits in use (the server keeps them the same as the aircraft settings)
-        self.speed = dict(aircraft_settings.DEFAULT_ENGINE_SPEED)
+        self.use(aircraft_settings.defaults())
+        self._running_since = None        # when the engine started, None while it is stopped
+        self._takeoff_rpm = False         # the RPM is above the cold oil's take-off RPM
         self._start = now
         self._frames = {}                 # CAN ID -> (data bytes, time it arrived)
         self._levels = {"rpm": 0, "oil_p": 0, "oil_t": 0, "volts": 0, "egt": [0] * 4, "cht": [0] * 4}
@@ -179,6 +220,15 @@ class EngineData:
         self._running_s = 0.0             # the engine running since start
         self._last_now = None
         self._worse = 0                   # counts the times something got worse (an alert arrived)
+
+    def use(self, settings):
+        """The settings to use (the server keeps them the same as the aircraft settings): the RPM sensors and limits,
+        and the oil limits and senders."""
+        self.speed = settings["engine_speed"]
+        self.oil_p = settings["oil_pressure"]
+        self.oil_t = settings["oil_temperature"]
+        self.oil_p_points = settings["oil_pressure_points"]
+        self.oil_t_points = settings["oil_temperature_points"]
 
     # --- from the bus -------------------------------------------------------
 
@@ -205,7 +255,8 @@ class EngineData:
         """The engine values from the frames, and which senders have no value because they are bad."""
         v = {"rdac": self._fresh(ID_RPM_MAP, now, RDAC_LOST_S),
              "rpm": None, "rpm_pulses": [None, None], "map": None, "oil_p": None, "oil_t": None, "volts": None, "amps": None,
-             "egt": [None] * 4, "cht": [None] * 4, "off_scale": {"oil_p": None, "oil_t": None}}
+             "egt": [None] * 4, "cht": [None] * 4, "off_scale": {"oil_p": None, "oil_t": None},
+             "oil_ohms": {"oil_p": None, "oil_t": None}}
         bad = {"oil_p": False, "oil_t": False, "egt": [False] * 4, "cht": [False] * 4}
         if not v["rdac"]:
             return v, bad
@@ -222,10 +273,11 @@ class EngineData:
             v[group][i % 4] = c
             bad[group][i % 4] = c is None
         if self._fresh(ID_ANALOG, now, FRAME_TIMEOUT_S):
-            v["oil_t"], v["off_scale"]["oil_t"] = oil_temp_c(
-                sender_ohms(self._int16(ID_ANALOG, 0, False), OILT_PULLUP_OHM))
-            v["oil_p"], v["off_scale"]["oil_p"] = oil_pressure_bar(
-                sender_ohms(self._int16(ID_ANALOG, 2, False), OILP_PULLUP_OHM))
+            ohms = v["oil_ohms"]
+            ohms["oil_t"] = sender_ohms(self._int16(ID_ANALOG, 0, False), OILT_PULLUP_OHM)
+            ohms["oil_p"] = sender_ohms(self._int16(ID_ANALOG, 2, False), OILP_PULLUP_OHM)
+            v["oil_t"], v["off_scale"]["oil_t"] = oil_temp_c(ohms["oil_t"], self.oil_t["sender"], self.oil_t_points)
+            v["oil_p"], v["off_scale"]["oil_p"] = oil_pressure_bar(ohms["oil_p"], self.oil_p["sender"], self.oil_p_points)
         bad["oil_t"] = v["oil_t"] is None
         bad["oil_p"] = v["oil_p"] is None
         if supply:
@@ -279,6 +331,25 @@ class EngineData:
                 newly = newly or n
         return newly
 
+    # --- cold oil -----------------------------------------------------------
+
+    def _cold_oil_limit(self, v, running, now):
+        """The oil temperature that is too cold now: for take-off with the RPM up, and for running once the engine has
+        run a while. None when neither counts. The RPM has the dead band too, so it does not come and go at the limit.
+        While the RDAC is lost the time goes on."""
+        s = self.oil_t
+        if v["rdac"]:
+            if not running:
+                self._running_since = None
+            elif self._running_since is None:
+                self._running_since = now
+        self._takeoff_rpm = v["rpm"] is not None and \
+            v["rpm"] > s["takeoff_rpm"] - (RPM_DEAD_BAND if self._takeoff_rpm else 0)
+        limits = [s["takeoff_below"]] if self._takeoff_rpm else []
+        if self._running_since is not None and now - self._running_since >= s["running_minutes"] * 60:
+            limits.append(s["running_below"])
+        return max((limit for limit in limits if limit is not None), default=None)
+
     # --- every 0.1 s --------------------------------------------------------
 
     def evaluate(self, now):
@@ -295,6 +366,13 @@ class EngineData:
         if running:
             self._running_s += dt
 
+        cold = self._cold_oil_limit(v, running, now)
+
+        def oil(name):
+            """The value for the limits: LO is below the end of the range, HI above it."""
+            beyond = {"lo": -OFF_SCALE_BEYOND, "hi": OFF_SCALE_BEYOND}.get(v["off_scale"][name], 0)
+            return None if v[name] is None else v[name] + beyond
+
         before = {k: (list(x) if isinstance(x, list) else x) for k, x in self._levels.items()}
         if inhibit or not v["rdac"]:
             levels = {"rpm": 0, "oil_p": 0, "oil_t": 0, "volts": 0, "egt": [0] * 4, "cht": [0] * 4}
@@ -303,10 +381,14 @@ class EngineData:
             s = self.speed          # the low RPM limits too: a stopped engine is not an alarm
             rpm_limits = (s["low_alarm"] if running else None, s["low_caution"] if running else None,
                           s["high_caution"], s["high_alarm"], RPM_DEAD_BAND)
+            p = self.oil_p
+            oil_p_limits = (p["low_alarm"] if oil_p_counts else None, p["low_caution"] if oil_p_counts else None,
+                            p["high_caution"], p["high_alarm"], OILP_DEAD_BAND)
             levels = {
                 "rpm": alarm_level(v["rpm"], rpm_limits, before["rpm"]),
-                "oil_p": alarm_level(v["oil_p"] if oil_p_counts else None, LIMITS["oil_p"], before["oil_p"]),
-                "oil_t": alarm_level(v["oil_t"], LIMITS["oil_t"], before["oil_t"]),
+                "oil_p": alarm_level(oil("oil_p"), oil_p_limits, before["oil_p"]),
+                "oil_t": alarm_level(oil("oil_t"), (None, cold, self.oil_t["high_caution"], self.oil_t["high_alarm"],
+                                                    OILT_DEAD_BAND), before["oil_t"]),
                 "volts": alarm_level(v["volts"], LIMITS["volts"], before["volts"]),
                 "egt": [alarm_level(v["egt"][i], LIMITS["egt"], before["egt"][i]) for i in range(4)],
                 "cht": [alarm_level(v["cht"][i], LIMITS["cht"], before["cht"][i]) for i in range(4)],
@@ -338,6 +420,7 @@ class EngineData:
             "oil_p_bar": v["oil_p"],
             "oil_t_c": v["oil_t"],
             "off_scale": v["off_scale"],        # oil_p, oil_t: None, "lo" or "hi" (the value is the end of the range)
+            "oil_ohms": v["oil_ohms"],          # the oil senders' resistance, for the pages of their settings
             "volts": v["volts"],
             "amps": v["amps"],
             "egt_c": v["egt"],

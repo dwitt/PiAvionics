@@ -40,7 +40,8 @@ class TestAircraftSettings(unittest.TestCase):
         self.assertEqual(settings["airspeed"]["vne"], 170)
         self.assertEqual(settings["vspeeds"], ac.DEFAULT_VSPEEDS)    # a file saved before the V-speeds
         self.assertIn("vspeeds defaults (not in", note)
-        self.write({"airspeed": GOOD, "vspeeds": dict(VS, vy=75), "engine_speed": ac.DEFAULT_ENGINE_SPEED, "attitude": ATT})
+        self.write({"airspeed": GOOD, "vspeeds": dict(VS, vy=75), "attitude": ATT,
+                    **{group: ac.GROUPS[group][0] for group in ac.GROUPS if group.startswith(("engine", "oil"))}})
         settings, note = ac.load(self.path)
         self.assertEqual(settings["vspeeds"]["vy"], 75)
         self.assertEqual(note, "from aircraft_settings.json")
@@ -208,6 +209,33 @@ class TestAircraftSettings(unittest.TestCase):
                     {"gauge_bottom": 3450}, {"gauge_top": float("nan")}, {"high_alarm": "4000"}):
             self.assertIsNotNone(check(dict(d, **bad)), bad)
         self.assertIsNotNone(check({n: v for n, v in d.items() if n != "low_alarm"}))      # a missing one is not off
+
+    def test_oil_checks(self):
+        cases = {
+            "oil_pressure": (
+                [{"low_alarm": None, "low_caution": None}, {"high_caution": 4.14, "high_alarm": 4.83}, {"low_alarm": 0.07},
+                 {"high_alarm": 10.34}, {"gauge_bottom": 4.15}, {"sender": "custom"}],
+                [{"low_caution": 0.69}, {"high_caution": 1}, {"high_alarm": 10.35}, {"low_alarm": 0}, {"low_alarm": 0.695},
+                 {"gauge_bottom": None}, {"gauge_bottom": 4.16}, {"gauge_top": 11}, {"sender": "vdo"}, {"sender": None}, {"low_alarm": "1"}]),
+            "oil_temperature": (
+                [{"high_caution": None}, {"high_caution": None, "high_alarm": None, "takeoff_below": 150}, {"takeoff_below": None},
+                 {"running_below": 109.5}, {"gauge_bottom": 99}, {"takeoff_rpm": 6000}, {"running_minutes": 60}],
+                [{"high_caution": 115.5}, {"takeoff_below": 110}, {"running_below": 116, "high_caution": None}, {"running_below": 71.2},
+                 {"gauge_bottom": 99.5}, {"takeoff_rpm": 450}, {"takeoff_rpm": 2510}, {"takeoff_rpm": None}, {"running_minutes": 0},
+                 {"running_minutes": 1.5}, {"sender": "vdo_5"}, {"gauge_top": float("nan")}, {"high_alarm": True}]),
+            "oil_pressure_points": ([{"ohms_1": 0.1}, {"ohms_5": 5000}, {"bar_3": 0}],
+                                    [{"ohms_1": 0}, {"ohms_1": 5000.1}, {"ohms_1": 10.65}, {"bar_1": -0.01}, {"bar_1": None}]),
+            "oil_temperature_points": ([{"c_1": -18}], [{"c_1": -18.5}, {"c_1": 20.2}, {"ohms_2": None}]),
+        }
+        for group, (good, bad) in cases.items():
+            built_in, check = ac.GROUPS[group]
+            self.assertIsNone(check(built_in))
+            for change in good:
+                self.assertIsNone(check(dict(built_in, **change)), (group, change))
+            for change in bad:
+                self.assertIsNotNone(check(dict(built_in, **change)), (group, change))
+            self.assertIsNotNone(check({n: v for n, v in list(built_in.items())[1:]}), group)
+            self.assertIsNotNone(check(None), group)
 
     def test_attitude_not_changed_through_the_speed_pages(self):
         settings = ac.AircraftSettings(self.path, log=self.lines.append)

@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { engineView } from '../../support/engineView.mjs';
 
-export const VERSION = '1.0.1';
+export const VERSION = '1.0.2';
 
 // The server's facts (engine_data.py) for a healthy engine, in the server's units (bar, degrees C)
 function facts() {

@@ -1,8 +1,9 @@
 'use strict';
 
 import { rpmScale } from './engineSpeedPages.mjs';
+import { oilPScale, oilTScale } from './engineOilPages.mjs';
 
-export const VERSION = '1.0.2';
+export const VERSION = '1.0.3';
 
 // The server's units to the ones shown
 const PSI_PER_BAR = 14.5038;
@@ -16,16 +17,18 @@ const PSI_PER_BAR = 14.5038;
  * alarms, failed senders, cautions.
  * @param {object} facts "engine" from the server (null or undefined: none yet)
  * @param {number} oat
- * @param {object} speed the engine speed settings (aircraft.engine_speed), for the RPM gauge; none: its built-in scale
+ * @param {object} settings the aircraft settings (engine_speed, oil_pressure, oil_temperature), for the gauges; one that
+ *                 is missing: the gauge's built-in scale
  ****************************************************************************/
-export function engineView(facts, oat, speed) {
-    const scale = speed ? rpmScale(speed) : null;
+export function engineView(facts, oat, settings) {
+    const { engine_speed: speed, oil_pressure: oilP, oil_temperature: oilT } = settings || {};
+    const scales = { rpmScale: speed ? rpmScale(speed) : null, oilPScale: oilP ? oilPScale(oilP) : null, oilTScale: oilT ? oilTScale(oilT) : null };
     const f = (c) => c == null ? null : Math.round(c * 1.8 + 32);
     const none = [null, null, null, null];
     const no = [false, false, false, false];
     if (!facts || !facts.rdac) {
         return {
-            rdac: false, map: null, rpm: null, rpmLevel: 0, rpmScale: scale,
+            rdac: false, map: null, rpm: null, rpmLevel: 0, ...scales,
             egt: none, maxEgt: none, cht: none, maxCht: none, egtLevel: [0, 0, 0, 0], chtLevel: [0, 0, 0, 0],
             egtFailed: no, chtFailed: no,
             oilP: null, oilPLevel: 0, oilPFailed: false, oilT: null, oilTLevel: 0, oilTFailed: false,
@@ -64,7 +67,7 @@ export function engineView(facts, oat, speed) {
     single(levels.volts, 'VOLTS', 1);
     return {
         rdac: true,
-        map: facts.map_inhg, rpm: facts.rpm, rpmLevel: levels.rpm, rpmScale: scale,
+        map: facts.map_inhg, rpm: facts.rpm, rpmLevel: levels.rpm, ...scales,
         egt: facts.egt_c.map(f), maxEgt: facts.max_egt_c.map(f),
         cht: facts.cht_c.map(f), maxCht: facts.max_cht_c.map(f),
         egtLevel: levels.egt, chtLevel: levels.cht, egtFailed: failed.egt, chtFailed: failed.cht,

@@ -102,18 +102,10 @@ static bool engineLongPending = false;	// a long press is held: what it resets f
 static GaugeBand rpmBands[3];
 static GaugeScale rpmScale = { 0, 4400, rpmBands, 0, NAN, 500, 1000, 1000 };
 const GaugeScale MAP_SCALE = { 10, 32, nullptr, 0, NAN };
-const GaugeBand OILP_BANDS[] = {
-	{ 0, OILP_LOW_ALARM_BAR * 14.5038f, GAUGE_RED_COLOUR },
-	{ OILP_LOW_ALARM_BAR * 14.5038f, OILP_LOW_CAUTION_BAR * 14.5038f, GAUGE_YELLOW_COLOUR },
-	{ OILP_LOW_CAUTION_BAR * 14.5038f, 80, SPEED_GREEN_COLOUR },
-};
-const GaugeScale OILP_SCALE = { 0, 80, OILP_BANDS, 3, NAN };
-const GaugeBand OILT_BANDS[] = {
-	{ 160, OILT_HIGH_CAUTION_C * 1.8f + 32, SPEED_GREEN_COLOUR },	// 160 F: the manual's lowest for cruise
-	{ OILT_HIGH_CAUTION_C * 1.8f + 32, OILT_HIGH_ALARM_C * 1.8f + 32, GAUGE_YELLOW_COLOUR },
-	{ OILT_HIGH_ALARM_C * 1.8f + 32, 260, GAUGE_RED_COLOUR },
-};
-const GaugeScale OILT_SCALE = { 100, 260, OILT_BANDS, 3, NAN };
+// The oil gauges: from the settings too (setOilScales())
+static GaugeBand oilPBands[5], oilTBands[3];
+static GaugeScale oilPScale = { 0, 80, oilPBands, 0, NAN };
+static GaugeScale oilTScale = { 100, 260, oilTBands, 0, NAN };
 
 /*****************************************************************************
  * Text helpers (the baseline is the y given, as the library's setCursor)
@@ -201,6 +193,40 @@ void setRpmScale() {
 	if (!isnan(s.lowCaution)) band(either(s.lowAlarm, s.gaugeBottom), s.lowCaution, GAUGE_YELLOW_COLOUR);
 	if (!isnan(s.greenFrom)) band(s.greenFrom, either(s.highCaution, either(s.highAlarm, s.gaugeTop)), SPEED_GREEN_COLOUR);
 	if (!isnan(s.highCaution)) band(s.highCaution, either(s.highAlarm, s.gaugeTop), GAUGE_YELLOW_COLOUR);
+}
+
+// The oil gauges, in whole psi and degrees F. The green of the oil temperature
+// starts at the lowest for running (the manual's 160 F); one with that limit
+// off starts at the gauge's bottom.
+void setOilScales() {
+	auto either = [](float a, float b) { return isnan(a) ? b : a; };
+	auto band = [](GaugeScale &scale, GaugeBand *bands, float low, float high, uint32_t colour) {
+		low = max(low, scale.low);
+		high = min(high, scale.high);
+		if (low < high) bands[scale.bandCount++] = { low, high, colour };		// (never with a limit that is off)
+	};
+	auto psi = [](float bar) { return isnan(bar) ? NAN : roundf(barToPsi(bar)); };
+	auto fahrenheit = [](float c) { return isnan(c) ? NAN : roundf(cToF(c)); };
+
+	const float lowAlarm = psi(oilPressure.lowAlarm), lowCaution = psi(oilPressure.lowCaution);
+	const float highCaution = psi(oilPressure.highCaution), highAlarm = psi(oilPressure.highAlarm);
+	const float bottom = psi(oilPressure.gaugeBottom), top = psi(oilPressure.gaugeTop);
+	oilPScale.low = bottom;
+	oilPScale.high = top;
+	oilPScale.bandCount = 0;
+	if (!isnan(lowAlarm)) band(oilPScale, oilPBands, bottom, lowAlarm, GAUGE_RED_COLOUR);
+	if (!isnan(lowCaution)) band(oilPScale, oilPBands, either(lowAlarm, bottom), lowCaution, GAUGE_YELLOW_COLOUR);
+	band(oilPScale, oilPBands, either(lowCaution, either(lowAlarm, bottom)), either(highCaution, either(highAlarm, top)), SPEED_GREEN_COLOUR);
+	if (!isnan(highCaution)) band(oilPScale, oilPBands, highCaution, either(highAlarm, top), GAUGE_YELLOW_COLOUR);
+	if (!isnan(highAlarm)) band(oilPScale, oilPBands, highAlarm, top, GAUGE_RED_COLOUR);
+
+	const float caution = fahrenheit(oilTemperature.highCaution), alarm = fahrenheit(oilTemperature.highAlarm);
+	oilTScale.low = fahrenheit(oilTemperature.gaugeBottom);
+	oilTScale.high = fahrenheit(oilTemperature.gaugeTop);
+	oilTScale.bandCount = 0;
+	band(oilTScale, oilTBands, either(fahrenheit(oilTemperature.runningBelow), oilTScale.low), either(caution, either(alarm, oilTScale.high)), SPEED_GREEN_COLOUR);
+	if (!isnan(caution)) band(oilTScale, oilTBands, caution, either(alarm, oilTScale.high), GAUGE_YELLOW_COLOUR);
+	if (!isnan(alarm)) band(oilTScale, oilTBands, alarm, oilTScale.high, GAUGE_RED_COLOUR);
 }
 
 /*****************************************************************************
@@ -708,11 +734,11 @@ void drawEngineMain() {
 	// past the end of the sender's range: LO or HI in place of the number
 	if (engine.oilPOffScale) snprintf(text, sizeof(text), "%s", engine.oilPOffScale > 0 ? "HI" : "LO");
 	else snprintf(text, sizeof(text), "%d", (int)lroundf(barToPsi(engine.oilP)));
-	drawStripGauge(286, 446, 248, OILP_SCALE, engine.hasOilP, engine.failOilP, barToPsi(engine.oilP), "OIL P", text, "PSI", false,
+	drawStripGauge(286, 446, 248, oilPScale, engine.hasOilP, engine.failOilP, barToPsi(engine.oilP), "OIL P", text, "PSI", false,
 		alarmNow[ALARM_OILP], alarmFlashedOff(ALARM_OILP, 1));
 	if (engine.oilTOffScale) snprintf(text, sizeof(text), "%s", engine.oilTOffScale > 0 ? "HI" : "LO");
 	else snprintf(text, sizeof(text), "%d", (int)lroundf(cToF(engine.oilT)));
-	drawStripGauge(286, 446, 330, OILT_SCALE, engine.hasOilT, engine.failOilT, cToF(engine.oilT), "OIL T", text, "F", true,
+	drawStripGauge(286, 446, 330, oilTScale, engine.hasOilT, engine.failOilT, cToF(engine.oilT), "OIL T", text, "F", true,
 		alarmNow[ALARM_OILT], alarmFlashedOff(ALARM_OILT, 1));
 	engineRule(ENGINE_RULE_BOTTOM);
 

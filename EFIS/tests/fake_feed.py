@@ -16,7 +16,7 @@ screen orientation facts come from the real display_orientation.py with a preten
                                               (display_settings.py, kept in a temp file; /settings lists them)
 
 tests/page_shots.py drives a headless Chrome through the scenarios and saves a screenshot of each.
-VERSION 1.8.1"""
+VERSION 1.8.2"""
 import argparse
 import asyncio
 import copy
@@ -200,7 +200,7 @@ def engine_frames(values):
     def oil_t_ohms(f):
         if f is None:
             return None
-        k_a, k_b, k_c = engine_data.OILT_STEINHART_HART
+        k_a, k_b, k_c = engine_data.OILT_CURVES["vdo_150"][0]
 
         def celsius(ohms):
             ln = math.log(ohms)
@@ -214,7 +214,7 @@ def engine_frames(values):
                 high = mid
         return mid
 
-    a, b, c = engine_data.OILP_QUADRATIC
+    a, b, c = engine_data.OILP_CURVES["vdo_5"][0]
     p = values["oil_p"] / 14.5038
     tc = [0x7FFF if f is None else round((f - 32) / 1.8) - COLD_JUNCTION_C for f in values["egt"] + values["cht"]]
     return {
@@ -242,7 +242,8 @@ def engine_facts(values):
 # The aircraft's speeds, on the ground: changed here and on the round display while apart, and new ones from there
 _SPEEDS = {"airspeed": {"vso": 35, "vs1": 40, "vfe": 87, "vno": 105, "vne": 171},
            "vspeeds": {"vr": 52, "vx": 70, "vy": 74, "vg": 61}, "attitude": {"pitch_offset": 0.0},
-           "engine_speed": engine_data.aircraft_settings.DEFAULT_ENGINE_SPEED}
+           **{group: engine_data.aircraft_settings.GROUPS[group][0] for group in (
+               "engine_speed", "oil_pressure", "oil_temperature", "oil_pressure_points", "oil_temperature_points")}}
 SCENARIOS["speeds_differ"] = SCENARIOS["speeds_notice"] = lambda facts: None
 SCENARIO_DATA["speeds_differ"] = {"airspeed": 0, "gps_speed": 0, "aircraft": _SPEEDS, "aircraft_sharing": {
     "notice": None, "vspeeds": None,
@@ -260,6 +261,18 @@ for _name in ("engine_set", "engine_changed", "engine_differ", "engine_notice"):
 SCENARIO_DATA["engine_changed"]["aircraft"] = dict(_SPEEDS, engine_speed=_ENGINE)
 SCENARIO_DATA["engine_differ"]["aircraft_sharing"]["engine_speed"] = {"other": "ROUND DISPLAY", "theirs": _ENGINE}
 SCENARIO_DATA["engine_notice"]["aircraft_sharing"]["notice"] = {"id": 2, "group": "engine_speed", "from": "ROUND DISPLAY"}
+
+# The same for the oil settings (with custom senders, so that their points can be opened)
+_OIL_P = dict(_SPEEDS["oil_pressure"], low_caution=2.07, high_caution=4.14, high_alarm=4.83, gauge_top=6.89, sender="custom")
+_OIL_T = dict(_SPEEDS["oil_temperature"], takeoff_below=None, running_below=65.5, gauge_bottom=26.5, sender="custom")
+for _name in ("oil_changed", "oil_differ"):
+    SCENARIOS[_name] = lambda facts: None
+    SCENARIO_DATA[_name] = {"airspeed": 0, "gps_speed": 0, "aircraft": dict(_SPEEDS, oil_pressure=_OIL_P, oil_temperature=_OIL_T),
+                            "aircraft_sharing": {"notice": None}}
+SCENARIO_DATA["oil_differ"]["aircraft_sharing"].update({
+    "oil_pressure": {"other": "ROUND DISPLAY", "theirs": _SPEEDS["oil_pressure"]},
+    "oil_temperature": {"other": "ROUND DISPLAY", "theirs": _SPEEDS["oil_temperature"]},
+    "oil_pressure_points": {"other": "ROUND DISPLAY", "theirs": dict(_SPEEDS["oil_pressure_points"], ohms_3=110.5, bar_3=2.69)}})
 
 ENGINE_FACTS = {name: engine_facts(values) for name, values in ENGINE_SCENARIOS.items()}
 ENGINE_FACTS["cruise"] = engine_facts(ENGINE_CRUISE)

@@ -91,7 +91,7 @@ void drawSettings() {
 			textAt(&FreeSans12pt7b, CENTRE_X + SETTINGS_HALF_WIDTH - 14 - textAdvance(&FreeSans12pt7b, value), y + 8, value, cyan);
 		}
 		if ((i == SETTINGS_LIMITS && speedsDiffer(GROUP_LIMITS)) || (i == SETTINGS_VSPEEDS && speedsDiffer(GROUP_VSPEEDS)) ||
-				(i == SETTINGS_ENGINE && speedsDiffer(GROUP_ENGINE_SPEED))) {
+				(i == SETTINGS_ENGINE && engineSettingsDiffer())) {
 			textAt(&FreeSans12pt7b, CENTRE_X + SETTINGS_HALF_WIDTH - 14 - textAdvance(&FreeSans12pt7b, "DIFFER"), y + 8, "DIFFER", rgb565(CAUTION_COLOUR));
 		}
 	}

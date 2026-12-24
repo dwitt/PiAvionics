@@ -1,4 +1,5 @@
-"""Aircraft settings kept on the Pi: the engine speed settings (RPM limits, gauge and sensors), and the airspeed limits
+"""Aircraft settings kept on the Pi: the engine speed settings (RPM limits, gauge and sensors), the oil settings
+(limits, gauges and senders, in bar and degrees C), and the airspeed limits
 (the speed tape's colours) and the V-speeds (its tags), in
 knots (indicated, taken as calibrated until the airspeed correction table is filled in from flight testing).
 
@@ -13,6 +14,7 @@ from half a set of speeds; a file that cannot be read gives the defaults for eve
      "vspeeds": {"vr": 52, "vx": 70, "vy": 74, "vg": 61},
      "engine_speed": {"pulses_1": 6, "pulses_2": null, "show": "rpm1", "low_alarm": null, "low_caution": null,
                       "green_from": 800, "high_caution": 3800, "high_alarm": 4000, "gauge_bottom": 0, "gauge_top": 4400},
+     "oil_pressure": {...}, "oil_temperature": {...}, "oil_pressure_points": {...}, "oil_temperature_points": {...},
      "attitude": {"pitch_offset": 0.0},
      "sharing": {"airspeed": {"version": 4, "base": 4, "checksum": 12345}, ...}}
 
@@ -29,7 +31,7 @@ import json
 import os
 import threading
 
-VERSION = "1.0.7"
+VERSION = "1.0.8"
 
 SAVE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "aircraft_settings.json")
 
@@ -141,6 +143,144 @@ def check_engine_speed(values):
     return None
 
 
+# The oil settings (Protocol/engine_conversions.yaml); None is off. Pressures are in bar in steps of 0.01 and
+# temperatures in degrees C in steps of 0.5: whole psi and degrees F come back the same from them.
+DEFAULT_OIL_PRESSURE = {
+    "low_alarm": 0.69,      # 10 psi (AeroVee manual: the least, hot at idle)
+    "low_caution": 1.38,    # 20 psi
+    "high_caution": None,
+    "high_alarm": None,
+    "gauge_bottom": 0,
+    "gauge_top": 5.52,      # 80 psi
+    "sender": "vdo_5",      # VDO 5 bar (80 psi), David's
+}
+DEFAULT_OIL_TEMPERATURE = {
+    "high_caution": 110,    # 230 F
+    "high_alarm": 115.5,    # 240 F (AeroVee manual: the most)
+    "takeoff_below": 40,    # 104 F: a caution below this with the RPM above takeoff_rpm
+    "running_below": 71,    # 160 F (the manual's least): a caution below this once the engine has run running_minutes
+    "gauge_bottom": 38,     # 100 F
+    "gauge_top": 126.5,     # 260 F
+    "takeoff_rpm": 2500,
+    "running_minutes": 10,
+    "sender": "vdo_150",    # VDO 150 C (300 F), David's
+}
+OIL_P_SENDERS = ("vdo_2", "vdo_5", "vdo_10", "custom")      # in the order of their numbers on CAN
+OIL_T_SENDERS = ("vdo_120", "vdo_150", "custom")
+BAR_STEP = 0.01
+OIL_P_MIN, OIL_P_MAX = 0.07, 10.34      # 1 and 150 psi
+OIL_P_SPAN = 1.37                       # the gauge covers at least 20 psi
+C_STEP = 0.5
+OIL_T_MIN, OIL_T_MAX = -18, 176.5       # 0 and 350 F
+OIL_T_SPAN = 27.5                       # the gauge covers at least 50 F
+TAKEOFF_RPM_MIN = 500
+RUNNING_MINUTES_MAX = 60
+
+# The points of a custom oil sender: resistances in ohm, and the reading at each (bar, degrees C), in any order.
+# The built-in ones are on the curves of the VDO 5 bar and 150 C senders.
+CURVE_POINTS = 5
+OHMS_STEP = 0.1
+OHMS_MAX = 5000
+DEFAULT_OIL_PRESSURE_POINTS = {
+    "ohms_1": 10.6, "bar_1": 0, "ohms_2": 60.3, "bar_2": 1.38, "ohms_3": 108.5, "bar_3": 2.76,
+    "ohms_4": 155.3, "bar_4": 4.14, "ohms_5": 182.5, "bar_5": 4.96,
+}
+DEFAULT_OIL_TEMPERATURE_POINTS = {
+    "ohms_1": 481.5, "c_1": 40, "ohms_2": 221.2, "c_2": 60, "ohms_3": 112.1, "c_3": 80,
+    "ohms_4": 36.5, "c_4": 120, "ohms_5": 18.6, "c_5": 150,
+}
+
+
+def in_steps(value, step):
+    """How many steps a setting is, or None if it is not a whole number of them."""
+    count = round(value / step)
+    return count if abs(value / step - count) < 1e-6 else None
+
+
+def check_number(values, name, low, high, step, off=False):
+    """Return None if a setting is a number in its range and steps (or off, None, if it can be), otherwise why not."""
+    value = values.get(name)
+    if value is None and off and name in values:
+        return None
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or value != value:
+        return f"{name} is missing or not a number"
+    if not low <= value <= high or in_steps(value, step) is None:
+        return f"{name} {value} is not {low} to {high} in steps of {step}"
+    return None
+
+
+def check_oil_pressure(values):
+    """Return None if the oil pressure settings are usable, otherwise why not (as oilPressureGood() on the round
+    display). The limits that are on are in order, each above the one before."""
+    if not isinstance(values, dict):
+        return "oil_pressure is not a set of settings"
+    limits = ("low_alarm", "low_caution", "high_caution", "high_alarm")
+    problem = None
+    for name in limits:
+        problem = problem or check_number(values, name, OIL_P_MIN, OIL_P_MAX, BAR_STEP, off=True)
+    problem = problem or check_number(values, "gauge_bottom", 0, OIL_P_MAX, BAR_STEP) or \
+        check_number(values, "gauge_top", 0, OIL_P_MAX, BAR_STEP)
+    if problem:
+        return problem
+    if values.get("sender") not in OIL_P_SENDERS:
+        return "sender must be one of " + ", ".join(OIL_P_SENDERS)
+    on = [name for name in limits if values[name] is not None]
+    for before, name in zip(on, on[1:]):
+        if values[name] <= values[before]:
+            return f"{name} must be above {before}"
+    if in_steps(values["gauge_top"], BAR_STEP) - in_steps(values["gauge_bottom"], BAR_STEP) < in_steps(OIL_P_SPAN, BAR_STEP):
+        return "the gauge must cover at least 20 psi"
+    return None
+
+
+def check_oil_temperature(values):
+    """Return None if the oil temperature settings are usable, otherwise why not (as oilTemperatureGood() on the round
+    display). The two cold limits are below the high ones."""
+    if not isinstance(values, dict):
+        return "oil_temperature is not a set of settings"
+    problem = None
+    for name in ("high_caution", "high_alarm", "takeoff_below", "running_below"):
+        problem = problem or check_number(values, name, OIL_T_MIN, OIL_T_MAX, C_STEP, off=True)
+    problem = problem or check_number(values, "gauge_bottom", OIL_T_MIN, OIL_T_MAX, C_STEP) or \
+        check_number(values, "gauge_top", OIL_T_MIN, OIL_T_MAX, C_STEP) or \
+        check_number(values, "takeoff_rpm", TAKEOFF_RPM_MIN, RPM_MAX, RPM_STEP) or \
+        check_number(values, "running_minutes", 1, RUNNING_MINUTES_MAX, 1)
+    if problem:
+        return problem
+    if values.get("sender") not in OIL_T_SENDERS:
+        return "sender must be one of " + ", ".join(OIL_T_SENDERS)
+    high = [name for name in ("high_caution", "high_alarm") if values[name] is not None]
+    if len(high) == 2 and values["high_caution"] >= values["high_alarm"]:
+        return "high_alarm must be above high_caution"
+    for name in ("takeoff_below", "running_below"):
+        if high and values[name] is not None and values[name] >= values[high[0]]:
+            return f"{high[0]} must be above {name}"
+    if values["gauge_top"] - values["gauge_bottom"] < OIL_T_SPAN:
+        return "the gauge must cover at least 50 F"
+    return None
+
+
+def check_points(values, unit, low, high, step):
+    """Return None if every point of a custom sender is in its range, otherwise why not. Points that make no curve are
+    allowed, so that they can be changed one at a time; they give no reading (engine_data.sender_curve())."""
+    if not isinstance(values, dict):
+        return "the points are not a set of settings"
+    for i in range(1, CURVE_POINTS + 1):
+        problem = check_number(values, f"ohms_{i}", OHMS_STEP, OHMS_MAX, OHMS_STEP) or \
+            check_number(values, f"{unit}_{i}", low, high, step)
+        if problem:
+            return problem
+    return None
+
+
+def check_oil_pressure_points(values):
+    return check_points(values, "bar", 0, OIL_P_MAX, BAR_STEP)
+
+
+def check_oil_temperature_points(values):
+    return check_points(values, "c", OIL_T_MIN, OIL_T_MAX, C_STEP)
+
+
 DEFAULT_ATTITUDE = {
     "pitch_offset": 0.0,    # degrees the aircraft symbol is moved up (+) or down (-)
 }
@@ -173,6 +313,10 @@ GROUPS = {
     "airspeed": (DEFAULT_AIRSPEED, check_airspeed),
     "vspeeds": (DEFAULT_VSPEEDS, check_vspeeds),
     "engine_speed": (DEFAULT_ENGINE_SPEED, check_engine_speed),
+    "oil_pressure": (DEFAULT_OIL_PRESSURE, check_oil_pressure),
+    "oil_temperature": (DEFAULT_OIL_TEMPERATURE, check_oil_temperature),
+    "oil_pressure_points": (DEFAULT_OIL_PRESSURE_POINTS, check_oil_pressure_points),
+    "oil_temperature_points": (DEFAULT_OIL_TEMPERATURE_POINTS, check_oil_temperature_points),
     "attitude": (DEFAULT_ATTITUDE, check_attitude),
 }
 
@@ -282,11 +426,10 @@ class AircraftSettings:
         return True
 
     def change(self, group, speeds, speeds_kt=()):
-        """Save a new set of speeds for one group ("airspeed", "vspeeds" or "engine_speed", from the
-        Menu's pages). `speeds_kt` are
+        """Save a new set of speeds for one group (any but the attitude, from the Menu's pages). `speeds_kt` are
         the airspeed and ground speed in knots (None entries ignored): any above AIRBORNE_KT refuses the change.
         Returns (True, None) or (False, reason); the reason is shown on the page."""
-        if group not in ("airspeed", "vspeeds", "engine_speed"):      # the attitude group is set with the knob (set_pitch_offset)
+        if group not in GROUPS or group == "attitude":      # the attitude group is set with the knob (set_pitch_offset)
             return False, f"Unknown settings {group}"
         if any(s is not None and s > AIRBORNE_KT for s in speeds_kt):
             return False, "Not while flying"

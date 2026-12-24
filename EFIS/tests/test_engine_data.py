@@ -1,6 +1,6 @@
 """Tests for engine_data.py (standard library only; the table check needs PyYAML and is skipped without it):
     python3 -m unittest discover -s tests          (from the EFIS directory)"""
-VERSION = "1.0.4"
+VERSION = "1.0.5"
 
 import os
 import struct
@@ -73,7 +73,7 @@ class TestConversions(unittest.TestCase):
         self.assertEqual(ed.oil_pressure_bar(10.0), (0.0, None))
         self.assertAlmostEqual(ed.oil_pressure_bar(184)[0], 5.0, delta=0.1)
         self.assertIsNone(ed.oil_pressure_bar(184)[1])
-        top = ed.OILP_RANGE_BAR[1] + ed.OILP_RANGE_MARGIN_BAR
+        top = 5.3
         self.assertEqual(ed.oil_pressure_bar(210), (top, "hi"))         # two 420 ohm in parallel: past 5 bar, HI
         self.assertEqual(ed.oil_pressure_bar(250), (top, "hi"))
         self.assertEqual(ed.oil_pressure_bar(251), (None, None))        # past the end stop: a bad connection
@@ -92,26 +92,69 @@ class TestConversions(unittest.TestCase):
             self.skipTest("Protocol/engine_conversions.yaml not here (the Pi has no Protocol folder)")
         with open(TABLE) as f:
             t = yaml.safe_load(f)
-        self.assertEqual(t["version"], "1.1.4", "the table changed: check the constants in engine_data.py")
+        self.assertEqual(t["version"], "1.1.5", "the table changed: check the constants in engine_data.py")
         self.assertEqual(t["resistive_input"]["full_scale"], ed.ADC_FULL_SCALE)
         self.assertEqual(t["resistive_input"]["pullup_ohm"]["oil_pressure"], ed.OILP_PULLUP_OHM)
         self.assertEqual(t["resistive_input"]["pullup_ohm"]["oil_temp"], ed.OILT_PULLUP_OHM)
         q = t["oil_pressure"]["quadratic"]
-        self.assertEqual((q["a"], q["b"], q["c"]), ed.OILP_QUADRATIC)
+        self.assertEqual(((q["a"], q["b"], q["c"]), 5.3), ed.OILP_CURVES["vdo_5"])
         k = t["oil_temp"]["steinhart_hart"]
-        self.assertEqual((k["A"], k["B"], k["C"]), ed.OILT_STEINHART_HART)
-        self.assertEqual(tuple(t["oil_temp"]["range_degC"]), ed.OILT_RANGE_C)
+        self.assertEqual(((k["A"], k["B"], k["C"]), tuple(t["oil_temp"]["range_degC"])), ed.OILT_CURVES["vdo_150"])
+        for name, key in (("vdo_2_bar", "vdo_2"), ("vdo_10_bar", "vdo_10")):
+            q = t["oil_pressure"]["other_senders"][name]
+            self.assertEqual(((q["a"], q["b"], q["c"]), q["top_bar"]), ed.OILP_CURVES[key])
+        k = t["oil_temp"]["other_senders"]["vdo_120_c"]
+        self.assertEqual(((k["A"], k["B"], k["C"]), tuple(k["range_degC"])), ed.OILT_CURVES["vdo_120"])
         self.assertEqual(t["thresholds"]["power_up_inhibit_s"], ed.INHIBIT_S)
-        names = {"oil_pressure": "oil_p", "oil_temp": "oil_t", "volts": "volts", "egt": "egt", "cht": "cht"}
+        names = {"volts": "volts", "egt": "egt", "cht": "cht"}
         for name, key in names.items():
             th = t["thresholds"][name]
             self.assertEqual((th["low_alarm"], th["low_caution"], th["high_caution"], th["high_alarm"]),
                              ed.LIMITS[key][:4], name)
+        oil = t["thresholds"]["oil_pressure"], aircraft_settings.DEFAULT_OIL_PRESSURE
+        for name in ("low_alarm", "low_caution", "high_caution", "high_alarm"):
+            self.assertEqual(oil[0][name], oil[1][name], name)
+        oil = t["thresholds"]["oil_temp"], aircraft_settings.DEFAULT_OIL_TEMPERATURE
+        for name in ("high_caution", "high_alarm", "takeoff_below", "takeoff_rpm", "running_below", "running_minutes"):
+            self.assertEqual(oil[0][name], oil[1][name], name)
         rpm = t["thresholds"]["rpm"]
         for name in ("low_alarm", "low_caution", "high_caution", "high_alarm"):
             self.assertEqual(rpm[name], SPEED[name], name)
         self.assertEqual(t["rpm"]["pulses_per_rev"], SPEED["pulses_1"])
         self.assertEqual(t["timeouts"]["rdac_lost"]["seconds"], ed.RDAC_LOST_S)
+
+
+    def test_the_other_vdo_senders(self):
+        # VDO's curve tables I and IV end at 184 ohm; table 1 of the temperature senders
+        self.assertAlmostEqual(ed.oil_pressure_bar(184, "vdo_2")[0], 2.0, delta=0.03)
+        self.assertAlmostEqual(ed.oil_pressure_bar(184, "vdo_10")[0], 10.0, delta=0.12)
+        self.assertEqual(ed.oil_pressure_bar(200, "vdo_2")[1], "hi")
+        self.assertEqual(ed.oil_pressure_bar(9, "vdo_10"), (0.0, None))
+        self.assertEqual(ed.oil_pressure_bar(260, "vdo_2"), (None, None))
+        for t, ohms in ((50, 197.29), (70, 97.05), (90, 51.21), (100, 38.47), (120, 22.44), (150, 10.97)):
+            self.assertAlmostEqual(ed.oil_temp_c(ohms, "vdo_120")[0], t, delta=0.7)
+        self.assertEqual(ed.oil_temp_c(300, "vdo_120"), (40.0, "lo"))
+        self.assertEqual(ed.oil_temp_c(10, "vdo_120"), (150.0, "hi"))
+
+    def test_custom_points(self):
+        p, t = aircraft_settings.DEFAULT_OIL_PRESSURE_POINTS, aircraft_settings.DEFAULT_OIL_TEMPERATURE_POINTS
+        for ohms in range(12, 183, 5):          # the built-in points are on the VDO curves
+            self.assertAlmostEqual(ed.oil_pressure_bar(ohms, "custom", p)[0], ed.oil_pressure_bar(ohms)[0], delta=0.07)
+        for ohms in (19, 25, 50, 80, 150, 300, 480):
+            self.assertAlmostEqual(ed.oil_temp_c(ohms, "custom", t)[0], ed.oil_temp_c(ohms)[0], delta=0.7)
+        self.assertEqual(ed.oil_pressure_bar(5, "custom", p), (0.0, None))
+        self.assertEqual(ed.oil_pressure_bar(190, "custom", p), (4.96, "hi"))
+        self.assertEqual(ed.oil_temp_c(600, "custom", t), (40.0, "lo"))
+        self.assertEqual(ed.oil_temp_c(10, "custom", t), (150.0, "hi"))
+        self.assertEqual(ed.oil_pressure_bar(None, "custom", p), (None, None))
+        # in any order; the other way round (240 ohm empty to 33 ohm full)
+        falling = {"ohms_1": 33, "bar_1": 5, "ohms_2": 240, "bar_2": 0, "ohms_3": 150, "bar_3": 1.5, "ohms_4": 100, "bar_4": 3,
+                   "ohms_5": 60, "bar_5": 4}
+        self.assertAlmostEqual(ed.oil_pressure_bar(125, "custom", falling)[0], 2.25)
+        self.assertEqual(ed.oil_pressure_bar(300, "custom", falling), (0.0, None))
+        self.assertEqual(ed.oil_pressure_bar(20, "custom", falling), (5.0, "hi"))
+        for bad in (dict(p, bar_3=1.38), dict(p, bar_3=0.5), dict(p, ohms_2=10.6)):      # no curve, no reading
+            self.assertEqual(ed.oil_pressure_bar(100, "custom", bad), (None, None))
 
 
 class TestBenchFrames(unittest.TestCase):
@@ -251,6 +294,65 @@ class TestFailures(unittest.TestCase):
         self.assertFalse(f["failed"]["oil_t"])
         self.assertFalse(f["data_fault"])
         self.assertEqual(f["levels"]["oil_t"], 0)
+
+    def oil_feed(self, celsius, rpm):
+        """The feed with the oil at a temperature (its resistance found by halving) and an RPM"""
+        self.feed.frames[0x208] = rpm_frame(rpm)
+        low, high = 15.0, 5000.0
+        for _ in range(50):
+            mid = (low + high) / 2
+            k = ed.OILT_CURVES["vdo_150"][0]
+            ln = ed.math.log(mid)
+            low, high = (mid, high) if 1 / (k[0] + k[1] * ln + k[2] * ln ** 3) - 273.15 > celsius else (low, mid)
+        self.feed.frames[0x205] = analog(oil_t_raw=ohms_to_raw(mid, ed.OILT_PULLUP_OHM), oil_p_raw=1500)
+
+    def oil_level(self, celsius, rpm, seconds=1):
+        self.oil_feed(celsius, rpm)
+        return self.feed.run(seconds)["levels"]["oil_t"]
+
+    def test_cold_oil_for_take_off(self):
+        self.feed = Feed()
+        self.oil_feed(20, 1500)
+        self.feed.run(11)
+        self.assertEqual(self.oil_level(20, 2500), ed.NORMAL)          # LO, at the RPM and not above it
+        self.assertEqual(self.oil_level(20, 2550), ed.CAUTION)
+        self.assertEqual(self.oil_level(20, 2490), ed.CAUTION)         # inside the dead band
+        self.assertEqual(self.oil_level(20, 2450), ed.NORMAL)
+        self.assertEqual(self.oil_level(45, 3200), ed.NORMAL)
+        self.feed.engine.oil_t = dict(self.feed.engine.oil_t, takeoff_below=None)
+        self.assertEqual(self.oil_level(20, 3200), ed.NORMAL)
+
+    def test_cold_oil_once_the_engine_has_run_a_while(self):
+        self.feed = Feed()
+        self.assertEqual(self.oil_level(60, 2000, 590), ed.NORMAL)
+        self.assertEqual(self.oil_level(60, 2000, 20), ed.CAUTION)
+        self.assertEqual(self.oil_level(71.5, 2000), ed.CAUTION)       # inside the dead band
+        self.assertEqual(self.oil_level(73, 2000), ed.NORMAL)
+        self.feed.run(3, skip=ed.RDAC_IDS)                             # the RDAC lost: the time goes on
+        self.assertEqual(self.oil_level(60, 2000, 2), ed.CAUTION)
+        self.assertEqual(self.oil_level(60, 0, 2), ed.NORMAL)          # stopped: the time starts again
+        self.assertEqual(self.oil_level(60, 2000, 300), ed.NORMAL)
+
+    def test_oil_settings_are_used(self):
+        self.feed = Feed()
+        self.assertEqual(self.oil_level(100, 2000, 11), ed.NORMAL)
+        self.feed.engine.oil_t = dict(self.feed.engine.oil_t, high_caution=90, high_alarm=99)
+        self.assertEqual(self.oil_level(100, 2000), ed.ALARM)
+        self.feed.engine.oil_t = dict(self.feed.engine.oil_t, high_caution=None, high_alarm=None)
+        self.assertEqual(self.oil_level(100, 2000), ed.NORMAL)
+        p = self.feed.run(1)["oil_p_bar"]
+        self.assertAlmostEqual(self.feed.run(1)["oil_ohms"]["oil_p"], ed.sender_ohms(1500, ed.OILP_PULLUP_OHM) or 0, delta=1)
+        if p is not None:
+            self.fail("1500 counts should be past the pressure sender's end stop")
+        self.feed.frames[0x205] = analog(oil_p_raw=ohms_to_raw(150, ed.OILP_PULLUP_OHM))
+        self.assertEqual(self.feed.run(1)["levels"]["oil_p"], ed.NORMAL)
+        self.feed.engine.oil_p = dict(self.feed.engine.oil_p, high_caution=3, high_alarm=6)
+        self.assertEqual(self.feed.run(1)["levels"]["oil_p"], ed.CAUTION)
+        self.feed.engine.oil_p = dict(self.feed.engine.oil_p, low_alarm=5)
+        self.feed.engine.oil_p.update(low_caution=None, high_caution=None)
+        self.assertEqual(self.feed.run(1)["levels"]["oil_p"], ed.ALARM)
+        self.feed.engine.oil_p = dict(self.feed.engine.oil_p, sender="vdo_10")
+        self.assertAlmostEqual(self.feed.run(1)["oil_p_bar"], 7.6, delta=0.2)
 
     def test_hot_oil_is_hi_and_an_alarm(self):
         feed = Feed()

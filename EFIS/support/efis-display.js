@@ -46,6 +46,7 @@ import { RouteOverlay } from './routeOverlay.mjs';
 import { OrientationPanel } from './orientationPanel.mjs';
 import { AirspeedLimitsPanel, AIRSPEED_LIMITS, V_SPEEDS } from './airspeedLimitsPanel.mjs';
 import { ENGINE_SPEED, ENGINE_SENSORS } from './engineSpeedPages.mjs';
+import { OIL_PRESSURE, OIL_P_SENDER, OIL_P_POINTS, OIL_TEMPERATURE, COLD_OIL, OIL_T_SENDER, OIL_T_POINTS } from './engineOilPages.mjs';
 import { SettingsNotice } from './settingsNotice.mjs';
 import { InstrumentStatus, describeModule, WARNING, CAUTION } from './instrumentStatus.mjs';
 import { ModulePanel } from './modulePanel.mjs';
@@ -60,7 +61,10 @@ import { DisplaySettings, fetchSaved } from './displaySettings.mjs';
 
 // ----------------------------------------------------------------------------
 
-const VERSION = "0.8.64";
+const VERSION = "0.8.65";
+
+// The engine settings the displays share (aircraft_settings.py)
+const ENGINE_GROUPS = ['engine_speed', 'oil_pressure', 'oil_temperature', 'oil_pressure_points', 'oil_temperature_points'];
 
 // Viewer mode: a page that is not the Pi's own display only watches. It sends
 // nothing to the server, ignores the encoder, and shows the QNH and brightness
@@ -434,8 +438,7 @@ var attitudeIndicator,
     orientationPanel,
     airspeedLimitsPanel,
     vspeedsPanel,
-    engineSpeedPanel,
-    engineSensorsPanel,
+    enginePanels = [],
     settingsNotice,
     modulePanel,
     annunciators,
@@ -830,20 +833,50 @@ function setup() {
             action: () => vspeedsPanel.show(airspeedRibbon.vspeeds),
         });
         // The engine settings, in a menu of their own (as the round display's)
-        engineSpeedPanel = new AirspeedLimitsPanel(app, sendCommand, ENGINE_SPEED);
-        engineSensorsPanel = new AirspeedLimitsPanel(app, sendCommand, ENGINE_SENSORS);
-        const engineOverlay = new MenuOverlay(app, [], [
-            ["Engine Speed", engineSpeedPanel], ["Sensors and Gauge", engineSensorsPanel],
-        ].map(([label, panel]) => ({
-            label: label,
-            getValue: () => speedsDiffer('engine_speed') ? "Differ" : "",
-            action: () => panel.show(dataObject.aircraft && dataObject.aircraft.engine_speed),
-        })), "Engine");
-        aircraftDefs.push({
-            label: "Engine",
-            getValue: () => speedsDiffer('engine_speed') ? "Differ" : "",
-            action: () => engineOverlay.show(),
-        });
+        const engineRow = (label, page) => {
+            const panel = new AirspeedLimitsPanel(app, sendCommand, page);
+            enginePanels.push(panel);
+            return {
+                label: label,
+                getValue: () => speedsDiffer(page.group) ? "Differ" : "",
+                action: () => panel.show(dataObject.aircraft && dataObject.aircraft[page.group]),
+            };
+        };
+        // the points of a custom sender: only with the sender on Custom (settings: the group with the sender)
+        const pointsRow = (page, settings) => {
+            const row = engineRow("Custom Points", page);
+            const used = () => speedsDiffer(page.group) ||
+                (dataObject.aircraft && dataObject.aircraft[settings] && dataObject.aircraft[settings].sender === 'custom');
+            return {
+                label: row.label,
+                getValue: () => used() ? row.getValue() : "Not used",
+                get keepOpen() { return !used(); },
+                action: () => { if (used()) row.action(); },
+            };
+        };
+        const menuRow = (label, groups, rows) => {
+            const overlay = new MenuOverlay(app, [], rows, label);
+            return {
+                label: label,
+                getValue: () => groups.some(speedsDiffer) ? "Differ" : "",
+                action: () => overlay.show(),
+            };
+        };
+        aircraftDefs.push(menuRow("Engine", ENGINE_GROUPS, [
+            engineRow("Engine Speed", ENGINE_SPEED),
+            engineRow("Sensors and Gauge", ENGINE_SENSORS),
+            menuRow("Oil Pressure", ['oil_pressure', 'oil_pressure_points'], [
+                engineRow("Limits", OIL_PRESSURE),
+                engineRow("Sender and Gauge", OIL_P_SENDER),
+                pointsRow(OIL_P_POINTS, 'oil_pressure'),
+            ]),
+            menuRow("Oil Temperature", ['oil_temperature', 'oil_temperature_points'], [
+                engineRow("Limits", OIL_TEMPERATURE),
+                engineRow("Cold Oil", COLD_OIL),
+                engineRow("Sender and Gauge", OIL_T_SENDER),
+                pointsRow(OIL_T_POINTS, 'oil_temperature'),
+            ]),
+        ]));
     }
     const displayOverlay = new MenuOverlay(app, [], displayDefs, "Display Setup");
     const actionDefs = [{
@@ -968,8 +1001,7 @@ function DisplayUpdateLoop(delta) {
     if (engineShown) {
         const testData = engineParam && engineParam !== 'live';
         engineDisplay.update(testData ? (ENGINE_TEST_DATA[engineParam] || ENGINE_TEST_DATA.cruise)
-                                      : engineView(dataObject.engine, valid.oat ? dataObject.oat : null,
-                                                   dataObject.aircraft && dataObject.aircraft.engine_speed), Date.now());
+                                      : engineView(dataObject.engine, valid.oat ? dataObject.oat : null, dataObject.aircraft), Date.now());
     }
 
     // Data arrives in NED frame from Arduino, no corrections needed here
@@ -1177,7 +1209,7 @@ function DisplayUpdateLoop(delta) {
 
     // The airspeed limits page (when it is open): the ground rule, the server's answer to a save, and the round
     // display's speeds when they differ
-    for (const panel of [airspeedLimitsPanel, vspeedsPanel, engineSpeedPanel, engineSensorsPanel]) {
+    for (const panel of [airspeedLimitsPanel, vspeedsPanel, ...enginePanels]) {
         if (panel) {
             const group = panel.page.group;
             panel.update(valid.airspeed ? dataObject.airspeed : null,
@@ -1413,7 +1445,7 @@ function updateFailureDisplay(status) {
         }
     }
     // The speeds were changed here and on the round display while apart: to be chosen in the Menu, on the ground
-    if ((speedsDiffer('airspeed') || speedsDiffer('vspeeds') || speedsDiffer('engine_speed')) && !isAirborne(valid)) {
+    if (['airspeed', 'vspeeds', ...ENGINE_GROUPS].some(speedsDiffer) && !isAirborne(valid)) {
         annunciations.push({ text: 'SETTINGS DIFFER', level: CAUTION });
     }
     annunciators.update(annunciations, Date.now());

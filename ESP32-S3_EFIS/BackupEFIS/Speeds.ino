@@ -22,13 +22,14 @@
  * saved then are kept, as version 0. The EFIS still sends 0x460 and 0x461 for
  * the backup display; they are not used here.
  *
- * The engine speed settings (group 1, EngineSettings.ino) are kept, sent and
+ * The engine settings (SETTING_GROUPS, EngineSettings.ino) are kept, sent and
  * announced here in the same way, since 1.0.144.
  *****************************************************************************/
 
 #define LIMITS_COUNT	5
 #define SPEEDS_NOTICE_MS	5000				// how long the notice stays
-const uint8_t SHARED_GROUPS[] = { GROUP_LIMITS, GROUP_VSPEEDS, GROUP_ENGINE_SPEED };
+const uint8_t SHARED_GROUPS[] = { GROUP_LIMITS, GROUP_VSPEEDS, GROUP_ENGINE_SPEED, GROUP_OIL_PRESSURE, GROUP_OIL_TEMPERATURE,
+	GROUP_OILP_POINTS, GROUP_OILT_POINTS };
 
 // The V-speeds in the order of their bytes, with their tag letters
 const char VSPEED_LETTERS[VSPEED_COUNT] = { 'R', 'X', 'Y', 'G' };
@@ -82,10 +83,10 @@ void useVSpeeds(const uint8_t *b) {
 void useSpeeds(uint8_t group, const uint8_t *b) {
 	if (group == GROUP_LIMITS) {
 		useLimits(b);
-	} else if (group == GROUP_ENGINE_SPEED) {
-		useEngineSpeed(b);
-	} else {
+	} else if (group == GROUP_VSPEEDS) {
 		useVSpeeds(b);
+	} else {
+		useSettings(group, b);
 	}
 }
 
@@ -94,14 +95,14 @@ void useSpeeds(uint8_t group, const uint8_t *b) {
  * any. A group is saved as its version (2 bytes), base (2) and values.
  *****************************************************************************/
 const char *speedsKey(uint8_t group) {
-	return group == GROUP_LIMITS ? "grpLimits" : group == GROUP_VSPEEDS ? "grpVSpeeds" : "grpEngSpeed";
+	return group == GROUP_LIMITS ? "grpLimits" : group == GROUP_VSPEEDS ? "grpVSpeeds" : settingGroup(group)->key;
 }
 
 void loadSpeeds() {
 	settingsShare.add(GROUP_LIMITS, LIMITS_COUNT, limitsGood);
 	settingsShare.add(GROUP_VSPEEDS, VSPEED_COUNT, vspeedsGood);
-	settingsShare.add(GROUP_ENGINE_SPEED, ENGINE_SPEED_BYTES, engineSpeedGood);
-	useBuiltInEngineSpeed();
+	for (const SettingGroup &g : SETTING_GROUPS) settingsShare.add(g.number, g.length, g.good);
+	useBuiltInSettings();
 	for (uint8_t group : SHARED_GROUPS) {
 		ShareGroup *g = settingsShare.find(group);
 		const char *before = group == GROUP_LIMITS ? "spdLimits" : group == GROUP_VSPEEDS ? "spdVSpeeds" : NULL;	// saved before 1.0.140
@@ -121,7 +122,7 @@ void loadSpeeds() {
 }
 
 const char *speedsName(uint8_t group) {
-	return group == GROUP_LIMITS ? "AIRSPEED LIMITS" : group == GROUP_VSPEEDS ? "V-SPEEDS" : "ENGINE SPEED";
+	return group == GROUP_LIMITS ? "AIRSPEED LIMITS" : group == GROUP_VSPEEDS ? "V-SPEEDS" : settingGroup(group)->name;
 }
 
 // The group's values in use, whether a person set them or they are built in
@@ -130,8 +131,9 @@ void speedsInUse(uint8_t group, uint8_t *b) {
 		b[0] = settings.vso; b[1] = settings.vs1; b[2] = settings.vfe; b[3] = settings.vno; b[4] = settings.vne;
 		return;
 	}
-	if (group == GROUP_ENGINE_SPEED) {
-		memcpy(b, engineSpeedBytes, ENGINE_SPEED_BYTES);
+	const SettingGroup *g = settingGroup(group);
+	if (g != NULL) {
+		memcpy(b, g->bytes, g->length);
 		return;
 	}
 	for (int i = 0; i < VSPEED_COUNT; i++) {
@@ -146,7 +148,7 @@ bool speedsDiffer(uint8_t group) {
 	return settingsShare.find(group)->differs;
 }
 bool anySpeedsDiffer() {
-	return speedsDiffer(GROUP_LIMITS) || speedsDiffer(GROUP_VSPEEDS) || speedsDiffer(GROUP_ENGINE_SPEED);
+	return speedsDiffer(GROUP_LIMITS) || speedsDiffer(GROUP_VSPEEDS) || engineSettingsDiffer();
 }
 
 /*****************************************************************************

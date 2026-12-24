@@ -22,7 +22,7 @@ schema_version: 1
 
 protocol:
   name: PiAvionics CAN
-  version: 0.4.1
+  version: 0.4.2
   last_reviewed: 2026-12-23
   bitrate: 250000
   identifier: Standard 11-bit
@@ -982,7 +982,7 @@ messages:
     dlc: 8
     status: active
     fields: &settings_summary_fields
-      - {bytes: "0", name: group, type: uint8, desc: "1 the engine speed settings, 6 the airspeed limits, 7 the V-speeds (SETTINGS.md 7.2)"}
+      - {bytes: "0", name: group, type: uint8, desc: "1 the engine speed settings, 2 oil pressure, 6 the airspeed limits, 7 the V-speeds, 12 oil temperature, 13 and 14 the points of a custom oil pressure and oil temperature sender (SETTINGS.md 7.2)"}
       - {bytes: "1-2", name: version, type: uint16, desc: "One more at every change"}
       - {bytes: "3-4", name: base, type: uint16, desc: "The version last agreed with another display. With flag bit 2: the checksum of the copy that was not chosen"}
       - {bytes: "5-6", name: checksum, type: uint16, desc: "CRC-16 (CCITT, starting at 0xFFFF) of the group's bytes"}
@@ -999,7 +999,7 @@ messages:
         both say they differ, and the pilot chooses; the copy chosen gets a new version, and for 10 s its summary
         says which copy it replaces. (5) Built-in values are never sent.
     code:
-      sender: "speeds_can.py SpeedsShare (server 1.7.20, the engine speed settings 1.7.21); BackupEFIS Speeds.ino (1.0.140, 1.0.144); checked on the bus 2026-12-24"
+      sender: "speeds_can.py SpeedsShare (server 1.7.20, the engine speed settings 1.7.21, oil 1.7.22); BackupEFIS Speeds.ino (1.0.140, 1.0.144, 1.0.145); checked on the bus 2026-12-24"
       receiver: the same
 
   # ---------------------------------------------------------------------------
@@ -1038,6 +1038,22 @@ messages:
         caution, 7 green from, 8 high caution, 9 high alarm, each in 50 RPM (0 to 120), 255 for off; 10 and 11 the
         gauge's bottom and top in 50 RPM. Checks: the limits that are on are in order (the green may start at the low
         caution), RPM 2 is not shown when it is off, and the gauge covers at least 1000 RPM.
+      - >
+        The oil groups: a pressure is an int16 in 0.01 bar and a temperature an int16 in 0.5 C, 0x7FFF for off.
+        Group 2, oil pressure, 13 bytes: 0-1 low alarm, 2-3 low caution, 4-5 high caution, 6-7 high alarm, 8-9 and
+        10-11 the gauge's bottom and top, 12 the sender (0 VDO 2 bar, 1 VDO 5 bar, 2 VDO 10 bar, 3 custom). Checks: the
+        limits that are on are 0.07 to 10.34 bar (1 to 150 psi) and each is above the one before, the gauge covers at
+        least 1.37 bar (20 psi).
+      - >
+        Group 12, oil temperature, 15 bytes: 0-1 high caution, 2-3 high alarm, 4-5 the caution below this with the RPM
+        above byte 12 (too cold for take-off), 6-7 the caution below this once the engine has run for byte 13, 8-9 and
+        10-11 the gauge's bottom and top, 12 RPM in 50 (10 to 120), 13 minutes (1 to 60), 14 the sender (0 VDO 120 C,
+        1 VDO 150 C, 2 custom). Checks: -18 to 176.5 C (0 to 350 F), the caution below the alarm, the two cold limits
+        below them, the gauge covers at least 27.5 C (50 F).
+      - >
+        Groups 13 and 14, the five points of a custom oil pressure and oil temperature sender, 20 bytes: for each point
+        the resistance in 0.1 ohm (uint16, 1 to 50000) and the pressure or temperature. In any order. Points that do not
+        rise or fall all the way are sent and kept, but give no reading.
 
   # ---------------------------------------------------------------------------
   - id: 0x46F
@@ -1064,7 +1080,7 @@ messages:
     dlc: 8
     status: active
     fields: &settings_request_fields
-      - {bytes: "0-1", name: wanted, type: uint16, desc: "A bit for each group: bit 1 the engine speed settings, bit 6 the airspeed limits, bit 7 the V-speeds"}
+      - {bytes: "0-1", name: wanted, type: uint16, desc: "A bit for each group: bit 1 the engine speed settings, bit 2 oil pressure, bit 6 the airspeed limits, bit 7 the V-speeds, bit 12 oil temperature, bits 13 and 14 the custom oil senders' points"}
       - {bytes: "2", name: device, type: uint8, desc: "Who is asked: 1 backup display, 2 Pi EFIS, 3 round display. Only it answers"}
       - {bytes: "3-7", name: reserved, type: uint8, desc: "Always 0"}
     notes:

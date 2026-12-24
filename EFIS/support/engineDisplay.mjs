@@ -1,6 +1,6 @@
 'use strict';
 
-export const VERSION = '1.0.13';
+export const VERSION = '1.0.14';
 
 import { Container, Graphics, TextStyle, Text } from './pixi.mjs';
 import { FAILURE_LOOK } from './failureLook.mjs';
@@ -117,12 +117,12 @@ const PILLS_SHOWN = 4;                // two rows of two, then "+N"
 const PILL_COLUMN_GAP = 16;           // between the two columns
 
 // ---- scales (the round display's, in the units shown) ---------------------
-// RPM's comes with the values (rpmScale(), engineSpeedPages.mjs); this is for the fixed ones below
+// RPM's and the oil's come with the values (rpmScale(), engineSpeedPages.mjs, and engineOilPages.mjs); these are for none
 const RPM_SCALE = { low: 0, high: 4400, redLine: 4000, tickEvery: 500, labelEvery: 1000, labelDivisor: 1000,
                     bands: [[800, 3800, GREEN], [3800, 4000, YELLOW]] };
 const MAP_SCALE = { low: 10, high: 32, redLine: null, tickEvery: 2, labelEvery: 10, labelDivisor: 1, bands: [] };
-const OILP_SCALE = { low: 0, high: 80, bands: [[0, 10.2, RED], [10.2, 20.3, YELLOW], [20.3, 80, GREEN]] };
-const OILT_SCALE = { low: 100, high: 260, bands: [[160, 230, GREEN], [230, 241, YELLOW], [241, 260, RED]] };
+const OILP_SCALE = { low: 0, high: 80, bands: [[0, 10, RED], [10, 20, YELLOW], [20, 80, GREEN]] };
+const OILT_SCALE = { low: 100, high: 260, bands: [[160, 230, GREEN], [230, 240, YELLOW], [240, 260, RED]] };
 const CHT_SCALE_LOW = 100, CHT_RED = 449.6, CHT_CAUTION = 420.8;   // degrees F
 const EGT_SCALE_LOW = 700, EGT_RED = 1400;
 
@@ -284,11 +284,11 @@ export class EngineDisplay {
         const ruleX = Math.round((this.cylRight + this.oilLeft) / 2);
         this.g.rect(ruleX, L.smallBoxTop, 1, L.cylNumberY + 12 - L.smallBoxTop).fill({ color: RULE_COLOUR });
 
-        this._stripGauge(this.oilLeft, this.oilRight, L.oilPLineY, OILP_SCALE, engine.oilP, 'OIL P',
+        this._stripGauge(this.oilLeft, this.oilRight, L.oilPLineY, engine.oilPScale || OILP_SCALE, engine.oilP, 'OIL P',
                          engine.oilP == null ? DASHES : engine.oilPOffScale || String(Math.round(engine.oilP)), 'PSI',
                          engine.oilPLevel,
                          engine.oilPFailed);
-        this._stripGauge(this.oilLeft, this.oilRight, L.oilTLineY, OILT_SCALE, engine.oilT, 'OIL T',
+        this._stripGauge(this.oilLeft, this.oilRight, L.oilTLineY, engine.oilTScale || OILT_SCALE, engine.oilT, 'OIL T',
                          engine.oilT == null ? DASHES : engine.oilTOffScale || String(Math.round(engine.oilT)), '°F',
                          engine.oilTLevel,
                          engine.oilTFailed);

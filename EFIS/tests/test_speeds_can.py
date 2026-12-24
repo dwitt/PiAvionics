@@ -48,6 +48,27 @@ class TestPacking(unittest.TestCase):
         bad[4] = 9
         self.assertIsNotNone(aircraft_settings.check_engine_speed(sc.unpack_engine_speed(bad)))
 
+    def test_oil(self):
+        g = aircraft_settings.GROUPS
+        built_in = {        # the round display's (EngineSettings.ino)
+            "oil_pressure": "4500 8a00 ff7f ff7f 0000 2802 01",
+            "oil_temperature": "dc00 e700 5000 8e00 4c00 fd00 32 0a 01",
+            "oil_pressure_points": "6a00 0000 5b02 8a00 3d04 1401 1106 9e01 2107 f001",
+            "oil_temperature_points": "cf12 5000 a408 7800 6104 a000 6d01 f000 ba00 2c01"}
+        for group, data in built_in.items():
+            values, check = g[group]
+            self.assertIsNone(check(values), group)
+            self.assertEqual(sc.to_bytes(group, values).hex(), data.replace(" ", ""), group)
+            self.assertEqual(sc.from_bytes(group, bytes.fromhex(data)), values, group)
+            self.assertEqual(len(sc.to_bytes(group, values)), sc.GROUP_LENGTH[group])
+        other = dict(g["oil_temperature"][0], takeoff_below=-18, running_below=None, gauge_bottom=-17.5, sender="custom")
+        self.assertEqual(sc.from_bytes("oil_temperature", sc.to_bytes("oil_temperature", other)), other)
+        points = dict(g["oil_temperature_points"][0], ohms_1=5000, c_1=-18)
+        self.assertEqual(sc.from_bytes("oil_temperature_points", sc.to_bytes("oil_temperature_points", points)), points)
+        bad = bytearray(sc.to_bytes("oil_pressure", g["oil_pressure"][0]))
+        bad[12] = 7
+        self.assertIsNotNone(aircraft_settings.check_oil_pressure(sc.from_bytes("oil_pressure", bytes(bad))))
+
     def test_request(self):
         self.assertEqual(sc.pack_request(["airspeed"]), bytes([1, 0, 0, 0, 0, 0, 0, 0]))
         self.assertEqual(sc.pack_request(["airspeed", "vspeeds"])[0], 3)

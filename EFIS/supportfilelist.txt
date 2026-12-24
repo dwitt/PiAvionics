@@ -37,6 +37,7 @@ annunciators.mjs
 modulePanel.mjs
 airspeedLimitsPanel.mjs
 engineSpeedPages.mjs
+engineOilPages.mjs
 settingsNotice.mjs
 windEstimate.mjs
 pitchOffset.mjs
