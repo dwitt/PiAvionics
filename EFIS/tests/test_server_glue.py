@@ -1,7 +1,7 @@
 """Runs the real aio_server handlers and receive loop with a fake CAN reader.
 Needs the server's own libraries (aiohttp, python-can, ...), so it is skipped where they are not
 installed (for example on the Mac) and is run on the Pi:  python3 -m unittest discover -s tests -v"""
-VERSION = "1.7.5"
+VERSION = "1.7.6"
 
 import asyncio
 import contextlib
@@ -12,6 +12,7 @@ import struct
 import sys
 import time
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 try:
@@ -668,6 +669,78 @@ class TestBacklightPath(unittest.TestCase):
             os.mkdir(os.path.join(d, "a_second_one"))
             self.assertIsNone(srv.find_backlight_path(d))                           # two unknown ones: none
         self.assertIsNone(srv.find_backlight_path("/no/such/folder"))
+
+
+class FakeSeesaw:
+    """Stands in for the seesaw library: each open takes the next answer (an error to raise, or None for a good one)."""
+    INPUT_PULLUP = 2
+
+    def __init__(self, answers, version=4991 << 16):
+        self.answers = list(answers)
+        self.version = version
+        self.resets = []                # the reset argument of each open
+
+    def Seesaw(self, i2c, addr, reset=True):
+        self.resets.append(reset)
+        answer = self.answers.pop(0) if self.answers else None
+        if answer is not None:
+            raise answer
+        return self
+
+    def get_version(self):
+        return self.version
+
+    def pin_mode(self, pin, mode):
+        pass
+
+
+@unittest.skipIf(srv is None, "server libraries not installed")
+class KnobConnectTests(unittest.TestCase):
+    """connect_to_rotary_encoder: no reset unless the knob needs it, and never an exception (a wrong hardware ID
+    stopped the server, 2026-12-24)."""
+
+    def connect(self, answers):
+        fake = FakeSeesaw(answers)
+        out = io.StringIO()
+        with mock.patch.multiple(srv, seesaw=fake, I2C=lambda bus: None, KNOB_CONNECT_INTERVAL=0,
+                                 digitalio=mock.Mock(), rotaryio=mock.Mock()), contextlib.redirect_stdout(out):
+            result = srv.connect_to_rotary_encoder(srv.LOWER_KNOB)
+        return fake.resets, result, out.getvalue()
+
+    def test_good_knob_is_not_reset(self):
+        resets, result, _ = self.connect([])
+        self.assertEqual(resets, [False])
+        self.assertNotIn(None, result)
+
+    def test_wrong_id_once_is_only_asked_again(self):
+        resets, result, _ = self.connect([RuntimeError("0xff"), OSError(121, "I/O")])
+        self.assertEqual(resets, [False] * 3)
+        self.assertNotIn(None, result)
+
+    def test_reset_once_when_it_keeps_answering_wrong(self):
+        tries = srv.KNOB_CONNECT_TRIES
+        resets, result, out = self.connect([RuntimeError("0xff")] * (tries + 1))
+        self.assertEqual(resets, [False] * tries + [True, False])
+        self.assertNotIn(None, result)
+        self.assertIn("resetting it", out)
+
+    def test_goes_on_without_a_knob_that_stays_wrong(self):
+        resets, result, out = self.connect([RuntimeError("0xff")] * 50)
+        self.assertEqual(result, (None, None))
+        self.assertEqual(len(resets), 2 * srv.KNOB_CONNECT_TRIES)
+        self.assertEqual(resets.count(True), 1)
+        self.assertIn("Continuing without the Lower knob", out)
+
+    def test_missing_knob_is_not_tried_again(self):
+        resets, result, _ = self.connect([ValueError("No I2C device at address: 0x37")] * 50)
+        self.assertEqual(result, (None, None))
+        self.assertEqual(resets, [False])
+
+    def test_slow_knob_does_not_hold_up_the_start(self):
+        with mock.patch.object(srv, "KNOB_CONNECT_LIMIT_S", -1):
+            resets, result, _ = self.connect([RuntimeError("0xff")] * 50)
+        self.assertEqual(result, (None, None))
+        self.assertEqual(resets, [False])
 
 
 if __name__ == "__main__":

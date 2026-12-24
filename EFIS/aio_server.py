@@ -1,7 +1,7 @@
 """ Asynchronous I/O based webserver to handle page and websocket"""
 # pyright: reportMissingImports=false
 
-VERSION = "1.7.25"
+VERSION = "1.7.26"
 
 import asyncio
 import ipaddress
@@ -149,6 +149,9 @@ KNOB_PRESS_LOG_S = 1.0  # presses at least this long are logged with their lengt
 KNOB_HOLD_LOG_S = 6.0  # a press still held this long is logged at once (the page's full-brightness hold)
 KNOB_SLOW_READ_S = 0.2  # a knob read (position and button) taking longer than this counts as a failure
 KNOB_FAILS_TO_REPORT = 3  # this many failed or slow reads in a row are logged as "knob not answering"
+KNOB_CONNECT_TRIES = 5  # tries to connect to a knob without resetting it, and as many again after a reset
+KNOB_CONNECT_INTERVAL = 0.1  # seconds between those tries
+KNOB_CONNECT_LIMIT_S = 3.0  # no new try after this long: a knob must not hold up the server's start
 KNOB_RETRY_INTERVAL = 0.25  # seconds between tries while the knob is failing
 KNOB_DEAD_RETRY_INTERVAL = 3.0  # and once it is "not answering": a try can hold the bus for about 1 s, and the other knob needs it
 BRIGHTNESS_LOG_SETTLE_S = 2.0  # a brightness change is logged once it has not changed for this long
@@ -1868,6 +1871,32 @@ def start_knob_thread(encoder, button, data, knob):
     return thread
 
 
+def open_seesaw(knob):
+    """
+    Open the knob's seesaw board (a SAMD09) and return it. Raises the last error if it does not answer properly.
+
+    The library resets the board by default. That is not a chip reset: the board's firmware stops its own tasks and
+    starts them again, and one that did not come back answered 0xFF and then held both I2C wires low until its power
+    was cut (2026-12-24). It starts fresh at power-up anyway, so it is only reset if it does not answer without.
+    """
+    error = None
+    started = time.monotonic()
+    for reset in (False, True):
+        for attempt in range(KNOB_CONNECT_TRIES):
+            if error is not None and time.monotonic() - started > KNOB_CONNECT_LIMIT_S:
+                raise error
+            try:
+                return seesaw.Seesaw(I2C(ENCODER_I2C_BUS), knob.address, reset=reset and attempt == 0)
+            except ValueError:
+                raise               # nothing at this address: a reset can not reach it either
+            except (OSError, RuntimeError) as e:    # RuntimeError: a wrong hardware ID
+                error = e
+                time.sleep(KNOB_CONNECT_INTERVAL)
+        if not reset:
+            print(f"{knob.name}: no good answer in {KNOB_CONNECT_TRIES} tries ({error}), resetting it", flush=True)
+    raise error
+
+
 def connect_to_rotary_encoder(knob):
     """
     Use Seesaw to connect to an adafruit rotary encoder and return the encoder
@@ -1884,7 +1913,7 @@ def connect_to_rotary_encoder(knob):
     addr = knob.address
     print(f"connect_to_rotary_encoder(): {knob.name} bus={ENCODER_I2C_BUS} addr=0x{addr:02X}")
     try:
-        my_seesaw = seesaw.Seesaw(I2C(ENCODER_I2C_BUS), addr)
+        my_seesaw = open_seesaw(knob)
 
         seesaw_product = (my_seesaw.get_version() >> 16) & 0xFFFF
         if DEBUG:
@@ -1897,7 +1926,7 @@ def connect_to_rotary_encoder(knob):
         encoder = rotaryio.IncrementalEncoder(my_seesaw)
 
         return(encoder, button)
-    except (OSError, ValueError) as e:
+    except (OSError, ValueError, RuntimeError) as e:
         print(f"Warning: Could not connect to the {knob.name} at 0x{addr:02X}: {e}")
         print(f"Continuing without the {knob.name}.")
         return (None, None)
