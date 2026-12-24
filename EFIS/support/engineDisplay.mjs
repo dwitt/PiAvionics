@@ -1,6 +1,6 @@
 'use strict';
 
-export const VERSION = '1.0.15';
+export const VERSION = '1.0.16';
 
 import { Container, Graphics, TextStyle, Text } from './pixi.mjs';
 import { FAILURE_LOOK } from './failureLook.mjs';
@@ -123,8 +123,9 @@ const RPM_SCALE = { low: 0, high: 4400, redLine: 4000, tickEvery: 500, labelEver
 const MAP_SCALE = { low: 10, high: 32, redLine: null, tickEvery: 2, labelEvery: 10, labelDivisor: 1, bands: [] };
 const OILP_SCALE = { low: 0, high: 80, bands: [[0, 10, RED], [10, 20, YELLOW], [20, 80, GREEN]] };
 const OILT_SCALE = { low: 100, high: 260, bands: [[160, 230, GREEN], [230, 240, YELLOW], [240, 260, RED]] };
-const CHT_SCALE_LOW = 100, CHT_RED = 449.6, CHT_CAUTION = 420.8;   // degrees F
-const EGT_SCALE_LOW = 700, EGT_RED = 1400;
+// degrees F (engineCylinderPages.mjs)
+const CYLINDER_SCALES = { egt: { low: 700, red: 1400, alarm: true, caution: null }, cht: { low: 100, red: 450, alarm: true, caution: 420 } };
+const CYLINDERS = ['1', '2', '3', '4'], HEADS = ['L', 'R'];
 
 // a value that is missing
 const DASHES = '---';
@@ -260,27 +261,24 @@ export class EngineDisplay {
         // ---- middle band: cylinders, oil ------------------------------------
         const hottestEgt = this._hottest(engine.egt);
         const hottestCht = this._hottest(engine.cht);
+        const chtNames = engine.chtHeads ? HEADS : CYLINDERS;      // (one CHT probe on each head: its letter)
         const boxWidth = (CYL_PANEL_WIDTH - 5) / 2;
-        this._smallBox(this.cylLeft, L.smallBoxTop, this.cylLeft + boxWidth, 'EGT', hottestEgt + 1,
+        this._smallBox(this.cylLeft, L.smallBoxTop, this.cylLeft + boxWidth, 'EGT', CYLINDERS[hottestEgt],
                        hottestEgt < 0 ? DASHES : String(engine.egt[hottestEgt]),
                        hottestEgt < 0 ? 0 : engine.egtLevel[hottestEgt]);
-        this._smallBox(this.cylRight - boxWidth, L.smallBoxTop, this.cylRight, 'CHT', hottestCht + 1,
+        this._smallBox(this.cylRight - boxWidth, L.smallBoxTop, this.cylRight, 'CHT', chtNames[hottestCht],
                        hottestCht < 0 ? DASHES : String(engine.cht[hottestCht]),
                        hottestCht < 0 ? 0 : engine.chtLevel[hottestCht]);
         const barsLeft = this.cylLeft + 12, barsRight = this.cylRight - 4;
-        this._cylinderBars(engine, barsLeft, barsRight);
-        for (let i = 0; i < 4; i++) {
-            const mid = barsLeft + (barsRight - barsLeft) / 4 * (i + 0.5);
-            if (i == hottestCht) {
-                // the hottest CHT: its number black on its bar's colour
-                const level = engine.chtLevel[i];
-                this.g.roundRect(mid - 11, L.cylNumberY - 12, 22, 24, 3)
-                    .fill({ color: level == 2 ? RED : level == 1 ? YELLOW : CHT_BAR_COLOUR });
-                this._text(String(i + 1), 18, 0x000000, mid, L.cylNumberY, 0.5, 0.5, true);
-            } else {
-                this._text(String(i + 1), 18, GREY_TEXT, mid, L.cylNumberY, 0.5, 0.5);
-            }
+        const places = this._barPlaces(barsLeft, barsRight, engine.chtHeads);
+        this._cylinderBars(engine, barsLeft, barsRight, places);
+        if (engine.chtHeads) {          // the EGTs' numbers under their bars, the heads' letters between them
+            places.egtX.forEach((x, i) => this._cylinderName(CYLINDERS[i], x + places.egtWidth / 2, i == hottestEgt, engine.egtLevel[i], EGT_BAR_COLOUR));
         }
+        chtNames.slice(0, places.chtX.length).forEach((name, i) => {
+            const mid = engine.chtHeads ? places.chtX[i] + places.chtWidth / 2 : barsLeft + (barsRight - barsLeft) / 4 * (i + 0.5);
+            this._cylinderName(name, mid, i == hottestCht, engine.chtLevel[i], CHT_BAR_COLOUR);
+        });
         const ruleX = Math.round((this.cylRight + this.oilLeft) / 2);
         this.g.rect(ruleX, L.smallBoxTop, 1, L.cylNumberY + 12 - L.smallBoxTop).fill({ color: RULE_COLOUR });
 
@@ -463,51 +461,75 @@ export class EngineDisplay {
     }
 
     // ------------------------------------------------------------------------
-    // The cylinder bars: for each cylinder an EGT bar (grey) and a CHT bar
-    // (green, yellow over the caution, red over the alarm), a white mark at
-    // this flight's highest (none while it is below the bottom of the scale:
-    // a cold engine), both red lines at the same height (one dashed red
-    // line) and a dashed yellow line at the CHT caution
+    // Where the cylinder bars go between x0 and x1: for each cylinder an EGT
+    // bar and a CHT bar, or with one CHT probe on each head (heads), for each
+    // head a wide CHT bar between the EGT bars of its two cylinders
     // ------------------------------------------------------------------------
-    _cylinderBars(engine, x0, x1) {
-        const g = this.g;
-        const top = this.layout.barsTop, bottom = this.layout.barsBottom, redY = top + 10;
-        const barWidth = 18, barGap = 4;
-        const yOf = (f, low, red) => {
-            const y = bottom - (bottom - redY) * (f - low) / (red - low);
-            return Math.round(Math.min(Math.max(y, top), bottom + 1));
-        };
-        for (let x = x0; x < x1; x += 8) g.rect(x, redY, 5, 2).fill({ color: RED });
-        const cautionY = yOf(CHT_CAUTION, CHT_SCALE_LOW, CHT_RED);
-        for (let x = x0 + 4; x < x1; x += 8) g.rect(x, cautionY, 3, 1).fill({ color: YELLOW });
-
-        const pair = (x1 - x0) / 4;
-        for (let i = 0; i < 4; i++) {
-            const egtX = Math.round(x0 + i * pair + (pair - 2 * barWidth - barGap) / 2);
-            const chtX = egtX + barWidth + barGap;
-            // a bar (none without a value, a red X for a failed probe), and the highest mark
-            const bar = (x, value, max, low, red, failed, colour) => {
-                if (failed) {
-                    this._cross(x, bottom - 2 * barWidth, x + barWidth, bottom);
-                } else if (value != null) {
-                    const y = yOf(value, low, red);
-                    g.rect(x, y, barWidth, bottom - y + 1).fill({ color: colour });
-                }
-                if (max != null && max >= low) g.rect(x, yOf(max, low, red) - 3, barWidth, 2).fill({ color: WHITE });
-            };
-            const egtFailed = engine.egtFailed ? engine.egtFailed[i] : false;
-            const chtFailed = engine.chtFailed ? engine.chtFailed[i] : false;
-            bar(egtX, engine.egt[i], engine.maxEgt[i], EGT_SCALE_LOW, EGT_RED, egtFailed,
-                engine.egtLevel[i] == 2 ? RED : EGT_BAR_COLOUR);
-            const chtLevel = engine.chtLevel[i];
-            bar(chtX, engine.cht[i], engine.maxCht[i], CHT_SCALE_LOW, CHT_RED, chtFailed,
-                chtLevel == 2 ? RED : chtLevel == 1 ? YELLOW : CHT_BAR_COLOUR);
+    _barPlaces(x0, x1, heads) {
+        const width = 18, gap = heads ? 6 : 4;
+        const places = { egtX: [], chtX: [], egtWidth: width, chtWidth: heads ? 27 : width };
+        const part = (x1 - x0) / (heads ? 2 : 4);
+        for (let i = 0; i < (heads ? 2 : 4); i++) {
+            if (heads) {
+                const x = Math.round(x0 + part * (i + 0.5) - places.chtWidth / 2);
+                places.chtX.push(x);
+                places.egtX.push(x - gap - width, x + places.chtWidth + gap);
+            } else {
+                const x = Math.round(x0 + i * part + (part - 2 * width - gap) / 2);
+                places.egtX.push(x);
+                places.chtX.push(x + width + gap);
+            }
         }
-        g.rect(x0, bottom + 1, x1 - x0 + 1, 1).fill({ color: WHITE });
+        return places;
     }
 
     // ------------------------------------------------------------------------
-    // A stand-alone box with a name (and the cylinder number in a little box
+    // The cylinder bars: the EGTs (grey) and the CHTs (green), yellow over the
+    // caution, red over the alarm, a white mark at this flight's highest (none
+    // while it is below the bottom of the scale: a cold engine), both red
+    // lines at the same height (one dashed red line; with only one of the
+    // alarms on, only at its bars) and a dashed yellow line at the CHT
+    // caution. A probe that is not fitted has no value: no bar.
+    // ------------------------------------------------------------------------
+    _cylinderBars(engine, x0, x1, places) {
+        const g = this.g;
+        const { egt, cht } = engine.cylinderScales || CYLINDER_SCALES;
+        const top = this.layout.barsTop, bottom = this.layout.barsBottom, redY = top + 10;
+        const yOf = (f, scale) => {
+            const y = bottom - (bottom - redY) * (f - scale.low) / (scale.red - scale.low);
+            return Math.round(Math.min(Math.max(y, top), bottom + 1));
+        };
+        const redDashes = (from, to) => { for (let x = from; x < to; x += 8) g.rect(x, redY, 5, 2).fill({ color: RED }); };
+        if (egt.alarm && cht.alarm) redDashes(x0, x1);
+        if (cht.caution != null) {
+            const cautionY = yOf(cht.caution, cht);
+            for (let x = x0 + 4; x < x1; x += 8) g.rect(x, cautionY, 3, 1).fill({ color: YELLOW });
+        }
+        // the bars (none without a value, a red X for a failed probe), and the highest marks
+        const bars = (xs, width, scale, onlyRed, values, highest, levels, failed, colour) => xs.forEach((x, i) => {
+            if (onlyRed) redDashes(x - 3, x + width);
+            if (failed && failed[i]) {
+                this._cross(x, bottom - 36, x + width, bottom);
+            } else if (values[i] != null) {
+                const y = yOf(values[i], scale);
+                g.rect(x, y, width, bottom - y + 1).fill({ color: levels[i] == 2 ? RED : levels[i] == 1 ? YELLOW : colour });
+            }
+            if (highest[i] != null && highest[i] >= scale.low) g.rect(x, yOf(highest[i], scale) - 3, width, 2).fill({ color: WHITE });
+        });
+        bars(places.egtX, places.egtWidth, egt, egt.alarm && !cht.alarm, engine.egt, engine.maxEgt, engine.egtLevel, engine.egtFailed, EGT_BAR_COLOUR);
+        bars(places.chtX, places.chtWidth, cht, cht.alarm && !egt.alarm, engine.cht, engine.maxCht, engine.chtLevel, engine.chtFailed, CHT_BAR_COLOUR);
+        g.rect(x0, bottom + 1, x1 - x0 + 1, 1).fill({ color: WHITE });
+    }
+
+    // a cylinder's number (or a head's letter) under the bars; the hottest's black on its bar's colour
+    _cylinderName(name, mid, hot, level, colour) {
+        const y = this.layout.cylNumberY;
+        if (hot) this.g.roundRect(mid - 11, y - 12, 22, 24, 3).fill({ color: level == 2 ? RED : level == 1 ? YELLOW : colour });
+        this._text(name, 18, hot ? 0x000000 : GREY_TEXT, mid, y, 0.5, 0.5, hot);
+    }
+
+    // ------------------------------------------------------------------------
+    // A stand-alone box with a name (and the cylinder number, or the head's letter, in a little box
     // after it) and a value, filled amber or red for a caution or alarm
     // ------------------------------------------------------------------------
     _smallBox(x0, y0, x1, name, cylinder, value, level) {
@@ -518,10 +540,10 @@ export class EngineDisplay {
         const nameColour = level ? this._levelDigits(level) : GREY_TEXT;
         const midY = y0 + BOX_HEIGHT / 2;
         const label = this._text(name, 16, nameColour, x0 + 6, midY, 0, 0.5);
-        if (cylinder > 0) {             // (0: no cylinder has a value)
+        if (cylinder) {                 // (undefined: no cylinder has a value)
             const left = x0 + 8 + label.width;
             g.roundRect(left, midY - 8, 13, 16, 2).stroke({ color: nameColour, width: 1 });
-            this._text(String(cylinder), 12, nameColour, left + 6.5, midY, 0.5, 0.5);
+            this._text(cylinder, 12, nameColour, left + 6.5, midY, 0.5, 0.5);
         }
         this._text(value, 20, this._levelDigits(level), x1 - 6, midY, 1, 0.5);
     }

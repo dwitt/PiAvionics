@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { engineView } from '../../support/engineView.mjs';
 
-export const VERSION = '1.0.2';
+export const VERSION = '1.0.3';
 
 // The server's facts (engine_data.py) for a healthy engine, in the server's units (bar, degrees C)
 function facts() {
@@ -42,6 +42,20 @@ test('the alert list is in the round display order: alarms, failed senders, caut
     const texts = engineView(f, 22).alerts.map((a) => a.level + ' ' + a.text);
     assert.deepEqual(texts, ['2 OIL PRESS', '2 CHT 4', '2 EGT 4', '1 OIL T SENDER', '1 CHT 1 PROBE',
                              '1 OIL TEMP', '1 CHT 2 3', '1 RPM', '1 VOLTS']);
+});
+
+test('one CHT probe on each head, and an EGT caution', () => {
+    const f = facts();
+    f.cht_heads = true;
+    f.cht_c = [179, 193, null, null];
+    f.levels.cht = [1, 2, 0, 0];
+    f.levels.egt = [0, 1, 0, 0];
+    f.failed.cht[0] = true;
+    const v = engineView(f, 22);
+    assert.equal(v.chtHeads, true);
+    assert.deepEqual(v.alerts.map((a) => a.level + ' ' + a.text), ['2 CHT RIGHT', '1 CHT L PROBE', '1 CHT LEFT', '1 EGT 2']);
+    f.levels.cht = [1, 1, 0, 0];
+    assert.equal(engineView(f, 22).alerts[1].text, 'CHT BOTH');
 });
 
 test('a failed sender has no value and is marked failed', () => {

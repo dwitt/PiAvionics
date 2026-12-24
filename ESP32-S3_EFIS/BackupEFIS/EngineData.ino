@@ -29,6 +29,10 @@
  *    - Timers: flight time (the engine running since power-up), engine hours
  *      and the hours to the next oil change (both kept in flash, but not in a
  *      SIMULATE build), and the highest and lowest values of this flight.
+ *    - The EGT and CHT probes can be on any of the RDAC's thermocouple inputs
+ *      1 to 8, or not fitted, with one CHT for each cylinder or one for each
+ *      head (cylinders, EngineSettings.ino): then cht[0] is the left head and
+ *      cht[1] the right.
  *    - Lean mode (the cylinders page): the peak of each EGT as the mixture is
  *      leaned, and the order they peaked in.
  *
@@ -39,8 +43,8 @@
 //----------------------------------------------------------------------------
 // The RDAC XF frames used (address 32: ID = 0x200 + message type)
 //----------------------------------------------------------------------------
-const uint16_t ID_RDAC_TC_1_4 = 0x202;		// thermocouples 1 to 4 (EGT 1 to 4), deg C before the cold junction
-const uint16_t ID_RDAC_TC_5_8 = 0x203;		// thermocouples 5 to 8 (CHT 1 to 4)
+const uint16_t ID_RDAC_TC_1_4 = 0x202;		// thermocouples 1 to 4, deg C before the cold junction
+const uint16_t ID_RDAC_TC_5_8 = 0x203;		// thermocouples 5 to 8
 const uint16_t ID_RDAC_ANALOG = 0x205;		// oil temperature, oil pressure (raw)
 const uint16_t ID_RDAC_SUPPLY = 0x207;		// cold junction (deg C), supply volts (raw)
 const uint16_t ID_RDAC_RPM_MAP = 0x208;		// rpm, MAP (raw), current (raw); every 200 ms
@@ -67,7 +71,7 @@ const uint16_t ID_RDAC_RPM_MAP = 0x208;		// rpm, MAP (raw), current (raw); every
 //----------------------------------------------------------------------------
 // Limits, in bar and degrees C as in Protocol/engine_conversions.yaml
 // (thresholds), the same as the Backup_Display. NAN is a limit that is off.
-// The RPM and oil limits are settings (EngineSettings.ino).
+// The RPM, oil, EGT and CHT limits are settings (EngineSettings.ino).
 //----------------------------------------------------------------------------
 #define ENGINE_INHIBIT_MS		10000	// no caution or alarm for 10 s after power-up (the Blaze rule)
 #define SENDER_FAILED_MS		1000	// a sender failed this long has failed (longer than the RDAC's 500 ms between
@@ -75,8 +79,6 @@ const uint16_t ID_RDAC_RPM_MAP = 0x208;		// rpm, MAP (raw), current (raw); every
 #define SENDER_GOOD_MS			10000	// and good this long is working again (so a loose one is not a new failure
 										// every time it comes and goes)
 #define ENGINE_FLASH_MS			250		// an alarm not yet acknowledged blanks its digits this long, then shows them this long
-const float CHT_HIGH_CAUTION_C = 216, CHT_HIGH_ALARM_C = 232;
-const float EGT_HIGH_ALARM_C = 760;
 const float VOLTS_LOW_ALARM = 11.0, VOLTS_LOW_CAUTION = 12.0, VOLTS_HIGH_CAUTION = 14.8, VOLTS_HIGH_ALARM = 15.5;
 // Dead bands: a caution or alarm clears only once the value is this far back
 // inside its limit (the Blaze has plain limits; this is ours)
@@ -94,11 +96,6 @@ const float OFF_SCALE_BEYOND = 0.01;
 #define ENGINE_RUNNING_OILP_BAR	0.35	// 5 psi
 #define OIL_CHANGE_HOURS		25.0	// AeroVee 2.1 manual (Maintenance): every 25 hours (or 3 months)
 #define ENGINE_HOURS_SAVE_S		360		// engine hours written to flash every 0.1 hour of running, and when it stops
-
-// Lean mode: an EGT has peaked when it has risen at least LEAN_RISE_C since
-// lean mode started and then fallen LEAN_DROP_C below its highest
-#define LEAN_RISE_C				5
-#define LEAN_DROP_C				8		// about 15 F
 
 //----------------------------------------------------------------------------
 // The raw values from the frames, and when each frame last arrived
@@ -153,7 +150,8 @@ static float engineHours = 0;			// kept in flash
 static float oilChangeDueHours = OIL_CHANGE_HOURS;	// engine hours at the next oil change, kept in flash
 static float unsavedSeconds = 0;			// running time not yet written to flash
 
-// Lean mode
+// Lean mode: an EGT has peaked when it has risen at least cylinders.leanRise
+// since lean mode started and then fallen cylinders.leanDrop below its highest
 struct Lean {
 	bool active;
 	uint32_t started;
@@ -202,6 +200,9 @@ void resetExtremes() {
 	extremes.minOilP = 99;
 	extremes.maxOilT = -99;
 	extremes.minVolts = 99;
+	resetCylinderExtremes();
+}
+void resetCylinderExtremes() {
 	for (int i = 0; i < 4; i++) {
 		extremes.maxEgt[i] = -99;
 		extremes.maxCht[i] = -99;
@@ -322,6 +323,56 @@ float oilTempC(float ohms, int8_t *offScale) {
 	return curveReading(OILT_VDO_150_POINTS, POINTS_IN(OILT_VDO_150_POINTS), ohms, true, offScale);
 }
 
+// The RDAC gives every thermocouple's voltage as degrees C of a type K probe,
+// 24.9 mV for 600 C in a straight line (MGL CAN protocol, RDAC XF message 2),
+// to which its own temperature (the cold junction) is added. For a type J
+// probe the number is turned back into the voltage first: mV every 50 C from
+// -50 C (NIST).
+#define TC_MV_PER_C				(24.9f / 600)
+const float TYPE_J_MV[] = { -2.431, 0, 2.585, 5.269, 8.010, 10.779, 13.555, 16.327, 19.090, 21.848, 24.610, 27.393, 30.216, 33.102,
+	36.071, 39.132, 42.281 };
+float thermocoupleReading(int raw, int coldJunction, bool typeJ) {
+	if (typeJ) {
+		const int last = sizeof(TYPE_J_MV) / sizeof(TYPE_J_MV[0]) - 1;
+		const float at = (coldJunction + 50) / 50.0f;
+		int i = constrain((int)floorf(at), 0, last - 1);
+		const float mv = raw * TC_MV_PER_C + TYPE_J_MV[i] + (TYPE_J_MV[i + 1] - TYPE_J_MV[i]) * (at - i);
+		if (mv < TYPE_J_MV[0] || mv > TYPE_J_MV[last]) return NAN;
+		i = 0;
+		while (i < last - 1 && mv > TYPE_J_MV[i + 1]) i++;
+		return 50 * (i + (mv - TYPE_J_MV[i]) / (TYPE_J_MV[i + 1] - TYPE_J_MV[i])) - 50;
+	}
+	const float c = raw + coldJunction;
+	return c >= TC_LOWEST_C && c <= TC_HIGHEST_C ? c : NAN;
+}
+
+// The probe on an input (1 to 8) in degrees C; NAN when it is late or cannot be real
+float thermocoupleC(int input, bool typeJ) {
+	if (!fresh(timeSupply, RDAC_FRAME_TIMEOUT_MS) || !fresh(input <= 4 ? timeTc14 : timeTc58, RDAC_FRAME_TIMEOUT_MS)) return NAN;
+	return thermocoupleReading(rdacTc[input - 1], rdacColdJunction, typeJ);
+}
+
+// No probe is fitted there
+bool probeOff(bool cht, int i) {
+	return cht ? cylinders.chtTc[i] == 0 || (cylinders.heads && i > 1) : cylinders.egtTc[i] == 0;
+}
+
+// Every EGT and CHT from its input
+void readProbes(Engine &e) {
+	for (int i = 0; i < 4; i++) {
+		if (!probeOff(false, i)) {
+			e.egt[i] = thermocoupleC(cylinders.egtTc[i], false);
+			e.hasEgt[i] = !isnan(e.egt[i]);
+			e.failEgt[i] = !e.hasEgt[i];
+		}
+		if (!probeOff(true, i)) {
+			e.cht[i] = thermocoupleC(cylinders.chtTc[i], cylinders.chtTypeJ);
+			e.hasCht[i] = !isnan(e.cht[i]);
+			e.failCht[i] = !e.hasCht[i];
+		}
+	}
+}
+
 // The units the pages show
 float barToPsi(float bar) { return bar * 14.5038; }
 float cToF(float c) { return c * 1.8 + 32.0; }
@@ -352,21 +403,7 @@ void engineFromFrames() {
 	Engine e = {};
 	e.rdac = fresh(timeRpmMap, RDAC_LOST_MS);
 	if (e.rdac) {
-		bool coldJunction = fresh(timeSupply, RDAC_FRAME_TIMEOUT_MS);
-		for (int i = 0; i < 8; i++) {
-			bool frameOk = coldJunction && fresh(i < 4 ? timeTc14 : timeTc58, RDAC_FRAME_TIMEOUT_MS);
-			float c = rdacTc[i] + rdacColdJunction;
-			bool plausible = (c >= TC_LOWEST_C && c <= TC_HIGHEST_C);
-			if (i < 4) {
-				e.egt[i] = c;
-				e.hasEgt[i] = frameOk && plausible;
-				e.failEgt[i] = !e.hasEgt[i];
-			} else {
-				e.cht[i - 4] = c;
-				e.hasCht[i - 4] = frameOk && plausible;
-				e.failCht[i - 4] = !e.hasCht[i - 4];
-			}
-		}
+		readProbes(e);
 		bool analog = fresh(timeAnalog, RDAC_FRAME_TIMEOUT_MS);
 		e.oilT = oilTempC(senderOhms(rdacOilTRaw, OILT_PULLUP_OHM), &e.oilTOffScale);
 		e.hasOilT = analog && !isnan(e.oilT);
@@ -460,6 +497,10 @@ void simulateEngine() {
 	e.failOilP = !e.hasOilP;
 	e.hasOilT = !isnan(e.oilT);
 	e.failOilT = !e.hasOilT;
+	// through the thermocouple inputs, type K: the EGTs on 1 to 4 and the CHTs on 5 to 8
+	rdacColdJunction = 20;
+	timeSupply = timeTc14 = timeTc58 = stampFor(true);
+	auto setTc = [&](int input, float c) { rdacTc[input - 1] = lroundf(c) - rdacColdJunction; };
 	for (int i = 0; i < 4; i++) {
 		float f = egtF[i] + egtAdd[i] + 15 * sinf(2 * PI * s / (30 + 7 * i));
 		if (lean.active) {
@@ -468,27 +509,24 @@ void simulateEngine() {
 			float t = (millis() - lean.started) / 1000.0;
 			f = egtF[i] + (t < peakAt[i] ? 60 * t / peakAt[i] : max(60 - 4 * (t - peakAt[i]), -40.0f));
 		}
-		e.egt[i] = (f - 32) / 1.8;
-		e.cht[i] = (chtF[i] + chtAdd[i] + chtSwing[i] * sinf(2 * PI * s / (45 + 11 * i)) - 32) / 1.8;
-		e.hasEgt[i] = e.hasCht[i] = true;
+		setTc(1 + i, (f - 32) / 1.8);
+		setTc(5 + i, (chtF[i] + chtAdd[i] + chtSwing[i] * sinf(2 * PI * s / (45 + 11 * i)) - 32) / 1.8);
 	}
 	if (engineScenario == SIM_COLD_START) {
 		for (int i = 0; i < 4; i++) {
-			e.egt[i] = e.cht[i] = 10 + i;	// 50 to 55 F: below both scales, so no highest-this-flight marks
+			setTc(1 + i, 10 + i);	// 50 to 55 F: below both scales, so no highest-this-flight marks
+			setTc(5 + i, 10 + i);
 		}
 	}
 	if (engineScenario == SIM_FAILED_PROBE || engineScenario == SIM_MANY_CAUTIONS) {
-		e.hasCht[2] = false;		// CHT 3
-		e.failCht[2] = true;
+		rdacTc[6] = 0x7FFF;			// CHT 3
 	}
 	if (engineScenario == SIM_TWO_COLUMNS) {
 		e.hasOilP = false;			// the oil pressure sender failed
 		e.failOilP = true;
-		e.hasCht[0] = false;		// CHT 1 and EGT 4 probes failed
-		e.failCht[0] = true;
-		e.hasEgt[3] = false;
-		e.failEgt[3] = true;
+		rdacTc[4] = rdacTc[3] = 0x7FFF;		// CHT 1 and EGT 4 probes failed
 	}
+	readProbes(e);
 	e.volts = 14.1 + 0.1 * sinf(2 * PI * s / 33);
 	if (engineScenario == SIM_MANY_ALARMS || engineScenario == SIM_MANY_CAUTIONS || engineScenario == SIM_TWO_COLUMNS) {
 		e.volts = 11.8;				// below the caution (12.0 V)
@@ -606,9 +644,9 @@ void updateEngineAlarms(uint32_t now) {
 	alarmNow[ALARM_VOLTS] = alarmLevel(engine.hasVolts, engine.volts, VOLTS_LOW_ALARM, VOLTS_LOW_CAUTION, VOLTS_HIGH_CAUTION, VOLTS_HIGH_ALARM,
 		VOLTS_DEAD_BAND, before[ALARM_VOLTS], now);
 	for (int i = 0; i < 4; i++) {
-		alarmNow[ALARM_EGT + i] = alarmLevel(engine.hasEgt[i], engine.egt[i], NAN, NAN, NAN, EGT_HIGH_ALARM_C,
+		alarmNow[ALARM_EGT + i] = alarmLevel(engine.hasEgt[i], engine.egt[i], NAN, NAN, cylinders.egtHighCaution, cylinders.egtHighAlarm,
 			TEMP_DEAD_BAND_C, before[ALARM_EGT + i], now);
-		alarmNow[ALARM_CHT + i] = alarmLevel(engine.hasCht[i], engine.cht[i], NAN, NAN, CHT_HIGH_CAUTION_C, CHT_HIGH_ALARM_C,
+		alarmNow[ALARM_CHT + i] = alarmLevel(engine.hasCht[i], engine.cht[i], NAN, NAN, cylinders.chtHighCaution, cylinders.chtHighAlarm,
 			TEMP_DEAD_BAND_C, before[ALARM_CHT + i], now);
 	}
 	bool worse = false;
@@ -720,7 +758,7 @@ void updateLean() {
 		if (engine.egt[i] > lean.peak[i]) {
 			lean.peak[i] = engine.egt[i];
 		}
-		if (!lean.peaked[i] && lean.peak[i] - lean.start[i] >= LEAN_RISE_C && lean.peak[i] - engine.egt[i] >= LEAN_DROP_C) {
+		if (!lean.peaked[i] && lean.peak[i] - lean.start[i] >= cylinders.leanRise && lean.peak[i] - engine.egt[i] >= cylinders.leanDrop) {
 			lean.peaked[i] = true;
 			lean.order[i] = ++lean.peakedCount;
 		}

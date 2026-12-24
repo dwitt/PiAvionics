@@ -1,6 +1,6 @@
 """Tests for engine_data.py (standard library only; the table check needs PyYAML and is skipped without it):
     python3 -m unittest discover -s tests          (from the EFIS directory)"""
-VERSION = "1.0.6"
+VERSION = "1.0.7"
 
 import os
 import struct
@@ -91,7 +91,7 @@ class TestConversions(unittest.TestCase):
             self.skipTest("Protocol/engine_conversions.yaml not here (the Pi has no Protocol folder)")
         with open(TABLE) as f:
             t = yaml.safe_load(f)
-        self.assertEqual(t["version"], "1.1.7", "the table changed: check the constants in engine_data.py")
+        self.assertEqual(t["version"], "1.1.8", "the table changed: check the constants in engine_data.py")
         self.assertEqual(t["resistive_input"]["full_scale"], ed.ADC_FULL_SCALE)
         self.assertEqual(t["resistive_input"]["pullup_ohm"]["oil_pressure"], ed.OILP_PULLUP_OHM)
         self.assertEqual(t["resistive_input"]["pullup_ohm"]["oil_temp"], ed.OILT_PULLUP_OHM)
@@ -103,7 +103,7 @@ class TestConversions(unittest.TestCase):
             self.assertEqual(((q["a"], q["b"], q["c"]), q["top_bar"]), ed.OILP_CURVES[key])
         self.assertEqual([tuple(p) for p in t["oil_temp"]["other_senders"]["vdo_120_c"]["table"]], ed.OILT_CURVES["vdo_120"])
         self.assertEqual(t["thresholds"]["power_up_inhibit_s"], ed.INHIBIT_S)
-        names = {"volts": "volts", "egt": "egt", "cht": "cht"}
+        names = {"volts": "volts"}
         for name, key in names.items():
             th = t["thresholds"][name]
             self.assertEqual((th["low_alarm"], th["low_caution"], th["high_caution"], th["high_alarm"]),
@@ -114,6 +114,10 @@ class TestConversions(unittest.TestCase):
         oil = t["thresholds"]["oil_temp"], aircraft_settings.DEFAULT_OIL_TEMPERATURE
         for name in ("high_caution", "high_alarm", "takeoff_below", "takeoff_rpm", "running_below", "running_minutes"):
             self.assertEqual(oil[0][name], oil[1][name], name)
+        for name in ("egt", "cht"):
+            for limit in ("high_caution", "high_alarm"):
+                self.assertEqual(t["thresholds"][name][limit], aircraft_settings.DEFAULT_CYLINDERS[f"{name}_{limit}"], name)
+        self.assertEqual(tuple(t["thermocouples"]["type_j"]["millivolts"]), ed.TYPE_J_MV)
         rpm = t["thresholds"]["rpm"]
         for name in ("low_alarm", "low_caution", "high_caution", "high_alarm"):
             self.assertEqual(rpm[name], SPEED[name], name)
@@ -243,7 +247,7 @@ class TestBenchFrames(unittest.TestCase):
 
 class TestLevels(unittest.TestCase):
     def test_dead_band(self):
-        limits = ed.LIMITS["cht"]
+        limits = (None, None, 216, 232, 2 / 1.8)
         self.assertEqual(ed.alarm_level(216.5, limits, 0), ed.CAUTION)
         self.assertEqual(ed.alarm_level(215.5, limits, ed.CAUTION), ed.CAUTION)   # inside by less than 2 F
         self.assertEqual(ed.alarm_level(214.8, limits, ed.CAUTION), ed.NORMAL)    # inside by more than 2 F
@@ -253,8 +257,8 @@ class TestLevels(unittest.TestCase):
         self.assertEqual(ed.alarm_level(None, limits, ed.ALARM), ed.NORMAL)
 
     def test_no_egt_caution(self):
-        self.assertEqual(ed.alarm_level(750, ed.LIMITS["egt"], 0), ed.NORMAL)
-        self.assertEqual(ed.alarm_level(761, ed.LIMITS["egt"], 0), ed.ALARM)
+        self.assertEqual(ed.alarm_level(750, (None, None, None, 760, 1), 0), ed.NORMAL)
+        self.assertEqual(ed.alarm_level(761, (None, None, None, 760, 1), 0), ed.ALARM)
 
     def test_hot_cylinder_and_highest(self):
         feed = Feed()
@@ -266,6 +270,77 @@ class TestLevels(unittest.TestCase):
         f = feed.run(0.5)
         self.assertEqual(f["levels"]["cht"], [0, 0, 0, 0])
         self.assertEqual(f["max_cht_c"][0], 234)
+
+
+class TestCylinders(unittest.TestCase):
+    """The settings of the cylinders: limits, which input each probe is on, one CHT for each head, type J."""
+    def run_with(self, **changes):
+        settings = aircraft_settings.defaults()
+        settings["cylinders"].update(changes)
+        self.assertIsNone(aircraft_settings.check_cylinders(settings["cylinders"]))
+        self.feed = Feed()
+        self.feed.engine.use(settings)
+        self.feed.frames[0x202] = tcs([600, 610, 620, 630])            # with the cold junction at 14 C
+        self.feed.frames[0x203] = tcs([180, 190, 170, 160])
+        return self.feed.run(11)
+
+    def test_probes_on_other_inputs(self):
+        f = self.run_with(egt_tc_1=3, egt_tc_3=1, egt_tc_4=8, cht_tc_4=4)
+        self.assertEqual(f["egt_c"], [634, 624, 614, 174])
+        self.assertEqual(f["cht_c"], [194, 204, 184, 644])
+        self.assertEqual(f["levels"]["cht"], [0, 0, 0, ed.ALARM])
+        self.assertEqual(f["tc_c"], [614, 624, 634, 644, 194, 204, 184, 174])
+
+    def test_a_probe_that_is_not_fitted_is_not_a_failure(self):
+        f = self.run_with(egt_tc_4=None, cht_tc_2=None)
+        self.feed.frames[0x202] = tcs([600, 610, 620, 0x7FFF])
+        self.feed.frames[0x203] = tcs([180, 0x7FFF, 170, 160])
+        f = self.feed.run(2)
+        self.assertEqual((f["egt_c"][3], f["cht_c"][1]), (None, None))
+        self.assertEqual((f["egt_off"], f["cht_off"]), ([False, False, False, True], [False, True, False, False]))
+        self.assertFalse(any(f["failed"]["egt"] + f["failed"]["cht"]))
+        self.assertFalse(f["data_fault"])
+
+    def test_one_cht_probe_on_each_head(self):
+        f = self.run_with(cht_probes="one_per_head", cht_tc_2=7, cht_tc_3=6)
+        self.assertTrue(f["cht_heads"])
+        self.assertEqual(f["cht_c"], [194, 184, None, None])
+        self.feed.frames[0x203] = tcs([180, 0x7FFF, 210, 0x7FFF])      # the open inputs have no probe
+        f = self.feed.run(2)
+        self.assertEqual(f["levels"]["cht"], [0, ed.CAUTION, 0, 0])
+        self.assertFalse(any(f["failed"]["cht"]))
+        self.assertEqual(f["max_cht_c"][1], 224)
+
+    def test_limits_are_used_and_can_be_off(self):
+        f = self.run_with(egt_high_caution=620, egt_high_alarm=640, cht_high_caution=None, cht_high_alarm=None)
+        self.assertEqual(f["levels"]["egt"], [0, ed.CAUTION, ed.CAUTION, ed.ALARM])
+        self.feed.frames[0x203] = tcs([500, 190, 170, 160])
+        self.assertEqual(self.feed.run(1)["levels"]["cht"], [0, 0, 0, 0])
+
+    def test_other_probes_start_the_highest_again(self):
+        self.run_with()
+        settings = aircraft_settings.defaults()
+        self.feed.frames[0x202] = tcs([1, 1, 1, 1])
+        settings["cylinders"]["cht_high_caution"] = 200
+        self.feed.engine.use(settings)
+        self.assertEqual(self.feed.run(0.5)["max_egt_c"][0], 614)      # a limit does not
+        settings["cylinders"].update(egt_tc_1=2, egt_tc_2=1)
+        self.feed.engine.use(settings)
+        self.assertEqual(self.feed.run(0.5)["max_egt_c"][0], 15)
+
+    def test_type_j(self):
+        # NIST's type J table: 10.779 mV at 200 C, 1.019 mV at 20 C; the RDAC sends 24.9 mV as 600
+        raw = round((10.779 - 1.019) * 600 / 24.9)
+        self.assertAlmostEqual(ed.thermocouple_c(raw, 20, "J"), 200, delta=3)
+        self.assertAlmostEqual(ed.thermocouple_c(raw, 20), 255, delta=1)       # taken for type K it reads high
+        self.assertAlmostEqual(ed.thermocouple_c(0, 14, "J"), 14, delta=0.01)
+        self.assertIsNone(ed.thermocouple_c(0x7FFF, 20, "J"))
+        self.assertIsNone(ed.thermocouple_c(-100, 20, "J"))
+        self.assertIsNone(ed.thermocouple_c(raw, None, "J"))
+        f = self.run_with(cht_type="J")
+        self.assertEqual(f["egt_c"][0], 614)                           # the EGTs stay type K
+        self.assertAlmostEqual(f["cht_c"][0], ed.thermocouple_c(180, 14, "J"))
+        self.assertEqual(f["cht_c"], f["tc_j_c"][4:])
 
 
 class TestFailures(unittest.TestCase):

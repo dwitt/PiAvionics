@@ -22,8 +22,8 @@ schema_version: 1
 
 protocol:
   name: PiAvionics CAN
-  version: 0.4.2
-  last_reviewed: 2026-12-23
+  version: 0.4.3
+  last_reviewed: 2026-12-24
   bitrate: 250000
   identifier: Standard 11-bit
   byte_order: Little-endian
@@ -982,7 +982,7 @@ messages:
     dlc: 8
     status: active
     fields: &settings_summary_fields
-      - {bytes: "0", name: group, type: uint8, desc: "1 the engine speed settings, 2 oil pressure, 6 the airspeed limits, 7 the V-speeds, 12 oil temperature, 13 and 14 the points of a custom oil pressure and oil temperature sender (SETTINGS.md 7.2)"}
+      - {bytes: "0", name: group, type: uint8, desc: "1 the engine speed settings, 2 oil pressure, 3 the cylinders, 6 the airspeed limits, 7 the V-speeds, 12 oil temperature, 13 and 14 the points of a custom oil pressure and oil temperature sender (SETTINGS.md 7.2)"}
       - {bytes: "1-2", name: version, type: uint16, desc: "One more at every change"}
       - {bytes: "3-4", name: base, type: uint16, desc: "The version last agreed with another display. With flag bit 2: the checksum of the copy that was not chosen"}
       - {bytes: "5-6", name: checksum, type: uint16, desc: "CRC-16 (CCITT, starting at 0xFFFF) of the group's bytes"}
@@ -1045,6 +1045,14 @@ messages:
         limits that are on are 0.07 to 10.34 bar (1 to 150 psi) and each is above the one before, the gauge covers at
         least 1.37 bar (20 psi).
       - >
+        Group 3, the cylinders, 20 bytes (temperatures as above): 0-1 EGT high caution, 2-3 EGT high alarm, 4-5 CHT high
+        caution, 6-7 CHT high alarm; 8 to 11 the RDAC thermocouple input of EGT 1 to 4 (1 to 8, 0 not fitted); 12 the CHT
+        probes (0 one on each head, 1 one for each cylinder); 13 to 16 the input of CHT 1 to 4, or with one on each head
+        of the left head, the right head and two that are not used; 17 the CHT probes' type (0 K, 1 J); 18 and 19 lean
+        mode: an EGT has peaked when it has risen this much and then fallen this much, in 0.5 C (6 to 33). Checks: EGT
+        limits -18 to 982 C (0 to 1800 F), CHT limits -18 to 315.5 C (0 to 600 F), each caution below its alarm, no
+        input used twice.
+      - >
         Group 12, oil temperature, 15 bytes: 0-1 high caution, 2-3 high alarm, 4-5 the caution below this with the RPM
         above byte 12 (too cold for take-off), 6-7 the caution below this once the engine has run for byte 13, 8-9 and
         10-11 the gauge's bottom and top, 12 RPM in 50 (10 to 120), 13 minutes (1 to 60), 14 the sender (0 VDO 120 C,
@@ -1080,7 +1088,7 @@ messages:
     dlc: 8
     status: active
     fields: &settings_request_fields
-      - {bytes: "0-1", name: wanted, type: uint16, desc: "A bit for each group: bit 1 the engine speed settings, bit 2 oil pressure, bit 6 the airspeed limits, bit 7 the V-speeds, bit 12 oil temperature, bits 13 and 14 the custom oil senders' points"}
+      - {bytes: "0-1", name: wanted, type: uint16, desc: "A bit for each group: bit 1 the engine speed settings, bit 2 oil pressure, bit 3 the cylinders, bit 6 the airspeed limits, bit 7 the V-speeds, bit 12 oil temperature, bits 13 and 14 the custom oil senders' points"}
       - {bytes: "2", name: device, type: uint8, desc: "Who is asked: 1 backup display, 2 Pi EFIS, 3 round display. Only it answers"}
       - {bytes: "3-7", name: reserved, type: uint8, desc: "Always 0"}
     notes:

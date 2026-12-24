@@ -1,6 +1,6 @@
 """The aircraft speeds and engine settings shared on CAN (PLAN.md item 28; Protocol/can_messages.yaml 0x460 to 0x473).
 
-SpeedsShare: the airspeed limits, the V-speeds, the engine speed settings and the oil settings can be changed here (the
+SpeedsShare: the airspeed limits, the V-speeds, the engine speed, oil and cylinder settings can be changed here (the
 Menu) or on the round display, and each follows the other; the rules are in settings_share.py (0x468 to 0x473). It joins them to aircraft_settings.py:
 speeds changed on the page or in the file go out, and new ones from the bus are taken.
 
@@ -21,7 +21,7 @@ Standard library only, so it can be tested anywhere (tests/test_speeds_can.py). 
 import aircraft_settings
 import settings_share
 
-VERSION = "1.1.2"
+VERSION = "1.1.3"
 
 LIMITS_ID = 0x460
 VSPEEDS_ID = 0x461
@@ -46,15 +46,16 @@ REQUEST_PERIOD = 5.0    # seconds between requests while a group is missing from
 
 # the groups' numbers (SETTINGS.md 7.2) and how many bytes each has
 GROUP_NUMBER = {"airspeed": 6, "vspeeds": 7, "engine_speed": 1, "oil_pressure": 2, "oil_temperature": 12,
-                "oil_pressure_points": 13, "oil_temperature_points": 14}
+                "oil_pressure_points": 13, "oil_temperature_points": 14, "cylinders": 3}
 GROUP_LENGTH = {"airspeed": 5, "vspeeds": 4, "engine_speed": 12, "oil_pressure": 13, "oil_temperature": 15,
-                "oil_pressure_points": 20, "oil_temperature_points": 20}
+                "oil_pressure_points": 20, "oil_temperature_points": 20, "cylinders": 20}
 ENGINE_RPMS = ("low_alarm", "low_caution", "green_from", "high_caution", "high_alarm", "gauge_bottom", "gauge_top")
 ENGINE_OFF = 255        # a limit that is off
 SETTING_OFF = 0x7FFF    # an oil limit that is off
 
-# The oil groups' settings in byte order: name, the step it is counted in (or its choices), and how many bytes
+# The oil groups' and the cylinders' settings in byte order: name, the step it is counted in (or its choices), and how many bytes
 _BAR, _C, _OHMS = aircraft_settings.BAR_STEP, aircraft_settings.C_STEP, aircraft_settings.OHMS_STEP
+_TC = (None, *range(1, aircraft_settings.TC_INPUTS + 1))     # a thermocouple input, 0 for not fitted
 OIL_LAYOUT = {
     "oil_pressure": [(name, _BAR, 2) for name in ("low_alarm", "low_caution", "high_caution", "high_alarm", "gauge_bottom", "gauge_top")] +
                     [("sender", aircraft_settings.OIL_P_SENDERS, 1)],
@@ -62,6 +63,10 @@ OIL_LAYOUT = {
                        [("takeoff_rpm", aircraft_settings.RPM_STEP, 1), ("running_minutes", 1, 1), ("sender", aircraft_settings.OIL_T_SENDERS, 1)],
     "oil_pressure_points": [item for i in range(1, 6) for item in ((f"ohms_{i}", _OHMS, 2), (f"bar_{i}", _BAR, 2))],
     "oil_temperature_points": [item for i in range(1, 6) for item in ((f"ohms_{i}", _OHMS, 2), (f"c_{i}", _C, 2))],
+    "cylinders": [(name, _C, 2) for name in ("egt_high_caution", "egt_high_alarm", "cht_high_caution", "cht_high_alarm")] +
+                 [(f"egt_tc_{i}", _TC, 1) for i in range(1, 5)] + [("cht_probes", aircraft_settings.CHT_PROBES, 1)] +
+                 [(f"cht_tc_{i}", _TC, 1) for i in range(1, 5)] + [("cht_type", aircraft_settings.CHT_TYPES, 1)] +
+                 [("lean_rise", _C, 1), ("lean_drop", _C, 1)],
 }
 SAVE_DELAY = 2.0        # seconds after the last change before the file is written (few SD card writes)
 NOTICE_SECONDS = 5.0    # how long the page says that new speeds came from another display
@@ -114,8 +119,8 @@ def unpack_engine_speed(data):
 
 
 def pack_oil(group, values):
-    """One of the oil groups as its bytes (ESP32-S3_EFIS/BackupEFIS/EngineSettings.ino): two-byte numbers little endian,
-    signed (the resistances not), SETTING_OFF for off."""
+    """One of the oil groups, or the cylinders, as its bytes (ESP32-S3_EFIS/BackupEFIS/EngineSettings.ino): two-byte
+    numbers little endian, signed (the resistances not), SETTING_OFF for off."""
     data = bytearray()
     for name, step, size in OIL_LAYOUT[group]:
         value = values[name]
@@ -131,7 +136,7 @@ def unpack_oil(group, data):
         count = int.from_bytes(data[at:at + size], "little", signed=size == 2 and step != _OHMS)
         at += size
         if isinstance(step, tuple):
-            values[name] = dict(enumerate(step)).get(count)
+            values[name] = step[count] if count < len(step) else count      # (not one of them: the check refuses it)
         elif size == 2 and step != _OHMS and count == SETTING_OFF:
             values[name] = None
         else:
@@ -210,7 +215,7 @@ class SpeedsSharer:
 
 
 class SpeedsShare:
-    """The airspeed limits, V-speeds, engine speed and oil settings, kept the same as the round display's (settings_share.py)."""
+    """The airspeed limits, V-speeds, engine speed, oil and cylinder settings, kept the same as the round display's (settings_share.py)."""
 
     def __init__(self, settings, send, checks):
         """settings: aircraft_settings.AircraftSettings; send(can_id, payload); checks: group -> its check, which

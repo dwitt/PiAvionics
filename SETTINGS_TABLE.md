@@ -1,6 +1,6 @@
 # Settings table
 
-Version 1.0.15, 2026-12-24. **All groups agreed with David 2026-12-22.** Step 1 of the plan in SETTINGS.md: every setting worth considering, for David to mark up.
+Version 1.0.16, 2026-12-24. **All groups agreed with David 2026-12-22.** Step 1 of the plan in SETTINGS.md: every setting worth considering, for David to mark up.
 
 Read from: Blaze EMS-2 manual 1.23 (chapters 3, 4 and 8), Garmin AXIS installation manual rev. 5 (sections 5.2, 5.4, 5.5, 5.9 and appendix E), Garmin G5 installation manual rev. 12 (8.2 to 8.4) and pilot's guide rev. N (1.5, 2.1.7). Not the whole manuals.
 
@@ -44,17 +44,17 @@ Read from: Blaze EMS-2 manual 1.23 (chapters 3, 4 and 8), Garmin AXIS installati
 
 ## C. Cylinders
 
-**Agreed, all Keep (David, 2026-12-22): things could change, e.g. only two CHT probes.**
+**Agreed, all Keep (David, 2026-12-22): things could change, e.g. only two CHT probes. Built 2026-12-24:** each probe is matched to a thermocouple input, or OFF; two probes that want the same input trade places; the CHT probes are one on each head or one for each cylinder.
 
 | # | Setting | Ours now | Range | Blaze | Garmin | Suggest |
 |---|---|---|---|---|---|---|
-| 18 | CHT high caution | 421 F (420) | 0 to 600, step 5, or off | yes | yes | Keep |
+| 18 | CHT high caution | 420 F | 0 to 600, step 5, or off | yes | yes | Keep |
 | 19 | CHT high alarm | 450 F | same | yes | yes | Keep |
 | 20 | EGT high caution | none (your decision) | 0 to 1800, step 10, or off | yes | yes | Keep (off) |
 | 21 | EGT high alarm | 1400 F | same | yes | yes | Keep |
-| 22 | Number of EGT, CHT | 4 and 4 | 0 to 4 each | yes | yes | Keep: David may fit only two CHT probes |
-| 23 | Thermocouple type | K | K, J, E | yes | yes | Keep |
-| 24 | Lean mode: rise, drop | 9 F, about 15 F | 5 to 30 F | fixed 15 F drop | 15 F rise, 7.2 F drop | Keep |
+| 22 | Number of EGT, CHT | 4 and 4 | each probe TC 1 to 8 or OFF; CHT 1 or 2 per head | yes | yes | Keep: David may fit only two CHT probes |
+| 23 | Thermocouple type | K | EGT always K (MGL); CHT K or J | yes | yes | Keep |
+| 24 | Lean mode: rise, drop | 9 F, 15 F | 5 to 30 F | fixed 15 F drop | 15 F rise, 7.2 F drop | Keep |
 
 ## D. Electrical and manifold pressure
 

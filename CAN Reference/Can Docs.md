@@ -2,7 +2,7 @@
 
 > **Generated file. Do not edit.** Edit `Protocol/can_messages.yaml` and run `Protocol/.venv/bin/python Protocol/generate_can_docs.py`.
 
-Version 0.4.2. 250 kbit/s, standard 11-bit IDs, numbers low byte first. The full description of each message is in `Protocol/CAN_PROTOCOL.md`, the engine unit's messages (MGL RDAC) are in `Protocol/MGL_CAN_PROTOCOL.md`, and the ID map and bus load are in `Protocol/CAN_BUS_MAP.md`.
+Version 0.4.3. 250 kbit/s, standard 11-bit IDs, numbers low byte first. The full description of each message is in `Protocol/CAN_PROTOCOL.md`, the engine unit's messages (MGL RDAC) are in `Protocol/MGL_CAN_PROTOCOL.md`, and the ID map and bus load are in `Protocol/CAN_BUS_MAP.md`.
 
 The old lists (the Numbers spreadsheets and `CAN Messages.txt`) are in the `Superseded` folder, kept as history. They are not up to date.
 

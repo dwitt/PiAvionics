@@ -9,7 +9,7 @@
 #         to be checked on the engine; pending = needs a decision or a calibration before it gives a number.
 # =============================================================================
 
-version: "1.1.7"
+version: "1.1.8"
 
 timeouts:
   # The RDAC sends no heartbeat, status or version (MGL CAN protocol), so a lost RDAC shows only as frames that stop.
@@ -97,15 +97,17 @@ thresholds:
   rpm:          {low_alarm: null, low_caution: null, high_caution: 3800, high_alarm: 4000, note: "manual: max 4000; cruise 3200 +/- 200; idle 800 to 900"}
   oil_pressure: {unit: bar, low_alarm: 0.69, low_caution: 1.38, high_caution: null, high_alarm: null, note: "10 and 20 psi; manual: min 10 psi hot at idle, cruise 40 to 50 psi (2.8 to 3.4 bar), max 100 psi which the 5 bar sender cannot show"}
   oil_temp:     {unit: degC, low_alarm: null, low_caution: null, high_caution: 110, high_alarm: 115.5, takeoff_below: 26.5, takeoff_rpm: 2500, running_below: 71, running_minutes: 10, note: "230 and 240 F; a caution below 80 F with the RPM above takeoff_rpm, and below 160 F once the engine has run running_minutes. Manual: max 240 F; min 160 F (80 F for take-off)"}
-  cht:          {unit: degC, low_alarm: null, low_caution: null, high_caution: 216, high_alarm: 232, note: "manual: cruise 350 to 375 F, climb 420 F for 5 min, max 450 F"}
-  egt:          {unit: degC, low_alarm: null, low_caution: null, high_caution: null, high_alarm: 760, note: "manual: max 1400 F. No caution, by decision (2026-10-26): the manual gives none and a 4 digit EGT leaves no room for a caution mark on the Cylinders page"}
+  cht:          {unit: degC, low_alarm: null, low_caution: null, high_caution: 215.5, high_alarm: 232, note: "a setting (cylinders); manual: cruise 350 to 375 F, climb 420 F for 5 min, max 450 F"}
+  egt:          {unit: degC, low_alarm: null, low_caution: null, high_caution: null, high_alarm: 760, note: "a setting (cylinders); manual: max 1400 F. The caution is off by default, by decision (2026-10-26): the manual gives none"}
   volts:        {unit: V, low_alarm: 11.0, low_caution: 12.0, high_caution: 14.8, high_alarm: 15.5, note: "chosen with David 2026-10-27 for a 12 V system with an alternator; the crowbar OVP (not yet set) must trip clearly above the high alarm, about 16 V"}
   amps:         {unit: A, low_alarm: null, low_caution: null, high_caution: null, high_alarm: null, note: "after the sensor is calibrated"}
   status: fitted
 
 cylinders:
   # AeroVee numbering, viewed from behind the engine: 1 back left, 2 front left, 3 back right, 4 front right (manual, Cylinder Identification).
-  # The probe wiring is David's choice; EGT n and CHT n are taken to be on cylinder n (TC1 to TC4 EGT, TC5 to TC8 CHT).
+  # The probe wiring is David's choice: which input each probe is on is a setting (cylinders, aircraft_settings.py, 2026-12-24).
+  # Without it EGT n and CHT n are on cylinder n (TC1 to TC4 EGT, TC5 to TC8 CHT). A probe can be off (not fitted: no bar and
+  # no failure), and there can be one CHT probe on each head: the left (cylinders 1 and 2) and the right (3 and 4).
   numbering: {1: back left, 2: front left, 3: back right, 4: front right}
   status: pending
 
@@ -114,7 +116,15 @@ thermocouples:
   formula: "degC = tc + cold_junction_temp (RDAC_SUPPLY bytes 0-1, int16 degC)"
   egt: [tc1, tc2, tc3, tc4]
   cht: [tc5, tc6, tc7, tc8]
-  type: K
+  type: K                      # EGT always (MGL); the CHT probes can be J, a setting
+  type_j:
+    # The RDAC sends the voltage as type K in a straight line, 24.9 mV for 600 C, without the cold junction
+    formula: "mV = tc * 24.9 / 600 + mV_J(cold_junction_temp); degC = the temperature at which a type J probe gives mV"
+    from_degc: -50
+    step_degc: 50
+    millivolts: [-2.431, 0.0, 2.585, 5.269, 8.010, 10.779, 13.555, 16.327, 19.090, 21.848, 24.610, 27.393, 30.216, 33.102, 36.071, 39.132, 42.281]
+    source: "NIST ITS-90 type J coefficients; straight lines between the points"
+    status: fitted
   unit: degC
   status: checked
   check: "Probes on TC1 and TC5 warmed by hand on 2026-10-25; the Blaze agrees with the mapping"

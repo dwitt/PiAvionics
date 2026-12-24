@@ -47,6 +47,7 @@ import { OrientationPanel } from './orientationPanel.mjs';
 import { AirspeedLimitsPanel, AIRSPEED_LIMITS, V_SPEEDS } from './airspeedLimitsPanel.mjs';
 import { ENGINE_SPEED, ENGINE_SENSORS } from './engineSpeedPages.mjs';
 import { OIL_PRESSURE, OIL_P_SENDER, OIL_P_POINTS, OIL_TEMPERATURE, COLD_OIL, OIL_T_SENDER, OIL_T_POINTS } from './engineOilPages.mjs';
+import { CYLINDER_LIMITS, EGT_PROBES, CHT_PROBES, LEAN_MODE } from './engineCylinderPages.mjs';
 import { SettingsNotice } from './settingsNotice.mjs';
 import { InstrumentStatus, describeModule, WARNING, CAUTION } from './instrumentStatus.mjs';
 import { ModulePanel } from './modulePanel.mjs';
@@ -61,10 +62,10 @@ import { DisplaySettings, fetchSaved } from './displaySettings.mjs';
 
 // ----------------------------------------------------------------------------
 
-const VERSION = "0.8.65";
+const VERSION = "0.8.66";
 
 // The engine settings the displays share (aircraft_settings.py)
-const ENGINE_GROUPS = ['engine_speed', 'oil_pressure', 'oil_temperature', 'oil_pressure_points', 'oil_temperature_points'];
+const ENGINE_GROUPS = ['engine_speed', 'oil_pressure', 'oil_temperature', 'oil_pressure_points', 'oil_temperature_points', 'cylinders'];
 
 // Viewer mode: a page that is not the Pi's own display only watches. It sends
 // nothing to the server, ignores the encoder, and shows the QNH and brightness
@@ -875,6 +876,12 @@ function setup() {
                 engineRow("Cold Oil", COLD_OIL),
                 engineRow("Sender and Gauge", OIL_T_SENDER),
                 pointsRow(OIL_T_POINTS, 'oil_temperature'),
+            ]),
+            menuRow("Cylinders", ['cylinders'], [
+                engineRow("Limits", CYLINDER_LIMITS),
+                engineRow("EGT Probes", EGT_PROBES),
+                engineRow("CHT Probes", CHT_PROBES),
+                engineRow("Lean Mode", LEAN_MODE),
             ]),
         ]));
     }

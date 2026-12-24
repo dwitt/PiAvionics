@@ -124,6 +124,7 @@ Turn to choose a line, push to open it or to switch it on or off. A number: push
 | 15b | Screen: V-speed tags, standard rate marks, slip (both, ball or trapezoid), vertical flip for the bezel | A page. A push changes a line to its next choice, at once. For this display only | **Built** in 1.0.141 | **Yes** (2026-12-24) |
 | 15c | Engine, engine speed | The RPM limits (any of them can be OFF), and a page for the sensors and the gauge: pulses per revolution of RPM 1 and RPM 2, which is shown, the gauge's ends, and what each input reads now. Changed and shared as 15a | **Built** in 1.0.144 | **Yes** (2026-12-24) |
 | 15d | Engine, oil pressure and oil temperature | The limits (any of them can be OFF); COLD OIL, two cautions, for take-off and for running; SENDER AND GAUGE, with the resistance and what it reads now; CUSTOM POINTS, five, for another sender. Changed and shared as 15a | **Built** in 1.0.145 | **Yes** (2026-12-24) |
+| 15e | Engine, cylinders | EGT and CHT limits (any of them can be OFF); EGT PROBES and CHT PROBES, which thermocouple input each one is on, or OFF, with what it reads now (two that want the same input trade places); one or two CHT probes per head, type K or J; LEAN MODE. Changed and shared as 15a | **Built** in 1.0.148 | **Yes** (2026-12-24) |
 | 15 | The other engine and aircraft settings | The shared settings already agreed (`SETTINGS_TABLE.md`) | **Later** | |
 
 ## 5. Compass page

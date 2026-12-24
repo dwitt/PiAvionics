@@ -1,7 +1,7 @@
 """Tests for aircraft_settings.py (standard library only; run anywhere):
     python3 -m unittest tests.test_aircraft_settings       (from the EFIS directory)
 or  python3 -m unittest discover -s tests
-VERSION 1.0.5
+VERSION 1.0.6
 """
 import json
 import os
@@ -41,7 +41,7 @@ class TestAircraftSettings(unittest.TestCase):
         self.assertEqual(settings["vspeeds"], ac.DEFAULT_VSPEEDS)    # a file saved before the V-speeds
         self.assertIn("vspeeds defaults (not in", note)
         self.write({"airspeed": GOOD, "vspeeds": dict(VS, vy=75), "attitude": ATT,
-                    **{group: ac.GROUPS[group][0] for group in ac.GROUPS if group.startswith(("engine", "oil"))}})
+                    **{group: ac.GROUPS[group][0] for group in ac.GROUPS if group.startswith(("engine", "oil", "cyl"))}})
         settings, note = ac.load(self.path)
         self.assertEqual(settings["vspeeds"]["vy"], 75)
         self.assertEqual(note, "from aircraft_settings.json")
@@ -226,6 +226,13 @@ class TestAircraftSettings(unittest.TestCase):
             "oil_pressure_points": ([{"ohms_1": 0.1}, {"ohms_5": 5000}, {"bar_3": 0}],
                                     [{"ohms_1": 0}, {"ohms_1": 5000.1}, {"ohms_1": 10.65}, {"bar_1": -0.01}, {"bar_1": None}]),
             "oil_temperature_points": ([{"c_1": -18}], [{"c_1": -18.5}, {"c_1": 20.2}, {"ohms_2": None}]),
+            "cylinders": (
+                [{"egt_high_caution": 750}, {"egt_high_alarm": None, "egt_high_caution": 982}, {"cht_high_alarm": 315.5},
+                 {"egt_tc_4": None, "cht_tc_1": None}, {"egt_tc_1": 5, "cht_tc_1": 1}, {"cht_probes": "one_per_head"}, {"cht_type": "J"},
+                 {"lean_rise": 3, "lean_drop": 16.5}],
+                [{"egt_high_caution": 760}, {"cht_high_caution": 232}, {"egt_high_alarm": 982.5}, {"cht_high_alarm": 316},
+                 {"egt_tc_1": 2}, {"cht_tc_4": 1}, {"egt_tc_1": 0}, {"egt_tc_1": 9}, {"egt_tc_1": 1.5}, {"cht_probes": None},
+                 {"cht_type": "E"}, {"lean_rise": 2.5}, {"lean_drop": None}, {"lean_drop": 17}]),
         }
         for group, (good, bad) in cases.items():
             built_in, check = ac.GROUPS[group]

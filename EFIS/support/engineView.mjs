@@ -2,8 +2,9 @@
 
 import { rpmScale } from './engineSpeedPages.mjs';
 import { oilPScale, oilTScale } from './engineOilPages.mjs';
+import { cylinderScales } from './engineCylinderPages.mjs';
 
-export const VERSION = '1.0.3';
+export const VERSION = '1.0.4';
 
 // The server's units to the ones shown
 const PSI_PER_BAR = 14.5038;
@@ -13,16 +14,19 @@ const PSI_PER_BAR = 14.5038;
  * OAT (degrees C, null when not valid). A value is null when it is missing.
  * An oil value past the end of its sender's range is the end of the range, with
  * 'LO' or 'HI' to show in place of the number (oilPOffScale, oilTOffScale).
+ * With one CHT probe on each head (chtHeads) cht has the left and the right head's, and then two nulls.
  * The annunciations are in the round display's order (EngineDisplay.ino):
  * alarms, failed senders, cautions.
  * @param {object} facts "engine" from the server (null or undefined: none yet)
  * @param {number} oat
- * @param {object} settings the aircraft settings (engine_speed, oil_pressure, oil_temperature), for the gauges; one that
+ * @param {object} settings the aircraft settings (engine_speed, oil_pressure, oil_temperature, cylinders), for the gauges; one that
  *                 is missing: the gauge's built-in scale
  ****************************************************************************/
 export function engineView(facts, oat, settings) {
-    const { engine_speed: speed, oil_pressure: oilP, oil_temperature: oilT } = settings || {};
-    const scales = { rpmScale: speed ? rpmScale(speed) : null, oilPScale: oilP ? oilPScale(oilP) : null, oilTScale: oilT ? oilTScale(oilT) : null };
+    const { engine_speed: speed, oil_pressure: oilP, oil_temperature: oilT, cylinders } = settings || {};
+    const scales = { rpmScale: speed ? rpmScale(speed) : null, oilPScale: oilP ? oilPScale(oilP) : null, oilTScale: oilT ? oilTScale(oilT) : null,
+                     cylinderScales: cylinders ? cylinderScales(cylinders) : null,
+                     chtHeads: cylinders ? cylinders.cht_probes === 'one_per_head' : false };
     const f = (c) => c == null ? null : Math.round(c * 1.8 + 32);
     const none = [null, null, null, null];
     const no = [false, false, false, false];
@@ -48,9 +52,14 @@ export function engineView(facts, oat, settings) {
         list.forEach((level, i) => { if (level == wanted) cylinders.push(i + 1); });
         if (cylinders.length > 0) alerts.push({ text: name + ' ' + cylinders.join(' '), level: wanted });
     };
+    const cht = (wanted) => {
+        const heads = ['LEFT', 'RIGHT'].filter((name, i) => levels.cht[i] == wanted);
+        if (!facts.cht_heads) group('CHT', levels.cht, wanted);
+        else if (heads.length > 0) alerts.push({ text: 'CHT ' + (heads.length > 1 ? 'BOTH' : heads[0]), level: wanted });
+    };
     single(levels.oil_p, 'OIL PRESS', 2);
     single(levels.oil_t, 'OIL TEMP', 2);
-    group('CHT', levels.cht, 2);
+    cht(2);
     group('EGT', levels.egt, 2);
     single(levels.rpm, 'RPM', 2);
     single(levels.volts, 'VOLTS', 2);
@@ -58,16 +67,17 @@ export function engineView(facts, oat, settings) {
     if (failed.oil_t) alerts.push({ text: 'OIL T SENDER', level: 1 });
     for (let i = 0; i < 4; i++) {
         if (failed.egt[i]) alerts.push({ text: 'EGT ' + (i + 1) + ' PROBE', level: 1 });
-        if (failed.cht[i]) alerts.push({ text: 'CHT ' + (i + 1) + ' PROBE', level: 1 });
+        if (failed.cht[i]) alerts.push({ text: 'CHT ' + (facts.cht_heads ? 'LR'[i] : i + 1) + ' PROBE', level: 1 });
     }
     single(levels.oil_p, 'OIL PRESS', 1);
     single(levels.oil_t, 'OIL TEMP', 1);
-    group('CHT', levels.cht, 1);
+    cht(1);
+    group('EGT', levels.egt, 1);
     single(levels.rpm, 'RPM', 1);
     single(levels.volts, 'VOLTS', 1);
     return {
         rdac: true,
-        map: facts.map_inhg, rpm: facts.rpm, rpmLevel: levels.rpm, ...scales,
+        map: facts.map_inhg, rpm: facts.rpm, rpmLevel: levels.rpm, ...scales, chtHeads: !!facts.cht_heads,
         egt: facts.egt_c.map(f), maxEgt: facts.max_egt_c.map(f),
         cht: facts.cht_c.map(f), maxCht: facts.max_cht_c.map(f),
         egtLevel: levels.egt, chtLevel: levels.cht, egtFailed: failed.egt, chtFailed: failed.cht,

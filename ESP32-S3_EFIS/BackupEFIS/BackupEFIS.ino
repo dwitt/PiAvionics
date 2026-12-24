@@ -87,7 +87,7 @@
 #include "SettingsShare.h"			// keeps the aircraft settings the same on every display (Speeds.ino)
 #include "EngineTypes.h"			// types for the engine pages (EngineData.ino, EngineDisplay.ino)		// the rotary encoder (Adafruit seesaw encoder on the STEMMA QT port)
 
-#define VERSION "1.0.147"
+#define VERSION "1.0.148"
 
 /*****************************************************************************
  * The board: the Waveshare ESP32-S3-LCD-2.8C with this on, the Qualia
@@ -875,13 +875,14 @@ static bool inFlight = false;			// see updateInFlight() (UserInput.ino)
 
 // The aircraft settings shared with the other displays (Speeds.ino): the
 // groups' numbers (SETTINGS.md 7.2)
-const uint8_t GROUP_ENGINE_SPEED = 1, GROUP_OIL_PRESSURE = 2, GROUP_LIMITS = 6, GROUP_VSPEEDS = 7,
+const uint8_t GROUP_ENGINE_SPEED = 1, GROUP_OIL_PRESSURE = 2, GROUP_CYLINDERS = 3, GROUP_LIMITS = 6, GROUP_VSPEEDS = 7,
 	GROUP_OIL_TEMPERATURE = 12, GROUP_OILP_POINTS = 13, GROUP_OILT_POINTS = 14;
 void canSend(uint16_t id, const uint8_t *data);
 static SettingsShare settingsShare(DEVICE_ROUND, canSend);
 static EngineSpeed engineSpeed;				// the RPM limits, gauge and sensors in use (EngineSettings.ino)
 static OilPressure oilPressure;				// the oil limits, gauges and senders in use
 static OilTemperature oilTemperature;
+static Cylinders cylinders;					// the EGT and CHT limits and probes in use
 static SenderCurve oilPCurve, oilTCurve;	// the points of custom senders
 
 static int brightness = 100;				// of the backlight, 0 (off) to 100. Always 100 at power-up

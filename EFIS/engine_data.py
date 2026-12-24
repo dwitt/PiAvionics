@@ -25,8 +25,9 @@ two agree:
 Units are those of the table: bar, degrees C, volts, amps, inHg, rpm. The page converts to psi and F.
 MAP and amps are None until their senders are calibrated (PLAN items 10 and 11). The RPM is
 from RPM 1 (the stator), RPM 2 (the ring gear) or the higher of the two: their pulses a revolution, which is used and
-the RPM limits are settings (aircraft_settings.py "engine_speed"), and so are the oil limits, gauges and senders
-(EngineData.use()). Two cautions are for cold oil: with the RPM up for take-off, and once the engine has run a while.
+the RPM limits are settings (aircraft_settings.py "engine_speed"), and so are the oil limits, gauges and senders, and
+the EGT and CHT limits and which thermocouple input each probe is on (EngineData.use()). There can be one CHT probe for
+each cylinder or one for each head: then the first CHT is the left head's and the second the right's. Two cautions are for cold oil: with the RPM up for take-off, and once the engine has run a while.
 
 How it is used (aio_server.py):
     engine = EngineData(time.monotonic())
@@ -39,13 +40,13 @@ import struct
 
 import aircraft_settings
 
-VERSION = "1.0.5"
+VERSION = "1.0.6"
 
 # -----------------------------------------------------------------------------
 # The RDAC frames (address 32: ID = 0x200 + type, Protocol/mgl_can_messages.yaml)
 # -----------------------------------------------------------------------------
-ID_TC_1_4 = 0x202       # thermocouples 1 to 4 (EGT 1 to 4), int16 degrees C before the cold junction
-ID_TC_5_8 = 0x203       # thermocouples 5 to 8 (CHT 1 to 4)
+ID_TC_1_4 = 0x202       # thermocouples 1 to 4, int16 degrees C before the cold junction
+ID_TC_5_8 = 0x203       # thermocouples 5 to 8
 ID_ANALOG = 0x205       # oil temperature, oil pressure (raw divider readings)
 ID_SUPPLY = 0x207       # cold junction (int16 degrees C), supply volts (raw)
 ID_RPM_MAP = 0x208      # rpm, MAP (raw), current (raw); every 200 ms
@@ -90,6 +91,11 @@ AMPS_ZERO_RAW = None        # None: the current sensor is not calibrated yet (PL
 AMPS_PER_COUNT = None
 TC_LOWEST_C = -50           # a thermocouple outside these is a failed probe
 TC_HIGHEST_C = 1100
+# The RDAC gives every thermocouple's voltage as degrees C of a type K probe, 24.9 mV for 600 C in a straight line (MGL
+# CAN protocol, RDAC XF message 2). For a type J probe it is turned back into the voltage: mV every 50 C from -50 C (NIST)
+TC_MV_PER_C = 24.9 / 600
+TYPE_J_MV = (-2.431, 0.0, 2.585, 5.269, 8.010, 10.779, 13.555, 16.327, 19.090, 21.848, 24.610, 27.393, 30.216, 33.102,
+             36.071, 39.132, 42.281)
 
 # -----------------------------------------------------------------------------
 # Limits (the table's thresholds; None = off) and the rules around them
@@ -102,15 +108,13 @@ RUNNING_OILP_BAR = 0.35     # 5 psi: "running" until the RPM is known
 
 # (low alarm, low caution, high caution, high alarm, dead band)
 LIMITS = {
-    # (the RPM and oil limits are settings: aircraft_settings.py)
+    # (the others are settings: aircraft_settings.py)
     "volts": (11.0, 12.0, 14.8, 15.5, 0.1),
-    "egt":   (None, None, None, 760, 2 / 1.8),        # no EGT caution (decided 2026-10-26)
-    "cht":   (None, None, 216, 232, 2 / 1.8),
 }
 
 RPM_DEAD_BAND = 20
 OILP_DEAD_BAND = 1 / 14.5038        # 1 psi
-OILT_DEAD_BAND = 2 / 1.8            # 2 F
+OILT_DEAD_BAND = 2 / 1.8            # 2 F (and the EGT and CHT)
 
 NORMAL, CAUTION, ALARM = 0, 1, 2
 
@@ -175,6 +179,22 @@ def oil_temp_c(ohms, sender="vdo_150", points=None):
     return curve_reading(sender_curve(points, "c") if sender == "custom" else OILT_CURVES[sender], ohms, True)
 
 
+def thermocouple_c(raw, cold_junction, kind="K"):
+    """A thermocouple's degrees C from the RDAC's number; None outside the range of a good probe."""
+    if raw is None or cold_junction is None:
+        return None
+    if kind == "J":
+        at = (cold_junction + 50) / 50              # the cold junction's own voltage, then back from the sum
+        i = max(0, min(len(TYPE_J_MV) - 2, int(at // 1)))
+        mv = raw * TC_MV_PER_C + TYPE_J_MV[i] + (TYPE_J_MV[i + 1] - TYPE_J_MV[i]) * (at - i)
+        if not TYPE_J_MV[0] <= mv <= TYPE_J_MV[-1]:
+            return None
+        i = next(i for i in range(1, len(TYPE_J_MV)) if mv <= TYPE_J_MV[i]) - 1
+        return 50 * (i + (mv - TYPE_J_MV[i]) / (TYPE_J_MV[i + 1] - TYPE_J_MV[i])) - 50
+    c = raw + cold_junction
+    return c if TC_LOWEST_C <= c <= TC_HIGHEST_C else None
+
+
 def alarm_level(value, limits, before):
     """0 normal, 1 caution, 2 alarm. A missing value never alarms. Getting worse is at once; the level before
     is kept until the value is the dead band back inside its limit."""
@@ -202,6 +222,9 @@ def rpm_pulses(raw):
 class EngineData:
     def __init__(self, now):
         """now: time.monotonic() at start (the 10 s inhibit runs from here)."""
+        self._max_egt = [None] * 4        # the highest this flight (since start), degrees C
+        self._max_cht = [None] * 4
+        self._probes = None               # which thermocouples they are from
         self.use(aircraft_settings.defaults())
         self._running_since = None        # when the engine started, None while it is stopped
         self._takeoff_rpm = False         # the RPM is above the cold oil's take-off RPM
@@ -211,20 +234,23 @@ class EngineData:
         # the senders that can fail: whether each counts as failed, and since when it has disagreed
         self._sender_failed = {"oil_p": False, "oil_t": False, "egt": [False] * 4, "cht": [False] * 4}
         self._changing = {"oil_p": None, "oil_t": None, "egt": [None] * 4, "cht": [None] * 4}
-        self._max_egt = [None] * 4        # the highest this flight (since start), degrees C
-        self._max_cht = [None] * 4
         self._running_s = 0.0             # the engine running since start
         self._last_now = None
         self._worse = 0                   # counts the times something got worse (an alert arrived)
 
     def use(self, settings):
         """The settings to use (the server keeps them the same as the aircraft settings): the RPM sensors and limits,
-        and the oil limits and senders."""
+        the oil limits and senders, and the cylinders. With other probes the highest this flight start again."""
         self.speed = settings["engine_speed"]
         self.oil_p = settings["oil_pressure"]
         self.oil_t = settings["oil_temperature"]
         self.oil_p_points = settings["oil_pressure_points"]
         self.oil_t_points = settings["oil_temperature_points"]
+        self.cylinders = c = settings["cylinders"]
+        probes = [c[name] for name in aircraft_settings.TC_NAMES] + [c["cht_probes"], c["cht_type"]]
+        if probes != self._probes:
+            self._probes = probes
+            self._max_egt, self._max_cht = [None] * 4, [None] * 4
 
     # --- from the bus -------------------------------------------------------
 
@@ -247,12 +273,20 @@ class EngineData:
             return None
         return struct.unpack_from("<h" if signed else "<H", d, offset)[0]
 
+    def _heads(self):
+        """One CHT probe on each head: the first two are the left and the right."""
+        return self.cylinders["cht_probes"] == "one_per_head"
+
+    def _off(self, group, i):
+        """No probe is fitted there."""
+        return self.cylinders[f"{group}_tc_{i + 1}"] is None or (group == "cht" and i > 1 and self._heads())
+
     def _values(self, now):
         """The engine values from the frames, and which senders have no value because they are bad."""
         v = {"rdac": self._fresh(ID_RPM_MAP, now, RDAC_LOST_S),
              "rpm": None, "rpm_pulses": [None, None], "map": None, "oil_p": None, "oil_t": None, "volts": None, "amps": None,
              "egt": [None] * 4, "cht": [None] * 4, "off_scale": {"oil_p": None, "oil_t": None},
-             "oil_ohms": {"oil_p": None, "oil_t": None}}
+             "oil_ohms": {"oil_p": None, "oil_t": None}, "tc_c": [None] * 8, "tc_j_c": [None] * 8}
         bad = {"oil_p": False, "oil_t": False, "egt": [False] * 4, "cht": [False] * 4}
         if not v["rdac"]:
             return v, bad
@@ -260,14 +294,16 @@ class EngineData:
         cold_junction = self._int16(ID_SUPPLY, 0) if supply else None
         for i in range(8):
             frame_id = ID_TC_1_4 if i < 4 else ID_TC_5_8
-            c = None
-            if cold_junction is not None and self._fresh(frame_id, now, FRAME_TIMEOUT_S):
-                tc = self._int16(frame_id, 2 * (i % 4))
-                if tc is not None and TC_LOWEST_C <= tc + cold_junction <= TC_HIGHEST_C:
-                    c = tc + cold_junction
-            group = "egt" if i < 4 else "cht"
-            v[group][i % 4] = c
-            bad[group][i % 4] = c is None
+            if self._fresh(frame_id, now, FRAME_TIMEOUT_S):
+                raw = self._int16(frame_id, 2 * (i % 4))
+                v["tc_c"][i] = thermocouple_c(raw, cold_junction)
+                v["tc_j_c"][i] = thermocouple_c(raw, cold_junction, "J")
+        for group in ("egt", "cht"):
+            readings = v["tc_j_c" if group == "cht" and self.cylinders["cht_type"] == "J" else "tc_c"]
+            for i in range(4):
+                if not self._off(group, i):
+                    v[group][i] = readings[self.cylinders[f"{group}_tc_{i + 1}"] - 1]
+                    bad[group][i] = v[group][i] is None
         if self._fresh(ID_ANALOG, now, FRAME_TIMEOUT_S):
             ohms = v["oil_ohms"]
             ohms["oil_t"] = sender_ohms(self._int16(ID_ANALOG, 0, False), OILT_PULLUP_OHM)
@@ -380,14 +416,16 @@ class EngineData:
             p = self.oil_p
             oil_p_limits = (p["low_alarm"] if oil_p_counts else None, p["low_caution"] if oil_p_counts else None,
                             p["high_caution"], p["high_alarm"], OILP_DEAD_BAND)
+            hot = {group: (None, None, self.cylinders[f"{group}_high_caution"], self.cylinders[f"{group}_high_alarm"],
+                           OILT_DEAD_BAND) for group in ("egt", "cht")}
             levels = {
                 "rpm": alarm_level(v["rpm"], rpm_limits, before["rpm"]),
                 "oil_p": alarm_level(oil("oil_p"), oil_p_limits, before["oil_p"]),
                 "oil_t": alarm_level(oil("oil_t"), (None, cold, self.oil_t["high_caution"], self.oil_t["high_alarm"],
                                                     OILT_DEAD_BAND), before["oil_t"]),
                 "volts": alarm_level(v["volts"], LIMITS["volts"], before["volts"]),
-                "egt": [alarm_level(v["egt"][i], LIMITS["egt"], before["egt"][i]) for i in range(4)],
-                "cht": [alarm_level(v["cht"][i], LIMITS["cht"], before["cht"][i]) for i in range(4)],
+                "egt": [alarm_level(v["egt"][i], hot["egt"], before["egt"][i]) for i in range(4)],
+                "cht": [alarm_level(v["cht"][i], hot["cht"], before["cht"][i]) for i in range(4)],
             }
         self._levels = levels
 
@@ -420,7 +458,12 @@ class EngineData:
             "volts": v["volts"],
             "amps": v["amps"],
             "egt_c": v["egt"],
-            "cht_c": v["cht"],
+            "cht_c": v["cht"],                  # with cht_heads: the left head, the right head, None, None
+            "cht_heads": self._heads(),
+            "egt_off": [self._off("egt", i) for i in range(4)],     # no probe fitted
+            "cht_off": [self._off("cht", i) for i in range(4)],
+            "tc_c": v["tc_c"],                  # the thermocouple inputs 1 to 8, for the pages of their settings
+            "tc_j_c": v["tc_j_c"],              # the same as type J probes
             "max_egt_c": list(self._max_egt),   # the highest this flight
             "max_cht_c": list(self._max_cht),
             # the sender has no value because it is open or shorted (the red X); only with the RDAC heard

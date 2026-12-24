@@ -16,7 +16,7 @@ screen orientation facts come from the real display_orientation.py with a preten
                                               (display_settings.py, kept in a temp file; /settings lists them)
 
 tests/page_shots.py drives a headless Chrome through the scenarios and saves a screenshot of each.
-VERSION 1.8.3"""
+VERSION 1.8.4"""
 import argparse
 import asyncio
 import copy
@@ -223,8 +223,11 @@ def engine_frames(values):
     }
 
 
-def engine_facts(values):
+def engine_facts(values, cylinders=None):
     engine = engine_data.EngineData(0.0)
+    settings = engine_data.aircraft_settings.defaults()
+    settings["cylinders"].update(cylinders or {})
+    engine.use(settings)
     frames = engine_frames(values) if values is not None else {}
     for t in (20.0, 21.5, 23.0):                    # past the 10 s inhibit, and a failed sender counts after 1 s
         for can_id, data in frames.items():
@@ -238,7 +241,7 @@ def engine_facts(values):
 _SPEEDS = {"airspeed": {"vso": 35, "vs1": 40, "vfe": 87, "vno": 105, "vne": 171},
            "vspeeds": {"vr": 52, "vx": 70, "vy": 74, "vg": 61}, "attitude": {"pitch_offset": 0.0},
            **{group: engine_data.aircraft_settings.GROUPS[group][0] for group in (
-               "engine_speed", "oil_pressure", "oil_temperature", "oil_pressure_points", "oil_temperature_points")}}
+               "engine_speed", "oil_pressure", "oil_temperature", "oil_pressure_points", "oil_temperature_points", "cylinders")}}
 SCENARIOS["speeds_differ"] = SCENARIOS["speeds_notice"] = lambda facts: None
 SCENARIO_DATA["speeds_differ"] = {"airspeed": 0, "gps_speed": 0, "aircraft": _SPEEDS, "aircraft_sharing": {
     "notice": None, "vspeeds": None,
@@ -269,7 +272,24 @@ SCENARIO_DATA["oil_differ"]["aircraft_sharing"].update({
     "oil_temperature": {"other": "ROUND DISPLAY", "theirs": _SPEEDS["oil_temperature"]},
     "oil_pressure_points": {"other": "ROUND DISPLAY", "theirs": dict(_SPEEDS["oil_pressure_points"], ohms_3=110.5, bar_3=2.69)}})
 
+# The cylinders: one CHT probe on each head; the same with no EGT 4 probe, an EGT caution and no alarms but the CHT's;
+# type J CHT probes; and changed here and on the round display while apart
+_HEADS = {"cht_probes": "one_per_head"}
+_CYLINDERS = {
+    "cyl_heads": _HEADS,
+    "cyl_off": dict(_HEADS, egt_tc_4=None, egt_high_caution=718.5, egt_high_alarm=None),
+    "cyl_type_j": {"cht_type": "J", "cht_tc_3": None},
+    "cyl_differ": {},
+}
+for _name, _change in _CYLINDERS.items():
+    SCENARIOS[_name] = lambda facts: None
+    SCENARIO_DATA[_name] = {"airspeed": 0, "gps_speed": 0, "aircraft": dict(_SPEEDS, cylinders=dict(_SPEEDS["cylinders"], **_change)),
+                            "aircraft_sharing": {"notice": None}}
+SCENARIO_DATA["cyl_differ"]["aircraft_sharing"]["cylinders"] = {"other": "ROUND DISPLAY", "theirs": dict(
+    _SPEEDS["cylinders"], egt_high_caution=732, cht_high_alarm=None, egt_tc_1=3, egt_tc_3=1, cht_probes="one_per_head", lean_drop=11)}
+
 ENGINE_FACTS = {name: engine_facts(values) for name, values in ENGINE_SCENARIOS.items()}
+ENGINE_FACTS.update({name: engine_facts(ENGINE_CRUISE, change) for name, change in _CYLINDERS.items()})
 ENGINE_FACTS["cruise"] = engine_facts(ENGINE_CRUISE)
 
 

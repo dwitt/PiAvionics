@@ -229,7 +229,8 @@ void showScreen(DisplayMode screen) {
 #ifdef DEBUG
 	const char *const names[] = { "EFIS", "engine", "compass", "settings", "information", "airspeed limits", "V-speeds", "screen settings",
 		"engine settings", "engine speed", "engine sensors", "oil pressure", "oil pressure sender", "oil pressure points",
-		"oil temperature", "cold oil", "oil temperature sender", "oil temperature points" };
+		"oil temperature", "cold oil", "oil temperature sender", "oil temperature points",
+		"cylinders", "cylinder limits", "EGT probes", "CHT probes", "lean mode" };
 	Serial.printf("%.1f s: screen %s\n", millis() / 1000.0, names[screen]);
 #endif
 }

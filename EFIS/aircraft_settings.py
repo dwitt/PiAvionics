@@ -1,5 +1,5 @@
 """Aircraft settings kept on the Pi: the engine speed settings (RPM limits, gauge and sensors), the oil settings
-(limits, gauges and senders, in bar and degrees C), and the airspeed limits
+(limits, gauges and senders, in bar and degrees C), the cylinders (EGT and CHT limits and probes), and the airspeed limits
 (the speed tape's colours) and the V-speeds (its tags), in
 knots (indicated, taken as calibrated until the airspeed correction table is filled in from flight testing).
 
@@ -15,6 +15,7 @@ from half a set of speeds; a file that cannot be read gives the defaults for eve
      "engine_speed": {"pulses_1": 6, "pulses_2": null, "show": "rpm1", "low_alarm": null, "low_caution": null,
                       "green_from": 800, "high_caution": 3800, "high_alarm": 4000, "gauge_bottom": 0, "gauge_top": 4400},
      "oil_pressure": {...}, "oil_temperature": {...}, "oil_pressure_points": {...}, "oil_temperature_points": {...},
+     "cylinders": {...},
      "attitude": {"pitch_offset": 0.0},
      "sharing": {"airspeed": {"version": 4, "base": 4, "checksum": 12345}, ...}}
 
@@ -31,7 +32,7 @@ import json
 import os
 import threading
 
-VERSION = "1.0.9"
+VERSION = "1.0.10"
 
 SAVE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "aircraft_settings.json")
 
@@ -281,6 +282,57 @@ def check_oil_temperature_points(values):
     return check_points(values, "c", OIL_T_MIN, OIL_T_MAX, C_STEP)
 
 
+# The cylinders (Protocol/engine_conversions.yaml), in degrees C in steps of 0.5; None is off. A probe is on one of the
+# RDAC's thermocouple inputs, 1 to 8, or is not fitted (None). With one CHT probe on each head cht_tc_1 is the left one
+# (cylinders 1 and 2) and cht_tc_2 the right one (3 and 4); the other two are kept but not used.
+DEFAULT_CYLINDERS = {
+    "egt_high_caution": None,
+    "egt_high_alarm": 760,      # 1400 F (AeroVee manual: the most)
+    "cht_high_caution": 215.5,  # 420 F (the manual: climb, for 5 minutes)
+    "cht_high_alarm": 232,      # 450 F (the manual: the most)
+    "egt_tc_1": 1, "egt_tc_2": 2, "egt_tc_3": 3, "egt_tc_4": 4,
+    "cht_probes": "two_per_head",
+    "cht_tc_1": 5, "cht_tc_2": 6, "cht_tc_3": 7, "cht_tc_4": 8,
+    "cht_type": "K",
+    "lean_rise": 5,             # 9 F: lean mode, an EGT has peaked when it has risen this much
+    "lean_drop": 8.5,           # 15 F: and then fallen this much
+}
+CHT_PROBES = ("one_per_head", "two_per_head")   # in the order of their numbers on CAN
+CHT_TYPES = ("K", "J")                          # EGT probes are always type K (RDAC XF manual)
+TC_INPUTS = 8
+TC_NAMES = tuple(f"{group}_tc_{i}" for group in ("egt", "cht") for i in range(1, 5))
+EGT_MAX, CHT_MAX = 982, 315.5           # 1800 and 600 F
+LEAN_MIN, LEAN_MAX = 3, 16.5            # 5 and 30 F
+
+
+def check_cylinders(values):
+    """Return None if the cylinder settings are usable, otherwise why not (as cylindersGood() on the round display).
+    No thermocouple input has two probes."""
+    if not isinstance(values, dict):
+        return "cylinders is not a set of settings"
+    problem = None
+    for group, most in (("egt", EGT_MAX), ("cht", CHT_MAX)):
+        for name in ("caution", "alarm"):
+            problem = problem or check_number(values, f"{group}_high_{name}", OIL_T_MIN, most, C_STEP, off=True)
+    for name in TC_NAMES:
+        problem = problem or check_number(values, name, 1, TC_INPUTS, 1, off=True)
+    for name in ("lean_rise", "lean_drop"):
+        problem = problem or check_number(values, name, LEAN_MIN, LEAN_MAX, C_STEP)
+    if problem:
+        return problem
+    for name, choices in (("cht_probes", CHT_PROBES), ("cht_type", CHT_TYPES)):
+        if values.get(name) not in choices:
+            return f"{name} must be one of " + ", ".join(choices)
+    for group in ("egt", "cht"):
+        caution, alarm = values[f"{group}_high_caution"], values[f"{group}_high_alarm"]
+        if caution is not None and alarm is not None and caution >= alarm:
+            return f"{group}_high_alarm must be above {group}_high_caution"
+    used = [values[name] for name in TC_NAMES if values[name] is not None]
+    if len(set(used)) < len(used):
+        return "two probes are on the same thermocouple input"
+    return None
+
+
 DEFAULT_ATTITUDE = {
     "pitch_offset": 0.0,    # degrees the aircraft symbol is moved up (+) or down (-)
 }
@@ -317,6 +369,7 @@ GROUPS = {
     "oil_temperature": (DEFAULT_OIL_TEMPERATURE, check_oil_temperature),
     "oil_pressure_points": (DEFAULT_OIL_PRESSURE_POINTS, check_oil_pressure_points),
     "oil_temperature_points": (DEFAULT_OIL_TEMPERATURE_POINTS, check_oil_temperature_points),
+    "cylinders": (DEFAULT_CYLINDERS, check_cylinders),
     "attitude": (DEFAULT_ATTITUDE, check_attitude),
 }
 

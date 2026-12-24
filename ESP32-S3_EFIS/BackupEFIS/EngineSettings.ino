@@ -2,9 +2,9 @@
  * EngineSettings.ino - part of BackupEFIS (see VERSION in BackupEFIS.ino)
  *
  * The engine settings: the menu ENGINE (from Settings.ino) and the pages
- * opened from it, on the ground only: engine speed, oil pressure and oil
- * temperature. The cylinders, electrical and times pages are still to be
- * built (grey in the menu).
+ * opened from it, on the ground only: engine speed, oil pressure, oil
+ * temperature and the cylinders. The electrical and times pages are still to
+ * be built (grey in the menu).
  *
  * They are groups of the settings the displays share (Speeds.ino,
  * SettingsShare.h; EFIS/speeds_can.py has the same layouts), so they can be
@@ -23,6 +23,17 @@
  *       0-7   low alarm, low caution, high caution, high alarm
  *       8-11  the gauge's bottom and top
  *       12    the sender: VDO 2 bar (0), 5 bar (1), 10 bar (2), custom (3)
+ *    Group 3, the cylinders (20 bytes)
+ *       0-7   EGT high caution, high alarm, CHT high caution, high alarm
+ *       8-11  the thermocouple input of EGT 1 to 4 (1 to 8, 0 for no probe)
+ *       12    CHT probes: one a head (0), two a head (1)
+ *       13-16 the input of CHT 1 to 4. With one a head: the left, the right,
+ *             and two that are not used
+ *       17    the CHT probes are type K (0) or J (1)
+ *       18-19 lean mode: an EGT has peaked when it has risen this much and
+ *             then fallen this much, in 0.5 C
+ *       No input has two probes: one given to a probe that another has goes to
+ *       it, and the other takes the first one's (setField())
  *    Group 12, oil temperature (15 bytes)
  *       0-3   high caution, high alarm
  *       4-5   too cold for take-off below this, with the RPM above byte 12
@@ -61,9 +72,17 @@
 #define OILT_GAUGE_SPAN		55			// 50 F
 #define TAKEOFF_RPM_LOWEST	10			// 500 RPM
 #define RUNNING_MINUTES_TOP	60
+#define CYLINDER_BYTES		20
+#define EGT_HIGHEST			1964		// 1800 F, in 0.5 C
+#define CHT_HIGHEST			631			// 600 F
+#define TC_INPUTS			8
+#define LEAN_LOWEST			6			// 5 F, in 0.5 C
+#define LEAN_HIGHEST		33			// 30 F
 #define OHMS_HIGHEST		50000		// 5000 ohm, in 0.1 ohm
 #define ENGINE_HALF_WIDTH	165
 #define SENSORS_HALF_WIDTH	170
+#define PROBES_HALF_WIDTH	185
+#define ENGINE_DIFFER_ROWS	10			// the settings two displays differ in, on their page
 #define ENGINE_NOT_BUILT_COLOUR	0x606060
 #define MARK_INDENT			1			// no coloured mark, but the name in line with those that have one
 
@@ -71,7 +90,10 @@ const char *const SHOW_NAMES[] = { "RPM 1", "RPM 2", "HIGHEST" };
 const char *const OILP_SENDER_NAMES[] = { "VDO 2 BAR", "VDO 5 BAR", "VDO 10 BAR", "CUSTOM" };
 const char *const OILT_SENDER_NAMES[] = { "VDO 120 C", "VDO 150 C", "CUSTOM" };
 
-// The settings of each page, in the order shown: name, byte, kind, off, lowest, highest (as shown), mark, unit, choices
+const char *const CHT_PROBES_NAMES[] = { "1 PER HEAD", "2 PER HEAD" };
+const char *const CHT_TYPE_NAMES[] = { "TYPE K", "TYPE J" };
+
+// The settings of each page, in the order shown: name, byte, kind, off, lowest, highest (as shown), mark, unit, choices, step, long name
 const SettingField SPEED_FIELDS[] = {
 	{ "HIGH ALARM", 9, KIND_RPM, OFF_ABOVE, 1, ENGINE_RPM_TOP, GAUGE_RED_COLOUR },
 	{ "HIGH CAUTION", 8, KIND_RPM, OFF_ABOVE, 1, ENGINE_RPM_TOP, GAUGE_YELLOW_COLOUR },
@@ -112,6 +134,36 @@ const SettingField OILT_SENDER_FIELDS[] = {
 	{ "GAUGE TOP", 10, KIND_TEMP, NEVER_OFF, 0, 350 },
 	{ "GAUGE BOTTOM", 8, KIND_TEMP, NEVER_OFF, 0, 350 },
 };
+const SettingField CYLINDER_LIMIT_FIELDS[] = {
+	{ "EGT HIGH ALARM", 2, KIND_TEMP, OFF_ABOVE, 0, 1800, GAUGE_RED_COLOUR, "", NULL, 10 },
+	{ "EGT HIGH CAUTION", 0, KIND_TEMP, OFF_ABOVE, 0, 1800, GAUGE_YELLOW_COLOUR, "", NULL, 10 },
+	{ "CHT HIGH ALARM", 6, KIND_TEMP, OFF_ABOVE, 0, 600, GAUGE_RED_COLOUR, "", NULL, 5 },
+	{ "CHT HIGH CAUTION", 4, KIND_TEMP, OFF_ABOVE, 0, 600, GAUGE_YELLOW_COLOUR, "", NULL, 5 },
+};
+const SettingField EGT_PROBE_FIELDS[] = {
+	{ "1  BACK LEFT", 8, KIND_TC, OFF_BELOW, 1, TC_INPUTS, 0, "", NULL, 0, "EGT 1" },
+	{ "2  FRONT LEFT", 9, KIND_TC, OFF_BELOW, 1, TC_INPUTS, 0, "", NULL, 0, "EGT 2" },
+	{ "3  BACK RIGHT", 10, KIND_TC, OFF_BELOW, 1, TC_INPUTS, 0, "", NULL, 0, "EGT 3" },
+	{ "4  FRONT RIGHT", 11, KIND_TC, OFF_BELOW, 1, TC_INPUTS, 0, "", NULL, 0, "EGT 4" },
+};
+const SettingField CHT_PROBE_FIELDS[] = {
+	{ "PROBES", 12, KIND_CHOICE, NEVER_OFF, 0, 1, 0, "", CHT_PROBES_NAMES, 0, "CHT PROBES" },
+	{ "PROBE TYPE", 17, KIND_CHOICE, NEVER_OFF, 0, 1, 0, "", CHT_TYPE_NAMES, 0, "CHT" },
+	{ "1  BACK LEFT", 13, KIND_TC, OFF_BELOW, 1, TC_INPUTS, 0, "", NULL, 0, "CHT 1" },
+	{ "2  FRONT LEFT", 14, KIND_TC, OFF_BELOW, 1, TC_INPUTS, 0, "", NULL, 0, "CHT 2" },
+	{ "3  BACK RIGHT", 15, KIND_TC, OFF_BELOW, 1, TC_INPUTS, 0, "", NULL, 0, "CHT 3" },
+	{ "4  FRONT RIGHT", 16, KIND_TC, OFF_BELOW, 1, TC_INPUTS, 0, "", NULL, 0, "CHT 4" },
+};
+// the same with one CHT probe on each head (pageFields())
+const SettingField CHT_HEAD_FIELDS[] = {
+	CHT_PROBE_FIELDS[0], CHT_PROBE_FIELDS[1],
+	{ "LEFT  (1, 2)", 13, KIND_TC, OFF_BELOW, 1, TC_INPUTS, 0, "", NULL, 0, "CHT LEFT" },
+	{ "RIGHT  (3, 4)", 14, KIND_TC, OFF_BELOW, 1, TC_INPUTS, 0, "", NULL, 0, "CHT RIGHT" },
+};
+const SettingField LEAN_FIELDS[] = {
+	{ "EGT RISES AT LEAST", 18, KIND_DEGREES, NEVER_OFF, 5, 30, 0, " F" },
+	{ "THEN DROPS", 19, KIND_DEGREES, NEVER_OFF, 5, 30, 0, " F" },
+};
 const SettingField OILP_POINT_FIELDS[] = {
 	{ "POINT 1", 0, KIND_OHMS, NEVER_OFF, 1, OHMS_HIGHEST, 0, " OHM" }, { "", 2, KIND_PSI, NEVER_OFF, 0, 150, 0, " PSI" },
 	{ "POINT 2", 4, KIND_OHMS, NEVER_OFF, 1, OHMS_HIGHEST, 0, " OHM" }, { "", 6, KIND_PSI, NEVER_OFF, 0, 150, 0, " PSI" },
@@ -134,6 +186,8 @@ static uint8_t oilPressureBytes[OIL_PRESSURE_BYTES] = { TWO_BYTES(69), TWO_BYTES
 	TWO_BYTES(0), TWO_BYTES(552), 1 };											// gauge 0 to 80 psi, VDO 5 bar
 static uint8_t oilTemperatureBytes[OIL_TEMPERATURE_BYTES] = { TWO_BYTES(220), TWO_BYTES(231), TWO_BYTES(53), TWO_BYTES(142),	// 230, 240, 80 and 160 F
 	TWO_BYTES(76), TWO_BYTES(253), 50, 10, 1 };									// gauge 100 to 260 F, 2500 RPM, 10 minutes, VDO 150 C
+static uint8_t cylinderBytes[CYLINDER_BYTES] = { TWO_BYTES(SETTING_OFF), TWO_BYTES(1520), TWO_BYTES(431), TWO_BYTES(464),	// EGT 1400 F, CHT 420 and 450 F
+	1, 2, 3, 4, 1, 5, 6, 7, 8, 0, 10, 17 };											// EGT on TC 1 to 4, two CHT a head on TC 5 to 8, type K, 9 and 15 F
 static uint8_t oilPPointsBytes[POINTS_BYTES] = { TWO_BYTES(106), TWO_BYTES(0), TWO_BYTES(603), TWO_BYTES(138), TWO_BYTES(1085), TWO_BYTES(276),
 	TWO_BYTES(1553), TWO_BYTES(414), TWO_BYTES(1825), TWO_BYTES(496) };			// the VDO 5 bar curve: 0, 20, 40, 60, 72 psi
 static uint8_t oilTPointsBytes[POINTS_BYTES] = { TWO_BYTES(4815), TWO_BYTES(80), TWO_BYTES(2212), TWO_BYTES(120), TWO_BYTES(1121), TWO_BYTES(160),
@@ -160,6 +214,17 @@ const SettingPage PAGES[] = {
 		1, { { "CUSTOM POINTS", MODE_OILT_POINTS } }, READ_OILT_OHMS, 112, 352 },
 	{ MODE_OILT_POINTS, MODE_OILT_SENDER, GROUP_OILT_POINTS, "TEMPERATURE POINTS", NULL, FIELDS(OILT_POINT_FIELDS), true,
 		5, {}, READ_OILT_OHMS, 112, 352 },
+	{ MODE_CYLINDERS, MODE_ENGINE_MENU, GROUP_CYLINDERS, "CYLINDERS", NULL, CYLINDER_LIMIT_FIELDS, 0, false,	// (only links)
+		0, { { "LIMITS", MODE_CYLINDER_LIMITS }, { "EGT PROBES", MODE_EGT_PROBES }, { "CHT PROBES", MODE_CHT_PROBES }, { "LEAN MODE", MODE_LEAN } },
+		READ_NOTHING, 112, 352 },
+	{ MODE_CYLINDER_LIMITS, MODE_CYLINDERS, GROUP_CYLINDERS, "CYLINDER LIMITS, F", NULL, FIELDS(CYLINDER_LIMIT_FIELDS), false,
+		4, {}, READ_CYLINDERS, 112, 352 },
+	{ MODE_EGT_PROBES, MODE_CYLINDERS, GROUP_CYLINDERS, "EGT PROBES", NULL, FIELDS(EGT_PROBE_FIELDS), false,
+		4, {}, READ_PROBES, 112, 340 },
+	{ MODE_CHT_PROBES, MODE_CYLINDERS, GROUP_CYLINDERS, "CHT PROBES", NULL, FIELDS(CHT_PROBE_FIELDS), false,
+		6, {}, READ_PROBES, 112, 392 },
+	{ MODE_LEAN, MODE_CYLINDERS, GROUP_CYLINDERS, "LEAN MODE", "AN EGT HAS PEAKED WHEN IT", FIELDS(LEAN_FIELDS), false,
+		2, {}, READ_NOTHING, 150, 352 },
 };
 
 // The groups (Speeds.ino keeps, sends and announces them)
@@ -169,6 +234,7 @@ const SettingGroup SETTING_GROUPS[] = {
 	{ GROUP_OIL_TEMPERATURE, OIL_TEMPERATURE_BYTES, oilTemperatureBytes, oilTemperatureGood, useOilTemperature, "OIL TEMPERATURE", "grpOilTemp" },
 	{ GROUP_OILP_POINTS, POINTS_BYTES, oilPPointsBytes, oilPPointsGood, useOilPPoints, "PRESSURE POINTS", "grpOilPPoints" },
 	{ GROUP_OILT_POINTS, POINTS_BYTES, oilTPointsBytes, oilTPointsGood, useOilTPoints, "TEMPERATURE POINTS", "grpOilTPoints" },
+	{ GROUP_CYLINDERS, CYLINDER_BYTES, cylinderBytes, cylindersGood, useCylinders, "CYLINDERS", "grpCylinders" },
 };
 
 static int engineMenuRow = 0;
@@ -184,7 +250,8 @@ static bool engineDifferHeld = false;
 
 /*****************************************************************************
  * The settings in the groups' bytes. A setting is a whole number as it is
- * shown: half pulses, the choice, 50 RPM, minutes, psi, degrees F or 0.1 ohm.
+ * shown: half pulses, the choice, 50 RPM, minutes, psi, degrees F, 0.1 ohm or
+ * a thermocouple input.
  * One that is off is one less than its lowest or one more than its highest
  * (field.off), so that it is at the end of the knob's turn. A pressure or
  * temperature in whole psi or F comes back the same from its 0.01 bar or 0.5 C.
@@ -209,9 +276,18 @@ int fieldAt(const uint8_t *b, const SettingField &f) {
 		case KIND_OHMS: return (uint16_t)two;
 		case KIND_PSI: return two == SETTING_OFF ? offValue(f) : psiFrom(two);
 		case KIND_TEMP: return two == SETTING_OFF ? offValue(f) : degreesFFrom(two);
+		case KIND_DEGREES: return lroundf(b[i] * 0.9f);
 		case KIND_RPM: return b[i] == ENGINE_LIMIT_OFF ? offValue(f) : b[i];
 		default: return b[i];
 	}
+}
+
+// The other probe that has this thermocouple input: its byte, or -1
+int inputUsedBy(const uint8_t *b, int input, int byte) {
+	for (int i = 8; i <= 16; i++) {
+		if (i != 12 && i != byte && input != 0 && b[i] == input) return i;
+	}
+	return -1;
 }
 
 void setField(uint8_t *b, const SettingField &f, int value) {
@@ -222,6 +298,15 @@ void setField(uint8_t *b, const SettingField &f, int value) {
 		case KIND_PSI: two = off ? SETTING_OFF : psiTo(value); break;
 		case KIND_TEMP: two = off ? SETTING_OFF : degreesFTo(value); break;
 		case KIND_PULSES: case KIND_OHMS: break;
+		case KIND_DEGREES:
+			b[i] = lroundf(value / 0.9f);
+			return;
+		case KIND_TC: {
+			int other = inputUsedBy(b, value, i);		// (they trade places)
+			if (other >= 0) b[other] = b[i];
+			b[i] = value;
+			return;
+		}
 		default:
 			b[i] = off ? ENGINE_LIMIT_OFF : value;
 			return;
@@ -238,6 +323,8 @@ void fieldText(char *text, int size, const SettingField &f, int value) {
 		snprintf(text, size, "%s", f.choices[value]);
 	} else if (f.kind == KIND_PULSES) {
 		snprintf(text, size, value % 2 ? "%d.5" : "%d", value / 2);
+	} else if (f.kind == KIND_TC) {
+		snprintf(text, size, "TC %d", value);
 	} else if (f.kind == KIND_OHMS) {
 		if (value % 10) snprintf(text, size, "%d.%d%s", value / 10, value % 10, unit);
 		else snprintf(text, size, "%d%s", value / 10, unit);
@@ -303,6 +390,19 @@ bool pointsGood(const uint8_t *b, int lowest, int highest) {
 	}
 	return true;
 }
+bool cylindersGood(const uint8_t *b) {
+	for (int i = 0; i < 8; i += 4) {
+		int caution = int16At(b, i), alarm = int16At(b, i + 2), highest = i == 0 ? EGT_HIGHEST : CHT_HIGHEST;
+		if (caution != SETTING_OFF && (caution < OILT_LOWEST || caution > highest)) return false;
+		if (alarm != SETTING_OFF && (alarm < OILT_LOWEST || alarm > highest)) return false;
+		if (alarm != SETTING_OFF && caution != SETTING_OFF && caution >= alarm) return false;
+	}
+	for (int i = 8; i <= 16; i++) {
+		if (i != 12 && (b[i] > TC_INPUTS || inputUsedBy(b, b[i], i) >= 0)) return false;
+	}
+	return b[12] <= 1 && b[17] <= 1 && b[18] >= LEAN_LOWEST && b[18] <= LEAN_HIGHEST && b[19] >= LEAN_LOWEST && b[19] <= LEAN_HIGHEST;
+}
+
 bool oilPPointsGood(const uint8_t *b) { return pointsGood(b, 0, OILP_HIGHEST); }
 bool oilTPointsGood(const uint8_t *b) { return pointsGood(b, OILT_LOWEST, OILT_HIGHEST); }
 
@@ -339,6 +439,19 @@ void useOilTemperature() {
 	oilTemperature = { celsius(0), celsius(2), celsius(4), celsius(6), celsius(8), celsius(10),
 		b[12] * (float)ENGINE_RPM_UNIT, b[13], b[14] };
 	setOilScales();
+}
+
+// With other probes the highest this flight start again
+void useCylinders() {
+	static uint8_t probes[10];
+	const uint8_t *b = cylinderBytes;
+	auto celsius = [&](int i) { int v = int16At(b, i); return v == SETTING_OFF ? NAN : v / 2.0f; };
+	cylinders = { celsius(0), celsius(2), celsius(4), celsius(6), { b[8], b[9], b[10], b[11] }, { b[13], b[14], b[15], b[16] },
+		b[12] == 0, b[17] == 1, b[18] / 2.0f, b[19] / 2.0f };
+	if (memcmp(probes, b + 8, sizeof(probes)) != 0) {
+		memcpy(probes, b + 8, sizeof(probes));
+		resetCylinderExtremes();
+	}
 }
 
 // The points in the order of their resistance. A curve only if the reading
@@ -398,9 +511,16 @@ bool onSettingPage() {
 }
 
 int pageLinks(const SettingPage &p) {
-	return p.links[0].name == NULL ? 0 : p.links[1].name == NULL ? 1 : 2;
+	int n = 0;
+	while (n < 4 && p.links[n].name != NULL) n++;
+	return n;
+}
+// (the CHT probes have two pages: for one a head, and two)
+const SettingField *pageFields(const SettingPage &p) {
+	return p.mode == MODE_CHT_PROBES && cylinders.heads ? CHT_HEAD_FIELDS : p.fields;
 }
 int pageFieldRows(const SettingPage &p) {
+	if (p.mode == MODE_CHT_PROBES && cylinders.heads) return sizeof(CHT_HEAD_FIELDS) / sizeof(CHT_HEAD_FIELDS[0]);
 	return p.points ? p.fieldCount / 2 : p.fieldCount;
 }
 // The rows: the settings, the links among them, and BACK
@@ -415,7 +535,10 @@ const PageLink *rowLink(const SettingPage &p, int row) {
 // The setting in a row, of a point the one in a column
 const SettingField &rowField(const SettingPage &p, int row, int column) {
 	if (row >= p.linksAt) row -= pageLinks(p);
-	return p.fields[p.points ? row * 2 + column : row];
+	return pageFields(p)[p.points ? row * 2 + column : max(row, 0)];
+}
+const char *fieldName(const SettingField &f) {
+	return f.longName ? f.longName : f.name;
 }
 const uint8_t *pageBytes(const SettingPage &p) {
 	return settingGroup(p.group)->bytes;
@@ -450,7 +573,7 @@ const PageLink ENGINE_MENU[] = {		// (MODE_ENGINE_MENU: not built yet)
 	{ "ENGINE SPEED", MODE_ENGINE_SPEED },
 	{ "OIL PRESSURE", MODE_OIL_PRESSURE },
 	{ "OIL TEMPERATURE", MODE_OIL_TEMPERATURE },
-	{ "CYLINDERS", MODE_ENGINE_MENU },
+	{ "CYLINDERS", MODE_CYLINDERS },
 	{ "VOLTS, AMPS, MAP", MODE_ENGINE_MENU },
 	{ "TIMES", MODE_ENGINE_MENU },
 	{ "BACK", MODE_SETTINGS },
@@ -528,9 +651,17 @@ bool engineValueFits(const SettingPage &p, int value) {
 void stepEngineValue(const SettingPage &p, int step) {
 	const SettingField &f = rowField(p, engineRow, engineColumn);
 	int value = engineValues[engineColumn];
+	if (f.step > 1) {			// (to the next whole step, whatever it is now)
+		value = step > 0 ? value / f.step * f.step : (value + f.step - 1) / f.step * f.step;
+		step *= f.step;
+	}
 	while (true) {
 		// (a resistance: 0.1 ohm up to 100 ohm, then 1)
 		value += f.kind == KIND_OHMS && value + step >= 1000 ? 10 * step : step;
+		if (f.step > 1 && value > f.highest && f.off == OFF_ABOVE) {
+			if (step < 0) continue;
+			value = offValue(f);
+		}
 		if ((value < f.lowest || value > f.highest) && !fieldOff(f, value)) return;
 		if (engineValueFits(p, value)) {
 			engineValues[engineColumn] = value;
@@ -541,12 +672,13 @@ void stepEngineValue(const SettingPage &p, int step) {
 
 // The steps a click makes in a quick turn
 int quickSteps(const SettingField &f) {
-	return f.kind == KIND_PULSES || f.kind == KIND_OHMS ? 10 : f.kind == KIND_TEMP || f.kind == KIND_PSI ? 5 : 1;
+	return f.step > 1 ? 2 : f.kind == KIND_PULSES || f.kind == KIND_OHMS ? 10 : f.kind == KIND_TEMP || f.kind == KIND_PSI ? 5 : 1;
 }
 
 void enginePageKnob(int event, int clicks) {
 	const SettingPage &p = *settingPage(displayMode);
 	const int rows = pageRows(p);
+	if (engineRow >= rows) engineRow = rows - 1;		// (the CHT page got shorter from the Pi)
 
 	// Two sets to choose from
 	if (speedsDiffer(p.group)) {
@@ -669,6 +801,13 @@ void drawReadingNow(const SettingPage &p, int y) {
 			}
 		}
 		snprintf(line, sizeof(line), "RPM 1  %s    RPM 2  %s", text[0], text[1]);
+	} else if (p.reading == READ_CYLINDERS) {
+		int length = 0;
+		for (bool cht : { false, true }) {
+			int i = hottest(cht);
+			if (i < 0) length += snprintf(line + length, sizeof(line) - length, cht ? "    CHT  ---" : "EGT  ---");
+			else length += snprintf(line + length, sizeof(line) - length, "%s %s  %d", cht ? "    CHT" : "EGT", cylinderName(cht, i), (int)lroundf(cToF(cht ? engine.cht[i] : engine.egt[i])));
+		}
 	} else {
 		oilReadingText(line, sizeof(line), p.reading == READ_OILP || p.reading == READ_OILP_OHMS,
 			p.reading == READ_OILP_OHMS || p.reading == READ_OILT_OHMS);
@@ -678,8 +817,32 @@ void drawReadingNow(const SettingPage &p, int y) {
 			else snprintf(line + length, sizeof(line) - length, "     ---- RPM");
 		}
 	}
-	textMidAt(&FreeSans7pt7b, CENTRE_X, y, "READING NOW", rgb565(TAPE_TEXT_COLOUR));
+	textMidAt(&FreeSans7pt7b, CENTRE_X, y, p.reading == READ_CYLINDERS ? "READING NOW, HOTTEST" : "READING NOW", rgb565(TAPE_TEXT_COLOUR));
 	textMidAt(&FreeSans12pt7b, CENTRE_X, y + 24, line, rgb565(LINE_COLOUR));
+}
+
+// A probe's reading now, "355 F", with the input being turned
+void probeText(char *text, int size, const SettingPage &p, int input) {
+	float c = input == 0 || !engine.rdac ? NAN : thermocoupleC(input, p.mode == MODE_CHT_PROBES && cylinders.chtTypeJ);
+	if (input == 0) snprintf(text, size, "%s", "");
+	else if (isnan(c)) snprintf(text, size, "--- F");
+	else snprintf(text, size, "%d F", (int)lroundf(cToF(c)));
+}
+
+// The probe that a byte of the cylinders' group is the input of
+const char *probeName(int byte) {
+	if (byte < 12) return EGT_PROBE_FIELDS[byte - 8].longName;
+	return cylinders.heads ? CHT_HEAD_FIELDS[byte - 13 + 2].longName : CHT_PROBE_FIELDS[byte - 13 + 2].longName;
+}
+
+// What happens to the probe that has the input being chosen, if one that is used has it
+bool tradeText(char *text, int size, const SettingPage &p, const SettingField &f, bool asking) {
+	const uint8_t *b = pageBytes(p);
+	int input = engineValues[0], other = f.kind == KIND_TC ? inputUsedBy(b, input, f.byte) : -1;
+	if (other < 0 || (cylinders.heads && other > 14)) return false;
+	if (asking) snprintf(text, size, b[f.byte] ? "AND %s FROM TC %d TO TC %d" : "AND %s FROM TC %d TO OFF", probeName(other), input, b[f.byte]);
+	else snprintf(text, size, b[f.byte] ? "TC %d IS ON %s: THEY TRADE PLACES" : "TC %d IS ON %s, WHICH GOES OFF", input, probeName(other));
+	return true;
 }
 
 // The custom sender is chosen, but its points make no curve
@@ -694,7 +857,7 @@ void drawSettingPage() {
 		drawEngineDiffer(p);
 		return;
 	}
-	const int half = p.mode == MODE_ENGINE_SENSORS ? SENSORS_HALF_WIDTH : ENGINE_HALF_WIDTH, rows = pageRows(p);
+	const int half = p.mode == MODE_ENGINE_SENSORS ? SENSORS_HALF_WIDTH : p.reading == READ_PROBES ? PROBES_HALF_WIDTH : ENGINE_HALF_WIDTH, rows = pageRows(p);
 	const bool changing = engineStep == SPEEDS_CHANGING, asking = engineStep == SPEEDS_ASKING;
 	char value[20], was[20], text[64];
 
@@ -725,6 +888,19 @@ void drawSettingPage() {
 			}
 			continue;
 		}
+		if (f.kind == KIND_TC) {
+			// the cylinder, its input and what that reads now (with a trade being chosen: both probes as they will be)
+			uint8_t b[SHARE_MAX_LENGTH];
+			if (engineStep == SPEEDS_CHOOSING) memcpy(b, pageBytes(p), CYLINDER_BYTES);
+			else bytesWithChange(p, b);
+			int input = fieldAt(b, f);
+			textAt(&FreeSans12pt7b, CENTRE_X - half + 14, y + 8, f.name, white);
+			fieldText(value, sizeof(value), f, input);
+			textAt(&FreeSans12pt7b, CENTRE_X + 88 - textAdvance(&FreeSans12pt7b, value), y + 8, value, cyan);
+			probeText(value, sizeof(value), p, input);
+			textAt(&FreeSans12pt7b, CENTRE_X + half - 14 - textAdvance(&FreeSans12pt7b, value), y + 8, value, grey);
+			continue;
+		}
 		if (f.mark > MARK_INDENT) canvas->fillRect(CENTRE_X - half + 12, y - 9, 6, 18, rgb565(f.mark));
 		textAt(&FreeSans12pt7b, CENTRE_X - half + (f.mark ? 28 : 14), y + 8, f.name, white);
 		fieldText(value, sizeof(value), f, mine ? engineValues[0] : fieldAt(pageBytes(p), f));
@@ -741,18 +917,19 @@ void drawSettingPage() {
 		} else {
 			fieldText(was, sizeof(was), f, fieldAt(pageBytes(p), f));
 			fieldText(value, sizeof(value), f, engineValues[0]);
-			snprintf(text, sizeof(text), "%s  %s TO %s", f.name, was, value);
+			snprintf(text, sizeof(text), "%s  %s TO %s", fieldName(f), was, value);
 		}
 		textMidAt(&FreeSans12pt7b, CENTRE_X, below + 6, text, cyan);
 		drawChoiceBox(CENTRE_X - 118, below + 30, 108, 38, !engineUndo, false);
 		drawChoiceBox(CENTRE_X + 10, below + 30, 108, 38, engineUndo, false);
 		textMidAt(&FreeSans12pt7b, CENTRE_X - 64, below + 49, "SAVE", white);
 		textMidAt(&FreeSans12pt7b, CENTRE_X + 64, below + 49, "UNDO", white);
+		if (tradeText(text, sizeof(text), p, f, true)) textMidAt(&FreeSans7pt7b, CENTRE_X, below + 84, text, rgb565(CAUTION_COLOUR));
 		return;
 	}
 	if (p.reading == READ_RPM) {
 		drawReadingNow(p, 366);
-	} else if (p.reading != READ_NOTHING && !changing) {
+	} else if (p.reading != READ_NOTHING && p.reading != READ_PROBES && !changing) {
 		drawReadingNow(p, 388);
 	}
 
@@ -764,7 +941,7 @@ void drawSettingPage() {
 			low = f.lowest;			// (any)
 			high = f.highest;
 		} else {
-			for (int v = f.lowest; v <= f.highest; v++) {
+			for (int v = f.lowest; v <= f.highest; v += max(f.step, 1)) {
 				if (!engineValueFits(p, v)) continue;
 				low = min(low, v);
 				high = max(high, v);
@@ -784,8 +961,13 @@ void drawSettingPage() {
 			snprintf(text, sizeof(text), "WAS %s    CAN BE %s TO %s%s", was, lowest, highest, off ? ", OR OFF" : "");
 		}
 		textMidAt(&FreeSans7pt7b, CENTRE_X, p.hintY, text, grey);
+		int pushY = p.hintY + 22;
+		if (tradeText(text, sizeof(text), p, f, false)) {
+			textMidAt(&FreeSans7pt7b, CENTRE_X, pushY, text, rgb565(CAUTION_COLOUR));
+			pushY += 22;
+		}
 		if (p.reading != READ_RPM) {
-			textMidAt(&FreeSans7pt7b, CENTRE_X, p.hintY + 22, p.points && engineColumn == 0 ? "PUSH FOR ITS READING" : "PUSH WHEN DONE", grey);
+			textMidAt(&FreeSans7pt7b, CENTRE_X, pushY, p.points && engineColumn == 0 ? "PUSH FOR ITS READING" : "PUSH WHEN DONE", grey);
 		}
 	} else if (engineSavedAt != 0 && millis() - engineSavedAt < SPEEDS_SAVED_MS) {
 		textMidAt(&FreeSansBold12pt7b, CENTRE_X, p.hintY, "SAVED", rgb565(STANDARD_RATE_COLOUR));
@@ -794,6 +976,7 @@ void drawSettingPage() {
 	} else if (!settingsShare.find(p.group)->has) {
 		textMidAt(&FreeSans7pt7b, CENTRE_X, p.hintY, "BUILT-IN SETTINGS", grey);
 	}
+	if (p.reading == READ_PROBES && !changing) textMidAt(&FreeSans7pt7b, CENTRE_X, p.hintY + 24, "WARM A PROBE TO SEE WHICH ROW MOVES", grey);
 }
 
 // Changed on two displays while they were apart: both sets, to choose from
@@ -806,20 +989,37 @@ void drawEngineDiffer(const SettingPage &page) {
 	textMidAt(&FreeSansBold12pt7b, CENTRE_X, 74, "DO NOT MATCH", amber);
 	textMidAt(&FreeSans7pt7b, 278, 98, "THIS DISPLAY", grey);
 	textMidAt(&FreeSans7pt7b, 374, 98, pi ? "PI EFIS" : "THE OTHER", grey);
-	int y = 116;
+	int y = 116, count = 0, shown = 0, more = 0;
+	for (const SettingPage &p : PAGES) {
+		if (p.group == page.group) count += p.fieldCount;
+	}
 	for (const SettingPage &p : PAGES) {			// (all the pages of the group)
 		if (p.group != page.group) continue;
-		for (int i = 0; i < p.fieldCount; i++, y += 17) {
+		for (int i = 0; i < p.fieldCount; i++) {
 			const SettingField &f = p.fields[i];
 			int ours = fieldAt(g->data, f), others = fieldAt(g->theirData, f);
+			if (count > ENGINE_DIFFER_ROWS) {		// too many for the page: only the ones that differ
+				if (g->haveTheirData && ours == others) continue;
+				if (shown == ENGINE_DIFFER_ROWS) {
+					more++;
+					continue;
+				}
+			}
+			shown++;
 			uint16_t colour = g->haveTheirData && ours == others ? white : amber;
 			char text[20];
-			textAt(&FreeSans7pt7b, 74, y + 5, f.name, grey);
+			textAt(&FreeSans7pt7b, 74, y + 5, fieldName(f), grey);
 			fieldText(text, sizeof(text), f, ours);
 			textMidAt(&FreeSans7pt7b, 278, y, text, colour);
 			fieldText(text, sizeof(text), f, others);
 			textMidAt(&FreeSans7pt7b, 374, y, g->haveTheirData ? text : "---", colour);
+			y += 17;
 		}
+	}
+	if (more > 0) {
+		char text[16];
+		snprintf(text, sizeof(text), "+%d MORE", more);
+		textMidAt(&FreeSans7pt7b, 430, y - 17, text, amber);
 	}
 	const char *const choices[] = { "USE THIS DISPLAY'S", pi ? "USE THE PI'S" : "USE THE OTHER'S", "BACK" };
 	for (int i = 0; i < 3; i++) {

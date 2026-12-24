@@ -363,61 +363,96 @@ void drawStripGauge(int x0, int x1, int y, const GaugeScale &scale, bool has, bo
 }
 
 /*****************************************************************************
- * The cylinder bars: for each cylinder an EGT bar (grey) and a CHT bar
- * (green, amber over the caution, red over the alarm), with a white mark at
- * the highest of this flight. The EGT scale runs from EGT_SCALE_LOW_F to its
- * red line and the CHT scale from CHT_SCALE_LOW_F to its red line, both red
- * lines at the same height (one dashed red line), and a dashed yellow line at
- * the CHT caution. A failed probe: its bar covered, with a red X. In lean
- * mode a cyan mark above each EGT bar at its peak.
+ * Where the cylinder bars go between x0 and x1: for each cylinder an EGT bar
+ * and a CHT bar. With one CHT probe on each head: for each head a wide CHT bar
+ * between the EGT bars of its two cylinders.
  *****************************************************************************/
-void drawCylinderBars(int x0, int x1, int top, int bottom, int barWidth, int gap) {
+BarPlaces barPlaces(int x0, int x1, int barWidth, int gap) {
+	BarPlaces p;
+	p.egtWidth = p.chtWidth = barWidth;
+	p.chts = cylinders.heads ? 2 : 4;
+	if (cylinders.heads) {
+		gap += 2;
+		p.chtWidth = barWidth * 3 / 2;
+		for (int head = 0; head < 2; head++) {
+			p.chtX[head] = x0 + (x1 - x0) / 2.0 * (head + 0.5) - p.chtWidth / 2;
+			p.egtX[2 * head] = p.chtX[head] - gap - barWidth;
+			p.egtX[2 * head + 1] = p.chtX[head] + p.chtWidth + gap;
+		}
+		return p;
+	}
+	const float pair = (x1 - x0) / 4.0;
+	for (int i = 0; i < 4; i++) {
+		p.egtX[i] = x0 + i * pair + (pair - 2 * barWidth - gap) / 2;
+		p.chtX[i] = p.egtX[i] + barWidth + gap;
+	}
+	return p;
+}
+
+// A bars' scale in degrees F, for a high alarm and caution in degrees C: its
+// red line is at the alarm, or with that off at the built-in one (above the caution)
+BarScale barScale(float alarm, float caution, float builtInF, float lowF) {
+	float red = !isnan(alarm) ? cToF(alarm) : isnan(caution) ? builtInF : max(builtInF, cToF(caution));
+	return { min(lowF, red - 100), red };
+}
+
+/*****************************************************************************
+ * The cylinder bars: the EGTs (grey) and the CHTs (green), amber over the
+ * caution, red over the alarm, with a white mark at the highest of this
+ * flight. The EGT scale runs from EGT_SCALE_LOW_F to its red line and the CHT
+ * scale from CHT_SCALE_LOW_F to its red line, both red lines at the same
+ * height (one dashed red line; with only one of the alarms on, it is only at
+ * its bars), and a dashed yellow line at the CHT caution. A failed probe: its
+ * bar covered, with a red X. A probe that is not fitted: no bar. In lean mode
+ * a cyan mark above each EGT bar at its peak.
+ *****************************************************************************/
+void drawCylinderBars(int x0, int x1, int top, int bottom, const BarPlaces &p) {
 	const int redY = top + 10;
-	const float chtRed = cToF(CHT_HIGH_ALARM_C), egtRed = cToF(EGT_HIGH_ALARM_C);
-	auto yCht = [&](float f) {
-		float y = bottom - (bottom - redY) * (f - CHT_SCALE_LOW_F) / (chtRed - CHT_SCALE_LOW_F);
-		return (int)constrain(lroundf(y), top, bottom + 1);
-	};
-	auto yEgt = [&](float f) {
-		float y = bottom - (bottom - redY) * (f - EGT_SCALE_LOW_F) / (egtRed - EGT_SCALE_LOW_F);
+	const Cylinders &s = cylinders;
+	const BarScale egtScale = barScale(s.egtHighAlarm, s.egtHighCaution, 1400, EGT_SCALE_LOW_F);
+	const BarScale chtScale = barScale(s.chtHighAlarm, s.chtHighCaution, 450, CHT_SCALE_LOW_F);
+	auto yOf = [&](const BarScale &scale, float f) {
+		float y = bottom - (bottom - redY) * (f - scale.low) / (scale.red - scale.low);
 		return (int)constrain(lroundf(y), top, bottom + 1);
 	};
 	uint16_t red = rgb565(GAUGE_RED_COLOUR);
-	for (int x = x0; x < x1; x += 8) {
-		canvas->fillRect(x, redY, 5, 2, red);
+	auto redDashes = [&](int from, int to) {
+		for (int x = from; x < to; x += 8) canvas->fillRect(x, redY, 5, 2, red);
+	};
+	const bool egtRed = !isnan(s.egtHighAlarm), chtRed = !isnan(s.chtHighAlarm);
+	if (egtRed && chtRed) redDashes(x0, x1);
+	if (!isnan(s.chtHighCaution)) {
+		int cautionY = yOf(chtScale, cToF(s.chtHighCaution));
+		for (int x = x0 + 4; x < x1; x += 8) {
+			canvas->drawFastHLine(x, cautionY, 3, rgb565(GAUGE_YELLOW_COLOUR));
+		}
 	}
-	int cautionY = yCht(cToF(CHT_HIGH_CAUTION_C));
-	for (int x = x0 + 4; x < x1; x += 8) {
-		canvas->drawFastHLine(x, cautionY, 3, rgb565(GAUGE_YELLOW_COLOUR));
-	}
-	const float pair = (x1 - x0) / 4.0;
 	uint16_t white = rgb565(LINE_COLOUR);
 	uint16_t cross = rgb565(FAILURE_X_COLOUR);
-	for (int i = 0; i < 4; i++) {
-		int egtX = x0 + i * pair + (pair - 2 * barWidth - gap) / 2;
-		int chtX = egtX + barWidth + gap;
-		// one bar, or its failure; maxY < 0: no mark (the highest this flight
-		// is below the bottom of the scale, a cold engine; as the Pi EFIS)
-		auto bar = [&](int x, bool has, bool failed, int y, int maxY, uint32_t colour) {
-			if (has) {
-				canvas->fillRect(x, y, barWidth, bottom - y + 1, rgb565(colour));
-				if (maxY >= 0) canvas->fillRect(x, maxY - 3, barWidth, 2, white);		// the highest this flight
-			} else if (failed) {
-				canvas->fillRect(x, redY + 2, barWidth, bottom - redY - 1, rgb565(TAPE_COVER_COLOUR));
-				drawThickLine(x + 1, redY + 4, x + barWidth - 2, bottom - 1, 3, cross);
-				drawThickLine(x + 1, bottom - 1, x + barWidth - 2, redY + 4, 3, cross);
-			}
-		};
-		int egtLevel = alarmNow[ALARM_EGT + i], chtLevel = alarmNow[ALARM_CHT + i];
-		float maxEgtF = cToF(extremes.maxEgt[i]), maxChtF = cToF(extremes.maxCht[i]);
-		bar(egtX, engine.hasEgt[i], engine.failEgt[i], yEgt(cToF(engine.egt[i])), maxEgtF >= EGT_SCALE_LOW_F ? yEgt(maxEgtF) : -1,
-			egtLevel == 2 ? GAUGE_RED_COLOUR : EGT_BAR_COLOUR);
-		bar(chtX, engine.hasCht[i], engine.failCht[i], yCht(cToF(engine.cht[i])), maxChtF >= CHT_SCALE_LOW_F ? yCht(maxChtF) : -1,
-			chtLevel == 2 ? GAUGE_RED_COLOUR : chtLevel == 1 ? GAUGE_YELLOW_COLOUR : CHT_BAR_COLOUR);
-		if (lean.active && engine.hasEgt[i]) {
-			int y = yEgt(cToF(lean.peak[i]));
-			canvas->fillRect(egtX - 3, y - 6, barWidth + 6, 2, rgb565(SETTING_COLOUR));
+	// one bar, or its failure (the highest this flight has no mark when it is
+	// below the bottom of the scale, a cold engine; as the Pi EFIS)
+	auto bar = [&](const BarScale &scale, int x, int width, bool has, bool failed, float c, float maxC, int level, uint32_t colour) {
+		if (has) {
+			int y = yOf(scale, cToF(c));
+			canvas->fillRect(x, y, width, bottom - y + 1, rgb565(level == 2 ? GAUGE_RED_COLOUR : level == 1 ? GAUGE_YELLOW_COLOUR : colour));
+			if (cToF(maxC) >= scale.low) canvas->fillRect(x, yOf(scale, cToF(maxC)) - 3, width, 2, white);
+		} else if (failed) {
+			canvas->fillRect(x, redY + 2, width, bottom - redY - 1, rgb565(TAPE_COVER_COLOUR));
+			drawThickLine(x + 1, redY + 4, x + width - 2, bottom - 1, 3, cross);
+			drawThickLine(x + 1, bottom - 1, x + width - 2, redY + 4, 3, cross);
 		}
+	};
+	for (int i = 0; i < 4; i++) {
+		if (egtRed && !chtRed) redDashes(p.egtX[i] - 3, p.egtX[i] + p.egtWidth);
+		bar(egtScale, p.egtX[i], p.egtWidth, engine.hasEgt[i], engine.failEgt[i], engine.egt[i], extremes.maxEgt[i], alarmNow[ALARM_EGT + i], EGT_BAR_COLOUR);
+		if (lean.active && engine.hasEgt[i]) {
+			int y = yOf(egtScale, cToF(lean.peak[i]));
+			canvas->fillRect(p.egtX[i] - 3, y - 6, p.egtWidth + 6, 2, rgb565(SETTING_COLOUR));
+		}
+	}
+	for (int i = 0; i < p.chts; i++) {
+		if (chtRed && !egtRed) redDashes(p.chtX[i] - 3, p.chtX[i] + p.chtWidth);
+		bar(chtScale, p.chtX[i], p.chtWidth, engine.hasCht[i], engine.failCht[i], engine.cht[i], extremes.maxCht[i], alarmNow[ALARM_CHT + i], CHT_BAR_COLOUR);
 	}
 	canvas->drawFastHLine(x0, bottom + 1, x1 - x0 + 1, white);
 }
@@ -425,6 +460,12 @@ void drawCylinderBars(int x0, int x1, int top, int bottom, int barWidth, int gap
 // The middle of cylinder i's pair of bars
 int cylinderCentre(int x0, int x1, int i) {
 	return x0 + (x1 - x0) / 4.0 * (i + 0.5);
+}
+
+// A cylinder's number, or for a CHT with one on each head the head's letter
+const char *cylinderName(bool cht, int i) {
+	static const char *const NUMBERS[] = { "1", "2", "3", "4" };
+	return cht && cylinders.heads ? (i == 0 ? "L" : "R") : NUMBERS[i];
 }
 
 // The hottest cylinder (0 to 3) of EGT (cht false) or CHT, -1 if none has a value
@@ -439,11 +480,11 @@ int hottest(bool cht) {
 }
 
 /*****************************************************************************
- * A small box with a label (and the cylinder number in a little box after
- * it) and a value, as the EFIS's bottom row boxes. Filled amber or red for a
+ * A small box with a label (and the cylinder number, or the head's letter, in
+ * a little box after it) and a value, as the EFIS's bottom row boxes. Filled amber or red for a
  * caution or alarm.
  *****************************************************************************/
-void drawSmallBox(int x0, int y0, int x1, int y1, const char *label, int cylinder, const char *value, int level, bool flashedOff) {
+void drawSmallBox(int x0, int y0, int x1, int y1, const char *label, const char *cylinder, const char *value, int level, bool flashedOff) {
 	uint32_t fill = levelFill(level);
 	roundBox(x0, y0, x1, y1, BUG_BOX_RADIUS, fill, level ? fill : VS_OUTLINE_COLOUR, 1);
 	uint16_t labelColour = level ? rgb565(levelDigits(level)) : rgb565(TAPE_TEXT_COLOUR);
@@ -451,11 +492,10 @@ void drawSmallBox(int x0, int y0, int x1, int y1, const char *label, int cylinde
 	// the name in the size of the digits, on their baseline, and the cylinder
 	// number in a little box after it
 	textAt(&FreeSans12pt7b, x0 + 4, midY + 8, label, labelColour);
-	if (cylinder > 0) {
-		char number[2] = { (char)('0' + cylinder), 0 };
+	if (cylinder[0]) {
 		int left = x0 + 5 + textAdvance(&FreeSans12pt7b, label);
 		canvas->drawRoundRect(left, midY - 8, 12, 17, 2, labelColour);
-		textMidAt(&FreeSans7pt7b, left + 6, midY, number, labelColour);
+		textMidAt(&FreeSans7pt7b, left + 6, midY, cylinder, labelColour);
 	}
 	if (!flashedOff) {
 		textRightAt(&FreeSans12pt7b, x1 - 4, midY + 8, value, rgb565(levelDigits(level)));
@@ -554,6 +594,16 @@ int collectAnnunciations(Annunciation *list, int max) {
 		}
 		if (any) add(text, colour, flash);
 	};
+	// with one CHT probe on each head: "CHT LEFT", "CHT RIGHT" or "CHT BOTH"
+	auto addCht = [&](int level, uint32_t colour) {
+		if (!cylinders.heads) {
+			addGroup("CHT", ALARM_CHT, level, colour);
+			return;
+		}
+		bool left = alarmNow[ALARM_CHT] == level, right = alarmNow[ALARM_CHT + 1] == level;
+		if (left || right) add(left && right ? "CHT BOTH" : left ? "CHT LEFT" : "CHT RIGHT", colour,
+			level == 2 && ((left && !alarmAcked[ALARM_CHT]) || (right && !alarmAcked[ALARM_CHT + 1])));
+	};
 	auto single = [&](int channel, const char *name, int level, uint32_t colour) {
 		if (alarmNow[channel] == level) add(name, colour, level == 2 && !alarmAcked[channel]);
 	};
@@ -563,7 +613,7 @@ int collectAnnunciations(Annunciation *list, int max) {
 	} else {
 		single(ALARM_OILP, "OIL PRESS", 2, WARNING_COLOUR);
 		single(ALARM_OILT, "OIL TEMP", 2, WARNING_COLOUR);
-		addGroup("CHT", ALARM_CHT, 2, WARNING_COLOUR);
+		addCht(2, WARNING_COLOUR);
 		addGroup("EGT", ALARM_EGT, 2, WARNING_COLOUR);
 		single(ALARM_RPM, "RPM", 2, WARNING_COLOUR);
 		single(ALARM_VOLTS, "VOLTS", 2, WARNING_COLOUR);
@@ -572,11 +622,12 @@ int collectAnnunciations(Annunciation *list, int max) {
 		for (int i = 0; i < 4; i++) {
 			char text[16];
 			if (engine.failEgt[i]) { snprintf(text, sizeof(text), "EGT %d PROBE", i + 1); add(text, CAUTION_COLOUR, false); }
-			if (engine.failCht[i]) { snprintf(text, sizeof(text), "CHT %d PROBE", i + 1); add(text, CAUTION_COLOUR, false); }
+			if (engine.failCht[i]) { snprintf(text, sizeof(text), "CHT %s PROBE", cylinderName(true, i)); add(text, CAUTION_COLOUR, false); }
 		}
 		single(ALARM_OILP, "OIL PRESS", 1, CAUTION_COLOUR);
 		single(ALARM_OILT, "OIL TEMP", 1, CAUTION_COLOUR);
-		addGroup("CHT", ALARM_CHT, 1, CAUTION_COLOUR);
+		addCht(1, CAUTION_COLOUR);
+		addGroup("EGT", ALARM_EGT, 1, CAUTION_COLOUR);
 		single(ALARM_RPM, "RPM", 1, CAUTION_COLOUR);
 		single(ALARM_VOLTS, "VOLTS", 1, CAUTION_COLOUR);
 	}
@@ -707,17 +758,26 @@ void drawEngineMain() {
 	int e = hottest(false), c = hottest(true);
 	if (e >= 0) snprintf(text, sizeof(text), "%d", (int)lroundf(cToF(engine.egt[e])));
 	else snprintf(text, sizeof(text), "---");
-	drawSmallBox(10, 192, 136, 222, "EGT", e + 1, text, e >= 0 ? alarmNow[ALARM_EGT + e] : 0, alarmFlashedOff(ALARM_EGT, 4));
+	drawSmallBox(10, 192, 136, 222, "EGT", e >= 0 ? cylinderName(false, e) : "", text, e >= 0 ? alarmNow[ALARM_EGT + e] : 0, alarmFlashedOff(ALARM_EGT, 4));
 	if (c >= 0) snprintf(text, sizeof(text), "%d", (int)lroundf(cToF(engine.cht[c])));
 	else snprintf(text, sizeof(text), "---");
-	drawSmallBox(141, 192, 267, 222, "CHT", c + 1, text, c >= 0 ? alarmNow[ALARM_CHT + c] : 0, alarmFlashedOff(ALARM_CHT, 4));
+	drawSmallBox(141, 192, 267, 222, "CHT", c >= 0 ? cylinderName(true, c) : "", text, c >= 0 ? alarmNow[ALARM_CHT + c] : 0, alarmFlashedOff(ALARM_CHT, 4));
 
 	// (1.0.95: the left column is wider, for the bigger EGT and CHT names)
 	const int x0 = 24, x1 = 262;
-	drawCylinderBars(x0, x1, 232, 326, 18, 4);
-	for (int i = 0; i < 4; i++) {
-		int mid = cylinderCentre(x0, x1, i);
-		char number[2] = { (char)('1' + i), 0 };
+	const BarPlaces places = barPlaces(x0, x1, 18, 4);
+	drawCylinderBars(x0, x1, 232, 326, places);
+	// with one CHT on each head: the EGTs' numbers under their bars, the hottest black on their grey
+	for (int i = 0; cylinders.heads && i < 4; i++) {
+		int mid = places.egtX[i] + places.egtWidth / 2;
+		int level = alarmNow[ALARM_EGT + i];
+		if (i == e) canvas->fillRoundRect(mid - 10, 334, 21, 23, 3,
+			rgb565(level == 2 ? GAUGE_RED_COLOUR : level == 1 ? GAUGE_YELLOW_COLOUR : EGT_BAR_COLOUR));
+		textCentreAt(i == e ? &FreeSansBold12pt7b : &FreeSans12pt7b, mid, 353, cylinderName(false, i), rgb565(i == e ? OUTLINE_COLOUR : TAPE_TEXT_COLOUR));
+	}
+	for (int i = 0; i < places.chts; i++) {
+		int mid = cylinders.heads ? places.chtX[i] + places.chtWidth / 2 : cylinderCentre(x0, x1, i);
+		const char *number = cylinderName(true, i);
 		if (i == c) {
 			// the hottest CHT: its number black on its bar's colour
 			int level = alarmNow[ALARM_CHT + i];
@@ -766,6 +826,12 @@ void drawEngineCylinders() {
 	char text[24];
 	uint16_t white = rgb565(LINE_COLOUR), grey = rgb565(TAPE_TEXT_COLOUR), black = rgb565(OUTLINE_COLOUR);
 	int e = hottest(false), c = hottest(true);
+	const BarPlaces places = barPlaces(x0, x1, 26, 6);
+	int egts = 0;						// the EGT probes there are
+	for (int i = 0; i < 4; i++) egts += !probeOff(false, i);
+	// (with one CHT on each head the EGTs are over their bars, a little apart)
+	auto egtMid = [&](int i) { return cylinders.heads ? places.egtX[i] + places.egtWidth / 2 + (i % 2 ? 8 : -8) : cylinderCentre(x0, x1, i); };
+	auto chtMid = [&](int i) { return cylinders.heads ? places.chtX[i] + places.chtWidth / 2 : cylinderCentre(x0, x1, i); };
 	bool flashOff = engineLongPending && (millis() / LONG_PRESS_FLASH_MS) % 2 == 1;
 
 	// the EGTs above the bars: the hottest black on the EGT grey; in lean mode
@@ -773,9 +839,9 @@ void drawEngineCylinders() {
 	// peak black on white and (once all have peaked) the last outlined
 	textAt(&FreeSans7pt7b, 28, 210, "EGT", grey);
 	for (int i = 0; i < 4; i++) {
-		int mid = cylinderCentre(x0, x1, i);
+		int mid = egtMid(i);
 		if (!engine.hasEgt[i]) {
-			textMidAt(&FreeSans12pt7b, mid, 205, "---", white);
+			textMidAt(&FreeSans12pt7b, mid, 205, probeOff(false, i) ? "OFF" : "---", probeOff(false, i) ? grey : white);
 			continue;
 		}
 		if (lean.active && lean.peaked[i]) {
@@ -784,7 +850,7 @@ void drawEngineCylinders() {
 			if (lean.order[i] == 1) {
 				roundBox(mid - 30, 192, mid + 30, 218, 4, LINE_COLOUR, -1, 0);
 				textMidAt(&FreeSansBold12pt7b, mid, 205, text, black);
-			} else if (lean.peakedCount == 4 && lean.order[i] == 4) {
+			} else if (lean.peakedCount == egts && lean.order[i] == egts) {
 				roundBox(mid - 30, 192, mid + 30, 218, 4, -1, LINE_COLOUR, 1);
 				textMidAt(&FreeSansBold12pt7b, mid, 205, text, white);
 			} else {
@@ -805,19 +871,23 @@ void drawEngineCylinders() {
 		}
 	}
 
-	drawCylinderBars(x0, x1, barTop, barBottom, 26, 6);
+	drawCylinderBars(x0, x1, barTop, barBottom, places);
 	for (int i = 0; i < 4; i++) {
-		char number[2] = { (char)('1' + i), 0 };
-		textCentreAt(&FreeSans12pt7b, cylinderCentre(x0, x1, i), numberY, number, grey);
+		int mid = cylinders.heads ? places.egtX[i] + places.egtWidth / 2 : cylinderCentre(x0, x1, i);
+		textCentreAt(&FreeSans12pt7b, mid, numberY, cylinderName(false, i), grey);
+	}
+	if (cylinders.heads) {
+		textCentreAt(&FreeSans7pt7b, chtMid(0), numberY - 3, "LEFT", grey);
+		textCentreAt(&FreeSans7pt7b, chtMid(1), numberY - 3, "RIGHT", grey);
 	}
 
 	// the CHTs below: the hottest black on the CHT green (amber or red for a
 	// caution or alarm)
 	textAt(&FreeSans7pt7b, 34, chtY + 4, "CHT", grey);
-	for (int i = 0; i < 4; i++) {
-		int mid = cylinderCentre(x0, x1, i);
+	for (int i = 0; i < places.chts; i++) {
+		int mid = chtMid(i);
 		if (!engine.hasCht[i]) {
-			textMidAt(&FreeSans12pt7b, mid, chtY, "---", white);
+			textMidAt(&FreeSans12pt7b, mid, chtY, probeOff(true, i) ? "OFF" : "---", probeOff(true, i) ? grey : white);
 			continue;
 		}
 		snprintf(text, sizeof(text), "%d", (int)lroundf(cToF(engine.cht[i])));
@@ -838,14 +908,14 @@ void drawEngineCylinders() {
 	if (lean.active) {
 		uint16_t cyan = rgb565(SETTING_COLOUR);
 		roundBox(118, top, 362, bottom, BUG_BOX_RADIUS, POINTER_BOX_COLOUR, SETTING_COLOUR, 2);
-		if (lean.peakedCount == 4) {
+		if (egts > 0 && lean.peakedCount >= egts) {
 			int last = 0;
-			for (int i = 0; i < 4; i++) if (lean.order[i] == 4) last = i;
+			for (int i = 0; i < 4; i++) if (lean.order[i] == lean.peakedCount) last = i;
 			snprintf(text, sizeof(text), "%+d", (int)lroundf(cDeltaToF(engine.egt[last] - lean.peak[last])));
 			textAt(&FreeSans7pt7b, 128, bottom - 12, "LAST PEAK", cyan);
 			if (!flashOff) textRightAt(&FreeSansBold12pt7b, 352, bottom - 8, text, cyan);
 		} else {
-			snprintf(text, sizeof(text), "PEAKED %d OF 4", lean.peakedCount);
+			snprintf(text, sizeof(text), "PEAKED %d OF %d", lean.peakedCount, egts);
 			if (!flashOff) textMidAt(&FreeSansBold12pt7b, CENTRE_X, (top + bottom) / 2, text, cyan);
 		}
 	} else {
@@ -957,7 +1027,7 @@ void drawEngineTimers() {
 				snprintf(text, sizeof(text), "%d", (int)lroundf(cToF(extremes.maxOilT)));
 				break;
 			case 3:
-				snprintf(name, sizeof(name), c >= 0 ? "CHT %d" : "CHT", c + 1);
+				snprintf(name, sizeof(name), "CHT %s", c >= 0 ? cylinderName(true, c) : "");
 				has = c >= 0;
 				if (has) snprintf(text, sizeof(text), "%d", (int)lroundf(cToF(extremes.maxCht[c])));
 				break;
