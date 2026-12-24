@@ -200,15 +200,15 @@ void setRpmScale() {
 // The manifold pressure gauge: a yellow band from the high caution, and a red line at the high alarm
 void setMapScale() {
 	const Electrical &s = electrical;
-	mapScale.low = s.mapBottom;
-	mapScale.high = s.mapTop;
-	mapScale.redLine = s.mapHighAlarm;
-	const float from = max(s.mapHighCaution, s.mapBottom), to = isnan(s.mapHighAlarm) ? s.mapTop : min(s.mapHighAlarm, s.mapTop);
+	mapScale.low = mapShown(s.mapBottom);
+	mapScale.high = mapShown(s.mapTop);
+	mapScale.redLine = mapShown(s.mapHighAlarm);
+	const float from = mapShown(max(s.mapHighCaution, s.mapBottom)), to = mapShown(isnan(s.mapHighAlarm) ? s.mapTop : min(s.mapHighAlarm, s.mapTop));
 	mapScale.bandCount = !isnan(s.mapHighCaution) && from < to ? 1 : 0;
 	mapBands[0] = { from, to, GAUGE_YELLOW_COLOUR };
 }
 
-// The oil gauges, in whole psi and degrees F. The green of the oil temperature
+// The oil gauges, in the units shown (whole ones, or 0.1 bar). The green of the oil temperature
 // starts at the lowest for running (the manual's 160 F); one with that limit
 // off starts at the gauge's bottom.
 void setOilScales() {
@@ -218,12 +218,12 @@ void setOilScales() {
 		high = min(high, scale.high);
 		if (low < high) bands[scale.bandCount++] = { low, high, colour };		// (never with a limit that is off)
 	};
-	auto psi = [](float bar) { return isnan(bar) ? NAN : roundf(barToPsi(bar)); };
-	auto fahrenheit = [](float c) { return isnan(c) ? NAN : roundf(cToF(c)); };
+	auto pressure = [](float bar) { return isnan(bar) ? NAN : units.bar ? roundf(bar * 10) / 10 : roundf(oilPShown(bar)); };
+	auto temperature = [](float c) { return isnan(c) ? NAN : roundf(tempShown(c)); };
 
-	const float lowAlarm = psi(oilPressure.lowAlarm), lowCaution = psi(oilPressure.lowCaution);
-	const float highCaution = psi(oilPressure.highCaution), highAlarm = psi(oilPressure.highAlarm);
-	const float bottom = psi(oilPressure.gaugeBottom), top = psi(oilPressure.gaugeTop);
+	const float lowAlarm = pressure(oilPressure.lowAlarm), lowCaution = pressure(oilPressure.lowCaution);
+	const float highCaution = pressure(oilPressure.highCaution), highAlarm = pressure(oilPressure.highAlarm);
+	const float bottom = pressure(oilPressure.gaugeBottom), top = pressure(oilPressure.gaugeTop);
 	oilPScale.low = bottom;
 	oilPScale.high = top;
 	oilPScale.bandCount = 0;
@@ -233,11 +233,11 @@ void setOilScales() {
 	if (!isnan(highCaution)) band(oilPScale, oilPBands, highCaution, either(highAlarm, top), GAUGE_YELLOW_COLOUR);
 	if (!isnan(highAlarm)) band(oilPScale, oilPBands, highAlarm, top, GAUGE_RED_COLOUR);
 
-	const float caution = fahrenheit(oilTemperature.highCaution), alarm = fahrenheit(oilTemperature.highAlarm);
-	oilTScale.low = fahrenheit(oilTemperature.gaugeBottom);
-	oilTScale.high = fahrenheit(oilTemperature.gaugeTop);
+	const float caution = temperature(oilTemperature.highCaution), alarm = temperature(oilTemperature.highAlarm);
+	oilTScale.low = temperature(oilTemperature.gaugeBottom);
+	oilTScale.high = temperature(oilTemperature.gaugeTop);
 	oilTScale.bandCount = 0;
-	band(oilTScale, oilTBands, either(fahrenheit(oilTemperature.runningBelow), oilTScale.low), either(caution, either(alarm, oilTScale.high)), SPEED_GREEN_COLOUR);
+	band(oilTScale, oilTBands, either(temperature(oilTemperature.runningBelow), oilTScale.low), either(caution, either(alarm, oilTScale.high)), SPEED_GREEN_COLOUR);
 	if (!isnan(caution)) band(oilTScale, oilTBands, caution, either(alarm, oilTScale.high), GAUGE_YELLOW_COLOUR);
 	if (!isnan(alarm)) band(oilTScale, oilTBands, alarm, oilTScale.high, GAUGE_RED_COLOUR);
 }
@@ -402,11 +402,12 @@ BarPlaces barPlaces(int x0, int x1, int barWidth, int gap) {
 	return p;
 }
 
-// A bars' scale in degrees F, for a high alarm and caution in degrees C: its
+// A bars' scale in the units shown, for a high alarm and caution in degrees C: its
 // red line is at the alarm, or with that off at the built-in one (above the caution)
 BarScale barScale(float alarm, float caution, float builtInF, float lowF) {
-	float red = !isnan(alarm) ? cToF(alarm) : isnan(caution) ? builtInF : max(builtInF, cToF(caution));
-	return { min(lowF, red - 100), red };
+	const float builtIn = tempShown((builtInF - 32) / 1.8);
+	float red = !isnan(alarm) ? tempShown(alarm) : isnan(caution) ? builtIn : max(builtIn, tempShown(caution));
+	return { min(tempShown((lowF - 32) / 1.8), red - degreesShown(100 / 1.8)), red };
 }
 
 /*****************************************************************************
@@ -435,7 +436,7 @@ void drawCylinderBars(int x0, int x1, int top, int bottom, const BarPlaces &p) {
 	const bool egtRed = !isnan(s.egtHighAlarm), chtRed = !isnan(s.chtHighAlarm);
 	if (egtRed && chtRed) redDashes(x0, x1);
 	if (!isnan(s.chtHighCaution)) {
-		int cautionY = yOf(chtScale, cToF(s.chtHighCaution));
+		int cautionY = yOf(chtScale, tempShown(s.chtHighCaution));
 		for (int x = x0 + 4; x < x1; x += 8) {
 			canvas->drawFastHLine(x, cautionY, 3, rgb565(GAUGE_YELLOW_COLOUR));
 		}
@@ -446,9 +447,9 @@ void drawCylinderBars(int x0, int x1, int top, int bottom, const BarPlaces &p) {
 	// below the bottom of the scale, a cold engine; as the Pi EFIS)
 	auto bar = [&](const BarScale &scale, int x, int width, bool has, bool failed, float c, float maxC, int level, uint32_t colour) {
 		if (has) {
-			int y = yOf(scale, cToF(c));
+			int y = yOf(scale, tempShown(c));
 			canvas->fillRect(x, y, width, bottom - y + 1, rgb565(level == 2 ? GAUGE_RED_COLOUR : level == 1 ? GAUGE_YELLOW_COLOUR : colour));
-			if (cToF(maxC) >= scale.low) canvas->fillRect(x, yOf(scale, cToF(maxC)) - 3, width, 2, white);
+			if (tempShown(maxC) >= scale.low) canvas->fillRect(x, yOf(scale, tempShown(maxC)) - 3, width, 2, white);
 		} else if (failed) {
 			canvas->fillRect(x, redY + 2, width, bottom - redY - 1, rgb565(TAPE_COVER_COLOUR));
 			drawThickLine(x + 1, redY + 4, x + width - 2, bottom - 1, 3, cross);
@@ -459,7 +460,7 @@ void drawCylinderBars(int x0, int x1, int top, int bottom, const BarPlaces &p) {
 		if (egtRed && !chtRed) redDashes(p.egtX[i] - 3, p.egtX[i] + p.egtWidth);
 		bar(egtScale, p.egtX[i], p.egtWidth, engine.hasEgt[i], engine.failEgt[i], engine.egt[i], extremes.maxEgt[i], alarmNow[ALARM_EGT + i], EGT_BAR_COLOUR);
 		if (lean.active && engine.hasEgt[i]) {
-			int y = yOf(egtScale, cToF(lean.peak[i]));
+			int y = yOf(egtScale, tempShown(lean.peak[i]));
 			canvas->fillRect(p.egtX[i] - 3, y - 6, p.egtWidth + 6, 2, rgb565(SETTING_COLOUR));
 		}
 	}
@@ -521,11 +522,11 @@ void drawSmallBox(int x0, int y0, int x1, int y1, const char *label, const char 
 void drawEngineTop() {
 	char text[8];
 	if (engine.hasMap) {
-		snprintf(text, sizeof(text), "%.1f", engine.map);
+		mapText(text, sizeof(text), engine.map);
 	} else {
 		snprintf(text, sizeof(text), "---");
 	}
-	drawArcGauge(MAP_ARC_X, MAP_BOX_Y, MAP_ARC_RADIUS, true, mapScale, engine.hasMap, engine.map, "MAP", text, "IN", alarmNow[ALARM_MAP],
+	drawArcGauge(MAP_ARC_X, MAP_BOX_Y, MAP_ARC_RADIUS, true, mapScale, engine.hasMap, mapShown(engine.map), "MAP", text, units.hpa ? "" : "IN", alarmNow[ALARM_MAP],
 		alarmFlashedOff(ALARM_MAP, 1));
 	if (engine.hasRpm) {
 		snprintf(text, sizeof(text), "%d", (int)lroundf(engine.rpm / 10) * 10);
@@ -561,7 +562,7 @@ void drawEngineBottomRow() {
 
 	roundBox(158, top, 322, bottom, BUG_BOX_RADIUS, POINTER_BOX_COLOUR, VS_OUTLINE_COLOUR, 1);
 	textAt(&FreeSans7pt7b, 164, bottom - 12, "FLT", grey);
-	int minutes = (int)(flightSeconds / 60);
+	int minutes = (int)(engineTimes.flightMs / 60000);
 	snprintf(text, sizeof(text), "%d:%02d", minutes / 60, minutes % 60);
 	textRightAt(&FreeSans12pt7b, 316, baseline, text, rgb565(LINE_COLOUR));
 
@@ -770,6 +771,28 @@ void drawHint(const char *text, uint32_t colour) {
 	textCentreAt(&FreeSans7pt7b, CENTRE_X, ENGINE_PILL_Y + 4, text, rgb565(colour));
 }
 
+int annunciationCount() {
+	Annunciation none[1];
+	return collectAnnunciations(none, 0);
+}
+
+// With a fuel sender fitted: the fuel, and the OAT, on the line of the OAT
+void drawFuelLine() {
+	char text[48];
+	int length = 0;
+	if (valid.oat) length = snprintf(text, sizeof(text), "OAT %d C    ", (int)lroundf(oat));
+	if (fuel.input > 0) {
+		if (engine.hasFuel) length += snprintf(text + length, sizeof(text) - length, "FUEL %.1f GAL    ", engine.fuel);
+		else length += snprintf(text + length, sizeof(text) - length, "FUEL --- GAL    ");
+	}
+	if (fuel.pulsesPerGallon > 0) {
+		if (engine.hasFlow) length += snprintf(text + length, sizeof(text) - length, "%.1f GAL/H", engine.flow);
+		else length += snprintf(text + length, sizeof(text) - length, "--- GAL/H");
+	}
+	while (length > 0 && text[length - 1] == ' ') text[--length] = 0;
+	textCentreAt(&FreeSans7pt7b, CENTRE_X, ENGINE_PILL_Y + 4, text, rgb565(TAPE_TEXT_COLOUR));
+}
+
 /*****************************************************************************
  * Page 1: the main page
  *****************************************************************************/
@@ -777,10 +800,10 @@ void drawEngineMain() {
 	char text[12];
 	// the hottest EGT and CHT
 	int e = hottest(false), c = hottest(true);
-	if (e >= 0) snprintf(text, sizeof(text), "%d", (int)lroundf(cToF(engine.egt[e])));
+	if (e >= 0) snprintf(text, sizeof(text), "%d", (int)lroundf(tempShown(engine.egt[e])));
 	else snprintf(text, sizeof(text), "---");
 	drawSmallBox(10, 192, 136, 222, "EGT", e >= 0 ? cylinderName(false, e) : "", text, e >= 0 ? alarmNow[ALARM_EGT + e] : 0, alarmFlashedOff(ALARM_EGT, 4));
-	if (c >= 0) snprintf(text, sizeof(text), "%d", (int)lroundf(cToF(engine.cht[c])));
+	if (c >= 0) snprintf(text, sizeof(text), "%d", (int)lroundf(tempShown(engine.cht[c])));
 	else snprintf(text, sizeof(text), "---");
 	drawSmallBox(141, 192, 267, 222, "CHT", c >= 0 ? cylinderName(true, c) : "", text, c >= 0 ? alarmNow[ALARM_CHT + c] : 0, alarmFlashedOff(ALARM_CHT, 4));
 
@@ -814,17 +837,19 @@ void drawEngineMain() {
 	// oil pressure and oil temperature
 	// past the end of the sender's range: LO or HI in place of the number
 	if (engine.oilPOffScale) snprintf(text, sizeof(text), "%s", engine.oilPOffScale > 0 ? "HI" : "LO");
-	else snprintf(text, sizeof(text), "%d", (int)lroundf(barToPsi(engine.oilP)));
-	drawStripGauge(286, 446, 248, oilPScale, engine.hasOilP, engine.failOilP, barToPsi(engine.oilP), "OIL P", text, "PSI", false,
+	else oilPText(text, sizeof(text), engine.oilP);
+	drawStripGauge(286, 446, 248, oilPScale, engine.hasOilP, engine.failOilP, oilPShown(engine.oilP), "OIL P", text, oilPUnit(), false,
 		alarmNow[ALARM_OILP], alarmFlashedOff(ALARM_OILP, 1));
 	if (engine.oilTOffScale) snprintf(text, sizeof(text), "%s", engine.oilTOffScale > 0 ? "HI" : "LO");
-	else snprintf(text, sizeof(text), "%d", (int)lroundf(cToF(engine.oilT)));
-	drawStripGauge(286, 446, 330, oilTScale, engine.hasOilT, engine.failOilT, cToF(engine.oilT), "OIL T", text, "F", true,
+	else snprintf(text, sizeof(text), "%d", (int)lroundf(tempShown(engine.oilT)));
+	drawStripGauge(286, 446, 330, oilTScale, engine.hasOilT, engine.failOilT, tempShown(engine.oilT), "OIL T", text, tempUnit(), true,
 		alarmNow[ALARM_OILT], alarmFlashedOff(ALARM_OILT, 1));
 	engineRule(ENGINE_RULE_BOTTOM);
 
 	drawEngineBottomRow();
-	if (drawEngineAnnunciations() == 0 && valid.oat) {
+	if (drawEngineAnnunciations() == 0 && (fuel.input > 0 || fuel.pulsesPerGallon > 0)) {
+		drawFuelLine();
+	} else if (annunciationCount() == 0 && valid.oat) {
 		// the OAT (degrees C, as the EFIS), with a degree sign before the C
 		uint16_t grey = rgb565(TAPE_TEXT_COLOUR);
 		snprintf(text, sizeof(text), "OAT %d", (int)lroundf(oat));
@@ -866,7 +891,7 @@ void drawEngineCylinders() {
 			continue;
 		}
 		if (lean.active && lean.peaked[i]) {
-			snprintf(text, sizeof(text), "%+d", (int)lroundf(cDeltaToF(engine.egt[i] - lean.peak[i])));
+			snprintf(text, sizeof(text), "%+d", (int)lroundf(degreesShown(engine.egt[i] - lean.peak[i])));
 			if (flashOff) continue;
 			if (lean.order[i] == 1) {
 				roundBox(mid - 30, 192, mid + 30, 218, 4, LINE_COLOUR, -1, 0);
@@ -879,7 +904,7 @@ void drawEngineCylinders() {
 			}
 			continue;
 		}
-		snprintf(text, sizeof(text), "%d", (int)lroundf(cToF(engine.egt[i])));
+		snprintf(text, sizeof(text), "%d", (int)lroundf(tempShown(engine.egt[i])));
 		int level = alarmNow[ALARM_EGT + i];
 		if (level > 0) {
 			roundBox(mid - 30, 192, mid + 30, 218, 4, levelFill(level), -1, 0);
@@ -911,7 +936,7 @@ void drawEngineCylinders() {
 			textMidAt(&FreeSans12pt7b, mid, chtY, probeOff(true, i) ? "OFF" : "---", probeOff(true, i) ? grey : white);
 			continue;
 		}
-		snprintf(text, sizeof(text), "%d", (int)lroundf(cToF(engine.cht[i])));
+		snprintf(text, sizeof(text), "%d", (int)lroundf(tempShown(engine.cht[i])));
 		int level = alarmNow[ALARM_CHT + i];
 		if (level > 0) {
 			roundBox(mid - 26, chtY - 12, mid + 26, chtY + 12, 4, levelFill(level), -1, 0);
@@ -932,7 +957,7 @@ void drawEngineCylinders() {
 		if (egts > 0 && lean.peakedCount >= egts) {
 			int last = 0;
 			for (int i = 0; i < 4; i++) if (lean.order[i] == lean.peakedCount) last = i;
-			snprintf(text, sizeof(text), "%+d", (int)lroundf(cDeltaToF(engine.egt[last] - lean.peak[last])));
+			snprintf(text, sizeof(text), "%+d", (int)lroundf(degreesShown(engine.egt[last] - lean.peak[last])));
 			textAt(&FreeSans7pt7b, 128, bottom - 12, "LAST PEAK", cyan);
 			if (!flashOff) textRightAt(&FreeSansBold12pt7b, 352, bottom - 8, text, cyan);
 		} else {
@@ -953,7 +978,7 @@ void drawEngineCylinders() {
 				if (has) { lo = min(lo, v); hi = max(hi, v); n++; }
 			}
 			if (n < 2) snprintf(text, sizeof(text), "--");
-			else snprintf(text, sizeof(text), "%d", (int)lroundf(cDeltaToF(hi - lo)));
+			else snprintf(text, sizeof(text), "%d", (int)lroundf(degreesShown(hi - lo)));
 		};
 		textAt(&FreeSans7pt7b, 198, y - 4, "EGT", grey);
 		spread(false);
@@ -977,30 +1002,39 @@ void drawEngineTimers() {
 	bool flashOff = engineLongPending && (millis() / LONG_PRESS_FLASH_MS) % 2 == 1;
 
 	// the timers on the left
-	int y = 198;
-	for (int row = 0; row < 4; row++) {
+	int y = 196;
+	for (int row = 0; row < 5; row++) {
 		const char *name = "";
 		uint16_t colour = white;
 		switch (row) {
 			case 0: {
-				int minutes = (int)(flightSeconds / 60);
+				int minutes = (int)(engineTimes.flightMs / 60000);
 				name = "FLIGHT";
 				snprintf(text, sizeof(text), "%d:%02d", minutes / 60, minutes % 60);
 				break;
 			}
 			case 1:
 				name = "ENGINE";
-				snprintf(text, sizeof(text), "%.1f", engineHours);
+				snprintf(text, sizeof(text), "%.1f", engineTimes.hours());
 				break;
 			case 2: {
 				// hours to the next oil change (a setting the pilot resets: cyan;
 				// amber once due)
-				float left = oilChangeDueHours - engineHours;
+				float left = engineTimes.hoursToOilChange(oilChangeHours);
 				name = "OIL CHG";
 				snprintf(text, sizeof(text), "%.1f", left);
 				colour = left <= 0 ? rgb565(CAUTION_COLOUR) : cyan;
 				break;
 			}
+			case 4:
+				name = "LOCAL";
+				if (valid.utc) {
+					int local = ((utcHour * 60 + utcMinute + localOffset) % 1440 + 1440) % 1440;
+					snprintf(text, sizeof(text), "%02d:%02d", local / 60, local % 60);
+				} else {
+					snprintf(text, sizeof(text), "--:--");
+				}
+				break;
 			case 3:
 				name = "UTC";
 				if (valid.utc) snprintf(text, sizeof(text), "%02d:%02dZ", utcHour, utcMinute);
@@ -1040,22 +1074,22 @@ void drawEngineTimers() {
 				snprintf(name, sizeof(name), "OIL P");
 				kind = "MIN";
 				has = extremes.minOilP < 99;
-				snprintf(text, sizeof(text), "%d", (int)lroundf(barToPsi(extremes.minOilP)));
+				oilPText(text, sizeof(text), extremes.minOilP);
 				break;
 			case 2:
 				snprintf(name, sizeof(name), "OIL T");
 				has = extremes.maxOilT > -99;
-				snprintf(text, sizeof(text), "%d", (int)lroundf(cToF(extremes.maxOilT)));
+				snprintf(text, sizeof(text), "%d", (int)lroundf(tempShown(extremes.maxOilT)));
 				break;
 			case 3:
 				snprintf(name, sizeof(name), "CHT %s", c >= 0 ? cylinderName(true, c) : "");
 				has = c >= 0;
-				if (has) snprintf(text, sizeof(text), "%d", (int)lroundf(cToF(extremes.maxCht[c])));
+				if (has) snprintf(text, sizeof(text), "%d", (int)lroundf(tempShown(extremes.maxCht[c])));
 				break;
 			case 4:
 				snprintf(name, sizeof(name), e >= 0 ? "EGT %d" : "EGT", e + 1);
 				has = e >= 0;
-				if (has) snprintf(text, sizeof(text), "%d", (int)lroundf(cToF(extremes.maxEgt[e])));
+				if (has) snprintf(text, sizeof(text), "%d", (int)lroundf(tempShown(extremes.maxEgt[e])));
 				break;
 			case 5:
 				snprintf(name, sizeof(name), "VOLTS");
@@ -1172,10 +1206,10 @@ void engineKnob(int event, int clicks) {
 					resetMessage = "";
 				} else {
 					if (timerChoice == TIMER_FLIGHT) {
-						flightSeconds = 0;
+						engineTimes.resetFlight();
 						resetMessage = "FLIGHT TIME RESET";
 					} else if (timerChoice == TIMER_OIL_CHANGE) {
-						resetOilChange();
+						engineTimes.oilChanged();
 						resetMessage = "OIL CHANGE RESET";
 					} else {
 						resetExtremes();

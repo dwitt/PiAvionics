@@ -85,9 +85,10 @@
 #include "TurnTest.h"				// and for its turn test
 #include "CompassLink.h"			// sends the calibration to the IMU
 #include "SettingsShare.h"			// keeps the aircraft settings the same on every display (Speeds.ino)
+#include "EngineTimes.h"			// and the engine hours (EngineData.ino)
 #include "EngineTypes.h"			// types for the engine pages (EngineData.ino, EngineDisplay.ino)		// the rotary encoder (Adafruit seesaw encoder on the STEMMA QT port)
 
-#define VERSION "1.0.149"
+#define VERSION "1.0.150"
 
 /*****************************************************************************
  * The board: the Waveshare ESP32-S3-LCD-2.8C with this on, the Qualia
@@ -875,10 +876,16 @@ static bool inFlight = false;			// see updateInFlight() (UserInput.ino)
 
 // The aircraft settings shared with the other displays (Speeds.ino): the
 // groups' numbers (SETTINGS.md 7.2)
-const uint8_t GROUP_ENGINE_SPEED = 1, GROUP_OIL_PRESSURE = 2, GROUP_CYLINDERS = 3, GROUP_ELECTRICAL = 4, GROUP_LIMITS = 6, GROUP_VSPEEDS = 7,
-	GROUP_OIL_TEMPERATURE = 12, GROUP_OILP_POINTS = 13, GROUP_OILT_POINTS = 14;
+const uint8_t GROUP_ENGINE_SPEED = 1, GROUP_OIL_PRESSURE = 2, GROUP_CYLINDERS = 3, GROUP_ELECTRICAL = 4, GROUP_TIMING = 5, GROUP_LIMITS = 6, GROUP_VSPEEDS = 7,
+	GROUP_UNITS = 8, GROUP_FUEL = 9, GROUP_CLOCK = 10, GROUP_OIL_TEMPERATURE = 12, GROUP_OILP_POINTS = 13, GROUP_OILT_POINTS = 14;
 void canSend(uint16_t id, const uint8_t *data);
 static SettingsShare settingsShare(DEVICE_ROUND, canSend);
+static EngineTimes engineTimes(DEVICE_ROUND, 60);	// the engine hours, oil change and flight time (kept every minute, EngineData.ino)
+static Units units;							// what the engine pages show (EngineSettings.ino)
+static Fuel fuel;							// the fuel senders in use
+static float countAboveRpm = 500;			// the engine hours count from this RPM
+static int oilChangeHours = 25;
+static int localOffset = 0;					// local time less UTC, in minutes
 static EngineSpeed engineSpeed;				// the RPM limits, gauge and sensors in use (EngineSettings.ino)
 static OilPressure oilPressure;				// the oil limits, gauges and senders in use
 static OilTemperature oilTemperature;
@@ -1113,6 +1120,7 @@ void loop() {
 	speedsService();			// the settings shared with the other displays (Speeds.ino)
 	updateAltitudeAlert();
 	savePitchOffset();
+	timesService();				// the engine hours shared with them (EngineData.ino)
 	updateEngine();				// in both modes: the EFIS shows ENGINE for an engine alert
 
 	if (displayMode == MODE_ENGINE) {
@@ -1129,6 +1137,8 @@ void loop() {
 		drawScreenPage();			// (ScreenPage.ino)
 	} else if (displayMode == MODE_ENGINE_MENU) {
 		drawEngineMenu();			// (EngineSettings.ino)
+	} else if (displayMode == MODE_SET_HOURS) {
+		drawSetHours();
 	} else if (onSettingPage()) {
 		drawSettingPage();
 	} else {

@@ -49,6 +49,9 @@ import { ENGINE_SPEED, ENGINE_SENSORS } from './engineSpeedPages.mjs';
 import { OIL_PRESSURE, OIL_P_SENDER, OIL_P_POINTS, OIL_TEMPERATURE, COLD_OIL, OIL_T_SENDER, OIL_T_POINTS } from './engineOilPages.mjs';
 import { CYLINDER_LIMITS, EGT_PROBES, CHT_PROBES, LEAN_MODE } from './engineCylinderPages.mjs';
 import { VOLTS, ALTERNATOR, AMPS, AMPS_SENSOR, MANIFOLD } from './engineElectricalPages.mjs';
+import { FUEL } from './engineFuelPage.mjs';
+import { TIMES, ENGINE_HOURS, hoursSetting, UNITS, CLOCK, localTime, hasLocalTime } from './engineTimesPages.mjs';
+import { useUnits } from './units.mjs';
 import { SettingsNotice } from './settingsNotice.mjs';
 import { InstrumentStatus, describeModule, WARNING, CAUTION } from './instrumentStatus.mjs';
 import { ModulePanel } from './modulePanel.mjs';
@@ -63,10 +66,10 @@ import { DisplaySettings, fetchSaved } from './displaySettings.mjs';
 
 // ----------------------------------------------------------------------------
 
-const VERSION = "0.8.67";
+const VERSION = "0.8.68";
 
 // The engine settings the displays share (aircraft_settings.py)
-const ENGINE_GROUPS = ['engine_speed', 'oil_pressure', 'oil_temperature', 'oil_pressure_points', 'oil_temperature_points', 'cylinders', 'electrical'];
+const ENGINE_GROUPS = ['engine_speed', 'oil_pressure', 'oil_temperature', 'oil_pressure_points', 'oil_temperature_points', 'cylinders', 'electrical', 'times', 'units', 'fuel'];
 
 // Viewer mode: a page that is not the Pi's own display only watches. It sends
 // nothing to the server, ignores the encoder, and shows the QNH and brightness
@@ -430,6 +433,7 @@ var attitudeIndicator,
     pitchOffset,
     oatDisplay,
     utcDisplay,
+    localDisplay,
     brightness,
     egtGraph,
     chtGraph,
@@ -440,6 +444,7 @@ var attitudeIndicator,
     orientationPanel,
     airspeedLimitsPanel,
     vspeedsPanel,
+    clockPanel,
     enginePanels = [],
     settingsNotice,
     modulePanel,
@@ -632,6 +637,14 @@ function setup() {
         0,                      // square corners
         TEMP);
     app.stage.setChildIndex(oatDisplay.container, app.stage.getChildIndex(utcDisplay.container));
+    // The local time, beside the brightness sign: only when the Clock page has made it another time than UTC
+    localDisplay = new TempTimeDisplay(
+        app,
+        44, y-34,
+        90, 25,
+        8,
+        TIME, "LCL");
+    localDisplay.container.visible = false;
 
     //-------------------------------------------------------------------------
     // Create a VSI Indicator
@@ -856,6 +869,8 @@ function setup() {
                 action: () => { if (used()) row.action(); },
             };
         };
+        const hoursPanel = new AirspeedLimitsPanel(app, sendCommand, ENGINE_HOURS);
+        enginePanels.push(hoursPanel);
         const menuRow = (label, groups, rows) => {
             const overlay = new MenuOverlay(app, [], rows, label);
             return {
@@ -865,8 +880,10 @@ function setup() {
             };
         };
         aircraftDefs.push(menuRow("Engine", ENGINE_GROUPS, [
-            engineRow("Engine Speed", ENGINE_SPEED),
-            engineRow("Sensors and Gauge", ENGINE_SENSORS),
+            menuRow("Engine Speed", ['engine_speed'], [
+                engineRow("Limits", ENGINE_SPEED),
+                engineRow("Sensors and Gauge", ENGINE_SENSORS),
+            ]),
             menuRow("Oil Pressure", ['oil_pressure', 'oil_pressure_points'], [
                 engineRow("Limits", OIL_PRESSURE),
                 engineRow("Sender and Gauge", OIL_P_SENDER),
@@ -891,7 +908,19 @@ function setup() {
                 engineRow("Amps Sensor", AMPS_SENSOR),
                 engineRow("Manifold Pressure", MANIFOLD),
             ]),
+            engineRow("Fuel", FUEL),
+            menuRow("Times", ['times'], [
+                engineRow("Hours and Oil Change", TIMES),
+                { label: "Set Engine Hours", getValue: () => "", action: () => hoursPanel.show(hoursSetting(dataObject.engine)) },
+            ]),
+            engineRow("Units", UNITS),
         ]));
+        clockPanel = new AirspeedLimitsPanel(app, sendCommand, CLOCK);
+        aircraftDefs.push({
+            label: "Clock",
+            getValue: () => speedsDiffer('clock') ? "Differ" : "",
+            action: () => clockPanel.show(dataObject.aircraft && dataObject.aircraft.clock),
+        });
     }
     const displayOverlay = new MenuOverlay(app, [], displayDefs, "Display Setup");
     const actionDefs = [{
@@ -1013,6 +1042,7 @@ function DisplayUpdateLoop(delta) {
     const valid = instrumentStatus.valid;
     updateFailureDisplay(instrumentStatus);
 
+    useUnits(dataObject.aircraft && dataObject.aircraft.units);
     if (engineShown) {
         const testData = engineParam && engineParam !== 'live';
         engineDisplay.update(testData ? (ENGINE_TEST_DATA[engineParam] || ENGINE_TEST_DATA.cruise)
@@ -1201,6 +1231,15 @@ function DisplayUpdateLoop(delta) {
     oatDisplay.validity.temperature = valid.oat;
     oatDisplay.update();
     utcDisplay.update();
+    const utc = { hour: dataObject.tm_hour, minute: dataObject.tm_min };
+    const clock = dataObject.aircraft && dataObject.aircraft.clock;
+    const local = hasLocalTime(clock) ? localTime(utc, clock) : null;
+    localDisplay.container.visible = local !== null;
+    if (local) {
+        localDisplay.timeHour = local.hour;
+        localDisplay.timeMinute = local.minute;
+        localDisplay.update();
+    }
 
     altitudeDisplay.gpsAltitude = dataObject.gps_altitude;
     if (dataObject.static_pressure != null) {
@@ -1224,13 +1263,13 @@ function DisplayUpdateLoop(delta) {
 
     // The airspeed limits page (when it is open): the ground rule, the server's answer to a save, and the round
     // display's speeds when they differ
-    for (const panel of [airspeedLimitsPanel, vspeedsPanel, ...enginePanels]) {
+    for (const panel of [airspeedLimitsPanel, vspeedsPanel, clockPanel, ...enginePanels]) {
         if (panel) {
             const group = panel.page.group;
             panel.update(valid.airspeed ? dataObject.airspeed : null,
                          valid.gps ? dataObject.gps_speed : null, dataObject.aircraft_save,
                          dataObject.aircraft && dataObject.aircraft[group],
-                         dataObject.aircraft_sharing && dataObject.aircraft_sharing[group], dataObject.engine);
+                         dataObject.aircraft_sharing && dataObject.aircraft_sharing[group], dataObject.engine, utc);
         }
     }
     settingsNotice.update(dataObject.aircraft_sharing && dataObject.aircraft_sharing.notice, isAirborne(valid));

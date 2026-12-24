@@ -56,7 +56,8 @@ class TestPacking(unittest.TestCase):
             "oil_pressure_points": "6a00 0000 5b02 8a00 3d04 1401 1106 9e01 2107 f001",
             "oil_temperature_points": "cf12 5000 a408 7800 6104 a000 6d01 f000 ba00 2c01",
             "cylinders": "ff7f f005 af01 d001 01020304 01 05060708 00 0a11",
-            "electrical": "6e78949b 00 821e 80808080 0000 0000 00 ffff 0a20 0000"}
+            "electrical": "6e78949b 00 821e 80808080 0000 0000 00 ffff 0a20 0000",
+            "times": "0a 19", "units": "00 00 00", "fuel": "00 a000 ffff ffff 0000", "clock": "00 00"}
         for group, data in built_in.items():
             values, check = g[group]
             self.assertIsNone(check(values), group)
@@ -82,6 +83,18 @@ class TestPacking(unittest.TestCase):
             bad = bytearray(sc.to_bytes("cylinders", g["cylinders"][0]))
             bad[byte] = 9
             self.assertIsNotNone(aircraft_settings.check_cylinders(sc.from_bytes("cylinders", bytes(bad))), byte)
+
+    def test_times_units_fuel_clock(self):
+        for group, data, values in (
+                ("times", "10 1e", {"count_above": 800, "oil_change_every": 30}),
+                ("units", "01 01 01", {"temperature": "F", "oil_pressure": "bar", "manifold_pressure": "hPa"}),
+                ("fuel", "02 a300 2f0f 0000 901a", {"level_input": 2, "tank": 16.3, "number_empty": 3887, "number_full": 0, "flow_pulses": 68000}),
+                ("clock", "f9 01", {"utc_offset": -3.5, "daylight_saving": "on"}),
+                ("clock", "1c 00", {"utc_offset": 14, "daylight_saving": "off"})):
+            self.assertEqual(sc.to_bytes(group, values).hex(), data.replace(" ", ""), group)
+            self.assertEqual(sc.from_bytes(group, bytes.fromhex(data)), values, group)
+        for group, data in (("units", "02 00 00"), ("fuel", "03 a000 ffff ffff 0000"), ("clock", "00 02"), ("clock", "e7 00")):
+            self.assertIsNotNone(aircraft_settings.GROUPS[group][1](sc.from_bytes(group, bytes.fromhex(data))), data)
 
     def test_request(self):
         self.assertEqual(sc.pack_request(["airspeed"]), bytes([1, 0, 0, 0, 0, 0, 0, 0]))

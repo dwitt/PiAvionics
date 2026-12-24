@@ -1,7 +1,7 @@
 // 1-June-2025 Update for PixiJS v8
 'use strict';
 
-export const VERSION = '1.0.2';
+export const VERSION = '1.0.3';
 
 import { DisplayRectangle } from './displayRectangle.mjs';
 
@@ -24,8 +24,9 @@ export class TempTimeDisplay extends DisplayRectangle {
      * @param {number} height The height of the box in pixels
      * @param {number} radius The radius of the box's bottom corners (0 for square)
      * @param {number} displayItem TEMP or TIME
+     * @param {string} unit The text after the value (null: ºC or UTC)
      */
-    constructor(app, x , y, width, height, radius, displayItem = TEMP){
+    constructor(app, x , y, width, height, radius, displayItem = TEMP, unit = null){
         super(
             app,
             x, y,
@@ -48,7 +49,7 @@ export class TempTimeDisplay extends DisplayRectangle {
         this.validity = { temperature: true };
 
         this.valueText.text = (displayItem == TIME) ? "--:--" : "0";
-        this.unitText.text = (displayItem == TIME) ? "UTC" : "ºC";
+        this.unitText.text = unit || ((displayItem == TIME) ? "UTC" : "ºC");
 
         // The temperature and time are measured, so white, with the unit label (ºC, UTC) to match; cyan means
         // set by the pilot (QNH, bugs)

@@ -47,6 +47,8 @@
 const uint16_t ID_RDAC_TC_1_4 = 0x202;		// thermocouples 1 to 4, deg C before the cold junction
 const uint16_t ID_RDAC_TC_5_8 = 0x203;		// thermocouples 5 to 8
 const uint16_t ID_RDAC_ANALOG = 0x205;		// oil temperature, oil pressure (raw)
+const uint16_t ID_RDAC_FUEL_FLOW = 0x201;	// the fuel flow sender's pulses in the last 4 s
+const uint16_t ID_RDAC_FUEL = 0x206;		// fuel pressure, coolant, fuel level 1 and 2 (raw)
 const uint16_t ID_RDAC_SUPPLY = 0x207;		// cold junction (deg C), supply volts (raw)
 const uint16_t ID_RDAC_RPM_MAP = 0x208;		// rpm, MAP (raw), current (raw); every 200 ms
 
@@ -71,6 +73,10 @@ const uint16_t ID_RDAC_RPM_MAP = 0x208;		// rpm, MAP (raw), current (raw); every
 #define SMOOTH_RAW				0.2		// for the calibrations: how much of each new reading counts (one every 200 ms)
 #define SMOOTH_RAW_JUMP			20		// a bigger change is taken at once
 #define HPA_PER_INHG			33.8639
+#define RDAC_FLOW_TIMEOUT_MS	9000	// 0x201 comes every 4 s
+#define FLOW_COUNT_S			4
+#define SMOOTH_FUEL				0.1		// the fuel moves in the tank: how much of each new reading counts (one every 500 ms)
+#define FUEL_RAW_JUMP			200		// a bigger change is taken at once
 #define TC_LOWEST_C				-50		// a thermocouple outside these is a failed probe
 #define TC_HIGHEST_C			1100
 
@@ -101,8 +107,6 @@ const float OFF_SCALE_BEYOND = 0.01;
 // calibrated, oil pressure at or above ENGINE_RUNNING_OILP_BAR
 #define ENGINE_RUNNING_RPM		500
 #define ENGINE_RUNNING_OILP_BAR	0.35	// 5 psi
-#define OIL_CHANGE_HOURS		25.0	// AeroVee 2.1 manual (Maintenance): every 25 hours (or 3 months)
-#define ENGINE_HOURS_SAVE_S		360		// engine hours written to flash every 0.1 hour of running, and when it stops
 
 //----------------------------------------------------------------------------
 // The raw values from the frames, and when each frame last arrived
@@ -111,6 +115,9 @@ static int16_t rdacTc[8];
 static int16_t rdacColdJunction = 0;
 static uint16_t rdacSupplyRaw = 0, rdacOilTRaw = 0, rdacOilPRaw = 0;
 static uint16_t rdacRpmRaw[2] = {}, rdacMapRaw = 0, rdacCurrentRaw = 0;
+static uint16_t rdacFuelRaw[2] = {}, rdacFlowCount = 0;
+static float rdacFuelSmooth[2] = {};
+static uint32_t timeFuel = 0, timeFlow = 0;
 static float rdacMapSmooth = 0, rdacCurrentSmooth = 0;		// (SMOOTH_RAW)
 static uint32_t timeTc14 = 0, timeTc58 = 0, timeAnalog = 0, timeSupply = 0, timeRpmMap = 0;
 
@@ -130,7 +137,9 @@ struct Engine {
 	float oilT;					// degrees C
 	float volts, amps;
 	float egt[4], cht[4];		// degrees C
-	bool running;				// for the timers
+	bool running;				// for the flight time and the alarms
+	bool hasFuel, hasFlow;
+	float fuel, flow;			// US gallons, and gallons an hour
 };
 static Engine engine = {};
 
@@ -152,12 +161,6 @@ struct Extremes {
 };
 static Extremes extremes;
 
-// The timers
-static float flightSeconds = 0;			// the engine running since power-up
-static float engineHours = 0;			// kept in flash
-static float oilChangeDueHours = OIL_CHANGE_HOURS;	// engine hours at the next oil change, kept in flash
-static float unsavedSeconds = 0;			// running time not yet written to flash
-
 // Lean mode: an EGT has peaked when it has risen at least cylinders.leanRise
 // since lean mode started and then fallen cylinders.leanDrop below its highest
 struct Lean {
@@ -177,10 +180,17 @@ enum EngineScenario { SIM_CRUISE, SIM_ALERTS, SIM_FAILED_PROBE, SIM_DATA_LOST, S
 static EngineScenario engineScenario = SIM_CRUISE;
 #endif
 
-// The engine hours and oil change, as last saved
+// The engine hours and oil change, as last saved: 4 bytes seconds, 2 the oil
+// change, 1 the set number. Before 1.0.150 they were two numbers of hours
 void loadEngineTimers() {
-	engineHours = preferences.getFloat("engineHours", 0.0);
-	oilChangeDueHours = preferences.getFloat("oilChangeDue", OIL_CHANGE_HOURS);
+	uint8_t b[7];
+	if (preferences.isKey("engTimes") && preferences.getBytes("engTimes", b, sizeof(b)) == sizeof(b)) {
+		engineTimes.load((uint16_t)int16At(b, 0) | (uint32_t)(uint16_t)int16At(b, 2) << 16, b[6], (uint16_t)int16At(b, 4));
+	} else {
+		uint32_t seconds = max(lroundf(preferences.getFloat("engineHours", 0.0) * 3600), 0L);
+		float changed = preferences.getFloat("oilChangeDue", 25.0) - 25.0;		// (it was 25 hours before it was due)
+		engineTimes.load(seconds, 0, constrain(lroundf(changed * 10), 0L, (long)(seconds / 360)));
+	}
 	resetExtremes();
 }
 
@@ -188,18 +198,20 @@ void loadEngineTimers() {
 // so a simulation never changes the real engine hours or oil change (and
 // does not wear the flash): after a restart they are the saved ones again.
 void saveEngineHours() {
+	engineTimes.save = false;
 #ifndef SIMULATE
-	preferences.putFloat("engineHours", engineHours);
+	const uint32_t s = engineTimes.seconds;
+	const uint8_t b[7] = { (uint8_t)(s & 0xFF), (uint8_t)(s >> 8 & 0xFF), (uint8_t)(s >> 16 & 0xFF), (uint8_t)(s >> 24),
+		(uint8_t)(engineTimes.oilChangedAt & 0xFF), (uint8_t)(engineTimes.oilChangedAt >> 8), engineTimes.setNumber };
+	preferences.putBytes("engTimes", b, sizeof(b));
 #endif
-	unsavedSeconds = 0;
 }
 
-// Oil changed: the next one is due OIL_CHANGE_HOURS from now
-void resetOilChange() {
-	oilChangeDueHours = engineHours + OIL_CHANGE_HOURS;
-#ifndef SIMULATE
-	preferences.putFloat("oilChangeDue", oilChangeDueHours);
-#endif
+// Once a frame: keep the times, and send them to the other displays
+void timesService() {
+	if (engineTimes.save) saveEngineHours();
+	uint8_t b[8];
+	if (engineTimes.due(millis(), b)) canSend(engineTimes.id(), b);
 }
 
 void resetExtremes() {
@@ -233,6 +245,15 @@ void handleRdacFrame(uint16_t id, const uint8_t *b) {
 		rdacOilTRaw = (uint16_t)int16At(b, 0);
 		rdacOilPRaw = (uint16_t)int16At(b, 2);
 		timeAnalog = now;
+	} else if (id == ID_RDAC_FUEL) {
+		for (int i = 0; i < 2; i++) {
+			rdacFuelRaw[i] = (uint16_t)int16At(b, 4 + 2 * i);
+			smoothRaw(&rdacFuelSmooth[i], rdacFuelRaw[i], SMOOTH_FUEL, FUEL_RAW_JUMP);
+		}
+		timeFuel = now;
+	} else if (id == ID_RDAC_FUEL_FLOW) {
+		rdacFlowCount = (uint16_t)int16At(b, 0);
+		timeFlow = now;
 	} else if (id == ID_RDAC_SUPPLY) {
 		rdacColdJunction = int16At(b, 0);
 		rdacSupplyRaw = (uint16_t)int16At(b, 2);
@@ -242,14 +263,14 @@ void handleRdacFrame(uint16_t id, const uint8_t *b) {
 		rdacRpmRaw[1] = (uint16_t)int16At(b, 2);
 		rdacMapRaw = (uint16_t)int16At(b, 4);
 		rdacCurrentRaw = (uint16_t)int16At(b, 6);
-		smoothRaw(&rdacMapSmooth, rdacMapRaw);
-		smoothRaw(&rdacCurrentSmooth, rdacCurrentRaw);
+		smoothRaw(&rdacMapSmooth, rdacMapRaw, SMOOTH_RAW, SMOOTH_RAW_JUMP);
+		smoothRaw(&rdacCurrentSmooth, rdacCurrentRaw, SMOOTH_RAW, SMOOTH_RAW_JUMP);
 		timeRpmMap = now;
 	}
 }
 
-void smoothRaw(float *smooth, float raw) {
-	*smooth = fabsf(raw - *smooth) > SMOOTH_RAW_JUMP ? raw : *smooth + (raw - *smooth) * SMOOTH_RAW;
+void smoothRaw(float *smooth, float raw, float part, float jump) {
+	*smooth = fabsf(raw - *smooth) > jump ? raw : *smooth + (raw - *smooth) * part;
 }
 
 //----------------------------------------------------------------------------
@@ -400,10 +421,31 @@ void readElectrical(Engine &e) {
 	e.amps = (rdacCurrentRaw - electrical.ampsZero) * electrical.ampsPerCount;
 }
 
-// The units the pages show
+// The fuel level sender on its input gives a number
+bool fuelSenderHeard() {
+	return fuel.input > 0 && engine.rdac && fresh(timeFuel, RDAC_FRAME_TIMEOUT_MS) && rdacFuelRaw[fuel.input - 1] < SENSOR_RAW_OPEN;
+}
+
+// The fuel, once its senders are fitted and set: the level in a straight line between the empty and the full number
+void readFuel(Engine &e) {
+	e.hasFuel = e.rdac && fuelSenderHeard() && fuel.empty != FUEL_NOT_SET && fuel.full != FUEL_NOT_SET;
+	if (e.hasFuel) e.fuel = fuel.tank * constrain((rdacFuelSmooth[fuel.input - 1] - fuel.empty) / (fuel.full - fuel.empty), 0.0f, 1.0f);
+	e.hasFlow = e.rdac && fuel.pulsesPerGallon > 0 && fresh(timeFlow, RDAC_FLOW_TIMEOUT_MS);
+	if (e.hasFlow) e.flow = rdacFlowCount * 3600.0f / FLOW_COUNT_S / fuel.pulsesPerGallon;
+}
+
 float barToPsi(float bar) { return bar * 14.5038; }
-float cToF(float c) { return c * 1.8 + 32.0; }
-float cDeltaToF(float c) { return c * 1.8; }
+
+// The units the pages show (the UNITS page, EngineSettings.ino)
+float tempShown(float c) { return units.fahrenheit ? c * 1.8 + 32.0 : c; }
+float degreesShown(float c) { return units.fahrenheit ? c * 1.8 : c; }		// a difference
+float oilPShown(float bar) { return units.bar ? bar : barToPsi(bar); }
+float mapShown(float inches) { return units.hpa ? inches * HPA_PER_INHG : inches; }
+const char *tempUnit() { return units.fahrenheit ? "F" : "C"; }
+const char *oilPUnit() { return units.bar ? "BAR" : "PSI"; }
+const char *mapUnit() { return units.hpa ? "HPA" : "IN"; }
+void oilPText(char *text, int size, float bar) { snprintf(text, size, units.bar ? "%.1f" : "%.0f", oilPShown(bar)); }
+void mapText(char *text, int size, float inches) { snprintf(text, size, units.hpa ? "%.0f" : "%.1f", mapShown(inches)); }
 
 // The pulses a minute at an RPM input (0 or 1). From 50000 up the RDAC counts
 // in tens: 51000 is 60000 (MGL CAN protocol, RDAC XF message 8), so the most
@@ -508,7 +550,7 @@ void simulateEngine() {
 	if (engineScenario != SIM_COLD_START) {
 		for (oilTOhms = 2200; step > 0.01; step /= 2) {		// (halving: the resistance falls as it warms)
 			int8_t end;
-			const float f = cToF(curveReading(OILT_VDO_150_POINTS, POINTS_IN(OILT_VDO_150_POINTS), oilTOhms, true, &end));
+			const float f = 32 + 1.8 * (curveReading(OILT_VDO_150_POINTS, POINTS_IN(OILT_VDO_150_POINTS), oilTOhms, true, &end));
 			oilTOhms += f > oilTF ? step / 2 : -step / 2;
 		}
 	}
@@ -571,7 +613,7 @@ void simulateEngine() {
 void updateEngine() {
 	static uint32_t lastMillis = 0;
 	uint32_t now = millis();
-	float dt = lastMillis == 0 ? 0 : (now - lastMillis) / 1000.0;
+	uint32_t dt = lastMillis == 0 ? 0 : now - lastMillis;
 	lastMillis = now;
 
 #ifdef SIMULATE
@@ -589,19 +631,9 @@ void updateEngine() {
 
 	updateEngineAlarms(now);
 
-	// Timers
-	static bool wasRunning = false;
-	if (engine.running) {
-		flightSeconds += dt;
-		engineHours += dt / 3600.0;
-		unsavedSeconds += dt;
-		if (unsavedSeconds >= ENGINE_HOURS_SAVE_S) {
-			saveEngineHours();
-		}
-	} else if (wasRunning && unsavedSeconds > 0) {
-		saveEngineHours();						// it has just stopped
-	}
-	wasRunning = engine.running;
+	// Timers. The engine hours have an RPM of their own, countAboveRpm
+	engineTimes.count(dt, engine.hasRpm ? engine.rpm > 0 && engine.rpm >= countAboveRpm : engine.running, engine.running);
+	readFuel(engine);
 
 	// This flight's highest and lowest values (oil pressure and volts only
 	// with the engine running, or they would be the values before the start)
@@ -814,16 +846,13 @@ void updateLean() {
  *    !e6   nine annunciations, every kind (the alert list in two columns)
  *    !e7   a cold start: oil temperature 22 F and oil pressure HI (not failed),
  *          cold cylinders, the highest-this-flight values cleared
- *    !h86.4   set the engine hours (to match the Blaze's); the next oil
- *             change is then due OIL_CHANGE_HOURS later (kept in flash
- *             only in a build without SIMULATE)
+ *    !h86.4   set the engine hours, as SET ENGINE HOURS (kept in flash only
+ *             in a build without SIMULATE)
  *****************************************************************************/
 void engineDebugCommand(const char *line) {
 	Serial.printf("%.1f s: engine command %s\n", millis() / 1000.0, line);
 	if (line[1] == 'h') {
-		engineHours = atof(line + 2);
-		saveEngineHours();
-		resetOilChange();
+		engineTimes.setHours(max(lroundf(atof(line + 2) * 10), 0L));
 	}
 #ifdef SIMULATE
 	if (line[1] == 'e') {

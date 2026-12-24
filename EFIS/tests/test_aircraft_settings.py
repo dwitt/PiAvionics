@@ -1,7 +1,7 @@
 """Tests for aircraft_settings.py (standard library only; run anywhere):
     python3 -m unittest tests.test_aircraft_settings       (from the EFIS directory)
 or  python3 -m unittest discover -s tests
-VERSION 1.0.7
+VERSION 1.0.8
 """
 import json
 import os
@@ -41,7 +41,7 @@ class TestAircraftSettings(unittest.TestCase):
         self.assertEqual(settings["vspeeds"], ac.DEFAULT_VSPEEDS)    # a file saved before the V-speeds
         self.assertIn("vspeeds defaults (not in", note)
         self.write({"airspeed": GOOD, "vspeeds": dict(VS, vy=75), "attitude": ATT,
-                    **{group: ac.GROUPS[group][0] for group in ac.GROUPS if group.startswith(("engine", "oil", "cyl", "elec"))}})
+                    **{group: ac.GROUPS[group][0] for group in ac.GROUPS if group not in ("airspeed", "vspeeds", "attitude")}})
         settings, note = ac.load(self.path)
         self.assertEqual(settings["vspeeds"]["vy"], 75)
         self.assertEqual(note, "from aircraft_settings.json")
@@ -244,6 +244,19 @@ class TestAircraftSettings(unittest.TestCase):
                  {"amps_zero": 0}, {"amps_scale": 0.99}, {"amps_scale": 14.655}, {"amps_direction": None}, {"map_high_alarm": 9.5},
                  {"map_high_alarm": 29.3}, {"map_high_caution": 30, "map_high_alarm": 30}, {"map_gauge_bottom": 23},
                  {"map_gauge_top": None}, {"map_correction": 1.51}, {"map_correction": 0.005}]),
+            "times": ([{"count_above": 0}, {"count_above": 2000, "oil_change_every": 5}, {"oil_change_every": 100}],
+                      [{"count_above": 510}, {"count_above": 2050}, {"count_above": None}, {"oil_change_every": 4},
+                       {"oil_change_every": 25.5}, {"oil_change_every": 101}]),
+            "units": ([{"temperature": "F"}, {"oil_pressure": "bar", "manifold_pressure": "hPa"}],
+                      [{"temperature": "K"}, {"temperature": None}, {"oil_pressure": "PSI"}, {"manifold_pressure": ["hPa"]}]),
+            "fuel": (
+                [{"level_input": 2}, {"tank": 1}, {"tank": 100}, {"tank": 16.3}, {"number_empty": 0, "number_full": 100},
+                 {"number_empty": 3887, "number_full": 0}, {"number_full": 1}, {"flow_pulses": 1000}, {"flow_pulses": 100000}],
+                [{"level_input": 0}, {"level_input": 3}, {"level_input": True}, {"level_input": "1"}, {"tank": 0.9}, {"tank": 100.1},
+                 {"tank": 16.25}, {"tank": None}, {"number_empty": 3888}, {"number_empty": -1}, {"number_empty": 500, "number_full": 599},
+                 {"flow_pulses": 990}, {"flow_pulses": 68005}, {"flow_pulses": 0}]),
+            "clock": ([{"utc_offset": -12}, {"utc_offset": 14}, {"utc_offset": 9.5}, {"daylight_saving": "on"}],
+                      [{"utc_offset": -12.5}, {"utc_offset": 14.5}, {"utc_offset": 5.75}, {"utc_offset": None}, {"daylight_saving": True}]),
         }
         for group, (good, bad) in cases.items():
             built_in, check = ac.GROUPS[group]
@@ -254,6 +267,14 @@ class TestAircraftSettings(unittest.TestCase):
                 self.assertIsNotNone(check(dict(built_in, **change)), (group, change))
             self.assertIsNotNone(check({n: v for n, v in list(built_in.items())[1:]}), group)
             self.assertIsNotNone(check(None), group)
+
+    def test_only_the_clock_is_changed_in_the_air(self):
+        settings = ac.AircraftSettings(self.path, log=self.lines.append)
+        self.assertEqual(settings.change("clock", {"utc_offset": -5, "daylight_saving": "on"}, (100, None)), (True, None))
+        self.assertEqual(settings.change("units", dict(ac.DEFAULT_UNITS, temperature="F"), (100, None)), (False, "Not while flying"))
+        self.assertEqual(settings.change("units", dict(ac.DEFAULT_UNITS, temperature="F"), (0, 0)), (True, None))
+        self.assertEqual(settings.settings["clock"]["utc_offset"], -5)
+        self.assertEqual(settings.saved_groups & {"clock", "units", "fuel"}, {"clock", "units"})
 
     def test_attitude_not_changed_through_the_speed_pages(self):
         settings = ac.AircraftSettings(self.path, log=self.lines.append)

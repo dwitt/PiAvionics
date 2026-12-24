@@ -3,10 +3,12 @@
 //     node --test tests/js
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { oilPressureProblem, oilTemperatureProblem, pointsMakeCurve, oilPScale, oilTScale, psiFrom, psiTo, fFrom, fTo,
+import { oilPressureProblem, oilTemperatureProblem, pointsMakeCurve, oilPScale, oilTScale,
          OIL_P_SENDER, COLD_OIL, OIL_T_POINTS } from '../../support/engineOilPages.mjs';
+import { useUnits, oilPFrom, oilPTo, tempFrom, tempTo } from '../../support/units.mjs';
 
-export const VERSION = '1.0.0';
+export const VERSION = '1.0.1';
+useUnits({ temperature: 'F', oil_pressure: 'psi', manifold_pressure: 'inHg' });       // these tests are in F (units.test.mjs has the others)
 
 // the built-in settings (aircraft_settings.py)
 const P = { low_alarm: 0.69, low_caution: 1.38, high_caution: null, high_alarm: null, gauge_bottom: 0, gauge_top: 5.52, sender: 'vdo_5' };
@@ -16,11 +18,11 @@ const POINTS = { ohms_1: 481.5, c_1: 40, ohms_2: 221.2, c_2: 60, ohms_3: 112.1, 
 const GREEN = 0x08a040, YELLOW = 0xffff00, RED = 0xff0000;
 
 test('every whole psi and degree F comes back the same from the kept value', () => {
-    for (let v = 0; v <= 150; v++) assert.equal(psiFrom(psiTo(v)), v);
-    for (let v = 0; v <= 350; v++) assert.equal(fFrom(fTo(v)), v);
-    assert.equal(psiTo(10), P.low_alarm);
-    assert.equal(psiTo(80), P.gauge_top);
-    assert.deepEqual([230, 240, 80, 160, 100, 260].map(fTo), [110, 115.5, 26.5, 71, 38, 126.5]);
+    for (let v = 0; v <= 150; v++) assert.equal(oilPFrom(oilPTo(v)), v);
+    for (let v = 0; v <= 350; v++) assert.equal(tempFrom(tempTo(v)), v);
+    assert.equal(oilPTo(10), P.low_alarm);
+    assert.equal(oilPTo(80), P.gauge_top);
+    assert.deepEqual([230, 240, 80, 160, 100, 260].map(tempTo), [110, 115.5, 26.5, 71, 38, 126.5]);
 });
 
 test('the built-in settings give the gauges as they were', () => {
@@ -30,9 +32,9 @@ test('the built-in settings give the gauges as they were', () => {
 
 test('gauges with limits that are off, high pressure limits, and limits past the ends', () => {
     assert.deepEqual(oilPScale({ ...P, low_alarm: null, low_caution: null }).bands, [[0, 80, GREEN]]);
-    assert.deepEqual(oilPScale({ ...P, low_caution: null, high_caution: psiTo(60), high_alarm: psiTo(70) }).bands,
+    assert.deepEqual(oilPScale({ ...P, low_caution: null, high_caution: oilPTo(60), high_alarm: oilPTo(70) }).bands,
         [[0, 10, RED], [10, 60, GREEN], [60, 70, YELLOW], [70, 80, RED]]);
-    assert.deepEqual(oilPScale({ ...P, high_alarm: psiTo(90) }).bands, [[0, 10, RED], [10, 20, YELLOW], [20, 80, GREEN]]);
+    assert.deepEqual(oilPScale({ ...P, high_alarm: oilPTo(90) }).bands, [[0, 10, RED], [10, 20, YELLOW], [20, 80, GREEN]]);
     assert.deepEqual(oilTScale({ ...T, running_below: null, high_caution: null }).bands, [[100, 240, GREEN], [240, 260, RED]]);
     assert.deepEqual(oilTScale({ ...T, high_caution: null, high_alarm: null }).bands, [[160, 260, GREEN]]);
 });

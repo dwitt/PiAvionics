@@ -1,11 +1,14 @@
 'use strict';
 
-export const VERSION = '1.0.0';
+import { units, mapUnit, mapFrom, mapTo, mapFineText, unitField } from './units.mjs';
+
+export const VERSION = '1.0.1';
 
 /*****************************************************************************
  * The volts, amps and manifold pressure settings in the Menu, for airspeedLimitsPanel.mjs, the same as the round
  * display's (EngineSettings.ino): the limits, the caution for an alternator that does not charge, and the calibrations.
- * They change one group of settings, "electrical" (aircraft_settings.py), in volts, amps and inches of mercury. A limit
+ * They change one group of settings, "electrical" (aircraft_settings.py), in volts, amps and inches of mercury (the
+ * manifold pressure shown in inches or hPa, units.mjs). A limit
  * that is off, and the current sensor's zero or scale that is not set, is null.
  *
  * The calibrations (the panel does them):
@@ -28,7 +31,13 @@ const volts = (name, label, mark, more) => ({ name, label, longLabel: 'Volts ' +
                                               lowest: 8, highest: 18, step: 0.1, maxDigits: 4, format: (v) => Number(v).toFixed(1), ...more });
 const amps = (name, label, mark) => ({ name, label, longLabel: 'Amps ' + label.toLowerCase(), mark, off: true, signed: true,
                                        lowest: -50, highest: 50, step: 1, maxDigits: 2, format: (v) => signed(Number(v), 0) });
-const inches = (name, label, more) => ({ name, label, longLabel: 'MAP ' + label.toLowerCase(), lowest: 0, highest: 70, step: 1, ...more });
+const inches = (name, label, more = {}) => unitField(
+    { name, label, longLabel: 'MAP ' + label.toLowerCase(), maxDigits: 4, from: mapFrom, to: (p) => mapTo(p, more.kept || 1), ...more }, {
+        lowest: () => units.hpa ? Math.ceil(mapFrom(more.least || 0, 2)) : more.least || 0,
+        highest: () => units.hpa ? Math.floor(mapFrom(70, 2)) : 70,
+        step: () => units.hpa ? 1 : more.kept || 1,
+        decimals: () => !units.hpa && !!more.kept,
+    });
 
 const VOLTS_FIELDS = [
     volts('volts_high_alarm', 'High alarm', RED),
@@ -80,15 +89,19 @@ const AMPS_METER = {
 };
 const AMPS_DIRECTION = { name: 'amps_direction', label: 'Direction', longLabel: 'Amps direction', choices: { normal: 'Normal', reversed: 'Reversed' } };
 const MAP_FIELDS = [
-    inches('map_high_alarm', 'High alarm', { mark: RED, off: true, lowest: 10, step: 0.5, decimals: true, maxDigits: 4 }),
-    inches('map_high_caution', 'High caution', { mark: YELLOW, off: true, lowest: 10, step: 0.5, decimals: true, maxDigits: 4 }),
+    inches('map_high_alarm', 'High alarm', { mark: RED, off: true, least: 10, kept: 0.5 }),
+    inches('map_high_caution', 'High caution', { mark: YELLOW, off: true, least: 10, kept: 0.5 }),
     inches('map_gauge_top', 'Gauge top'),
     inches('map_gauge_bottom', 'Gauge bottom'),
 ];
-const MAP_CORRECTION = {
+const MAP_CORRECTION = unitField({
     name: 'map_correction', label: 'Correction', longLabel: 'MAP correction', signed: true, decimals: true, maxDigits: 4,
-    lowest: -MAP_CORRECTION_MAX, highest: MAP_CORRECTION_MAX, step: 0.01, format: (v) => signed(Number(v), 2),
-};
+    from: (inches) => mapFrom(inches, 1), to: (p) => mapTo(p, 0.01), format: (v) => signed(Number(v), units.hpa ? 1 : 2),
+}, {
+    lowest: () => mapFrom(-MAP_CORRECTION_MAX, 1),
+    highest: () => mapFrom(MAP_CORRECTION_MAX, 1),
+    step: () => units.hpa ? 0.1 : 0.01,
+});
 
 /** Why the manifold pressure cannot be matched to the outside air now, or null */
 export function matchProblem(engine) {
@@ -100,8 +113,8 @@ export function matchProblem(engine) {
 }
 const MATCH_AIR = {         // not a setting: a tap changes the correction
     name: 'match_air', target: 'map_correction', label: 'Match outside air',
-    line: (engine) => has(engine, 'outside_inhg') ? engine.outside_inhg.toFixed(2) : '--.--',
-    tap: (engine) => matchProblem(engine) ? null : round(engine.outside_inhg - engine.map_measured_inhg, 2),
+    line: (engine) => has(engine, 'outside_inhg') ? mapFineText(engine.outside_inhg) : '--.--',
+    tap: (engine) => matchProblem(engine) ? null : mapFrom(round(engine.outside_inhg - engine.map_measured_inhg, 2), 1),
     note: (engine) => matchProblem(engine),
 };
 
@@ -115,7 +128,7 @@ export function electricalProblem(v) {
     }
     const high = v.volts_high_caution ?? v.volts_high_alarm;
     if (high != null && v.alternator_below != null && v.alternator_below >= high) return 'It must be below the high limits, ' + high.toFixed(1);
-    return v.map_gauge_top - v.map_gauge_bottom < GAUGE_SPAN ? 'The gauge must cover 10 in or more' : null;
+    return v.map_gauge_top - v.map_gauge_bottom < GAUGE_SPAN ? 'The gauge must cover ' + (units.hpa ? '339 hPa' : '10 in') + ' or more' : null;
 }
 
 const voltsNow = (engine) => (has(engine, 'volts') ? engine.volts.toFixed(1) : '--.-') + ' V';
@@ -152,16 +165,17 @@ export const AMPS_SENSOR = {
     reading: (values, engine) => 'Sensor number now:   ' + (has(engine, 'amps_raw') ? Math.round(engine.amps_raw) : 'no sensor'),
 };
 export const MANIFOLD = {
-    ...common, title: 'Manifold Pressure (in Hg)', fields: [...MAP_FIELDS, MATCH_AIR, MAP_CORRECTION], extraKeys: ['.', '+/-', 'Off'],
+    ...common, title: () => 'Manifold Pressure (' + (units.hpa ? 'hPa' : 'in Hg') + ')', fields: [...MAP_FIELDS, MATCH_AIR, MAP_CORRECTION], extraKeys: ['.', '+/-', 'Off'],
     keeps: [...MAP_FIELDS, MAP_CORRECTION],
     reading: (values, engine) => 'Reading now:   ' + (has(engine, 'map_measured_inhg')
-        ? (engine.map_measured_inhg + (Number(values.map_correction) || 0)).toFixed(2) : '--.--') + ' in',
+        ? mapFineText(engine.map_measured_inhg + mapTo(Number(values.map_correction) || 0, 0.01)) : '--.--') + ' ' + mapUnit(),
 };
 
 /** The manifold pressure gauge (as setMapScale() on the round display) */
 export function mapScale(v) {
-    const low = v.map_gauge_bottom, high = v.map_gauge_top, alarm = v.map_high_alarm, caution = v.map_high_caution;
+    const [low, high, alarm, caution] = [v.map_gauge_bottom, v.map_gauge_top, v.map_high_alarm, v.map_high_caution]
+        .map((inches) => inches == null ? null : mapFrom(inches));
     const from = Math.max(caution ?? high, low), to = Math.min(alarm ?? high, high);
-    return { low, high, redLine: alarm != null && alarm >= low && alarm <= high ? alarm : null, tickEvery: high - low > 40 ? 5 : 2,
-             labelEvery: 10, labelDivisor: 1, bands: from < to ? [[from, to, YELLOW]] : [] };
+    return { low, high, redLine: alarm != null && alarm >= low && alarm <= high ? alarm : null, tickEvery: units.hpa ? 100 : high - low > 40 ? 5 : 2,
+             labelEvery: units.hpa ? 500 : 10, labelDivisor: 1, bands: from < to ? [[from, to, YELLOW]] : [] };
 }

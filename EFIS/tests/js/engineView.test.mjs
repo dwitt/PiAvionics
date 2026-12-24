@@ -4,8 +4,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { engineView } from '../../support/engineView.mjs';
+import { useUnits } from '../../support/units.mjs';
 
-export const VERSION = '1.0.4';
+export const VERSION = '1.0.5';
+useUnits({ temperature: 'F', oil_pressure: 'psi', manifold_pressure: 'inHg' });       // these tests are in F (units.test.mjs has the others)
 
 // The server's facts (engine_data.py) for a healthy engine, in the server's units (bar, degrees C)
 function facts() {
@@ -49,7 +51,7 @@ test('the amps and the manifold pressure: alerts after the volts, levels, the ga
     f.levels = { ...f.levels, volts: 1, amps: 2, map: 1 };
     const v = engineView(f, 22);
     assert.deepEqual(v.alerts.map((a) => a.level + ' ' + a.text), ['2 AMPS', '1 VOLTS', '1 MAP']);
-    assert.deepEqual([v.mapLevel, v.ampsLevel, v.map], [1, 2, 29.24]);
+    assert.deepEqual([v.mapLevel, v.ampsLevel, v.map, v.mapText], [1, 2, 29.24, '29.2']);
     assert.ok(Object.is(v.amps, 0));
 });
 

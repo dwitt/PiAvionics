@@ -29,7 +29,8 @@
 #define LIMITS_COUNT	5
 #define SPEEDS_NOTICE_MS	5000				// how long the notice stays
 const uint8_t SHARED_GROUPS[] = { GROUP_LIMITS, GROUP_VSPEEDS, GROUP_ENGINE_SPEED, GROUP_OIL_PRESSURE, GROUP_OIL_TEMPERATURE,
-	GROUP_OILP_POINTS, GROUP_OILT_POINTS, GROUP_CYLINDERS, GROUP_ELECTRICAL };
+	GROUP_OILP_POINTS, GROUP_OILT_POINTS, GROUP_CYLINDERS, GROUP_ELECTRICAL,
+	GROUP_TIMING, GROUP_UNITS, GROUP_FUEL, GROUP_CLOCK };
 
 // The V-speeds in the order of their bytes, with their tag letters
 const char VSPEED_LETTERS[VSPEED_COUNT] = { 'R', 'X', 'Y', 'G' };
@@ -148,7 +149,7 @@ bool speedsDiffer(uint8_t group) {
 	return settingsShare.find(group)->differs;
 }
 bool anySpeedsDiffer() {
-	return speedsDiffer(GROUP_LIMITS) || speedsDiffer(GROUP_VSPEEDS) || engineSettingsDiffer();
+	return speedsDiffer(GROUP_LIMITS) || speedsDiffer(GROUP_VSPEEDS) || speedsDiffer(GROUP_CLOCK) || engineSettingsDiffer();
 }
 
 /*****************************************************************************

@@ -16,7 +16,7 @@ screen orientation facts come from the real display_orientation.py with a preten
                                               (display_settings.py, kept in a temp file; /settings lists them)
 
 tests/page_shots.py drives a headless Chrome through the scenarios and saves a screenshot of each.
-VERSION 1.8.5"""
+VERSION 1.8.6"""
 import argparse
 import asyncio
 import copy
@@ -218,17 +218,21 @@ def engine_frames(values):
         engine_data.ID_ANALOG: struct.pack("<HHHH", raw(oil_t_ohms(values["oil_t"]), engine_data.OILT_PULLUP_OHM),
                                            raw(a * p * p + b * p + c, engine_data.OILP_PULLUP_OHM), 3908, 3908),
         engine_data.ID_SUPPLY: struct.pack("<hH", COLD_JUNCTION_C, round(values["volts"] * engine_data.SUPPLY_COUNTS_PER_VOLT)),
+        engine_data.ID_FUEL_FLOW: struct.pack("<HHHH", values.get("flow", 0), 0, 0, 0),
+        engine_data.ID_FUEL: struct.pack("<HHHH", 3908, 3908, values.get("level", 3908), 3908),
         engine_data.ID_RPM_MAP: struct.pack("<H", round(values["rpm"] * engine_data.aircraft_settings.DEFAULT_ENGINE_SPEED["pulses_1"])) +
                                struct.pack("<H", 50000 + round(values["rpm"] * 24 - 50000) // 10) +     # RPM 2: 24 pulses
                                struct.pack("<HH", round((values["map"] - engine_data.MAP_INHG_AT_0) / engine_data.MAP_INHG_PER_COUNT), values["amps_raw"]),
     }
 
 
-def engine_facts(values, cylinders=None, electrical=None):
+def engine_facts(values, cylinders=None, electrical=None, fuel=None, hours=86.4):
     engine = engine_data.EngineData(0.0)
     settings = engine_data.aircraft_settings.defaults()
     settings["cylinders"].update(cylinders or {})
     settings["electrical"].update(electrical or {})
+    settings["fuel"].update(fuel or {})
+    engine.times.load(round(hours * 3600), 0, 750)
     engine.use(settings)
     frames = engine_frames(values) if values is not None else {}
     for t in (20.0, 21.5, 23.0):                    # past the 10 s inhibit, and a failed sender counts after 1 s
@@ -243,7 +247,8 @@ def engine_facts(values, cylinders=None, electrical=None):
 _SPEEDS = {"airspeed": {"vso": 35, "vs1": 40, "vfe": 87, "vno": 105, "vne": 171},
            "vspeeds": {"vr": 52, "vx": 70, "vy": 74, "vg": 61}, "attitude": {"pitch_offset": 0.0},
            **{group: engine_data.aircraft_settings.GROUPS[group][0] for group in (
-               "engine_speed", "oil_pressure", "oil_temperature", "oil_pressure_points", "oil_temperature_points", "cylinders", "electrical")}}
+               "engine_speed", "oil_pressure", "oil_temperature", "oil_pressure_points", "oil_temperature_points", "cylinders", "electrical", "times", "units",
+               "fuel", "clock")}}
 SCENARIOS["speeds_differ"] = SCENARIOS["speeds_notice"] = lambda facts: None
 SCENARIO_DATA["speeds_differ"] = {"airspeed": 0, "gps_speed": 0, "aircraft": _SPEEDS, "aircraft_sharing": {
     "notice": None, "vspeeds": None,
@@ -307,9 +312,32 @@ SCENARIO_DATA["elec_differ"]["aircraft_sharing"]["electrical"] = {"other": "ROUN
     _SPEEDS["electrical"], **_SENSOR, volts_low_alarm=None, volts_correction=0.2, alternator_below=13.2, amps_low_caution=-5,
     amps_direction="reversed", map_high_caution=30, map_correction=-0.07)}
 
+# The times, units, fuel and clock: a fuel level sender and flow sender with the other units and a local time; an oil change
+# that is late, on a local time ahead of UTC; and all of them changed here and on the round display while apart
+_FUEL = {"level_input": 1, "number_empty": 300, "number_full": 3100, "flow_pulses": 68000}
+_UNITS = {"temperature": "F", "oil_pressure": "bar", "manifold_pressure": "hPa"}
+_FUEL_VALUES = dict(ENGINE_CRUISE, level=2210, flow=278)
+_OTHERS = {
+    "fuel_units": {"fuel": dict(_SPEEDS["fuel"], **_FUEL), "units": _UNITS, "clock": {"utc_offset": -5, "daylight_saving": "on"}},
+    "fuel_level": {"fuel": dict(_SPEEDS["fuel"], level_input=1), "times": {"count_above": 500, "oil_change_every": 10},
+                   "clock": {"utc_offset": 9.5, "daylight_saving": "off"}},
+    "times_differ": {},
+}
+for _name, _change in _OTHERS.items():
+    SCENARIOS[_name] = lambda facts: None
+    SCENARIO_DATA[_name] = {"airspeed": 0, "gps_speed": 0, "tm_hour": 14, "tm_min": 27, "aircraft": dict(_SPEEDS, **_change),
+                            "aircraft_sharing": {"notice": None}}
+SCENARIO_DATA["times_differ"]["aircraft_sharing"].update({
+    "times": {"other": "ROUND DISPLAY", "theirs": {"count_above": 800, "oil_change_every": 30}},
+    "units": {"other": "ROUND DISPLAY", "theirs": _UNITS},
+    "fuel": {"other": "ROUND DISPLAY", "theirs": dict(_SPEEDS["fuel"], **_FUEL)},
+    "clock": {"other": "ROUND DISPLAY", "theirs": {"utc_offset": -5, "daylight_saving": "on"}}})
+
 ENGINE_FACTS = {name: engine_facts(values) for name, values in ENGINE_SCENARIOS.items()}
 ENGINE_FACTS.update({name: engine_facts(ENGINE_CRUISE, change) for name, change in _CYLINDERS.items()})
 ENGINE_FACTS.update({name: engine_facts(values, None, change) for name, (values, change) in _ELECTRICAL.items()})
+ENGINE_FACTS["fuel_units"] = engine_facts(_FUEL_VALUES, fuel=_FUEL)
+ENGINE_FACTS["fuel_level"] = engine_facts(_FUEL_VALUES, fuel={"level_input": 1})
 ENGINE_FACTS["cruise"] = engine_facts(ENGINE_CRUISE)
 
 

@@ -216,6 +216,7 @@ void showScreen(DisplayMode screen) {
 	if (screen == MODE_LIMITS || screen == MODE_VSPEEDS) enterSpeedsPage();
 	if (screen == MODE_SCREEN) enterScreenPage();
 	if (onSettingPage()) enterEnginePage();
+	if (screen == MODE_SET_HOURS) enterSetHours();
 	if (screen == MODE_EFIS || screen == MODE_ENGINE) {
 		lastFlightScreen = screen;
 		preferences.putUChar("displayMode", (uint8_t)screen);
@@ -231,7 +232,8 @@ void showScreen(DisplayMode screen) {
 		"engine settings", "engine speed", "engine sensors", "oil pressure", "oil pressure sender", "oil pressure points",
 		"oil temperature", "cold oil", "oil temperature sender", "oil temperature points",
 		"cylinders", "cylinder limits", "EGT probes", "CHT probes", "lean mode",
-		"volts, amps and MAP menu", "volts", "alternator", "volts meter", "amps", "amps sensor", "amps meter", "manifold pressure", "MAP match" };
+		"volts, amps and MAP menu", "volts", "alternator", "volts meter", "amps", "amps sensor", "amps meter", "manifold pressure", "MAP match",
+		"times", "set engine hours", "units", "clock", "fuel" };
 	Serial.printf("%.1f s: screen %s\n", millis() / 1000.0, names[screen]);
 #endif
 }
@@ -382,6 +384,10 @@ void readKnob() {
 	}
 	if (displayMode == MODE_ENGINE_MENU) {
 		engineMenuKnob(event, pressed ? 0 : clicks);	// (EngineSettings.ino)
+		return;
+	}
+	if (displayMode == MODE_SET_HOURS) {
+		setHoursKnob(event, pressed ? 0 : clicks);
 		return;
 	}
 	if (onSettingPage()) {

@@ -12,6 +12,7 @@
  *                          DIFFER in amber: not the same as the Pi EFIS's
  *    ENGINE                opens the menu of the engine settings (EngineSettings.ino)
  *    SCREEN                opens the page of how this screen looks (ScreenPage.ino)
+ *    CLOCK                 opens the page of the local time (EngineSettings.ino)
  *    COMPASS CALIBRATION   opens the ball (CompassCal.ino)
  *    RECORD                OFF, ON (the CAN bus is recorded on the card) or RAW
  *                          (the same, and this display keeps asking the IMU for
@@ -22,12 +23,12 @@
  *    INFORMATION           the versions, what is on the bus, and the GPS
  *****************************************************************************/
 
-#define SETTINGS_ROW_SPACING	40
+#define SETTINGS_ROW_SPACING	36
 #define SETTINGS_HALF_WIDTH		165
 
 const char *const RECORD_NAMES[] = { "OFF", "ON", "RAW" };
 
-enum SettingsRow { SETTINGS_LIMITS, SETTINGS_VSPEEDS, SETTINGS_ENGINE, SETTINGS_SCREEN, SETTINGS_COMPASS, SETTINGS_RECORD, SETTINGS_INFORMATION, SETTINGS_ROWS };
+enum SettingsRow { SETTINGS_LIMITS, SETTINGS_VSPEEDS, SETTINGS_ENGINE, SETTINGS_SCREEN, SETTINGS_CLOCK, SETTINGS_COMPASS, SETTINGS_RECORD, SETTINGS_INFORMATION, SETTINGS_ROWS };
 static int settingsRow = 0;
 
 /*****************************************************************************
@@ -46,6 +47,8 @@ void settingsKnob(int event, int clicks) {
 			showScreen(MODE_ENGINE_MENU);
 		} else if (settingsRow == SETTINGS_SCREEN) {
 			showScreen(MODE_SCREEN);
+		} else if (settingsRow == SETTINGS_CLOCK) {
+			showScreen(MODE_CLOCK);
 		} else if (settingsRow == SETTINGS_COMPASS) {
 			showScreen(MODE_COMPASS);
 		} else if (settingsRow == SETTINGS_INFORMATION) {
@@ -80,8 +83,8 @@ void drawPageBackground(const char *title) {
 void drawSettings() {
 	uint16_t white = rgb565(LINE_COLOUR), grey = rgb565(TAPE_TEXT_COLOUR), cyan = rgb565(SETTING_COLOUR);
 	drawPageBackground("SETTINGS");
-	const int top = 116;
-	const char *const names[SETTINGS_ROWS] = { "AIRSPEED LIMITS", "V-SPEEDS", "ENGINE", "SCREEN", "COMPASS CALIBRATION", "RECORD", "INFORMATION" };
+	const int top = 110;
+	const char *const names[SETTINGS_ROWS] = { "AIRSPEED LIMITS", "V-SPEEDS", "ENGINE", "SCREEN", "CLOCK", "COMPASS CALIBRATION", "RECORD", "INFORMATION" };
 	for (int i = 0; i < SETTINGS_ROWS; i++) {
 		int y = top + i * SETTINGS_ROW_SPACING;
 		drawChoiceBox(CENTRE_X - SETTINGS_HALF_WIDTH, y - 18, 2 * SETTINGS_HALF_WIDTH, 36, i == settingsRow, false);
@@ -91,7 +94,7 @@ void drawSettings() {
 			textAt(&FreeSans12pt7b, CENTRE_X + SETTINGS_HALF_WIDTH - 14 - textAdvance(&FreeSans12pt7b, value), y + 8, value, cyan);
 		}
 		if ((i == SETTINGS_LIMITS && speedsDiffer(GROUP_LIMITS)) || (i == SETTINGS_VSPEEDS && speedsDiffer(GROUP_VSPEEDS)) ||
-				(i == SETTINGS_ENGINE && engineSettingsDiffer())) {
+				(i == SETTINGS_ENGINE && engineSettingsDiffer()) || (i == SETTINGS_CLOCK && speedsDiffer(GROUP_CLOCK))) {
 			textAt(&FreeSans12pt7b, CENTRE_X + SETTINGS_HALF_WIDTH - 14 - textAdvance(&FreeSans12pt7b, "DIFFER"), y + 8, "DIFFER", rgb565(CAUTION_COLOUR));
 		}
 	}

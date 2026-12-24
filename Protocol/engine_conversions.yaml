@@ -9,7 +9,7 @@
 #         to be checked on the engine; pending = needs a decision or a calibration before it gives a number.
 # =============================================================================
 
-version: "1.1.9"
+version: "1.1.10"
 
 timeouts:
   # The RDAC sends no heartbeat, status or version (MGL CAN protocol), so a lost RDAC shows only as frames that stop.
@@ -17,9 +17,11 @@ timeouts:
   rdac_lost: {frame: 0x208, seconds: 1.0, note: "the fastest frame (200 ms). When it is older than this the RDAC is lost and EVERY engine value is shown as failed"}
   frames:
     0x208: 1.0     # rpm, current
+    0x201: 9.0     # fuel flow (sent every 4 s)
     0x202: 1.5     # thermocouples 1 to 4
     0x203: 1.5     # thermocouples 5 to 8
     0x205: 1.5     # oil temperature, oil pressure, aux
+    0x206: 1.5     # fuel level
     0x207: 1.5     # cold junction (needed by every thermocouple) and supply volts
   also_failed: "an open input (raw at the full scale, 3908) or a shorted input (raw near 0) is a failed sender, not a reading"
   status: fitted
@@ -167,6 +169,15 @@ manifold_pressure:
   note: >
     From the sensor's data sheet. On the bench, engine stopped, 2026-12-24: 29.23 against the AIR module's 29.30 inHg. The
     correction is a setting (electrical, at most 1.5 inHg either way), also set by matching the AIR module's pressure.
+
+fuel:
+  from: [fuel_level_1, fuel_level_2, fuel_flow]     # 0x206 bytes 4-5 and 6-7, 0x201 bytes 0-1 (pulses in the last 4 s)
+  level: "gallons = tank * (raw - raw_empty) / (raw_full - raw_empty), from 0 to the tank; raw smoothed by a tenth, at once past 200"
+  flow: "gallons an hour = pulses * 900 / pulses_per_gallon"
+  raw_open: 3888
+  unit: US gallons
+  status: pending
+  note: No sender is fitted. Which input, the tank and the numbers are settings (fuel), off by default.
 
 rpm:
   from: [rpm1, rpm2]          # RDAC_RPM_MAP bytes 0-1 and 2-3

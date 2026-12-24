@@ -227,6 +227,9 @@ void handleCanFrame(uint16_t id, const uint8_t *b) {
 	} else if (id >= ID_SETTINGS_SUMMARY && id <= ID_SETTINGS_LAST) {
 		settingsShare.heard(id, b, millis());	// the settings the displays share (SettingsShare.h, Speeds.ino)
 
+	} else if (id >= ID_TIMES && id <= ID_TIMES_LAST) {
+		if (id != engineTimes.id()) engineTimes.heard(b, millis());	// the engine hours (EngineTimes.h)
+
 	} else if (id >= 0x201 && id <= 0x209) {
 		handleRdacFrame(id, b);					// the engine (MGL RDAC XF), see EngineData.ino
 	}

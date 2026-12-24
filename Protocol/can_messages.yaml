@@ -22,7 +22,7 @@ schema_version: 1
 
 protocol:
   name: PiAvionics CAN
-  version: 0.4.4
+  version: 0.4.5
   last_reviewed: 2026-12-24
   bitrate: 250000
   identifier: Standard 11-bit
@@ -982,7 +982,7 @@ messages:
     dlc: 8
     status: active
     fields: &settings_summary_fields
-      - {bytes: "0", name: group, type: uint8, desc: "1 the engine speed settings, 2 oil pressure, 3 the cylinders, 4 the volts, amps and manifold pressure, 6 the airspeed limits, 7 the V-speeds, 12 oil temperature, 13 and 14 the points of a custom oil pressure and oil temperature sender (SETTINGS.md 7.2)"}
+      - {bytes: "0", name: group, type: uint8, desc: "1 the engine speed settings, 2 oil pressure, 3 the cylinders, 4 the volts, amps and manifold pressure, 5 the times, 6 the airspeed limits, 7 the V-speeds, 8 the units, 9 the fuel, 10 the clock, 12 oil temperature, 13 and 14 the points of a custom oil pressure and oil temperature sender (SETTINGS.md 7.2)"}
       - {bytes: "1-2", name: version, type: uint16, desc: "One more at every change"}
       - {bytes: "3-4", name: base, type: uint16, desc: "The version last agreed with another display. With flag bit 2: the checksum of the copy that was not chosen"}
       - {bytes: "5-6", name: checksum, type: uint16, desc: "CRC-16 (CCITT, starting at 0xFFFF) of the group's bytes"}
@@ -991,7 +991,7 @@ messages:
       - >
         The aircraft settings that every display shares, 0x468 to 0x473: four IDs for each kind of message, one per
         device (+1 backup display, +2 Pi EFIS, +3 round display), so two never send the same ID. Any display can
-        change a group, on the ground. EFIS/settings_share.py and BackupEFIS SettingsShare.h hold the same rules.
+        change a group, on the ground (the Pi also changes the clock in the air). EFIS/settings_share.py and BackupEFIS SettingsShare.h hold the same rules.
       - >
         Rules. (1) A version above its base was changed there since the displays last agreed. (2) Same checksum: in
         step, both take the higher version as version and base. (3) No copy, or not changed here and the other's is
@@ -999,7 +999,7 @@ messages:
         both say they differ, and the pilot chooses; the copy chosen gets a new version, and for 10 s its summary
         says which copy it replaces. (5) Built-in values are never sent.
     code:
-      sender: "speeds_can.py SpeedsShare (server 1.7.20, the engine speed settings 1.7.21, oil 1.7.22, cylinders 1.7.25, electrical 1.7.28); BackupEFIS Speeds.ino (1.0.140, 1.0.144, 1.0.145, 1.0.148, 1.0.149); checked on the bus 2026-12-24"
+      sender: "speeds_can.py SpeedsShare (server 1.7.20, the engine speed settings 1.7.21, oil 1.7.22, cylinders 1.7.25, electrical 1.7.28, times, units, fuel and clock 1.7.29); BackupEFIS Speeds.ino (1.0.140, 1.0.144, 1.0.145, 1.0.148 to 1.0.150); checked on the bus 2026-12-24"
       receiver: the same
 
   # ---------------------------------------------------------------------------
@@ -1063,6 +1063,19 @@ messages:
         top in inHg (0 to 70); 20-21 its correction (int16, 0.01 inHg, -150 to 150). Checks: the limits that are on are
         in order, the alternator's volts are below the high ones, and the gauge covers at least 10 inHg.
       - >
+        Group 5, the times, 2 bytes: 0 the engine hours count from this RPM, in 50 RPM (0 to 40; without RPM from 5 psi
+        of oil pressure); 1 the hours from one oil change to the next (5 to 100). The hours themselves are in 0x47A.
+      - >
+        Group 8, the units the displays show, 3 bytes: 0 engine temperatures (0 C, 1 F), 1 oil pressure (0 psi, 1 bar), 2
+        manifold pressure (0 inHg, 1 hPa). What is kept and sent does not change with them.
+      - >
+        Group 9, the fuel, 9 bytes: 0 the level sender's input on the RDAC (1 or 2, 0 none); 1-2 the tank in 0.1 US gallon
+        (uint16, 10 to 1000); 3-4 and 5-6 the sender's number with the tank empty and full (uint16, 0 to 3887, 65535 not
+        set, at least 100 apart); 7-8 the flow sender's pulses a US gallon in 10 (uint16, 100 to 10000, 0 none).
+      - >
+        Group 10, the clock, 2 bytes: 0 local time less UTC in half hours, without daylight saving (int8, -24 to 28); 1
+        daylight saving (0 off, 1 on: another hour).
+      - >
         Group 12, oil temperature, 15 bytes: 0-1 high caution, 2-3 high alarm, 4-5 the caution below this with the RPM
         above byte 12 (too cold for take-off), 6-7 the caution below this once the engine has run for byte 13, 8-9 and
         10-11 the gauge's bottom and top, 12 RPM in 50 (10 to 120), 13 minutes (1 to 60), 14 the sender (0 VDO 120 C,
@@ -1098,7 +1111,7 @@ messages:
     dlc: 8
     status: active
     fields: &settings_request_fields
-      - {bytes: "0-1", name: wanted, type: uint16, desc: "A bit for each group: bit 1 the engine speed settings, bit 2 oil pressure, bit 3 the cylinders, bit 4 the volts, amps and manifold pressure, bit 6 the airspeed limits, bit 7 the V-speeds, bit 12 oil temperature, bits 13 and 14 the custom oil senders' points"}
+      - {bytes: "0-1", name: wanted, type: uint16, desc: "A bit for each group: bit 1 the engine speed settings, bit 2 oil pressure, bit 3 the cylinders, bit 4 the volts, amps and manifold pressure, bit 5 the times, bit 6 the airspeed limits, bit 7 the V-speeds, bit 8 the units, bit 9 the fuel, bit 10 the clock, bit 12 oil temperature, bits 13 and 14 the custom oil senders' points"}
       - {bytes: "2", name: device, type: uint8, desc: "Who is asked: 1 backup display, 2 Pi EFIS, 3 round display. Only it answers"}
       - {bytes: "3-7", name: reserved, type: uint8, desc: "Always 0"}
     notes:
@@ -1117,6 +1130,45 @@ messages:
     fields: *settings_request_fields
     notes:
       - Answered at once on the 0x46C block.
+
+  # ---------------------------------------------------------------------------
+  - id: 0x47A
+    name: TIMES_EFIS
+    title: The engine hours, oil change and flight time from the Pi EFIS
+    sender: efis
+    receivers: [round_efis]
+    period_ms: 10000
+    period_note: "And at once when one of them is set; a flight time set back to 0 is said twice, 1 s apart"
+    dlc: 8
+    status: active
+    fields: &times_fields
+      - {bytes: "0-2", name: engine_time, type: uint24, unit: min, desc: "At most 6500 hours"}
+      - {bytes: "3", name: set_number, type: uint8, desc: "One more each time a person types in the engine hours (255 is followed by 0)"}
+      - {bytes: "4-5", name: oil_changed_at, type: uint16, scale: 0.1, unit: h, desc: "The engine hours at the last oil change"}
+      - {bytes: "6-7", name: flight_time, type: uint16, unit: s, desc: "The engine running since the power came on. 65535: just set back to 0"}
+    notes:
+      - >
+        Every display counts for itself, and takes the others' as follows (0x478 to 0x47B, one ID per device as 0x468). A
+        later set number (up to 127 more) wins with all it says; with the same one the higher engine time and the later oil
+        change win. The flight time is taken only in the first 25 s after a start, so a display that restarts in flight
+        gets it back. EFIS/engine_times.py and BackupEFIS EngineTimes.h hold the same rules.
+    code:
+      sender: "engine_times.py, aio_server.py share_speeds() (server 1.7.29); checked on the bus 2026-12-24"
+      receiver: "BackupEFIS EngineTimes.h (1.0.150)"
+
+  # ---------------------------------------------------------------------------
+  - id: 0x47B
+    name: TIMES_ROUND
+    title: The engine hours, oil change and flight time from the round display
+    sender: round_efis
+    receivers: [efis]
+    period_ms: 10000
+    period_note: "And at once when one of them is set; a flight time set back to 0 is said twice, 1 s apart"
+    dlc: 8
+    status: active
+    fields: *times_fields
+    notes:
+      - The rules of 0x47A.
 
 
 # IDs that code refers to but which carry no CAN traffic

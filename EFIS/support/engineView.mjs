@@ -4,14 +4,13 @@ import { rpmScale } from './engineSpeedPages.mjs';
 import { oilPScale, oilTScale } from './engineOilPages.mjs';
 import { cylinderScales } from './engineCylinderPages.mjs';
 import { mapScale } from './engineElectricalPages.mjs';
+import { fuelText } from './engineFuelPage.mjs';
+import { units, tempUnit, tempFrom, oilPFrom, oilPText, oilPUnit, mapFrom, mapText, mapUnit } from './units.mjs';
 
-export const VERSION = '1.0.5';
-
-// The server's units to the ones shown
-const PSI_PER_BAR = 14.5038;
+export const VERSION = '1.0.6';
 
 /*****************************************************************************
- * What the page shows, from the server's engine facts (engine_data.py) and the
+ * What the page shows, in the units chosen (units.mjs), from the server's engine facts (engine_data.py) and the
  * OAT (degrees C, null when not valid). A value is null when it is missing.
  * An oil value past the end of its sender's range is the end of the range, with
  * 'LO' or 'HI' to show in place of the number (oilPOffScale, oilTOffScale).
@@ -24,17 +23,19 @@ const PSI_PER_BAR = 14.5038;
  *                 is missing: the gauge's built-in scale
  ****************************************************************************/
 export function engineView(facts, oat, settings) {
-    const { engine_speed: speed, oil_pressure: oilP, oil_temperature: oilT, cylinders, electrical } = settings || {};
+    const { engine_speed: speed, oil_pressure: oilP, oil_temperature: oilT, cylinders, electrical, fuel } = settings || {};
     const scales = { rpmScale: speed ? rpmScale(speed) : null, oilPScale: oilP ? oilPScale(oilP) : null, oilTScale: oilT ? oilTScale(oilT) : null,
                      mapScale: electrical ? mapScale(electrical) : null,
                      cylinderScales: cylinders ? cylinderScales(cylinders) : null,
                      chtHeads: cylinders ? cylinders.cht_probes === 'one_per_head' : false };
-    const f = (c) => c == null ? null : Math.round(c * 1.8 + 32);
+    const f = (c) => c == null ? null : tempFrom(c);
+    const shown = { tempUnit: '°' + tempUnit(), oilPUnit: oilPUnit().toUpperCase(), mapUnit: units.hpa ? '' : mapUnit().toUpperCase(),    // (no room for HPA)
+                    fuel: fuelText(facts, fuel) };
     const none = [null, null, null, null];
     const no = [false, false, false, false];
     if (!facts || !facts.rdac) {
         return {
-            rdac: false, map: null, mapLevel: 0, rpm: null, rpmLevel: 0, ...scales,
+            rdac: false, map: null, mapLevel: 0, rpm: null, rpmLevel: 0, ...scales, ...shown,
             egt: none, maxEgt: none, cht: none, maxCht: none, egtLevel: [0, 0, 0, 0], chtLevel: [0, 0, 0, 0],
             egtFailed: no, chtFailed: no,
             oilP: null, oilPLevel: 0, oilPFailed: false, oilT: null, oilTLevel: 0, oilTFailed: false,
@@ -83,11 +84,13 @@ export function engineView(facts, oat, settings) {
     single(levels.map, 'MAP', 1);
     return {
         rdac: true,
-        map: facts.map_inhg, mapLevel: levels.map, rpm: facts.rpm, rpmLevel: levels.rpm, ...scales, chtHeads: !!facts.cht_heads,
+        map: facts.map_inhg == null ? null : mapFrom(facts.map_inhg, 1), mapText: facts.map_inhg == null ? null : mapText(facts.map_inhg),
+        mapLevel: levels.map, rpm: facts.rpm, rpmLevel: levels.rpm, ...scales, ...shown, chtHeads: !!facts.cht_heads,
         egt: facts.egt_c.map(f), maxEgt: facts.max_egt_c.map(f),
         cht: facts.cht_c.map(f), maxCht: facts.max_cht_c.map(f),
         egtLevel: levels.egt, chtLevel: levels.cht, egtFailed: failed.egt, chtFailed: failed.cht,
-        oilP: facts.oil_p_bar == null ? null : Math.round(facts.oil_p_bar * PSI_PER_BAR), oilPLevel: levels.oil_p,
+        oilP: facts.oil_p_bar == null ? null : oilPFrom(facts.oil_p_bar), oilPText: facts.oil_p_bar == null ? null : oilPText(facts.oil_p_bar),
+        oilPLevel: levels.oil_p,
         oilPFailed: failed.oil_p,
         oilT: f(facts.oil_t_c), oilTLevel: levels.oil_t, oilTFailed: failed.oil_t,
         oilPOffScale: offScale('oil_p'), oilTOffScale: offScale('oil_t'),

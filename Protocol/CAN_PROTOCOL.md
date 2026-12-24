@@ -2,7 +2,7 @@
 
 > **Generated file. Do not edit.** Edit `Protocol/can_messages.yaml` and run `Protocol/.venv/bin/python Protocol/generate_can_docs.py`.
 
-Version 0.4.4 · reviewed 2026-12-24
+Version 0.4.5 · reviewed 2026-12-24
 
 Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares the QNH with the AIR module and the other displays, and sends its own heartbeat (0x700). The only command to a module is the 0x24 from the round EFIS to the IMU: compass calibrations, and asking for its extra data; there is no general way to address a module yet (see ISSUES.md issue 9).
 
@@ -73,6 +73,8 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 | `0x46F` | [SETTINGS_DATA_ROUND](#0x46f-settings_data_round) | Round backup EFIS | Pi EFIS | — | 8 | ✅ Active |
 | `0x472` | [SETTINGS_REQUEST_EFIS](#0x472-settings_request_efis) | Pi EFIS | Round backup EFIS | — | 8 | ✅ Active |
 | `0x473` | [SETTINGS_REQUEST_ROUND](#0x473-settings_request_round) | Round backup EFIS | Pi EFIS | — | 8 | ✅ Active |
+| `0x47A` | [TIMES_EFIS](#0x47a-times_efis) | Pi EFIS | Round backup EFIS | 10 s | 8 | ✅ Active |
+| `0x47B` | [TIMES_ROUND](#0x47b-times_round) | Round backup EFIS | Pi EFIS | 10 s | 8 | ✅ Active |
 | `0x700` | [EFIS_HEARTBEAT](#0x700-efis_heartbeat) | Pi EFIS | Backup display, Round backup EFIS | 1 s | 8 | ✅ Active |
 | `0x701` | [IMU_HEARTBEAT](#0x701-imu_heartbeat) | IMU / AHRS module | Pi EFIS, Backup display, Round backup EFIS | 1 s | 8 | ✅ Active |
 | `0x702` | [AIR_HEARTBEAT](#0x702-air_heartbeat) | AIR module | Pi EFIS, Backup display, Round backup EFIS | 1 s | 8 | ✅ Active |
@@ -1138,7 +1140,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 
 | Bytes | Field | Type | Unit | Description |
 |:-----:|-------|------|------|-------------|
-| 0 | `group` | uint8 |  | 1 the engine speed settings, 2 oil pressure, 3 the cylinders, 4 the volts, amps and manifold pressure, 6 the airspeed limits, 7 the V-speeds, 12 oil temperature, 13 and 14 the points of a custom oil pressure and oil temperature sender (SETTINGS.md 7.2) |
+| 0 | `group` | uint8 |  | 1 the engine speed settings, 2 oil pressure, 3 the cylinders, 4 the volts, amps and manifold pressure, 5 the times, 6 the airspeed limits, 7 the V-speeds, 8 the units, 9 the fuel, 10 the clock, 12 oil temperature, 13 and 14 the points of a custom oil pressure and oil temperature sender (SETTINGS.md 7.2) |
 | 1-2 | `version` | uint16 |  | One more at every change |
 | 3-4 | `base` | uint16 |  | The version last agreed with another display. With flag bit 2: the checksum of the copy that was not chosen |
 | 5-6 | `checksum` | uint16 |  | CRC-16 (CCITT, starting at 0xFFFF) of the group's bytes |
@@ -1152,12 +1154,12 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 
 **Notes**
 
-- The aircraft settings that every display shares, 0x468 to 0x473: four IDs for each kind of message, one per device (+1 backup display, +2 Pi EFIS, +3 round display), so two never send the same ID. Any display can change a group, on the ground. EFIS/settings_share.py and BackupEFIS SettingsShare.h hold the same rules.
+- The aircraft settings that every display shares, 0x468 to 0x473: four IDs for each kind of message, one per device (+1 backup display, +2 Pi EFIS, +3 round display), so two never send the same ID. Any display can change a group, on the ground (the Pi also changes the clock in the air). EFIS/settings_share.py and BackupEFIS SettingsShare.h hold the same rules.
 - Rules. (1) A version above its base was changed there since the displays last agreed. (2) Same checksum: in step, both take the higher version as version and base. (3) No copy, or not changed here and the other's is newer and made from this one: ask for it (0x470 block) and use it. (4) Changed on both: nothing is overwritten, both say they differ, and the pilot chooses; the copy chosen gets a new version, and for 10 s its summary says which copy it replaces. (5) Built-in values are never sent.
 
 **Code**
 
-- Sender: speeds_can.py SpeedsShare (server 1.7.20, the engine speed settings 1.7.21, oil 1.7.22, cylinders 1.7.25, electrical 1.7.28); BackupEFIS Speeds.ino (1.0.140, 1.0.144, 1.0.145, 1.0.148, 1.0.149); checked on the bus 2026-12-24
+- Sender: speeds_can.py SpeedsShare (server 1.7.20, the engine speed settings 1.7.21, oil 1.7.22, cylinders 1.7.25, electrical 1.7.28, times, units, fuel and clock 1.7.29); BackupEFIS Speeds.ino (1.0.140, 1.0.144, 1.0.145, 1.0.148 to 1.0.150); checked on the bus 2026-12-24
 - Receiver: the same
 
 ### 0x46B SETTINGS_SUMMARY_ROUND
@@ -1174,7 +1176,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 
 | Bytes | Field | Type | Unit | Description |
 |:-----:|-------|------|------|-------------|
-| 0 | `group` | uint8 |  | 1 the engine speed settings, 2 oil pressure, 3 the cylinders, 4 the volts, amps and manifold pressure, 6 the airspeed limits, 7 the V-speeds, 12 oil temperature, 13 and 14 the points of a custom oil pressure and oil temperature sender (SETTINGS.md 7.2) |
+| 0 | `group` | uint8 |  | 1 the engine speed settings, 2 oil pressure, 3 the cylinders, 4 the volts, amps and manifold pressure, 5 the times, 6 the airspeed limits, 7 the V-speeds, 8 the units, 9 the fuel, 10 the clock, 12 oil temperature, 13 and 14 the points of a custom oil pressure and oil temperature sender (SETTINGS.md 7.2) |
 | 1-2 | `version` | uint16 |  | One more at every change |
 | 3-4 | `base` | uint16 |  | The version last agreed with another display. With flag bit 2: the checksum of the copy that was not chosen |
 | 5-6 | `checksum` | uint16 |  | CRC-16 (CCITT, starting at 0xFFFF) of the group's bytes |
@@ -1221,6 +1223,10 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 - The oil groups: a pressure is an int16 in 0.01 bar and a temperature an int16 in 0.5 C, 0x7FFF for off. Group 2, oil pressure, 13 bytes: 0-1 low alarm, 2-3 low caution, 4-5 high caution, 6-7 high alarm, 8-9 and 10-11 the gauge's bottom and top, 12 the sender (0 VDO 2 bar, 1 VDO 5 bar, 2 VDO 10 bar, 3 custom). Checks: the limits that are on are 0.07 to 10.34 bar (1 to 150 psi) and each is above the one before, the gauge covers at least 1.37 bar (20 psi).
 - Group 3, the cylinders, 20 bytes (temperatures as above): 0-1 EGT high caution, 2-3 EGT high alarm, 4-5 CHT high caution, 6-7 CHT high alarm; 8 to 11 the RDAC thermocouple input of EGT 1 to 4 (1 to 8, 0 not fitted); 12 the CHT probes (0 one on each head, 1 one for each cylinder); 13 to 16 the input of CHT 1 to 4, or with one on each head of the left head, the right head and two that are not used; 17 the CHT probes' type (0 K, 1 J); 18 and 19 lean mode: an EGT has peaked when it has risen this much and then fallen this much, in 0.5 C (6 to 33). Checks: EGT limits -18 to 982 C (0 to 1800 F), CHT limits -18 to 315.5 C (0 to 600 F), each caution below its alarm, no input used twice.
 - Group 4, the volts, amps and manifold pressure, 22 bytes: 0 to 3 volts low alarm, low caution, high caution and high alarm in 0.1 V (80 to 180, 255 off); 4 the volts correction, added to what is measured (int8, 0.1 V, -10 to 10); 5 alternator not charging: a caution below this (0.1 V, 80 to 180, 255 off) with the RPM above byte 6, in 50 RPM (10 to 120); 7 to 10 amps low alarm, low caution, high caution and high alarm (int8, -50 to 50 A, -128 off); 11-12 the RDAC's current number at 0 amps (uint16, 1500 to 2600, 0 not set); 13-14 amps for each count of it (uint16, 0.01 mA, 100 to 10000, 0 not set); 15 the current sensor's direction (0 normal, 1 reversed); 16 and 17 manifold pressure high caution and high alarm in 0.5 inHg (20 to 140, 255 off); 18 and 19 its gauge's bottom and top in inHg (0 to 70); 20-21 its correction (int16, 0.01 inHg, -150 to 150). Checks: the limits that are on are in order, the alternator's volts are below the high ones, and the gauge covers at least 10 inHg.
+- Group 5, the times, 2 bytes: 0 the engine hours count from this RPM, in 50 RPM (0 to 40; without RPM from 5 psi of oil pressure); 1 the hours from one oil change to the next (5 to 100). The hours themselves are in 0x47A.
+- Group 8, the units the displays show, 3 bytes: 0 engine temperatures (0 C, 1 F), 1 oil pressure (0 psi, 1 bar), 2 manifold pressure (0 inHg, 1 hPa). What is kept and sent does not change with them.
+- Group 9, the fuel, 9 bytes: 0 the level sender's input on the RDAC (1 or 2, 0 none); 1-2 the tank in 0.1 US gallon (uint16, 10 to 1000); 3-4 and 5-6 the sender's number with the tank empty and full (uint16, 0 to 3887, 65535 not set, at least 100 apart); 7-8 the flow sender's pulses a US gallon in 10 (uint16, 100 to 10000, 0 none).
+- Group 10, the clock, 2 bytes: 0 local time less UTC in half hours, without daylight saving (int8, -24 to 28); 1 daylight saving (0 off, 1 on: another hour).
 - Group 12, oil temperature, 15 bytes: 0-1 high caution, 2-3 high alarm, 4-5 the caution below this with the RPM above byte 12 (too cold for take-off), 6-7 the caution below this once the engine has run for byte 13, 8-9 and 10-11 the gauge's bottom and top, 12 RPM in 50 (10 to 120), 13 minutes (1 to 60), 14 the sender (0 VDO 120 C, 1 VDO 150 C, 2 custom). Checks: -18 to 176.5 C (0 to 350 F), the caution below the alarm, the two cold limits below them, the gauge covers at least 27.5 C (50 F).
 - Groups 13 and 14, the five points of a custom oil pressure and oil temperature sender, 20 bytes: for each point the resistance in 0.1 ohm (uint16, 1 to 50000) and the pressure or temperature. In any order. Points that do not rise or fall all the way are sent and kept, but give no reading.
 
@@ -1266,7 +1272,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 
 | Bytes | Field | Type | Unit | Description |
 |:-----:|-------|------|------|-------------|
-| 0-1 | `wanted` | uint16 |  | A bit for each group: bit 1 the engine speed settings, bit 2 oil pressure, bit 3 the cylinders, bit 4 the volts, amps and manifold pressure, bit 6 the airspeed limits, bit 7 the V-speeds, bit 12 oil temperature, bits 13 and 14 the custom oil senders' points |
+| 0-1 | `wanted` | uint16 |  | A bit for each group: bit 1 the engine speed settings, bit 2 oil pressure, bit 3 the cylinders, bit 4 the volts, amps and manifold pressure, bit 5 the times, bit 6 the airspeed limits, bit 7 the V-speeds, bit 8 the units, bit 9 the fuel, bit 10 the clock, bit 12 oil temperature, bits 13 and 14 the custom oil senders' points |
 | 2 | `device` | uint8 |  | Who is asked: 1 backup display, 2 Pi EFIS, 3 round display. Only it answers |
 | 3-7 | `reserved` | uint8 |  | Always 0 |
 
@@ -1294,7 +1300,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 
 | Bytes | Field | Type | Unit | Description |
 |:-----:|-------|------|------|-------------|
-| 0-1 | `wanted` | uint16 |  | A bit for each group: bit 1 the engine speed settings, bit 2 oil pressure, bit 3 the cylinders, bit 4 the volts, amps and manifold pressure, bit 6 the airspeed limits, bit 7 the V-speeds, bit 12 oil temperature, bits 13 and 14 the custom oil senders' points |
+| 0-1 | `wanted` | uint16 |  | A bit for each group: bit 1 the engine speed settings, bit 2 oil pressure, bit 3 the cylinders, bit 4 the volts, amps and manifold pressure, bit 5 the times, bit 6 the airspeed limits, bit 7 the V-speeds, bit 8 the units, bit 9 the fuel, bit 10 the clock, bit 12 oil temperature, bits 13 and 14 the custom oil senders' points |
 | 2 | `device` | uint8 |  | Who is asked: 1 backup display, 2 Pi EFIS, 3 round display. Only it answers |
 | 3-7 | `reserved` | uint8 |  | Always 0 |
 
@@ -1307,6 +1313,69 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 **Notes**
 
 - Answered at once on the 0x46C block.
+
+### 0x47A TIMES_EFIS
+
+**The engine hours, oil change and flight time from the Pi EFIS**
+
+| | |
+|---|---|
+| Sent by | Pi EFIS |
+| Received by | Round backup EFIS |
+| Rate | 10 s (And at once when one of them is set; a flight time set back to 0 is said twice, 1 s apart) |
+| Data length | 8 bytes |
+| Status | ✅ Active |
+
+| Bytes | Field | Type | Unit | Description |
+|:-----:|-------|------|------|-------------|
+| 0-2 | `engine_time` | uint24 | min | At most 6500 hours |
+| 3 | `set_number` | uint8 |  | One more each time a person types in the engine hours (255 is followed by 0) |
+| 4-5 | `oil_changed_at` | uint16 | h (raw × 0.1) | The engine hours at the last oil change |
+| 6-7 | `flight_time` | uint16 | s | The engine running since the power came on. 65535: just set back to 0 |
+
+**Byte layout**
+
+| Byte | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+|------|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| Field | `engine_time` (1/3) | `engine_time` (2/3) | `engine_time` (3/3) | `set_number` | `oil_changed_at` (1/2) | `oil_changed_at` (2/2) | `flight_time` (1/2) | `flight_time` (2/2) |
+
+**Notes**
+
+- Every display counts for itself, and takes the others' as follows (0x478 to 0x47B, one ID per device as 0x468). A later set number (up to 127 more) wins with all it says; with the same one the higher engine time and the later oil change win. The flight time is taken only in the first 25 s after a start, so a display that restarts in flight gets it back. EFIS/engine_times.py and BackupEFIS EngineTimes.h hold the same rules.
+
+**Code**
+
+- Sender: engine_times.py, aio_server.py share_speeds() (server 1.7.29); checked on the bus 2026-12-24
+- Receiver: BackupEFIS EngineTimes.h (1.0.150)
+
+### 0x47B TIMES_ROUND
+
+**The engine hours, oil change and flight time from the round display**
+
+| | |
+|---|---|
+| Sent by | Round backup EFIS |
+| Received by | Pi EFIS |
+| Rate | 10 s (And at once when one of them is set; a flight time set back to 0 is said twice, 1 s apart) |
+| Data length | 8 bytes |
+| Status | ✅ Active |
+
+| Bytes | Field | Type | Unit | Description |
+|:-----:|-------|------|------|-------------|
+| 0-2 | `engine_time` | uint24 | min | At most 6500 hours |
+| 3 | `set_number` | uint8 |  | One more each time a person types in the engine hours (255 is followed by 0) |
+| 4-5 | `oil_changed_at` | uint16 | h (raw × 0.1) | The engine hours at the last oil change |
+| 6-7 | `flight_time` | uint16 | s | The engine running since the power came on. 65535: just set back to 0 |
+
+**Byte layout**
+
+| Byte | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+|------|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| Field | `engine_time` (1/3) | `engine_time` (2/3) | `engine_time` (3/3) | `set_number` | `oil_changed_at` (1/2) | `oil_changed_at` (2/2) | `flight_time` (1/2) | `flight_time` (2/2) |
+
+**Notes**
+
+- The rules of 0x47A.
 
 ### 0x700 EFIS_HEARTBEAT
 

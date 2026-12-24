@@ -1,6 +1,6 @@
 'use strict';
 
-export const VERSION = '1.0.17';
+export const VERSION = '1.0.18';
 
 import { Container, Graphics, TextStyle, Text } from './pixi.mjs';
 import { FAILURE_LOOK } from './failureLook.mjs';
@@ -12,8 +12,8 @@ import { FlashTimes } from './flashTimes.mjs';
  * second canvas, in place of the HSI (PLAN.md item 26).
  *
  * It draws from the server's engine facts ("engine" in the JSON,
- * engine_data.py), turned into what is shown by engineView.mjs: psi and
- * degrees F, dashes for a value that is missing, LO or HI for an oil value
+ * engine_data.py), turned into what is shown by engineView.mjs (in the
+ * units chosen): dashes for a value that is missing, LO or HI for an oil value
  * past the end of its sender's range, a red X over a failed
  * sender, and the annunciations in the round display's order. A new alarm
  * annunciation flashes (filled) for a few seconds, then stays steady, like
@@ -27,7 +27,7 @@ import { FlashTimes } from './flashTimes.mjs';
  * temperature on the right, the spare width split into three equal gaps),
  * the bottom row (volts, flight time, amps) under the two panels, then the
  * annunciations (up to four, in two columns when more than two), or the OAT
- * when there are none.
+ * (and the fuel, with a fuel sender fitted) when there are none.
  *
  * Sizes follow the EFIS: stand-alone boxes 26 high with 8 px corners and a
  * grey outline (the HSI's DTK box), labels Tahoma 16, values Tahoma 20, the
@@ -123,7 +123,7 @@ const RPM_SCALE = { low: 0, high: 4400, redLine: 4000, tickEvery: 500, labelEver
 const MAP_SCALE = { low: 10, high: 32, redLine: null, tickEvery: 2, labelEvery: 10, labelDivisor: 1, bands: [] };
 const OILP_SCALE = { low: 0, high: 80, bands: [[0, 10, RED], [10, 20, YELLOW], [20, 80, GREEN]] };
 const OILT_SCALE = { low: 100, high: 260, bands: [[160, 230, GREEN], [230, 240, YELLOW], [240, 260, RED]] };
-// degrees F (engineCylinderPages.mjs)
+// degrees F, for ENGINE_TEST_DATA (engineCylinderPages.mjs)
 const CYLINDER_SCALES = { egt: { low: 700, red: 1400, alarm: true, caution: null }, cht: { low: 100, red: 450, alarm: true, caution: 420 } };
 const CYLINDERS = ['1', '2', '3', '4'], HEADS = ['L', 'R'];
 
@@ -135,7 +135,7 @@ const DASHES = '---';
 const TAHOMA_DESCENT = 0.207;
 
 /*****************************************************************************
- * Fixed values for the mock-up (units as shown: inHg, rpm, degrees F, psi).
+ * Fixed values for the mock-up (inHg, rpm, degrees F, psi).
  * level: 0 normal, 1 caution, 2 alarm.
  ****************************************************************************/
 export const ENGINE_TEST_DATA = {
@@ -253,7 +253,7 @@ export class EngineDisplay {
 
         // ---- top band: MAP and RPM ------------------------------------------
         this._arcGauge(this.mapX, this.mapY, L.mapRadius, true, MAP_LOOK, engine.mapScale || MAP_SCALE, engine.map, 'MAP',
-                       engine.map == null ? DASHES : engine.map.toFixed(1), 'IN', engine.mapLevel || 0);
+                       engine.map == null ? DASHES : engine.mapText || engine.map.toFixed(1), engine.mapUnit ?? 'IN', engine.mapLevel || 0);
         this._arcGauge(this.rpmX, L.rpmArcY, L.rpmRadius, false, RPM_LOOK, engine.rpmScale || RPM_SCALE, engine.rpm, 'RPM',
                        engine.rpm == null ? DASHES : String(Math.round(engine.rpm / 10) * 10), '', engine.rpmLevel);
         this._rule(L.ruleTop);
@@ -283,11 +283,11 @@ export class EngineDisplay {
         this.g.rect(ruleX, L.smallBoxTop, 1, L.cylNumberY + 12 - L.smallBoxTop).fill({ color: RULE_COLOUR });
 
         this._stripGauge(this.oilLeft, this.oilRight, L.oilPLineY, engine.oilPScale || OILP_SCALE, engine.oilP, 'OIL P',
-                         engine.oilP == null ? DASHES : engine.oilPOffScale || String(Math.round(engine.oilP)), 'PSI',
+                         engine.oilP == null ? DASHES : engine.oilPOffScale || engine.oilPText || String(Math.round(engine.oilP)), engine.oilPUnit || 'PSI',
                          engine.oilPLevel,
                          engine.oilPFailed);
         this._stripGauge(this.oilLeft, this.oilRight, L.oilTLineY, engine.oilTScale || OILT_SCALE, engine.oilT, 'OIL T',
-                         engine.oilT == null ? DASHES : engine.oilTOffScale || String(Math.round(engine.oilT)), '°F',
+                         engine.oilT == null ? DASHES : engine.oilTOffScale || String(Math.round(engine.oilT)), engine.tempUnit || '°F',
                          engine.oilTLevel,
                          engine.oilTFailed);
         this._rule(L.ruleBottom);
@@ -297,7 +297,7 @@ export class EngineDisplay {
 
         // ---- annunciations, or the OAT --------------------------------------
         if (alerts.length == 0) {
-            this._text('OAT ' + (engine.oat == null ? DASHES : Math.round(engine.oat)) + '°C', 18, GREY_TEXT,
+            this._text('OAT ' + (engine.oat == null ? DASHES : Math.round(engine.oat)) + '°C' + (engine.fuel ? '      ' + engine.fuel : ''), 18, GREY_TEXT,
                        this.width / 2, L.pillY, 0.5, 0.5);
         } else {
             this._annunciations(alerts);

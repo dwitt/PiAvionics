@@ -40,6 +40,9 @@ engineSpeedPages.mjs
 engineOilPages.mjs
 engineCylinderPages.mjs
 engineElectricalPages.mjs
+engineTimesPages.mjs
+engineFuelPage.mjs
+units.mjs
 settingsNotice.mjs
 windEstimate.mjs
 pitchOffset.mjs

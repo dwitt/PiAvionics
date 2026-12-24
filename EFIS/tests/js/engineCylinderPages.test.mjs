@@ -6,9 +6,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import { cylindersProblem, cylinderScales, CYLINDER_LIMITS, EGT_PROBES, CHT_PROBES, LEAN_MODE } from '../../support/engineCylinderPages.mjs';
-import { fFrom, fTo } from '../../support/engineOilPages.mjs';
+import { useUnits, tempFrom, tempTo } from '../../support/units.mjs';
 
-export const VERSION = '1.0.0';
+export const VERSION = '1.0.1';
+useUnits({ temperature: 'F', oil_pressure: 'psi', manifold_pressure: 'inHg' });       // these tests are in F (units.test.mjs has the others)
 
 // the built-in settings (aircraft_settings.py)
 const C = { egt_high_caution: null, egt_high_alarm: 760, cht_high_caution: 215.5, cht_high_alarm: 232,
@@ -31,8 +32,8 @@ function open(page, settings = C) {
 }
 
 test('every whole degree F of a limit and of lean mode comes back the same', () => {
-    for (let v = 0; v <= 1800; v++) assert.equal(fFrom(fTo(v)), v);
-    assert.deepEqual([1400, 420, 450].map(fTo), [C.egt_high_alarm, C.cht_high_caution, C.cht_high_alarm]);
+    for (let v = 0; v <= 1800; v++) assert.equal(tempFrom(tempTo(v)), v);
+    assert.deepEqual([1400, 420, 450].map(tempTo), [C.egt_high_alarm, C.cht_high_caution, C.cht_high_alarm]);
     const [rise, drop] = LEAN_MODE.fields;
     for (let v = 5; v <= 30; v++) assert.equal(rise.from(rise.to(v)), v);
     assert.deepEqual([rise.to(9), drop.to(15), rise.to(5), rise.to(30)], [5, 8.5, 3, 16.5]);
@@ -47,9 +48,9 @@ test('what cannot be saved', () => {
 
 test('the scales of the bars', () => {
     assert.deepEqual(cylinderScales(C), { egt: { low: 700, red: 1400, alarm: true, caution: null }, cht: { low: 100, red: 450, alarm: true, caution: 420 } });
-    assert.deepEqual(cylinderScales({ ...C, egt_high_alarm: null, egt_high_caution: fTo(1500) }).egt, { low: 700, red: 1500, alarm: false, caution: 1500 });
+    assert.deepEqual(cylinderScales({ ...C, egt_high_alarm: null, egt_high_caution: tempTo(1500) }).egt, { low: 700, red: 1500, alarm: false, caution: 1500 });
     assert.deepEqual(cylinderScales({ ...C, cht_high_alarm: null, cht_high_caution: null }).cht, { low: 100, red: 450, alarm: false, caution: null });
-    assert.equal(cylinderScales({ ...C, egt_high_alarm: fTo(600) }).egt.low, 500);
+    assert.equal(cylinderScales({ ...C, egt_high_alarm: tempTo(600) }).egt.low, 500);
 });
 
 test('a probe given an input that another has: they trade places, also when the other is on the other page', () => {

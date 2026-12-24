@@ -1,6 +1,6 @@
 """Tests for engine_data.py (standard library only; the table check needs PyYAML and is skipped without it):
     python3 -m unittest discover -s tests          (from the EFIS directory)"""
-VERSION = "1.0.8"
+VERSION = "1.0.9"
 
 import os
 import struct
@@ -91,7 +91,7 @@ class TestConversions(unittest.TestCase):
             self.skipTest("Protocol/engine_conversions.yaml not here (the Pi has no Protocol folder)")
         with open(TABLE) as f:
             t = yaml.safe_load(f)
-        self.assertEqual(t["version"], "1.1.9", "the table changed: check the constants in engine_data.py")
+        self.assertEqual(t["version"], "1.1.10", "the table changed: check the constants in engine_data.py")
         self.assertEqual(t["resistive_input"]["full_scale"], ed.ADC_FULL_SCALE)
         self.assertEqual(t["resistive_input"]["pullup_ohm"]["oil_pressure"], ed.OILP_PULLUP_OHM)
         self.assertEqual(t["resistive_input"]["pullup_ohm"]["oil_temp"], ed.OILT_PULLUP_OHM)
@@ -513,6 +513,51 @@ class TestFailures(unittest.TestCase):
         self.assertEqual(self.feed.run(1)["levels"]["oil_p"], ed.ALARM)
         self.feed.engine.oil_p = dict(self.feed.engine.oil_p, sender="vdo_10")
         self.assertAlmostEqual(self.feed.run(1)["oil_p_bar"], 7.6, delta=0.2)
+
+    def test_engine_hours_have_an_rpm_of_their_own(self):
+        self.feed = Feed()
+        times = self.feed.engine.times
+        self.oil_feed(90, 0)
+        self.feed.run(20)
+        self.assertEqual((times.seconds, times.flight_ms), (0, 0))
+        self.oil_feed(90, 700)
+        self.feed.run(100)
+        self.assertAlmostEqual(times.seconds, 100, delta=1)
+        self.assertAlmostEqual(times.flight_ms, 100000, delta=1000)
+        self.feed.engine.timing = {"count_above": 1000, "oil_change_every": 5}
+        f = self.feed.run(100)
+        self.assertAlmostEqual(times.seconds, 100, delta=1)            # below 1000 RPM: no engine hours, but flight time
+        self.assertAlmostEqual(f["running_s"], 200, delta=1)
+        self.assertAlmostEqual(f["oil_change_in"], 5 - f["hours"], delta=0.02)
+        self.oil_feed(90, 0)
+        self.feed.engine.timing["count_above"] = 0
+        self.feed.run(20)
+        self.assertAlmostEqual(times.seconds, 100, delta=1)            # from 0 RPM: still not with the engine stopped
+
+    def test_fuel(self):
+        feed = Feed()
+        engine = feed.engine
+        f = feed.run(2)
+        self.assertEqual((f["fuel_gal"], f["fuel_gph"], f["fuel_numbers"]), (None, None, [None, None]))
+        feed.frames[0x206] = struct.pack("<HHHH", 3908, 3908, 3908, 1700)
+        feed.frames[0x201] = struct.pack("<HHHH", 278, 0, 0, 0)
+        engine.fuel = {"level_input": 2, "tank": 16, "number_empty": None, "number_full": 3100, "flow_pulses": None}
+        f = feed.run(2)
+        self.assertEqual((f["fuel_gal"], f["fuel_gph"], f["fuel_numbers"]), (None, None, [None, 1700]))
+        engine.fuel.update(number_empty=300, flow_pulses=68000)
+        f = feed.run(1)
+        self.assertAlmostEqual(f["fuel_gal"], 8.0)
+        self.assertAlmostEqual(f["fuel_gph"], 278 * 900 / 68000)
+        engine.fuel.update(number_empty=3100, number_full=300)         # a sender that goes the other way
+        self.assertAlmostEqual(feed.run(1)["fuel_gal"], 8.0)
+        engine.fuel["level_input"] = 1                                 # nothing there
+        self.assertIsNone(feed.run(1)["fuel_gal"])
+        engine.fuel["level_input"] = 2
+        feed.frames[0x206] = struct.pack("<HHHH", 3908, 3908, 3908, 3800)
+        self.assertEqual(feed.run(1)["fuel_gal"], 0)                   # past the ends
+        self.assertIsNotNone(feed.run(8, skip=(0x201,))["fuel_gph"])   # it comes every 4 s
+        self.assertIsNone(feed.run(2, skip=(0x201,))["fuel_gph"])
+        self.assertIsNone(feed.run(3, skip=ed.RDAC_IDS)["fuel_gal"])
 
     def test_hot_oil_is_hi_and_an_alarm(self):
         feed = Feed()

@@ -31,9 +31,12 @@ the RPM limits are settings (aircraft_settings.py "engine_speed"), and so are th
 the EGT and CHT limits and which thermocouple input each probe is on (EngineData.use()). There can be one CHT probe for
 each cylinder or one for each head: then the first CHT is the left head's and the second the right's. Two cautions are for cold oil: with the RPM up for take-off, and once the engine has run a while.
 
+The engine hours, the oil change and the flight time are kept the same as the round display's (engine_times.py, self.times);
+evaluate() counts them. The fuel level and flow have no value until their senders are fitted and set.
+
 How it is used (aio_server.py):
     engine = EngineData(time.monotonic())
-    engine.on_frame(can_id, data_bytes, now)      # for CAN IDs 0x202 to 0x208
+    engine.on_frame(can_id, data_bytes, now)      # for CAN IDs 0x201 to 0x208
     facts = engine.evaluate(now)                  # about every 0.1 s
 """
 
@@ -41,21 +44,27 @@ import math
 import struct
 
 import aircraft_settings
+import engine_times
+import settings_share
 
-VERSION = "1.0.7"
+VERSION = "1.0.8"
 
 # -----------------------------------------------------------------------------
 # The RDAC frames (address 32: ID = 0x200 + type, Protocol/mgl_can_messages.yaml)
 # -----------------------------------------------------------------------------
+ID_FUEL_FLOW = 0x201    # the fuel flow sender's pulses in the last 4 s; every 4 s
 ID_TC_1_4 = 0x202       # thermocouples 1 to 4, int16 degrees C before the cold junction
 ID_TC_5_8 = 0x203       # thermocouples 5 to 8
 ID_ANALOG = 0x205       # oil temperature, oil pressure (raw divider readings)
+ID_FUEL = 0x206         # fuel pressure, coolant, fuel level 1 and 2 (raw)
 ID_SUPPLY = 0x207       # cold junction (int16 degrees C), supply volts (raw)
 ID_RPM_MAP = 0x208      # rpm, MAP (raw), current (raw); every 200 ms
-RDAC_IDS = (ID_TC_1_4, ID_TC_5_8, ID_ANALOG, ID_SUPPLY, ID_RPM_MAP)
+RDAC_IDS = (ID_FUEL_FLOW, ID_TC_1_4, ID_TC_5_8, ID_ANALOG, ID_FUEL, ID_SUPPLY, ID_RPM_MAP)
 
 RDAC_LOST_S = 1.0       # 0x208 older than this: the RDAC is lost and every engine value is missing
 FRAME_TIMEOUT_S = 1.5   # the other frames (every 500 ms)
+FLOW_TIMEOUT_S = 9.0    # 0x201
+FLOW_COUNT_S = 4
 
 # -----------------------------------------------------------------------------
 # Conversions (Protocol/engine_conversions.yaml)
@@ -95,6 +104,8 @@ AMPS_RAW_LOWEST = 200       # (the current sensor gives 0.5 to 4.5 V)
 SENSOR_RAW_OPEN = ADC_FULL_SCALE - 20       # and this or more is an open input
 SMOOTH_RAW = 0.2            # for the calibrations: how much of each new reading counts (one every 200 ms)
 SMOOTH_RAW_JUMP = 20        # a bigger change is taken at once
+SMOOTH_FUEL = 0.1           # the fuel moves in the tank (one reading every 500 ms)
+FUEL_RAW_JUMP = 200
 HPA_PER_INHG = 33.8639
 TC_LOWEST_C = -50           # a thermocouple outside these is a failed probe
 TC_HIGHEST_C = 1100
@@ -241,7 +252,8 @@ class EngineData:
         # the senders that can fail: whether each counts as failed, and since when it has disagreed
         self._sender_failed = {"oil_p": False, "oil_t": False, "egt": [False] * 4, "cht": [False] * 4}
         self._changing = {"oil_p": None, "oil_t": None, "egt": [None] * 4, "cht": [None] * 4}
-        self._running_s = 0.0             # the engine running since start
+        self.times = engine_times.EngineTimes(settings_share.PI)      # the flight time in it is the engine running since start
+        self._count_part = 0.0            # part of a millisecond not counted yet
         self._last_now = None
         self._worse = 0                   # counts the times something got worse (an alert arrived)
 
@@ -254,6 +266,8 @@ class EngineData:
         self.oil_p_points = settings["oil_pressure_points"]
         self.oil_t_points = settings["oil_temperature_points"]
         self.electrical = settings["electrical"]
+        self.timing = settings["times"]
+        self.fuel = settings["fuel"]
         self.cylinders = c = settings["cylinders"]
         probes = [c[name] for name in aircraft_settings.TC_NAMES] + [c["cht_probes"], c["cht_type"]]
         if probes != self._probes:
@@ -268,12 +282,17 @@ class EngineData:
             return False
         self._frames[can_id] = (bytes(data), now)
         if can_id == ID_RPM_MAP:
-            for name, offset in (("map", 4), ("amps", 6)):
-                raw = self._int16(can_id, offset, False)
-                before = self._smooth.get(name)
-                if raw is not None:
-                    self._smooth[name] = raw if before is None or abs(raw - before) > SMOOTH_RAW_JUMP else before + (raw - before) * SMOOTH_RAW
+            self._smooth_raw(can_id, (("map", 4), ("amps", 6)), SMOOTH_RAW, SMOOTH_RAW_JUMP)
+        elif can_id == ID_FUEL:
+            self._smooth_raw(can_id, (("fuel_1", 4), ("fuel_2", 6)), SMOOTH_FUEL, FUEL_RAW_JUMP)
         return True
+
+    def _smooth_raw(self, can_id, numbers, part, jump):
+        for name, offset in numbers:
+            raw = self._int16(can_id, offset, False)
+            before = self._smooth.get(name)
+            if raw is not None:
+                self._smooth[name] = raw if before is None or abs(raw - before) > jump else before + (raw - before) * part
 
     # --- the values ---------------------------------------------------------
 
@@ -348,6 +367,30 @@ class EngineData:
             if s["amps_zero"] is not None and s["amps_scale"] is not None:
                 v["amps"] = (raw_amps - s["amps_zero"]) * s["amps_scale"] / 1000 * (-1 if s["amps_direction"] == "reversed" else 1)
         return v, bad
+
+    def _fuel(self, rdac, now):
+        """The fuel in US gallons and gallons an hour (None without a sender, or before it is set), and the numbers of
+        the two level inputs (None: nothing there). The level is a straight line between the empty and the full number."""
+        s, numbers, level, flow = self.fuel, [None, None], None, None
+        if rdac and self._fresh(ID_FUEL, now, FRAME_TIMEOUT_S):
+            for i in range(2):
+                raw = self._int16(ID_FUEL, 4 + 2 * i, False)
+                if raw is not None and raw < SENSOR_RAW_OPEN:
+                    numbers[i] = self._smooth[f"fuel_{i + 1}"]
+        number = numbers[s["level_input"] - 1] if s["level_input"] else None
+        if number is not None and s["number_empty"] is not None and s["number_full"] is not None:
+            level = s["tank"] * max(0.0, min(1.0, (number - s["number_empty"]) / (s["number_full"] - s["number_empty"])))
+        if rdac and s["flow_pulses"] and self._fresh(ID_FUEL_FLOW, now, FLOW_TIMEOUT_S):
+            pulses = self._int16(ID_FUEL_FLOW, 0, False)
+            flow = None if pulses is None else pulses * 3600 / FLOW_COUNT_S / s["flow_pulses"]
+        return level, flow, numbers
+
+    def _count(self, dt, rpm, running):
+        """The engine hours (they have an RPM of their own) and the flight time."""
+        ms = dt * 1000 + self._count_part
+        self._count_part = ms % 1
+        counting = running if rpm is None else rpm > 0 and rpm >= self.timing["count_above"]
+        self.times.count(int(ms), counting, running)
 
     # --- the senders --------------------------------------------------------
 
@@ -425,8 +468,8 @@ class EngineData:
             running = v["rpm"] >= RUNNING_RPM
         else:
             running = v["oil_p"] is not None and v["oil_p"] >= RUNNING_OILP_BAR
-        if running:
-            self._running_s += dt
+        self._count(dt, v["rpm"], running)
+        fuel, flow, fuel_numbers = self._fuel(v["rdac"], now)
 
         cold = self._cold_oil_limit(v, running, now)
         volts_low = self._volts_low_caution(v)
@@ -517,5 +560,10 @@ class EngineData:
             "worse_count": self._worse,         # goes up each time something gets worse (a new alert)
             "inhibit": inhibit,
             "running": running,
-            "running_s": round(self._running_s, 1),
+            "running_s": round(self.times.flight_ms / 1000, 1),
+            "hours": self.times.hours,          # the engine hours, and to the next oil change (below 0: late)
+            "oil_change_in": self.times.hours_to_oil_change(self.timing["oil_change_every"]),
+            "fuel_gal": fuel,                   # US gallons
+            "fuel_gph": flow,
+            "fuel_numbers": fuel_numbers,       # the level inputs' numbers, for the page of their settings
         }

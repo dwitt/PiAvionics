@@ -1,7 +1,7 @@
 """Runs the real aio_server handlers and receive loop with a fake CAN reader.
 Needs the server's own libraries (aiohttp, python-can, ...), so it is skipped where they are not
 installed (for example on the Mac) and is run on the Pi:  python3 -m unittest discover -s tests -v"""
-VERSION = "1.7.6"
+VERSION = "1.7.7"
 
 import asyncio
 import contextlib
@@ -590,8 +590,33 @@ class TestShareSpeeds(unittest.TestCase):
         self.data = srv.AvionicsData()
         self.lines = []
 
+        self.times_path = srv.engine_times.SAVE_FILE
+        srv.engine_times.SAVE_FILE = os.path.join(self.dir.name, "engine_times.json")
+
     def tearDown(self):
+        srv.engine_times.SAVE_FILE = self.times_path
         self.dir.cleanup()
+
+    def test_engine_hours_set_on_the_page_and_on_a_display(self):
+        settings = srv.aircraft_settings.AircraftSettings(self.path, log=self.lines.append)
+        times = self.data._engine.times
+        response = srv.MyWebSocketResponse.__new__(srv.MyWebSocketResponse)
+        response.data = self.data
+        self.assertEqual(response.set_engine_hours({"hours": 86.4}, (100, None)), (False, "Not while flying"))
+        self.assertFalse(response.set_engine_hours({"hours": 6500.1}, (0, None))[0])
+        self.assertFalse(response.set_engine_hours({"hours": "5"}, (0, None))[0])
+        self.assertEqual(response.set_engine_hours({"hours": 86.4}, (0, None)), (True, None))
+        bus = FakeBus()
+        self.run_task(bus, settings)
+        self.assertIn((times.can_id, bytes([0x40, 0x14, 0, 1]) ), [(i, p[:4]) for i, p, _ in bus.sent])
+        self.assertEqual(srv.engine_times.read(), (311040, 1, 864))
+        run_loop(self.data, {}, [FakeMsg(0x47B, bytes([60, 0, 0, 2, 10, 0, 0, 0])), FakeMsg(times.can_id, bytes([0, 0, 0, 9, 0, 0, 0, 0]))])
+        self.assertEqual((times.seconds, times.set_number, times.oil_changed_at), (3600, 2, 10))      # not its own
+        self.assertTrue(times.save)                                  # the task writes the file
+        times.load(0, 0, 0)
+        self.run_task(FakeBus(), settings)                          # a new start: from the file
+        self.assertEqual(times.set_number, 1)
+        self.assertGreaterEqual(times.seconds, 311040)
 
     def run_task(self, bus, settings, seconds=0.12):
         saved = srv.SPEEDS_SERVICE_PERIOD

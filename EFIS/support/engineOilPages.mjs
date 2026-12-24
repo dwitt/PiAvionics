@@ -1,51 +1,53 @@
 'use strict';
 
-export const VERSION = '1.0.0';
+import { units, tempUnit, tempFrom, tempTo, oilPUnit, oilPFrom, oilPTo, oilPText, unitField, degreesField } from './units.mjs';
+
+export const VERSION = '1.0.1';
 
 /*****************************************************************************
  * The oil settings in the Menu, for airspeedLimitsPanel.mjs, the same pages as the round display's
  * (EngineSettings.ino): the pressure and temperature limits, the cold oil cautions, the senders and the gauges' ends,
  * and the points of a custom sender. They change four groups of settings, kept on the Pi (aircraft_settings.py) in
- * bar and degrees C, and shown and typed here in psi and degrees F: a field's from() and to() convert it. A limit
+ * bar and degrees C, and shown and typed here in the units chosen (units.mjs): a field's from() and to() convert it. A limit
  * that is off is null. The checks are the server's (check_oil_pressure and the others), so the page says what is wrong
  * before Save. Also the oil gauges made from the settings (oilPScale(), oilTScale()). No drawing in here, so it can be
  * tested alone.
  ****************************************************************************/
-const PSI_PER_BAR = 14.5038;
-const PSI_MAX = 150, F_MAX = 350, OHMS_MAX = 5000, POINTS = 5;
+const OHMS_MAX = 5000, POINTS = 5;
 const OIL_P_SPAN = 1.37, OIL_T_SPAN = 27.5;                     // 20 psi, 50 F (as aircraft_settings.py)
 const GREEN = 0x08a040, YELLOW = 0xffff00, RED = 0xff0000;     // as engineDisplay.mjs
 
-// Whole psi and degrees F to the server's steps of 0.01 bar and 0.5 C, and back to the same number
-export const psiFrom = (bar) => Math.round(bar * PSI_PER_BAR);
-export const psiTo = (psi) => Math.round(psi / PSI_PER_BAR * 100) / 100;
-export const fFrom = (c) => Math.round(c * 1.8 + 32) + 0;       // (+ 0: never -0)
-export const fTo = (f) => Math.round((f - 32) / 0.9) / 2;
-
-const psi = (name, label, more) => ({ name, label, lowest: 0, highest: PSI_MAX, step: 1, from: psiFrom, to: psiTo, ...more });
-const degrees = (name, label, more) => ({ name, label, lowest: 0, highest: F_MAX, step: 1, from: fFrom, to: fTo, ...more });
-const psiLimit = (name, label, mark) => psi(name, label, { mark, off: true, lowest: 1 });
-const degreesLimit = (name, label, mark, more) => degrees(name, label, { mark, off: true, ...more });
+const pressureField = (name, label, more, suffix, least = 0) => unitField({ name, label, from: oilPFrom, to: oilPTo, maxDigits: 4, ...more }, {
+    lowest: () => units.bar ? least / 10 : least,
+    highest: () => units.bar ? 10.3 : 150,
+    step: () => units.bar ? 0.1 : 1,
+    decimals: () => units.bar,
+    suffix: () => suffix ? ' ' + oilPUnit() : '',
+    format: () => units.bar ? (v) => Number(v).toFixed(1) + (suffix ? ' bar' : '') : undefined,
+});
+const degrees = (name, label, more, suffix) => degreesField({ name, label, step: 1, from: tempFrom, to: tempTo, ...more }, 350, 176, suffix);
+const pressureLimit = (name, label, mark) => pressureField(name, label, { mark, off: true }, false, 1);
+const degreesLimit = (name, label, mark, more, suffix) => degrees(name, label, { mark, off: true, ...more }, suffix);
 
 const OIL_P_FIELDS = [
-    psiLimit('high_alarm', 'High alarm', RED),
-    psiLimit('high_caution', 'High caution', YELLOW),
-    psiLimit('low_caution', 'Low caution', YELLOW),
-    psiLimit('low_alarm', 'Low alarm', RED),
+    pressureLimit('high_alarm', 'High alarm', RED),
+    pressureLimit('high_caution', 'High caution', YELLOW),
+    pressureLimit('low_caution', 'Low caution', YELLOW),
+    pressureLimit('low_alarm', 'Low alarm', RED),
 ];
 const OIL_P_SENDER_FIELDS = [
     { name: 'sender', label: 'Sender', choices: { vdo_2: 'VDO 2 bar', vdo_5: 'VDO 5 bar', vdo_10: 'VDO 10 bar', custom: 'Custom' } },
-    psi('gauge_top', 'Gauge top'),
-    psi('gauge_bottom', 'Gauge bottom'),
+    pressureField('gauge_top', 'Gauge top'),
+    pressureField('gauge_bottom', 'Gauge bottom'),
 ];
 const OIL_T_FIELDS = [
     degreesLimit('high_alarm', 'High alarm', RED),
     degreesLimit('high_caution', 'High caution', YELLOW),
 ];
 const COLD_FIELDS = [
-    degreesLimit('takeoff_below', 'Take-off: below', YELLOW, { longLabel: 'Take-off below', suffix: ' F' }),
+    degreesLimit('takeoff_below', 'Take-off: below', YELLOW, { longLabel: 'Take-off below' }, true),
     { name: 'takeoff_rpm', label: 'with RPM above', longLabel: 'Take-off RPM', indent: true, lowest: 500, highest: 6000, step: 50, maxDigits: 4 },
-    degreesLimit('running_below', 'Running: below', YELLOW, { longLabel: 'Running below', suffix: ' F' }),
+    degreesLimit('running_below', 'Running: below', YELLOW, { longLabel: 'Running below' }, true),
     { name: 'running_minutes', label: 'longer than', longLabel: 'Running time', indent: true, lowest: 1, highest: 60, step: 1, suffix: ' min' },
 ];
 const OIL_T_SENDER_FIELDS = [
@@ -54,9 +56,9 @@ const OIL_T_SENDER_FIELDS = [
     degrees('gauge_bottom', 'Gauge bottom'),
 ];
 // two fields a line: the resistance and the reading
-const points = (reading, name, unit) => [1, 2, 3, 4, 5].flatMap((i) => [
+const points = (reading, name) => [1, 2, 3, 4, 5].flatMap((i) => [
     { name: 'ohms_' + i, label: 'Point ' + i, lowest: 0.1, highest: OHMS_MAX, step: 0.1, maxDigits: 6, decimals: true, suffix: ' ohm' },
-    reading(name + '_' + i, 'Point ' + i, { suffix: unit }),
+    reading(name + '_' + i, 'Point ' + i, {}, true),
 ]);
 
 /** The first two of the settings that are on and not in order, as "High alarm must be above high caution", or null.
@@ -75,7 +77,7 @@ function outOfOrder(v, fields) {
 export function oilPressureProblem(v) {
     const problem = outOfOrder(v, OIL_P_FIELDS);
     if (problem) return problem;
-    return Math.round((v.gauge_top - v.gauge_bottom) * 100) < Math.round(OIL_P_SPAN * 100) ? 'The gauge must cover 20 psi or more' : null;
+    return Math.round((v.gauge_top - v.gauge_bottom) * 100) < Math.round(OIL_P_SPAN * 100) ? 'The gauge must cover ' + (units.bar ? '1.4 bar' : '20 psi') + ' or more' : null;
 }
 
 /** The same for the oil temperature: the two cold limits are below the high ones */
@@ -86,7 +88,7 @@ export function oilTemperatureProblem(v) {
     for (const [name, label] of [['takeoff_below', 'the take-off limit'], ['running_below', 'the running limit']]) {
         if (v[high.name] != null && v[name] != null && v[name] >= v[high.name]) return high.label + ' must be above ' + label;
     }
-    return v.gauge_top - v.gauge_bottom < OIL_T_SPAN ? 'The gauge must cover 50 F or more' : null;
+    return v.gauge_top - v.gauge_bottom < OIL_T_SPAN ? 'The gauge must cover ' + (units.fahrenheit ? '50 F' : '28 C') + ' or more' : null;
 }
 
 /** True if a custom sender's points make a curve: in the order of the resistance the reading rises, or falls, all the
@@ -101,11 +103,11 @@ export function pointsMakeCurve(v, name) {
 
 /** What the sender reads now, as "Reading now:   120 ohm = 45 psi" */
 function readingNow(engine, pressure, withOhms) {
-    const unit = pressure ? ' psi' : ' F';
+    const unit = ' ' + (pressure ? oilPUnit() : tempUnit());
     const value = engine && engine.rdac ? (pressure ? engine.oil_p_bar : engine.oil_t_c) : null;
     const name = pressure ? 'oil_p' : 'oil_t';
     const offScale = engine && engine.off_scale && engine.off_scale[name];
-    const text = value == null ? '---' + unit : offScale ? offScale.toUpperCase() : (pressure ? psiFrom(value) : fFrom(value)) + unit;
+    const text = value == null ? '---' + unit : offScale ? offScale.toUpperCase() : (pressure ? oilPText(value) : tempFrom(value)) + unit;
     if (!withOhms) return 'Reading now:   ' + text;
     const ohms = engine && engine.rdac && engine.oil_ohms ? engine.oil_ohms[name] : null;
     return 'Reading now:   ' + (ohms == null ? '---' : ohms.toFixed(ohms < 100 ? 1 : 0)) + ' ohm  =  ' + text;
@@ -118,21 +120,24 @@ const common = {
     hintText: 'Tap a line, then type it',
     extraKeys: ['Off'],
 };
+// (bar has a decimal)
+const pressureKeys = () => units.bar ? ['.', 'Off'] : ['Off'];
 const pressure = {
     ...common,
     group: 'oil_pressure',
     savedTitle: 'Oil pressure settings',
     doneText: 'The oil pressure gauge now uses them.',
-    differTitle: 'Oil Pressure (PSI)',
+    differTitle: () => 'Oil Pressure (' + oilPUnit() + ')',
     differFields: [...OIL_P_FIELDS, ...OIL_P_SENDER_FIELDS],
     problem: oilPressureProblem,
+    extraKeys: pressureKeys,
 };
 const temperature = {
     ...common,
     group: 'oil_temperature',
     savedTitle: 'Oil temperature settings',
     doneText: 'The oil temperature gauge now uses them.',
-    differTitle: 'Oil Temperature (F)',
+    differTitle: () => 'Oil Temperature (' + tempUnit() + ')',
     differFields: [...OIL_T_FIELDS, ...COLD_FIELDS, ...OIL_T_SENDER_FIELDS],
     problem: oilTemperatureProblem,
 };
@@ -147,15 +152,15 @@ const custom = {
 const NO_CURVE = 'No reading: the points make no curve';
 
 export const OIL_PRESSURE = {
-    ...pressure, title: 'Oil Pressure (PSI)', fields: OIL_P_FIELDS,
+    ...pressure, title: () => 'Oil Pressure (' + oilPUnit() + ')', fields: OIL_P_FIELDS,
     reading: (values, engine) => readingNow(engine, true, false),
 };
 export const OIL_P_SENDER = {
-    ...pressure, title: 'Oil Pressure Sender', fields: OIL_P_SENDER_FIELDS, extraKeys: [],
+    ...pressure, title: 'Oil Pressure Sender', fields: OIL_P_SENDER_FIELDS, extraKeys: () => units.bar ? ['.'] : [],
     reading: (values, engine) => readingNow(engine, true, true),
 };
 export const OIL_TEMPERATURE = {
-    ...temperature, title: 'Oil Temperature (F)', fields: OIL_T_FIELDS,
+    ...temperature, title: () => 'Oil Temperature (' + tempUnit() + ')', fields: OIL_T_FIELDS,
     reading: (values, engine) => readingNow(engine, false, false),
 };
 export const COLD_OIL = {
@@ -169,13 +174,13 @@ export const OIL_T_SENDER = {
 };
 export const OIL_P_POINTS = {
     ...custom, group: 'oil_pressure_points', title: 'Pressure Points', savedTitle: 'Pressure points',
-    doneText: 'The custom oil pressure sender uses them.', fields: points(psi, 'bar', ' psi'),
+    doneText: 'The custom oil pressure sender uses them.', fields: points(pressureField, 'bar'),
     warning: (v) => pointsMakeCurve(v, 'bar') ? null : NO_CURVE,
     reading: (values, engine) => readingNow(engine, true, true),
 };
 export const OIL_T_POINTS = {
     ...custom, group: 'oil_temperature_points', title: 'Temperature Points', savedTitle: 'Temperature points',
-    doneText: 'The custom oil temperature sender uses them.', fields: points(degrees, 'c', ' F'),
+    doneText: 'The custom oil temperature sender uses them.', fields: points(degrees, 'c'),
     warning: (v) => pointsMakeCurve(v, 'c') ? null : NO_CURVE,
     reading: (values, engine) => readingNow(engine, false, true),
 };
@@ -186,11 +191,11 @@ function bandsOf(low, high, wanted) {
 }
 const shown = (value, from) => value == null ? null : from(value);
 
-/** The oil pressure gauge, in psi (as setOilScales() on the round display) */
+/** The oil pressure gauge, in the units shown (as setOilScales() on the round display) */
 export function oilPScale(v) {
     const [lowAlarm, lowCaution, highCaution, highAlarm] =
-        ['low_alarm', 'low_caution', 'high_caution', 'high_alarm'].map((name) => shown(v[name], psiFrom));
-    const low = psiFrom(v.gauge_bottom), high = psiFrom(v.gauge_top), wanted = [];
+        ['low_alarm', 'low_caution', 'high_caution', 'high_alarm'].map((name) => shown(v[name], oilPFrom));
+    const low = oilPFrom(v.gauge_bottom), high = oilPFrom(v.gauge_top), wanted = [];
     if (lowAlarm != null) wanted.push([low, lowAlarm, RED]);
     if (lowCaution != null) wanted.push([lowAlarm ?? low, lowCaution, YELLOW]);
     wanted.push([lowCaution ?? lowAlarm ?? low, highCaution ?? highAlarm ?? high, GREEN]);
@@ -199,11 +204,11 @@ export function oilPScale(v) {
     return { low, high, bands: bandsOf(low, high, wanted) };
 }
 
-/** The oil temperature gauge, in degrees F. The green starts at the lowest for running, or at the gauge's bottom when
+/** The oil temperature gauge, in the units shown. The green starts at the lowest for running, or at the gauge's bottom when
  *  that is off */
 export function oilTScale(v) {
-    const [green, caution, alarm] = ['running_below', 'high_caution', 'high_alarm'].map((name) => shown(v[name], fFrom));
-    const low = fFrom(v.gauge_bottom), high = fFrom(v.gauge_top), wanted = [];
+    const [green, caution, alarm] = ['running_below', 'high_caution', 'high_alarm'].map((name) => shown(v[name], tempFrom));
+    const low = tempFrom(v.gauge_bottom), high = tempFrom(v.gauge_top), wanted = [];
     wanted.push([green ?? low, caution ?? alarm ?? high, GREEN]);
     if (caution != null) wanted.push([caution, alarm ?? high, YELLOW]);
     if (alarm != null) wanted.push([alarm, high, RED]);

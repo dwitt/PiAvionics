@@ -19,7 +19,8 @@ enum DisplayMode { MODE_EFIS = 0, MODE_ENGINE = 1, MODE_COMPASS = 2, MODE_SETTIN
 	MODE_OIL_TEMPERATURE = 14, MODE_COLD_OIL = 15, MODE_OILT_SENDER = 16, MODE_OILT_POINTS = 17,
 	MODE_CYLINDERS = 18, MODE_CYLINDER_LIMITS = 19, MODE_EGT_PROBES = 20, MODE_CHT_PROBES = 21, MODE_LEAN = 22,
 	MODE_ELECTRICAL = 23, MODE_VOLTS = 24, MODE_ALTERNATOR = 25, MODE_VOLTS_METER = 26, MODE_AMPS = 27, MODE_AMPS_SENSOR = 28,
-	MODE_AMPS_METER = 29, MODE_MAP = 30, MODE_MAP_MATCH = 31 };
+	MODE_AMPS_METER = 29, MODE_MAP = 30, MODE_MAP_MATCH = 31,
+	MODE_TIMES = 32, MODE_SET_HOURS = 33, MODE_UNITS = 34, MODE_CLOCK = 35, MODE_FUEL = 36 };
 
 // What the knob's button did this frame (see buttonEvent() in UserInput.ino)
 enum ButtonEvent {
@@ -39,7 +40,7 @@ enum SpeedsStep { SPEEDS_CHOOSING, SPEEDS_CHANGING, SPEEDS_ASKING };
 #define SPEEDS_EDIT_MS		10000	// left alone this long: the old value is put back
 #define SPEEDS_SAVED_MS		2000	// SAVED is shown this long
 
-// A coloured band on a gauge, in the units shown (psi, degrees F, rpm)
+// A coloured band on a gauge, in the units shown
 struct GaugeBand {
 	float low, high;
 	uint32_t colour;		// 0xRRGGBB
@@ -107,6 +108,21 @@ struct Electrical {
 	float mapTrim;			// added to the pressure measured
 };
 
+// The units the engine pages show (EngineSettings.ino). The settings are kept, and the engine worked out, in degrees C,
+// bar and inches of mercury whatever is shown
+struct Units {
+	bool fahrenheit, bar, hpa;
+};
+
+// The fuel senders (EngineSettings.ino), in US gallons
+#define FUEL_NOT_SET	0xFFFF
+struct Fuel {
+	int input;				// the RDAC's fuel level input, 1 or 2 (0: no sender)
+	float tank;
+	int empty, full;		// the sender's number with the tank empty and full (FUEL_NOT_SET)
+	float pulsesPerGallon;	// of the flow sender (0: none)
+};
+
 // Where the cylinder bars are across the page (barPlaces(), EngineDisplay.ino)
 struct BarPlaces {
 	int egtX[4], chtX[4];	// the left sides
@@ -114,7 +130,7 @@ struct BarPlaces {
 	int chts;				// 4, or 2 with one for each head
 };
 
-// A bars' scale in degrees F: its bottom and its red line (barScale(), EngineDisplay.ino)
+// A bars' scale in the units shown: its bottom and its red line (barScale(), EngineDisplay.ino)
 struct BarScale {
 	float low, red;
 };
@@ -135,7 +151,8 @@ struct SenderCurve {
 enum FieldKind { KIND_PULSES, KIND_CHOICE, KIND_RPM, KIND_MINUTES, KIND_PSI, KIND_TEMP, KIND_OHMS,
 	KIND_TC, KIND_DEGREES,	// a thermocouple input, and a difference of temperature
 	KIND_VOLTS, KIND_AMPS, KIND_HALF_INHG, KIND_INHG,	// in 0.1 V, 1 A, 0.5 inHg and 1 inHg
-	KIND_VOLTS_TRIM, KIND_AMPS_ZERO, KIND_AMPS_SCALE, KIND_MAP_TRIM,	// the calibrations
+	KIND_HALF_HOURS, KIND_GALLONS, KIND_PULSES_GALLON,	// the UTC offset, in 0.1 US gallons, and in 10 pulses a gallon
+	KIND_VOLTS_TRIM, KIND_AMPS_ZERO, KIND_FUEL_NUMBER, KIND_AMPS_SCALE, KIND_MAP_TRIM,	// the calibrations
 	KIND_MATCH_AIR, KIND_MAP_NOW, KIND_AIR_NOW };	// rows that are no settings: MATCH THEM, and two readings
 enum FieldOff { NEVER_OFF, OFF_BELOW, OFF_ABOVE };		// past which end of its values it is off
 struct SettingField {
@@ -156,7 +173,8 @@ struct PageLink {
 };
 // what the page shows under READING NOW
 enum PageReading { READ_NOTHING, READ_RPM, READ_OILP, READ_OILP_OHMS, READ_OILT, READ_OILT_OHMS, READ_COLD, READ_CYLINDERS, READ_PROBES,
-	READ_VOLTS, READ_ALTERNATOR, READ_AMPS, READ_AMPS_SENSOR, READ_MAP, READ_MAP_TRIM };
+	READ_VOLTS, READ_ALTERNATOR, READ_AMPS, READ_AMPS_SENSOR, READ_MAP, READ_MAP_TRIM,
+	READ_TIMES, READ_CLOCK, READ_FUEL };
 struct SettingPage {
 	DisplayMode mode, back;
 	uint8_t group;

@@ -1,5 +1,5 @@
 #!/bin/bash
-# VERSION 1.0.3
+# VERSION 1.0.4
 # rsync -t keeps the file times, so only files that changed are written on the Pi (David, 2026-12-05:
 # without it every deploy rewrote about 13 MB on the Pi's SD card, Pixi and the fonts included)
 
@@ -28,10 +28,12 @@ rsync -t module_status.py "$user"@"$destination_server":"$piefis_main_dir"module
 rsync -t display_orientation.py "$user"@"$destination_server":"$piefis_main_dir"display_orientation.py
 rsync -t qnh_state.py "$user"@"$destination_server":"$piefis_main_dir"qnh_state.py
 rsync -t engine_data.py "$user"@"$destination_server":"$piefis_main_dir"engine_data.py
+rsync -t engine_times.py "$user"@"$destination_server":"$piefis_main_dir"engine_times.py
 rsync -t speeds_can.py "$user"@"$destination_server":"$piefis_main_dir"speeds_can.py
 rsync -t settings_share.py "$user"@"$destination_server":"$piefis_main_dir"settings_share.py
 rsync -t efis_heartbeat.py "$user"@"$destination_server":"$piefis_main_dir"efis_heartbeat.py
 rsync -t aircraft_settings.py "$user"@"$destination_server":"$piefis_main_dir"aircraft_settings.py
+# engine_times.json (the engine hours) is never copied either
 # aircraft_settings.json (the airspeed limits) is never copied: it is kept on the Pi
 rsync -t display_settings.py "$user"@"$destination_server":"$piefis_main_dir"display_settings.py
 # display_settings.json (the Menu settings) is never copied either

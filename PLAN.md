@@ -17,7 +17,7 @@ Agreed 2026-10-27. Item numbers are kept from the review so earlier references s
 
 ## B. Backup display
 
-4. Make units (psi/F) settable, or leave them fixed (the EMS-2 is the primary display).
+4. Done 2026-12-24 on the Pi EFIS and the round display (C or F, psi or bar, inHg or hPa; they start in C, psi and inHg). The Feather backup display is still fixed in psi and F.
 5. Line up the G on the Flight page with HDG and ALT.
 5a. Module status annunciator: an Adafruit 0.54" quad 14-segment alphanumeric display (HT16K33, I2C, default 0x70; the Feather wing or the STEMMA QT backpack, which can sit on the panel on a cable) showing the status letters I A G E, one character per module, on every LCD page.
     - Same scheme as now: capital steady = OK, lower case steady = degraded or starting, a letter flashing against `-` = failed or no heartbeat.

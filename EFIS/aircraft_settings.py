@@ -1,6 +1,7 @@
 """Aircraft settings kept on the Pi: the engine speed settings (RPM limits, gauge and sensors), the oil settings
 (limits, gauges and senders, in bar and degrees C), the cylinders (EGT and CHT limits and probes), the volts, amps and manifold
-pressure limits and calibrations, and the airspeed limits
+pressure limits and calibrations, the engine hours' rule and the oil change interval, the units shown, the fuel
+senders, the clock's offset from UTC, and the airspeed limits
 (the speed tape's colours) and the V-speeds (its tags), in
 knots (indicated, taken as calibrated until the airspeed correction table is filled in from flight testing).
 
@@ -16,7 +17,7 @@ from half a set of speeds; a file that cannot be read gives the defaults for eve
      "engine_speed": {"pulses_1": 6, "pulses_2": null, "show": "rpm1", "low_alarm": null, "low_caution": null,
                       "green_from": 800, "high_caution": 3800, "high_alarm": 4000, "gauge_bottom": 0, "gauge_top": 4400},
      "oil_pressure": {...}, "oil_temperature": {...}, "oil_pressure_points": {...}, "oil_temperature_points": {...},
-     "cylinders": {...}, "electrical": {...},
+     "cylinders": {...}, "electrical": {...}, "times": {...}, "units": {...}, "fuel": {...}, "clock": {...},
      "attitude": {"pitch_offset": 0.0},
      "sharing": {"airspeed": {"version": 4, "base": 4, "checksum": 12345}, ...}}
 
@@ -33,7 +34,7 @@ import json
 import os
 import threading
 
-VERSION = "1.0.11"
+VERSION = "1.0.12"
 
 SAVE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "aircraft_settings.json")
 
@@ -52,6 +53,11 @@ DEFAULT_VSPEEDS = {
 }
 MAX_KT = 256        # every speed is below this: one byte on CAN (the tape's colour strips go to 300)
 AIRBORNE_KT = 30    # a change is refused when airspeed or ground speed is above this (as display_orientation.py)
+
+
+def is_airborne(speeds_kt):
+    """True with any of the airspeed and ground speed (None entries ignored) above AIRBORNE_KT."""
+    return any(s is not None and s > AIRBORNE_KT for s in speeds_kt)
 
 
 def check_airspeed(speeds):
@@ -412,6 +418,100 @@ def check_electrical(values):
     return None
 
 
+# The engine hours count from this RPM (without RPM from 5 psi of oil pressure), and the hours between oil changes
+# (the hours themselves: engine_times.py)
+DEFAULT_TIMES = {
+    "count_above": 500,
+    "oil_change_every": 25,     # AeroVee 2.1 manual: every 25 hours (or 3 months)
+}
+COUNT_ABOVE_MAX = 2000
+OIL_CHANGE_MIN, OIL_CHANGE_MAX = 5, 100
+
+
+def check_times(values):
+    """Return None if the settings of the engine hours are usable, otherwise why not (as timingGood() on the round display)."""
+    if not isinstance(values, dict):
+        return "times is not a set of settings"
+    return check_number(values, "count_above", 0, COUNT_ABOVE_MAX, RPM_STEP) or \
+        check_number(values, "oil_change_every", OIL_CHANGE_MIN, OIL_CHANGE_MAX, 1)
+
+
+# The units the engine pages show. What is kept and sent is always in degrees C, bar and inches of mercury
+DEFAULT_UNITS = {
+    "temperature": "C",         # the engine's (the outside air is always in C)
+    "oil_pressure": "psi",
+    "manifold_pressure": "inHg",
+}
+TEMPERATURE_UNITS = ("C", "F")              # in the order of their numbers on CAN
+OIL_P_UNITS = ("psi", "bar")
+MAP_UNITS = ("inHg", "hPa")
+
+
+def check_units(values):
+    if not isinstance(values, dict):
+        return "units is not a set of settings"
+    for name, choices in (("temperature", TEMPERATURE_UNITS), ("oil_pressure", OIL_P_UNITS), ("manifold_pressure", MAP_UNITS)):
+        if values.get(name) not in choices:
+            return f"{name} must be one of " + ", ".join(choices)
+    return None
+
+
+# The fuel senders on the RDAC, in US gallons. None: there is no sender, or its number is not set
+DEFAULT_FUEL = {
+    "level_input": None,        # the RDAC's fuel level input, 1 or 2
+    "tank": 16,
+    "number_empty": None,       # the sender's number with the tank empty, and full
+    "number_full": None,
+    "flow_pulses": None,        # of the flow sender, a gallon
+}
+FUEL_INPUTS = (None, 1, 2)      # in the order of their numbers on CAN
+TANK_STEP = 0.1
+TANK_MIN, TANK_MAX = 1, 100
+FUEL_NUMBER_MAX = 3887          # 3888 and up is an open input
+FUEL_NUMBER_SPAN = 100          # empty and full are at least this far apart
+FLOW_PULSES_STEP = 10
+FLOW_PULSES_MIN, FLOW_PULSES_MAX = 1000, 100000
+
+
+def check_fuel(values):
+    """Return None if the fuel senders' settings are usable, otherwise why not (as fuelGood() on the round display)."""
+    if not isinstance(values, dict):
+        return "fuel is not a set of settings"
+    if isinstance(values.get("level_input"), bool) or values.get("level_input", 0) not in FUEL_INPUTS:
+        return "level_input must be 1, 2 or null"
+    problem = check_number(values, "tank", TANK_MIN, TANK_MAX, TANK_STEP) or \
+        check_number(values, "number_empty", 0, FUEL_NUMBER_MAX, 1, off=True) or \
+        check_number(values, "number_full", 0, FUEL_NUMBER_MAX, 1, off=True) or \
+        check_number(values, "flow_pulses", FLOW_PULSES_MIN, FLOW_PULSES_MAX, FLOW_PULSES_STEP, off=True)
+    if problem:
+        return problem
+    empty, full = values["number_empty"], values["number_full"]
+    if empty is not None and full is not None and abs(full - empty) < FUEL_NUMBER_SPAN:
+        return "number_empty and number_full are too close"
+    return None
+
+
+# The local time: UTC, this offset, and another hour with daylight saving on
+DEFAULT_CLOCK = {
+    "utc_offset": 0,            # hours
+    "daylight_saving": "off",
+}
+OFF_ON = ("off", "on")          # in the order of their numbers on CAN
+UTC_OFFSET_STEP = 0.5
+UTC_OFFSET_MIN, UTC_OFFSET_MAX = -12, 14
+
+
+def check_clock(values):
+    if not isinstance(values, dict):
+        return "clock is not a set of settings"
+    if values.get("daylight_saving") not in OFF_ON:
+        return "daylight_saving must be one of " + ", ".join(OFF_ON)
+    return check_number(values, "utc_offset", UTC_OFFSET_MIN, UTC_OFFSET_MAX, UTC_OFFSET_STEP)
+
+
+ALWAYS = ("clock",)             # the groups that may be changed in the air
+
+
 DEFAULT_ATTITUDE = {
     "pitch_offset": 0.0,    # degrees the aircraft symbol is moved up (+) or down (-)
 }
@@ -450,6 +550,10 @@ GROUPS = {
     "oil_temperature_points": (DEFAULT_OIL_TEMPERATURE_POINTS, check_oil_temperature_points),
     "cylinders": (DEFAULT_CYLINDERS, check_cylinders),
     "electrical": (DEFAULT_ELECTRICAL, check_electrical),
+    "times": (DEFAULT_TIMES, check_times),
+    "units": (DEFAULT_UNITS, check_units),
+    "fuel": (DEFAULT_FUEL, check_fuel),
+    "clock": (DEFAULT_CLOCK, check_clock),
     "attitude": (DEFAULT_ATTITUDE, check_attitude),
 }
 
@@ -560,11 +664,11 @@ class AircraftSettings:
 
     def change(self, group, speeds, speeds_kt=()):
         """Save a new set of speeds for one group (any but the attitude, from the Menu's pages). `speeds_kt` are
-        the airspeed and ground speed in knots (None entries ignored): any above AIRBORNE_KT refuses the change.
+        the airspeed and ground speed in knots (None entries ignored): any above AIRBORNE_KT refuses the change (but not the clock's).
         Returns (True, None) or (False, reason); the reason is shown on the page."""
         if group not in GROUPS or group == "attitude":      # the attitude group is set with the knob (set_pitch_offset)
             return False, f"Unknown settings {group}"
-        if any(s is not None and s > AIRBORNE_KT for s in speeds_kt):
+        if group not in ALWAYS and is_airborne(speeds_kt):
             return False, "Not while flying"
         default, check = GROUPS[group]
         problem = check(speeds)

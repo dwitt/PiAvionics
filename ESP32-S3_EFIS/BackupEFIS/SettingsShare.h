@@ -43,7 +43,7 @@ const uint8_t DEVICE_BACKUP = 1, DEVICE_PI = 2, DEVICE_ROUND = 3;
 
 const uint8_t SHARE_LAYOUT = 1;				// the layout of the groups' bytes
 const uint8_t SHARE_MAX_LENGTH = 24;
-const uint8_t SHARE_MAX_GROUPS = 12;
+const uint8_t SHARE_MAX_GROUPS = 16;
 const uint8_t SHARE_HAS_COPY = 0x01, SHARE_DIFFERS = 0x02, SHARE_CHOICE = 0x04;	// the summary's flags
 const uint32_t SHARE_SUMMARY_MS = 1000;		// one group's summary this often, in turn
 const uint32_t SHARE_ASK_AGAIN_MS = 500;	// no answer: ask again

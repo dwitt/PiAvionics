@@ -1,15 +1,15 @@
 'use strict';
 
-import { fFrom, fTo } from './engineOilPages.mjs';
+import { units, tempUnit, tempFrom, tempTo, riseFrom, riseTo, unitField, degreesField } from './units.mjs';
 
-export const VERSION = '1.0.0';
+export const VERSION = '1.0.1';
 
 /*****************************************************************************
  * The cylinder settings in the Menu, for airspeedLimitsPanel.mjs, the same pages as the round display's
  * (EngineSettings.ino): the EGT and CHT limits, which of the RDAC's thermocouple inputs each probe is on, whether there
  * is one CHT probe for each cylinder or one for each head, the type of the CHT probes, and lean mode. They change one
  * group of settings, "cylinders" (aircraft_settings.py), kept on the Pi in degrees C and shown and typed here in
- * degrees F. A limit that is off, and a probe that is not fitted, is null.
+ * the units chosen (units.mjs). A limit that is off, and a probe that is not fitted, is null.
  *
  * No input has two probes: when one is given an input that another has, the two trade places (the panel does it, for
  * the fields with trades). The CHT and the EGT probes share the inputs, so a page keeps all of them (keeps) and says
@@ -18,22 +18,22 @@ export const VERSION = '1.0.0';
  * Also the scales of the cylinder bars (cylinderScales()). No drawing in here, so it can be tested alone.
  ****************************************************************************/
 const YELLOW = 0xffff00, RED = 0xff0000;            // as engineDisplay.mjs
-const EGT_F_MAX = 1800, CHT_F_MAX = 600;
+const EGT_MAX = [1800, 982], CHT_MAX = [600, 315];        // F, C
 const NAMES = ['1  Back left', '2  Front left', '3  Back right', '4  Front right'];
 
-const limit = (name, label, mark, highest) => ({ name, label, mark, off: true, lowest: 0, highest, step: 1, maxDigits: 4, from: fFrom, to: fTo });
+const limit = (name, label, mark, highest) => degreesField({ name, label, mark, off: true, step: 1, maxDigits: 4, from: tempFrom, to: tempTo }, ...highest);
 const LIMIT_FIELDS = [
-    limit('egt_high_alarm', 'EGT high alarm', RED, EGT_F_MAX),
-    limit('egt_high_caution', 'EGT high caution', YELLOW, EGT_F_MAX),
-    limit('cht_high_alarm', 'CHT high alarm', RED, CHT_F_MAX),
-    limit('cht_high_caution', 'CHT high caution', YELLOW, CHT_F_MAX),
+    limit('egt_high_alarm', 'EGT high alarm', RED, EGT_MAX),
+    limit('egt_high_caution', 'EGT high caution', YELLOW, EGT_MAX),
+    limit('cht_high_alarm', 'CHT high alarm', RED, CHT_MAX),
+    limit('cht_high_caution', 'CHT high caution', YELLOW, CHT_MAX),
 ];
 
 /** What the probe on an input reads now, "355 F" */
 function probeNow(engine, input, typeJ) {
     if (input === null) return '';
     const readings = engine && engine.rdac ? (typeJ ? engine.tc_j_c : engine.tc_c) : null;
-    return (readings && readings[input - 1] != null ? fFrom(readings[input - 1]) : '---') + ' F';
+    return (readings && readings[input - 1] != null ? tempFrom(readings[input - 1]) : '---') + ' ' + tempUnit();
 }
 
 const probe = (name, label, longLabel) => ({
@@ -48,8 +48,9 @@ const CHT_KIND_FIELDS = [
     { name: 'cht_probes', label: 'Probes', longLabel: 'CHT probes', choices: { two_per_head: '2 per head', one_per_head: '1 per head' } },
     { name: 'cht_type', label: 'Probe type', longLabel: 'CHT', choices: { K: 'Type K', J: 'Type J' } },
 ];
-const rise = (name, label) => ({ name, label, lowest: 5, highest: 30, step: 1, suffix: ' F', from: (c) => Math.round(c * 1.8),
-                                 to: (f) => Math.round(f / 0.9) / 2 });
+const rise = (name, label) => unitField({ name, label, step: 1, from: riseFrom, to: riseTo }, {
+    lowest: () => units.fahrenheit ? 5 : 3, highest: () => units.fahrenheit ? 30 : 16, suffix: () => ' ' + tempUnit(),
+});
 const LEAN_FIELDS = [rise('lean_rise', 'EGT rises at least'), rise('lean_drop', 'then drops')];
 
 const chtFields = (values) => values.cht_probes === 'one_per_head' ? HEAD_FIELDS : CHT_FIELDS;
@@ -73,7 +74,7 @@ function hottest(values) {
 function hottestNow(engine) {
     const text = (name, values, names) => {
         const i = engine && engine.rdac ? hottest(values) : -1;
-        return name + ' ' + (i < 0 ? '---' : names[i] + '  ' + fFrom(values[i]));
+        return name + ' ' + (i < 0 ? '---' : names[i] + '  ' + tempFrom(values[i]));
     };
     return 'Hottest now:   ' + text('EGT', engine && engine.egt_c, '1234') + '     ' +
         text('CHT', engine && engine.cht_c, engine && engine.cht_heads ? 'LR' : '1234');
@@ -100,18 +101,20 @@ const probes = {
     reading: () => 'Warm a probe to see which line moves',
 };
 
-export const CYLINDER_LIMITS = { ...common, title: 'Cylinder Limits (F)', fields: LIMIT_FIELDS, reading: (values, engine) => hottestNow(engine) };
+export const CYLINDER_LIMITS = { ...common, title: () => 'Cylinder Limits (' + tempUnit() + ')', fields: LIMIT_FIELDS, reading: (values, engine) => hottestNow(engine) };
 export const EGT_PROBES = { ...probes, title: 'EGT Probes', fields: EGT_FIELDS };
 export const CHT_PROBES = { ...probes, title: 'CHT Probes', fieldsFor: (values) => [...CHT_KIND_FIELDS, ...chtFields(values)] };
 export const LEAN_MODE = { ...common, title: 'Lean Mode', subtitle: 'An EGT has peaked when it', fields: LEAN_FIELDS, extraKeys: [] };
 
-/** The scales of the bars in degrees F, as barScale() on the round display: from low to the red line, which is at the
+/** The scales of the bars in the units shown, as barScale() on the round display: from low to the red line, which is at the
  *  high alarm, or with that off (alarm false) at the built-in one. caution: null when off */
 export function cylinderScales(v) {
-    const scale = (name, builtIn, low) => {
+    const shown = (f) => tempFrom((f - 32) / 1.8);      // (the built-in ones are in F)
+    const scale = (name, builtInF, lowF) => {
+        const builtIn = shown(builtInF);
         const alarm = v[name + '_high_alarm'], caution = v[name + '_high_caution'];
-        const red = alarm != null ? fFrom(alarm) : caution == null ? builtIn : Math.max(builtIn, fFrom(caution));
-        return { low: Math.min(low, red - 100), red, alarm: alarm != null, caution: caution == null ? null : fFrom(caution) };
+        const red = alarm != null ? tempFrom(alarm) : caution == null ? builtIn : Math.max(builtIn, tempFrom(caution));
+        return { low: Math.min(shown(lowF), red - riseFrom(100 / 1.8)), red, alarm: alarm != null, caution: caution == null ? null : tempFrom(caution) };
     };
     return { egt: scale('egt', 1400, 700), cht: scale('cht', 450, 100) };
 }

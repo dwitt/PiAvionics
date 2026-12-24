@@ -198,10 +198,10 @@ Same rules as QNH: send on a change, adopt the last valid frame heard from any d
 
 | Bytes | Content |
 |---|---|
-| 0-2 | engine time, minutes (to 279,000 h) |
+| 0-2 | engine time, minutes (at most 6500 h: the oil change has two bytes) |
 | 3 | set number: goes up when a person types in the engine hours |
 | 4-5 | oil changed at, engine time in 0.1 h |
-| 6-7 | flight time, seconds |
+| 6-7 | flight time, seconds; 65535 for just set back to 0 (said twice) |
 
 Highest wins, as decided: a device takes engine time from any frame with a higher set number, or the same set number and more minutes. The set number is needed because typing in the logbook hours can lower the count, and plain "highest wins" would undo it. Oil change: the latest "changed at" wins. Flight time: a display that restarts in flight takes the running flight time back.
 
@@ -239,8 +239,9 @@ Done 2026-12-24: the speeds are groups 6 and 7. The Pi keeps sending 0x460/0x461
 - [x] Airspeed limits and V-speeds changed on the round display (1.0.140) or the Pi (server 1.7.20, page 0.8.63), 2026-12-24.
 - [x] The round display's own settings that only the Pi had: V-speed tags, standard rate marks, slip cue, orientation (round display 1.0.141, Settings, SCREEN, 2026-12-24).
 - [x] Menu on the round display; first engine group end to end (pulses per rev and limits), Pi engine page using it (round display 1.0.144, server 1.7.21, page 0.8.64, 2026-12-24). The byte layout is in Protocol/can_messages.yaml, 0x46E.
-- [x] Oil: pressure and temperature limits, the two cold oil cautions, the senders with custom points, the gauges (round display 1.0.145, server 1.7.22, page 0.8.65, 2026-12-24). In F and psi until the units group is built.
+- [x] Oil: pressure and temperature limits, the two cold oil cautions, the senders with custom points, the gauges (round display 1.0.145, server 1.7.22, page 0.8.65, 2026-12-24).
 - [x] Cylinders: EGT and CHT limits, which thermocouple input each probe is on (or not fitted), one CHT probe on each head or one for each cylinder, type K or J for the CHT probes, lean mode (round display 1.0.148, server 1.7.25, page 0.8.66, 2026-12-24).
 - [x] Volts, amps and manifold pressure: limits, a caution for an alternator that does not charge, matching the volts and amps to a meter, the current sensor's zero and direction, the pressure matched to the AIR module with the engine stopped, the gauge (round display 1.0.149, server 1.7.28, page 0.8.67, 2026-12-24).
-- [ ] The Feather backup display follows the engine speed, oil, cylinder and electrical groups (their limits are still in its code, and it has no cold oil caution).
-- [ ] The rest, one group at a time.
+- [x] Times (engine hours from which RPM, oil change interval, the engine hours typed), units, fuel senders and the clock (round display 1.0.150, server 1.7.29, page 0.8.68, 2026-12-24). The engine hours, oil change and flight time are now one count on both displays (7.7). The displays start in C, psi and inHg. The clock can be changed in the air on the Pi only: the round display's settings do not open in flight.
+- [ ] The Feather backup display follows the engine speed, oil, cylinder, electrical and units groups (their limits are still in its code, and it has no cold oil caution).
+- [ ] The rest: the setup password (group 11) and the live values (0x474).

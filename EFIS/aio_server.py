@@ -1,7 +1,7 @@
 """ Asynchronous I/O based webserver to handle page and websocket"""
 # pyright: reportMissingImports=false
 
-VERSION = "1.7.28"
+VERSION = "1.7.29"
 
 import asyncio
 import ipaddress
@@ -53,6 +53,7 @@ import display_settings
 import efis_heartbeat
 import qnh_state
 import engine_data
+import engine_times
 import settings_share
 import speeds_can
 import collections
@@ -338,7 +339,8 @@ class AvionicsData:
         self._bearing_true = None  # update_status() sends them as dtk and bearing in magnetic degrees
         self._status = module_status.StatusTracker(time.monotonic())  # heartbeats and validity
         self._qnh = qnh_state.QnhState(time.monotonic())  # the shared QNH: adopt, send, mismatch
-        self._engine = engine_data.EngineData(time.monotonic())  # the RDAC frames and the engine alarm rules
+        self._started = time.monotonic()
+        self._engine = engine_data.EngineData(self._started)  # the RDAC frames and the engine alarm rules
         self._modules_ok_mask = 0  # bit 0 AIR, 1 IMU, 2 GPS seen healthy (for the EFIS heartbeat 0x700)
         self._speeds_answers = collections.deque(maxlen=16)  # the backup display's copies of the speeds (0x466, 0x467), unread
         self._settings_frames = collections.deque(maxlen=128)  # the shared settings' frames (0x468-0x473), unread
@@ -757,17 +759,34 @@ class MyWebSocketResponse:
         """Save one group of the page's speeds (in a thread: the save waits for the SD card) and answer the page"""
         speeds_kt = (self.data.airspeed if self.data is not None else None,
                      self.data.gps_speed if self.data is not None else None)
-        ok, reason = await asyncio.to_thread(self.aircraft_settings.change, group, speeds, speeds_kt)
+        if group == "engine_hours":
+            ok, reason = self.set_engine_hours(speeds, speeds_kt)
+        else:
+            ok, reason = await asyncio.to_thread(self.aircraft_settings.change, group, speeds, speeds_kt)
         if not ok:
             print(f"Aircraft settings ({group}) from the page not saved: {reason}", flush=True)
         if self.data is not None:
             self.data.aircraft = self.aircraft_settings.settings
             self.data.aircraft_save = {"id": request_id, "ok": ok, "reason": reason}
 
+    def set_engine_hours(self, values, speeds_kt):
+        """The engine hours typed on the page: every display takes them (engine_times.py). Not a setting, so they are not
+        in the aircraft settings; share_speeds() sends and saves them."""
+        if aircraft_settings.is_airborne(speeds_kt):
+            return False, "Not while flying"
+        hours = values.get("hours") if isinstance(values, dict) else None
+        if isinstance(hours, bool) or not isinstance(hours, (int, float)) or not 0 <= hours <= engine_times.MOST / 10:
+            return False, f"The hours must be 0 to {engine_times.MOST / 10:.0f}"
+        times = self.data._engine.times
+        before = times.hours
+        times.set_hours(round(hours * 10))
+        print(f"Engine hours set on the page: {before:.1f} -> {times.hours:.1f}", flush=True)
+        return True, None
+
     def choose_aircraft_settings(self, group, use, request_id):
         """Keep this display's speeds or the other's, for both, and answer the page"""
         speeds_kt = (self.data.airspeed, self.data.gps_speed)
-        if any(s is not None and s > aircraft_settings.AIRBORNE_KT for s in speeds_kt):
+        if group not in aircraft_settings.ALWAYS and aircraft_settings.is_airborne(speeds_kt):
             ok, reason = False, "Not while flying"
         else:
             ok, reason = self.speeds_share.choose(group, use, time.monotonic())
@@ -1355,7 +1374,7 @@ async def process_heartbeat_message(msg, data, last_received_times):
     return data._status.on_heartbeat(msg.arbitration_id, bytes(msg.data), time.monotonic())
 
 async def process_rdac_message(msg, data, last_received_times):
-    """Process an MGL RDAC XF frame (0x202 to 0x208, address 32). The RDAC sends these by itself; nothing asks
+    """Process an MGL RDAC XF frame (0x201 to 0x208, address 32). The RDAC sends these by itself; nothing asks
     for them. engine_data.py keeps the frames; monitor_status() works out the engine values.
     Returns True if it was a frame the engine page uses."""
     return data._engine.on_frame(msg.arbitration_id, bytes(msg.data), time.monotonic())
@@ -1369,6 +1388,13 @@ async def process_rdac_message(msg, data, last_received_times):
 async def process_speeds_answer(msg, data, last_received_times):
     """The backup display's copy of the speeds (0x466, 0x467), sent when the EFIS asked: kept for share_speeds()."""
     data._speeds_answers.append((msg.arbitration_id, bytes(msg.data)))
+    return True
+
+
+async def process_times_frame(msg, data, last_received_times):
+    """Another display's engine hours, oil change and flight time (0x478 to 0x47B, engine_times.py)."""
+    if msg.arbitration_id != data._engine.times.can_id:
+        data._engine.times.heard(bytes(msg.data), int((time.monotonic() - data._started) * 1000))
     return True
 
 
@@ -1398,6 +1424,7 @@ CAN_MESSAGE_HANDLERS = {
     CAN_MSG_ID.BACKUP_HEARTBEAT.value: process_heartbeat_message,
     **{rdac_id: process_rdac_message for rdac_id in engine_data.RDAC_IDS},
     **{answer_id: process_speeds_answer for answer_id in speeds_can.ANSWER_IDS},
+    **{times_id: process_times_frame for times_id in range(engine_times.FIRST_ID, engine_times.LAST_ID + 1)},
     **{settings_id: process_settings_frame for settings_id in range(settings_share.FIRST_ID, settings_share.LAST_ID + 1)},
 }
 
@@ -1633,8 +1660,22 @@ async def share_speeds(data, bus, settings, web_socket_response=None):
     share = speeds_can.SpeedsShare(settings, send, {group: aircraft_settings.GROUPS[group][1] for group in speeds_can.GROUP_NUMBER})
     if web_socket_response is not None:
         web_socket_response.speeds_share = share
+    times = data._engine.times
+    kept = engine_times.read()
+    if kept is not None and not times.load(*kept):
+        print(f"Engine hours not used, the file is wrong: {kept}", flush=True)
+    print(f"Engine hours {times.hours:.1f}", flush=True)
     while True:
         now = time.monotonic()
+        payload = times.due(int((now - data._started) * 1000))
+        if payload is not None:
+            send(times.can_id, payload)
+        if times.save:
+            times.save = False
+            try:
+                await asyncio.to_thread(engine_times.write, times.kept())
+            except OSError as error:
+                print(f"Engine hours not saved: {error}", flush=True)
         while data._speeds_answers:
             answer = speeds_can.parse_answer(*data._speeds_answers.popleft())
             if answer is not None and settings.adopt(*answer):

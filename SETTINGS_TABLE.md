@@ -1,6 +1,6 @@
 # Settings table
 
-Version 1.0.17, 2026-12-24. **All groups agreed with David 2026-12-22.** Step 1 of the plan in SETTINGS.md: every setting worth considering, for David to mark up.
+Version 1.0.18, 2026-12-24. **All groups agreed with David 2026-12-22.** Step 1 of the plan in SETTINGS.md: every setting worth considering, for David to mark up.
 
 Read from: Blaze EMS-2 manual 1.23 (chapters 3, 4 and 8), Garmin AXIS installation manual rev. 5 (sections 5.2, 5.4, 5.5, 5.9 and appendix E), Garmin G5 installation manual rev. 12 (8.2 to 8.4) and pilot's guide rev. N (1.5, 2.1.7). Not the whole manuals.
 
@@ -74,7 +74,7 @@ Read from: Blaze EMS-2 manual 1.23 (chapters 3, 4 and 8), Garmin AXIS installati
 
 ## E. Times
 
-**Agreed (David, 2026-12-22): 33 to 35 and 37 Keep, 36 tach time dropped.**
+**Agreed (David, 2026-12-22): 33 to 35 and 37 Keep, 36 tach time dropped. Built 2026-12-24.** The hours go to 6500.0. An oil change is entered on the round display's timers page.
 
 | # | Setting | Ours now | Range | Blaze | Garmin | Suggest |
 |---|---|---|---|---|---|---|
@@ -92,8 +92,8 @@ Read from: Blaze EMS-2 manual 1.23 (chapters 3, 4 and 8), Garmin AXIS installati
 |---|---|---|---|---|---|---|
 | 38 | Vso, Vs1, Vfe, Vno, Vne | 35, 40, 87, 108, 171 kt | 1 to 255 kt, must be in order | n/a | yes | Keep (shared already) |
 | 39 | Vr, Vx, Vy, Vg | 52, 70, 74, 61 kt | 1 to 255 kt | n/a | yes | Keep (shared already) |
-| 40 | Units, one switch per kind, shared | F, psi | temperature C or F; oil pressure psi or bar; manifold pressure inHg or hPa | per channel | per kind | Keep. **Defaults C, psi, inHg (David took the suggestion, 2026-12-22)** |
-| 41 | Fuel level, fuel flow, tank size | none: no senders | | yes | yes | Keep (David): built in, off until a sender is fitted |
+| 40 | Units, one switch per kind, shared | F, psi | temperature C or F; oil pressure psi or bar; manifold pressure inHg or hPa | per channel | per kind | Keep. **Defaults C, psi, inHg (David took the suggestion, 2026-12-22)**. **Built 2026-12-24**, for the engine; the outside air stays in C |
+| 41 | Fuel level, fuel flow, tank size | none: no senders | | yes | yes | Keep (David): built in, off until a sender is fitted. **Built 2026-12-24**, in US gallons; no low fuel caution |
 
 ## G. Local to each screen
 
@@ -132,7 +132,7 @@ Read from: Blaze EMS-2 manual 1.23 (chapters 3, 4 and 8), Garmin AXIS installati
 1. The limits are typed separately into the round display, the Pi's server and the Pi's engine page. Shared settings fix this.
 2. Limits kept in C or bar come back slightly off (240 F becomes 241, 420 becomes 421). **David (2026-12-22): keep C, stored in 0.5 C steps**, which brings any whole-F value back unchanged.
 3. The Pi already refuses speed changes above **30 kt** airspeed or ground speed. The setup lock should use the same 30 kt, not the 40 suggested earlier.
-4. The round display saves engine hours every 6 minutes today; the plan is every minute.
+4. The round display saves the engine hours every minute since 1.0.150, the Pi every 6 minutes (its SD card), and both when the engine stops.
 
 ## Questions for David
 
