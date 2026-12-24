@@ -130,7 +130,7 @@ void askForExtraData() {
 		groups |= EXTRA_COMPASS;
 		if (turnTest.state != TURN_OFF) groups |= EXTRA_MOTION;
 	}
-	if (recordRawData) {
+	if (recordMode == RECORD_RAW) {
 		groups |= EXTRA_COMPASS | EXTRA_MOTION;
 	}
 	bool more = (groups & ~asked) != 0;

@@ -87,7 +87,7 @@
 #include "SettingsShare.h"			// keeps the aircraft settings the same on every display (Speeds.ino)
 #include "EngineTypes.h"			// types for the engine pages (EngineData.ino, EngineDisplay.ino)		// the rotary encoder (Adafruit seesaw encoder on the STEMMA QT port)
 
-#define VERSION "1.0.142"
+#define VERSION "1.0.143"
 
 /*****************************************************************************
  * The board: the Waveshare ESP32-S3-LCD-2.8C with this on, the Qualia
@@ -884,7 +884,10 @@ static int brightness = 100;				// of the backlight, 0 (off) to 100. Always 100 
 enum SlipCue { SLIP_BOTH, SLIP_BALL, SLIP_TRAPEZOID };
 static bool vspeedTagsShown = true, rateMarksShown = true;
 static uint8_t slipCue = SLIP_BOTH;
-static bool recordRawData = false;			// keep asking the IMU for its raw data (Settings.ino), kept in flash
+// What is recorded (Settings.ino), kept in flash: nothing, the CAN bus on the
+// card (CAN_LOGGER), or that with the IMU's raw data
+enum RecordMode { RECORD_OFF, RECORD_ON, RECORD_RAW };
+static volatile uint8_t recordMode = RECORD_OFF;
 
 //----------------------------------------------------------------------------
 // Rates worked out on the display (see updateTrends())
@@ -1024,7 +1027,7 @@ void setup() {
 	// The display mode shown last, and the engine hours (EngineData.ino)
 	displayMode = preferences.getUChar("displayMode", MODE_EFIS) == MODE_ENGINE ? MODE_ENGINE : MODE_EFIS;
 	lastFlightScreen = displayMode;
-	recordRawData = preferences.getBool("rawData", false);
+	recordMode = min((int)preferences.getUChar("recordMode", RECORD_OFF), (int)RECORD_RAW);
 	loadScreenSettings();		// how the screen looks, and which way up (ScreenPage.ino)
 	loadEngineTimers();
 	compassSetup();				// the compass calibration page (CompassCal.ino)
@@ -3969,8 +3972,8 @@ void drawTopMark() {
 #ifdef BENCH_BUILD
 	strcpy(text, "BENCH " VERSION);
 #ifdef CAN_LOGGER
-	// The version for the first 10 seconds, then the recording
-	if (millis() > 10000) {
+	// The version for the first 10 seconds, then the recording if it is on
+	if (millis() > 10000 && recordMode != RECORD_OFF) {
 		colour = logMarkText(text, sizeof(text));
 	}
 #endif

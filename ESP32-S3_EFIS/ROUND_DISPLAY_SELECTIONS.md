@@ -118,7 +118,7 @@ Turn to choose a line, push to open it or to switch it on or off. A number: push
 | No. | Choice | What it does | Suggestion | David |
 |---|---|---|---|---|
 | 12 | Compass calibration | Opens the ball page. Always there; the readings start when it opens | **Add** | |
-| 13 | Record raw data, on or off | Remembered after a power-off. RAW shows on the EFIS while the data arrives | **Add** | |
+| 13 | Record: OFF, ON or RAW | ON records the CAN bus on the card; RAW the same with the IMU's raw readings. A push steps to the next. Remembered after a power-off. REC, and RAW, show at the top | **Built** in 1.0.143 | **Yes** (2026-12-24) |
 | 14 | Information | Software versions, and which modules are on the bus | **Add** | |
 | 15a | Airspeed limits, and V-speeds | A page each. Turn to choose a speed, push to change it, push when done: SAVE or UNDO, on SAVE. The Pi follows, and the other way round. If both were changed while apart, the page shows both sets and a 1 second hold chooses | **Built** in 1.0.140 | **Yes** (2026-12-24) |
 | 15b | Screen: V-speed tags, standard rate marks, slip (both, ball or trapezoid), vertical flip for the bezel | A page. A push changes a line to its next choice, at once. For this display only | **Built** in 1.0.141 | **Yes** (2026-12-24) |

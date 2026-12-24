@@ -174,5 +174,5 @@ want to refuse when there is no speed, because then you could not calibrate on t
 
 1. **Speed limit for saving:** 30 knots, as everywhere else (screen orientation, airspeed limits, setup lock).
 2. **No speed at all:** saving is allowed, so the bench works.
-3. **RECORD RAW DATA:** the display remembers it after a power-off, with RAW on the screen as the reminder.
+3. **RECORD RAW DATA** (since 2026-12-24 RECORD: OFF, ON or RAW, which also starts and stops the card recorder): the display remembers it after a power-off, with RAW on the screen as the reminder.
 4. **Two slots** instead of old and new, with the date, the fit and a running number.

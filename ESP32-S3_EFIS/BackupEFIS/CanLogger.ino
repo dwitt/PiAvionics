@@ -1,13 +1,15 @@
 /*****************************************************************************
  * CanLogger.ino - part of BackupEFIS (see VERSION in BackupEFIS.ino)
  *
- * With CAN_LOGGER on (the Waveshare board only: it has a microSD slot), every
- * frame received from the CAN bus is saved on the card, for example a drive
- * with the IMU's raw data (RECORD RAW DATA on the settings screen). Frames this display
- * sends itself (the QNH) are not in it.
+ * With CAN_LOGGER on (the Waveshare board only: it has a microSD slot), and
+ * RECORD on the settings screen at ON or RAW, every frame received from the CAN
+ * bus is saved on the card, for example a drive with the IMU's raw data (RAW).
+ * At OFF the file is closed and the card is left alone, so it can be taken out.
+ * Frames this display sends itself (the QNH) are not in it.
  *
  * The files: /LOGS/LOG0001.TXT, LOG0002.TXT, ... a new one at every start,
- * never overwriting. One frame a line, as candump -L writes them, with the
+ * and each time it is switched on, never overwriting. One frame a line, as
+ * candump -L writes them, with the
  * time since the display started (there is no clock; the GPS's 0x66 frames
  * give the date and time when the GPS is on the bus):
  *    (0000000012.345678) can0 048#0C000300FEFF0000
@@ -58,11 +60,11 @@ struct LoggedFrame {
 	uint8_t data[8];
 };
 
-enum LogState : uint8_t { LOG_STARTING, LOG_NO_CARD, LOG_RECORDING, LOG_FAILED };
+enum LogState : uint8_t { LOG_OFF, LOG_STARTING, LOG_NO_CARD, LOG_RECORDING, LOG_FAILED };
 
 static QueueHandle_t logQueue = NULL;		// frames for the card
 static QueueHandle_t displayQueue = NULL;	// frames for the display
-static volatile LogState logState = LOG_STARTING;
+static volatile LogState logState = LOG_OFF;
 static volatile uint32_t logStartMs = 0;	// when this file was started
 static volatile uint32_t logFrames = 0;		// frames written
 static volatile uint32_t logLost = 0;		// frames that did not get to the card
@@ -165,7 +167,7 @@ void logResume() {
 // Wait this long, and for as long as the display has the wires
 void logRest(uint32_t ms) {
 	uint32_t start = millis();
-	while (logPauseWanted || millis() - start < ms) {
+	while (logPauseWanted || (recordMode != RECORD_OFF && millis() - start < ms)) {
 		logPaused = logPauseWanted;
 		vTaskDelay(pdMS_TO_TICKS(10));
 	}
@@ -179,6 +181,16 @@ void logWriteTask(void *) {
 	static char text[LOG_TEXT_SIZE + LOG_LINE_MAX];
 	while (true) {
 		logRest(0);
+		if (recordMode == RECORD_OFF) {
+			logState = LOG_OFF;
+			vTaskDelay(pdMS_TO_TICKS(20));
+			continue;
+		}
+		if (logState == LOG_OFF) {
+			xQueueReset(logQueue);
+			logFrames = logLost = 0;
+			logState = LOG_STARTING;
+		}
 		if (!logOpen()) {
 			if (logState != LOG_FAILED) logState = LOG_NO_CARD;
 			xQueueReset(logQueue);
@@ -192,7 +204,7 @@ void logWriteTask(void *) {
 		uint32_t framesInText = 0;
 		uint32_t savedMs = millis();
 		bool good = true;
-		while (good && !(logPauseWanted && length == 0)) {
+		while (good && !((logPauseWanted || recordMode == RECORD_OFF) && length == 0)) {
 			LoggedFrame frame;
 			logMostWaiting = max((uint32_t)logMostWaiting, (uint32_t)uxQueueMessagesWaiting(logQueue));
 			if (xQueueReceive(logQueue, &frame, pdMS_TO_TICKS(100)) == pdTRUE) {
@@ -204,7 +216,7 @@ void logWriteTask(void *) {
 				text[length++] = '\n';
 				framesInText++;
 			}
-			bool save = logPauseWanted || millis() - savedMs >= LOG_SAVE_MS;
+			bool save = logPauseWanted || recordMode == RECORD_OFF || millis() - savedMs >= LOG_SAVE_MS;
 			if (length >= LOG_TEXT_SIZE || (save && length > 0)) {
 				uint32_t start = millis();
 				good = logFile.write((const uint8_t *)text, length) == (size_t)length;
@@ -219,7 +231,7 @@ void logWriteTask(void *) {
 				framesInText = 0;
 			}
 		}
-		if (good) {					// the display wants the wires: a new file after it
+		if (good) {					// switched off, or the display wants the wires: a new file after it
 			logFile.close();
 			SD_MMC.end();
 			continue;
@@ -274,7 +286,7 @@ uint32_t logMarkText(char *text, size_t size) {
 
 // For the debug print
 void logStatusPrint() {
-	const char *states[] = { "starting", "NO CARD", "recording", "FAILED" };
+	const char *states[] = { "off", "starting", "NO CARD", "recording", "FAILED" };
 	Serial.printf("Logger %s %s, %lu frames written, %lu lost, %lu lost to the display, most waiting %lu, longest write %lu ms\n",
 		states[logState], logName, (unsigned long)logFrames, (unsigned long)logLost, (unsigned long)displayLost,
 		(unsigned long)logMostWaiting, (unsigned long)logLongestMs);

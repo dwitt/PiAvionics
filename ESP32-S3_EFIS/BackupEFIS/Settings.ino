@@ -6,23 +6,27 @@
  * here (UserInput.ino), and above IN_FLIGHT_KT the display leaves it by itself.
  *
  * The knob works as on the EFIS's items: a turn chooses a line (a thin cyan
- * outline), and a push opens it, or switches it on or off.
+ * outline), and a push opens it, or changes it to its next choice.
  *    AIRSPEED LIMITS       opens the page of Vso, Vs1, Vfe, Vno and Vne
  *    V-SPEEDS              opens the page of Vr, Vx, Vy and Vg (SpeedsPage.ino).
  *                          DIFFER in amber: not the same as the Pi EFIS's
  *    SCREEN                opens the page of how this screen looks (ScreenPage.ino)
  *    COMPASS CALIBRATION   opens the ball (CompassCal.ino)
- *    RECORD RAW DATA       on: this display keeps asking the IMU for its raw
- *                          readings, whatever is shown, so that the recording
- *                          (CAN_LOGGER) has them. Kept in flash. RAW is shown at
- *                          the top of the screen while they arrive.
+ *    RECORD                OFF, ON (the CAN bus is recorded on the card) or RAW
+ *                          (the same, and this display keeps asking the IMU for
+ *                          its raw readings, whatever is shown, so that they are
+ *                          recorded too). Kept in flash. RAW is shown at the top
+ *                          of the screen while they arrive. Without CAN_LOGGER
+ *                          there is no ON: only OFF and RAW.
  *    INFORMATION           the versions, what is on the bus, and the GPS
  *****************************************************************************/
 
 #define SETTINGS_ROW_SPACING	46
 #define SETTINGS_HALF_WIDTH		165
 
-enum SettingsRow { SETTINGS_LIMITS, SETTINGS_VSPEEDS, SETTINGS_SCREEN, SETTINGS_COMPASS, SETTINGS_RAW_DATA, SETTINGS_INFORMATION, SETTINGS_ROWS };
+const char *const RECORD_NAMES[] = { "OFF", "ON", "RAW" };
+
+enum SettingsRow { SETTINGS_LIMITS, SETTINGS_VSPEEDS, SETTINGS_SCREEN, SETTINGS_COMPASS, SETTINGS_RECORD, SETTINGS_INFORMATION, SETTINGS_ROWS };
 static int settingsRow = 0;
 
 /*****************************************************************************
@@ -44,19 +48,22 @@ void settingsKnob(int event, int clicks) {
 		} else if (settingsRow == SETTINGS_INFORMATION) {
 			showScreen(MODE_INFORMATION);
 		} else {
-			setRecordRawData(!recordRawData);
+			nextRecordMode();
 		}
 	}
 }
 
-void setRecordRawData(bool on) {
-	if (on != recordRawData) {
-		recordRawData = on;
-		preferences.putBool("rawData", on);
-#ifdef DEBUG
-		Serial.printf("%.1f s: record raw data %s\n", millis() / 1000.0, on ? "on" : "off");
+// A push on RECORD: the next choice. The recorder follows it (CanLogger.ino)
+void nextRecordMode() {
+#ifdef CAN_LOGGER
+	recordMode = (recordMode + 1) % 3;
+#else
+	recordMode = recordMode == RECORD_OFF ? RECORD_RAW : RECORD_OFF;
 #endif
-	}
+	preferences.putUChar("recordMode", recordMode);
+#ifdef DEBUG
+	Serial.printf("%.1f s: record %s\n", millis() / 1000.0, RECORD_NAMES[recordMode]);
+#endif
 }
 
 // A black screen with a title
@@ -71,13 +78,13 @@ void drawSettings() {
 	uint16_t white = rgb565(LINE_COLOUR), grey = rgb565(TAPE_TEXT_COLOUR), cyan = rgb565(SETTING_COLOUR);
 	drawPageBackground("SETTINGS");
 	const int top = CENTRE_Y - (SETTINGS_ROWS - 1) * SETTINGS_ROW_SPACING / 2;
-	const char *const names[SETTINGS_ROWS] = { "AIRSPEED LIMITS", "V-SPEEDS", "SCREEN", "COMPASS CALIBRATION", "RECORD RAW DATA", "INFORMATION" };
+	const char *const names[SETTINGS_ROWS] = { "AIRSPEED LIMITS", "V-SPEEDS", "SCREEN", "COMPASS CALIBRATION", "RECORD", "INFORMATION" };
 	for (int i = 0; i < SETTINGS_ROWS; i++) {
 		int y = top + i * SETTINGS_ROW_SPACING;
 		drawChoiceBox(CENTRE_X - SETTINGS_HALF_WIDTH, y - 20, 2 * SETTINGS_HALF_WIDTH, 40, i == settingsRow, false);
 		textAt(&FreeSans12pt7b, CENTRE_X - SETTINGS_HALF_WIDTH + 16, y + 8, names[i], white);
-		if (i == SETTINGS_RAW_DATA) {
-			const char *value = recordRawData ? "ON" : "OFF";
+		if (i == SETTINGS_RECORD) {
+			const char *value = RECORD_NAMES[recordMode];
 			textAt(&FreeSans12pt7b, CENTRE_X + SETTINGS_HALF_WIDTH - 16 - textAdvance(&FreeSans12pt7b, value), y + 8, value, cyan);
 		}
 		if ((i == SETTINGS_LIMITS && speedsDiffer(GROUP_LIMITS)) || (i == SETTINGS_VSPEEDS && speedsDiffer(GROUP_VSPEEDS))) {
