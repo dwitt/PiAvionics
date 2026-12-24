@@ -129,11 +129,13 @@ File: `CompassStore.h`, 1.0.0 to 1.0.1: the two slots, and the new answers "not 
 
 ## 5. What changes in the round display
 
-1. **The compass page is always there** when you hold the knob, after the engine pages. With no IMU it says NO COMPASS DATA.
+Built in BackupEFIS 1.0.133 (2026-12-24). Every choice is in `ESP32-S3_EFIS/ROUND_DISPLAY_SELECTIONS.md`.
+
+1. **The compass page is always there** on the ground, opened from the Settings screen. With no IMU it says NO COMPASS DATA.
 2. **It asks for the Compass group** while the page is open, and for Motion as well during the turn test.
-3. **A new menu row, RECORD RAW DATA on or off.** While it is on, the display asks for both groups whatever page is showing. The
+3. **A line in Settings, RECORD RAW DATA on or off.** While it is on, the display asks for both groups whatever page is showing. The
    display remembers it, so a short loss of power in flight does not stop the recording.
-4. **RAW appears beside REC** on the EFIS page, only while the extra data is really arriving.
+4. **RAW appears beside REC** at the top of every screen, only while the extra data is really arriving.
 5. **A new message, NOT WHILE MOVING,** when the IMU refuses for that reason.
 6. **The menu shows the two slots,** with date, fit and which one is in use, and says which one a save replaces.
 

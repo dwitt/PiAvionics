@@ -1,9 +1,7 @@
 # Round display: every screen, choice and knob action
 
-For David to go through. Written 2026-12-23 from BackupEFIS 1.0.132. **Nothing here has been changed yet:** the document is settled
-first, then it is built.
-
-Write in the **David** column: keep, change, drop, or a note.
+For David to go through. Written 2026-12-23 from BackupEFIS 1.0.132. **Built on 2026-12-24** in BackupEFIS 1.0.133, and the
+6 second hold in the Pi EFIS (page 0.8.61, server 1.7.18). "Now" in the tables means 1.0.132, before the change.
 
 ## The rule for the knob, on every screen
 
@@ -18,6 +16,9 @@ David, 2026-12-24: the knob and the button must work the same way on the Pi and 
 | Keep holding, 6 seconds | Full brightness (no. 31) |
 
 On the engine screen the pages are what you choose between, so turning still means "choose".
+
+A push of 1 to 3 seconds with nothing to set: on the EFIS and engine screens it counts as an ordinary push, as on the Pi. In Settings
+and on the compass page it does nothing.
 
 ### Where the knob does not follow this now
 
@@ -67,6 +68,11 @@ Turn to pick an item, push to edit it, turn to change it, push to finish. After 
 | 5 | Altitude bug | 25 ft, 100 when turned fast | Sets it to the current altitude | Keep | |
 | 6 | Pitch offset | 0.5 degree, up to 5 either way | Back to zero | Keep | |
 | 7 | Brightness | 2 percent, down to off | Nothing | **Add:** a small sun at the lower left, opposite the GPS box, chosen and changed like the other items. Between the altitude bug and the pitch offset, as on the Pi. What it looks like is decided later, from drawings | **Yes** (2026-12-24) |
+
+The sun chosen with the knob, then being changed: full, 70 percent, off, and full again after the 6 second hold. The box turns into a dial, and the arc fills up as it
+gets brighter. The slider above the sun, as on the Pi, was not drawn: the dial does the same in less room.
+
+![The sun and its dial](brightness_sun.png)
 
 ### Getting the brightness back
 

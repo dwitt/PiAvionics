@@ -816,7 +816,7 @@ messages:
     name: EFIS_HEARTBEAT
     title: Pi EFIS heartbeat and view of the modules
     sender: efis
-    receivers: [backup]
+    receivers: [backup, round_efis]
     period_ms: 1000
     dlc: 8
     status: active
