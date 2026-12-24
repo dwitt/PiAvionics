@@ -20,8 +20,9 @@ enum ButtonEvent {
 	BUTTON_PUSH,			// let go before LONG_PRESS_MS
 	BUTTON_LONG_START,		// held LONG_PRESS_MS (still held)
 	BUTTON_LONG_RELEASE,	// let go between LONG_PRESS_MS and LONG_HOLD_MS
-	BUTTON_HOLD,			// held LONG_HOLD_MS: the next screen
-	BUTTON_FULL_HOLD		// held FULL_HOLD_MS: full brightness
+	BUTTON_HOLD,			// held LONG_HOLD_MS (still held)
+	BUTTON_HOLD_RELEASE,	// let go between LONG_HOLD_MS and FULL_HOLD_MS: the next screen
+	BUTTON_FULL_HOLD		// held FULL_HOLD_MS (letting go after it does nothing): full brightness
 };
 
 // A coloured band on a gauge, in the units shown (psi, degrees F, rpm)

@@ -18,13 +18,14 @@
  *      its value flashes; let go before LONG_HOLD_MS and it syncs (the
  *      altitude bug to the current altitude, the heading bug to the current
  *      heading, ...) and editing carries on.
- *    - Hold: held LONG_HOLD_MS, nothing is synced, and the display goes to
- *      the next screen: the EFIS, the engine pages (EngineDisplay.ino) and, on
+ *    - Hold: held LONG_HOLD_MS, nothing is synced and RELEASE TO CHANGE
+ *      SCREENS shows; letting go then goes to the next screen: the EFIS, the engine pages (EngineDisplay.ino) and, on
  *      the ground only, the settings (Settings.ino). (On the Pi EFIS nothing
  *      happens: it has no screens to change.)
- *    - Held on to FULL_HOLD_MS: full brightness, and back to the screen the
- *      hold started on, so a screen left dark can be found again (as the Pi
- *      EFIS). On the EFIS the brightness is then being changed.
+ *    - Held on to FULL_HOLD_MS: the message goes, and full brightness, so a
+ *      screen left dark can be found again (as the Pi EFIS). The screen stays
+ *      the same, and letting go does nothing. On the EFIS the brightness is
+ *      then being changed.
  *
  * On every screen a turn chooses the next item, page or line, or changes the
  * one being changed; a push goes into the one chosen, or finishes; and the holds
@@ -44,7 +45,7 @@
 
 #define HOME_TIMEOUT_MS			10000	// back to the QNH, selected, after this long untouched
 #define LONG_PRESS_MS			1000	// held this long while editing: the value flashes, let go to sync
-#define LONG_HOLD_MS			3000	// held this long: nothing is synced, the next screen
+#define LONG_HOLD_MS			3000	// held this long: nothing is synced, let go for the next screen
 #define FULL_HOLD_MS			6000	// held this long: full brightness (as the Pi EFIS)
 #define IN_FLIGHT_KT			30		// above this airspeed or ground speed no settings (the IMU's rule for a compass save)
 #define SYNC_FLASH_PERIOD_MS	250		// one on/off cycle of the flash while a long press is held
@@ -66,9 +67,7 @@ static int ringIndex = 0;					// the selected item's place in the ring
 static bool buttonDown = false;
 static uint32_t pressStart = 0;
 static int holdStage = 3;					// 0 pressed, 1 past LONG_PRESS_MS, 2 past LONG_HOLD_MS, 3 past FULL_HOLD_MS
-static bool ignoreRelease = false;			// this press was a long hold: letting go does nothing
 static uint32_t lastActivity = 0;			// millis() of the last turn or push
-static DisplayMode screenBeforeHold = MODE_EFIS;	// where full brightness goes back to
 static bool inFlight = false;				// see updateInFlight()
 
 // From the Mac (DEBUG): clicks waiting to be used, and the button
@@ -158,8 +157,9 @@ void syncItem(KnobItem item) {
 /*****************************************************************************
  * What the button did this frame, from whether it is down now: a push (let
  * go before LONG_PRESS_MS), the start of a long press (held LONG_PRESS_MS),
- * a long press let go (before LONG_HOLD_MS), a hold (LONG_HOLD_MS; letting
- * go after it does nothing), or a hold still held at FULL_HOLD_MS.
+ * a long press let go (before LONG_HOLD_MS), a hold (LONG_HOLD_MS), a hold
+ * let go (before FULL_HOLD_MS), or a hold still held at FULL_HOLD_MS (letting
+ * go after it does nothing).
  *****************************************************************************/
 int buttonEvent(bool pressed, uint32_t now) {
 	int event = BUTTON_NONE;
@@ -170,11 +170,9 @@ int buttonEvent(bool pressed, uint32_t now) {
 			// pressed: time it for a long press
 			pressStart = now;
 			holdStage = 0;
-			ignoreRelease = false;
-		} else if (ignoreRelease) {
-			ignoreRelease = false;			// let go after a hold
 		} else {
-			event = (holdStage >= 1) ? BUTTON_LONG_RELEASE : BUTTON_PUSH;
+			const ButtonEvent released[] = { BUTTON_PUSH, BUTTON_LONG_RELEASE, BUTTON_HOLD_RELEASE, BUTTON_NONE };
+			event = released[holdStage];
 		}
 	}
 	if (pressed && holdStage == 0 && now - pressStart >= LONG_PRESS_MS) {
@@ -183,7 +181,6 @@ int buttonEvent(bool pressed, uint32_t now) {
 	}
 	if (pressed && holdStage == 1 && now - pressStart >= LONG_HOLD_MS) {
 		holdStage = 2;
-		ignoreRelease = true;
 		event = BUTTON_HOLD;
 	}
 	if (pressed && holdStage == 2 && now - pressStart >= FULL_HOLD_MS) {
@@ -235,7 +232,7 @@ void showScreen(DisplayMode screen) {
 #endif
 }
 
-// The hold: the next screen
+// The hold, let go: the next screen
 void nextScreen() {
 	if (displayMode == MODE_EFIS) {
 		showScreen(MODE_ENGINE);
@@ -246,11 +243,19 @@ void nextScreen() {
 	}
 }
 
-// The full hold: full brightness, on the screen the hold started on
-void fullBrightness() {
-	if (displayMode != screenBeforeHold) {
-		showScreen(screenBeforeHold);
+// Held long enough to change screens, and not yet let go: say so
+void drawHoldMessage() {
+	if (!buttonDown || holdStage != 2) {
+		return;
 	}
+	const int halfWidth = 122, top = 270, height = 60;
+	drawChoiceBox(CENTRE_X - halfWidth, top, 2 * halfWidth, height, true, true);
+	textMidAt(&FreeSans12pt7b, CENTRE_X, top + 18, "RELEASE TO", rgb565(LINE_COLOUR));
+	textMidAt(&FreeSans12pt7b, CENTRE_X, top + 42, "CHANGE SCREENS", rgb565(LINE_COLOUR));
+}
+
+// The full hold: full brightness, on the same screen
+void fullBrightness() {
 	setBrightness(100);
 #ifdef BOARD_WAVESHARE_2_8C
 	if (displayMode == MODE_EFIS) {
@@ -277,7 +282,7 @@ void readKnob() {
 	// (DEBUG) from the Mac
 	int clicks = debugClicks;
 	debugClicks = 0;
-	bool pressed = debugButton;
+	bool pressed = debugButton, badButton = false;
 	if (encoderFound) {
 		// A read that failed counts as no turn and not pressed, so a bad
 		// bus can never make a press or a hold
@@ -291,6 +296,7 @@ void readKnob() {
 		if (encoder.readPressed(SEESAW_SWITCH_PIN, down)) {
 			pressed = pressed || down;
 		} else {
+			badButton = true;
 			knobBadReads++;
 		}
 	}
@@ -321,14 +327,22 @@ void readKnob() {
 		if (displayMode == MODE_ENGINE) {
 			engineKnob(event, 0);
 		}
-		screenBeforeHold = displayMode;
-		nextScreen();
+		syncPending = false;
+		return;
+	}
+	if (event == BUTTON_HOLD_RELEASE) {
+		if (!badButton) {				// (a failed read is not a hand letting go)
+			nextScreen();
+		}
 		return;
 	}
 	if (event == BUTTON_FULL_HOLD) {
 		fullBrightness();
 		lastActivity = now;
 		return;
+	}
+	if (pressed && holdStage >= 2) {
+		return;							// held: turns do nothing until it is let go
 	}
 
 	// The engine pages have their own use of the knob (EngineDisplay.ino)
