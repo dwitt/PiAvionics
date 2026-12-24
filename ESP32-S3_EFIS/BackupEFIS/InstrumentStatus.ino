@@ -53,11 +53,12 @@
 
 //----------------------------------------------------------------------------
 // What the last heartbeat from each module said (index = module number:
-// 1 IMU, 2 AIR, 3 GPS)
+// 0 the Pi EFIS, 1 IMU, 2 AIR, 3 GPS)
 //----------------------------------------------------------------------------
-enum { MODULE_IMU = 1, MODULE_AIR = 2, MODULE_GPS = 3, MODULE_COUNT = 4 };
+enum { MODULE_EFIS = 0, MODULE_IMU = 1, MODULE_AIR = 2, MODULE_GPS = 3, MODULE_COUNT = 4 };
 struct Module {
 	uint32_t heardAt;		// millis() of the last heartbeat, 0 for never
+	uint8_t version[3];
 	uint8_t state;
 	uint8_t sensors;
 	uint16_t uptime;		// seconds
@@ -93,7 +94,7 @@ static uint32_t annunciationSince[ANN_COUNT] = {};	// when it came on, for the f
  * A heartbeat has arrived (called by handleCanFrame)
  *****************************************************************************/
 void heartbeatHeard(int number, const uint8_t *b) {
-	if (number < 1 || number >= MODULE_COUNT) {
+	if (number < 0 || number >= MODULE_COUNT) {
 		return;
 	}
 	Module &m = modules[number];
@@ -102,6 +103,7 @@ void heartbeatHeard(int number, const uint8_t *b) {
 		m.restartedAt = stampFor(true);			// the module restarted
 	}
 	m.heardAt = stampFor(true);
+	memcpy(m.version, b + 1, 3);
 	m.state = b[4];
 	m.sensors = b[5];
 	m.uptime = uptime;

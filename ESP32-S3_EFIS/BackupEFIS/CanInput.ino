@@ -45,12 +45,12 @@ const uint16_t ID_AHRS_ACCEL = 0x49;		// acceleration X, Y, Z (m/s^2 x 100)
 const uint16_t ID_GPS_SPEED_TRACK = 0x64;	// ground speed (kt), GPS altitude (ft), true and magnetic track (degrees)
 const uint16_t ID_GPS_STATUS = 0x65;		// fix quality, fix 3D, satellites, HDOP, VDOP
 const uint16_t ID_TIME_SYNC = 0x66;			// year, month, day, hour, minute, second (UTC)
-const uint16_t ID_RAW_GYRO = 0x84;			// gyro X, Y, Z (deg/s x 100) and the time, only from an IMU built with RAW_DATA
+const uint16_t ID_RAW_GYRO = 0x84;			// gyro X, Y, Z (deg/s x 100) and the time, only while asked for (askForExtraData())
 const uint16_t ID_RAW_ACCEL = 0x85;			// accelerometer X, Y, Z (0.002 m/s^2), the same
 const uint16_t ID_RAW_MAG = 0x86;			// magnetometer X, Y, Z (uT x 100), the same
 const uint16_t ID_CLEAN_MAG = 0x87;			// the same with no calibration at all
 const uint16_t ID_COMPASS_ANSWER = 0x88;	// which compass calibration the IMU uses, and its answers
-const uint16_t ID_HEARTBEAT_IMU = 0x701;	// module heartbeats 0x701 IMU, 0x702 AIR, 0x703 GPS
+const uint16_t ID_HEARTBEAT_EFIS = 0x700;	// heartbeats: 0x700 the Pi EFIS, 0x701 IMU, 0x702 AIR, 0x703 GPS
 const uint16_t ID_HEARTBEAT_GPS = 0x703;
 
 const int16_t NO_VALUE = 0x7FFF;			// the "no value" marker
@@ -86,6 +86,11 @@ uint32_t stampFor(bool good) {
 // True if a value arrived good within the last timeout milliseconds
 bool fresh(uint32_t time, uint32_t timeout) {
 	return time != 0 && millis() - time <= timeout;
+}
+
+// The GPS says how good its fix is (0x65), with or without one
+bool gpsStatusFresh() {
+	return fresh(timeGpsStatus, GPS_TIMEOUT_MS);
 }
 
 /*****************************************************************************
@@ -128,8 +133,7 @@ void handleCanFrame(uint16_t id, const uint8_t *b) {
 
 	if (id == ID_AIR_DATA) {
 		// The altitude is already corrected with the QNH by the AIR module.
-		// It is 4 bytes (2 to 5), as aio_server.py reads it ("<hlh"); the
-		// table in Can Docs.md still shows 3.
+		// It is 4 bytes (2 to 5), as aio_server.py reads it ("<hlh").
 		int16_t speed = int16At(b, 0);
 		int32_t feet = int32At(b, 2);
 		int16_t climb = int16At(b, 6);
@@ -185,13 +189,19 @@ void handleCanFrame(uint16_t id, const uint8_t *b) {
 		timeGps = stampFor(speed != NO_VALUE && feet != NO_VALUE);
 
 	} else if (id == ID_GPS_STATUS) {
-		// Bytes: fix quality, fix 3D (1 none, 2 2D, 3 3D), satellites, -,
+		// Bytes: fix quality, fix 3D (1 none, 2 2D, 3 3D), satellites, declination,
 		// HDOP x 100, VDOP x 100
+		gpsFixQuality = b[0];
 		gpsFix3d = b[1];
+		gpsSatellites = b[2];
+		gpsDeclination = (int8_t)b[3];
+		gpsHdop = (uint16_t)int16At(b, 4) / 100.0;
 		gpsVdop = (uint16_t)int16At(b, 6) / 100.0;
+		timeGpsStatus = stampFor(true);
 
 	} else if (id == ID_TIME_SYNC) {
 		// Bytes: year, month, day, hour, minute, second
+		memcpy(utcDateBytes, b, 4);
 		utcHour = b[3];
 		utcMinute = b[4];
 		timeUtc = stampFor(true);
@@ -211,7 +221,7 @@ void handleCanFrame(uint16_t id, const uint8_t *b) {
 	} else if (id == ID_COMPASS_ANSWER) {
 		compassAnswer(b);
 
-	} else if (id >= ID_HEARTBEAT_IMU && id <= ID_HEARTBEAT_GPS) {
+	} else if (id >= ID_HEARTBEAT_EFIS && id <= ID_HEARTBEAT_GPS) {
 		heartbeatHeard(id - 0x700, b);			// see InstrumentStatus.ino
 
 	} else if (id >= 0x460 && id <= 0x462) {

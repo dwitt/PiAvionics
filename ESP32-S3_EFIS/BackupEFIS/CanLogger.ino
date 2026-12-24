@@ -3,7 +3,7 @@
  *
  * With CAN_LOGGER on (the Waveshare board only: it has a microSD slot), every
  * frame received from the CAN bus is saved on the card, for example a drive
- * with the IMU's raw data (IMU_AHRS built with RAW_DATA). Frames this display
+ * with the IMU's raw data (RECORD RAW DATA on the settings screen). Frames this display
  * sends itself (the QNH) are not in it.
  *
  * The files: /LOGS/LOG0001.TXT, LOG0002.TXT, ... a new one at every start,

@@ -9,9 +9,10 @@
 #pragma once
 #include <stdint.h>
 
-// What the display shows: the EFIS, the engine pages, or the compass
-// calibration page (a hold of the knob goes to the next, see UserInput.ino)
-enum DisplayMode { MODE_EFIS = 0, MODE_ENGINE = 1, MODE_COMPASS = 2 };
+// What the display shows: the EFIS, the engine pages, or on the ground the
+// settings (a hold of the knob goes to the next, see UserInput.ino) and the
+// pages opened from them
+enum DisplayMode { MODE_EFIS = 0, MODE_ENGINE = 1, MODE_COMPASS = 2, MODE_SETTINGS = 3, MODE_INFORMATION = 4 };
 
 // What the knob's button did this frame (see buttonEvent() in UserInput.ino)
 enum ButtonEvent {
@@ -19,7 +20,8 @@ enum ButtonEvent {
 	BUTTON_PUSH,			// let go before LONG_PRESS_MS
 	BUTTON_LONG_START,		// held LONG_PRESS_MS (still held)
 	BUTTON_LONG_RELEASE,	// let go between LONG_PRESS_MS and LONG_HOLD_MS
-	BUTTON_HOLD				// held LONG_HOLD_MS: the next of the EFIS, the engine pages (and the compass page)
+	BUTTON_HOLD,			// held LONG_HOLD_MS: the next screen
+	BUTTON_FULL_HOLD		// held FULL_HOLD_MS: full brightness
 };
 
 // A coloured band on a gauge, in the units shown (psi, degrees F, rpm)

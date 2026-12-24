@@ -18,13 +18,18 @@
  *      its value flashes; let go before LONG_HOLD_MS and it syncs (the
  *      altitude bug to the current altitude, the heading bug to the current
  *      heading, ...) and editing carries on.
- *    - Long hold: held LONG_HOLD_MS, nothing is synced, and the display
- *      goes from the EFIS to the engine pages (EngineDisplay.ino) and back,
- *      with the compass calibration page (CompassCal.ino) after the engine
- *      while the IMU sends its magnetometer readings (a test build). Both
- *      have their own use of the turn and push. (On the Pi EFIS the
- *      hold goes to the brightness; this display's backlight can only be
- *      switched on or off, so it has no brightness item.)
+ *    - Hold: held LONG_HOLD_MS, nothing is synced, and the display goes to
+ *      the next screen: the EFIS, the engine pages (EngineDisplay.ino) and, on
+ *      the ground only, the settings (Settings.ino). (On the Pi EFIS nothing
+ *      happens: it has no screens to change.)
+ *    - Held on to FULL_HOLD_MS: full brightness, and back to the screen the
+ *      hold started on, so a screen left dark can be found again (as the Pi
+ *      EFIS). On the EFIS the brightness is then being changed.
+ *
+ * On every screen a turn chooses the next item, page or line, or changes the
+ * one being changed; a push goes into the one chosen, or finishes; and the holds
+ * are the same (David, ROUND_DISPLAY_SELECTIONS.md).
+ *
  *    - A turn of more than MAX_CLICKS_PER_FRAME clicks between two frames
  *      cannot be a hand on the knob: it is a bad read and is ignored.
  *    - A knob read that fails on the I2C bus counts as no turn and not
@@ -34,28 +39,37 @@
  * With DEBUG, the knob can also be worked from the Mac over the USB serial
  * port (to test it), by lines mixed in with the CAN frames:
  *    !k3   turn 3 clicks clockwise (!k-3 anticlockwise)
- *    !p    press        !r    let go        !m    switch EFIS / engine / compass
+ *    !p    press        !r    let go        !m    the next screen
  *****************************************************************************/
 
 #define HOME_TIMEOUT_MS			10000	// back to the QNH, selected, after this long untouched
 #define LONG_PRESS_MS			1000	// held this long while editing: the value flashes, let go to sync
-#define LONG_HOLD_MS			3000	// held this long: nothing is synced
+#define LONG_HOLD_MS			3000	// held this long: nothing is synced, the next screen
+#define FULL_HOLD_MS			6000	// held this long: full brightness (as the Pi EFIS)
+#define IN_FLIGHT_KT			30		// above this airspeed or ground speed no settings (the IMU's rule for a compass save)
 #define SYNC_FLASH_PERIOD_MS	250		// one on/off cycle of the flash while a long press is held
 #define MAX_CLICKS_PER_FRAME	20		// more than this between two frames is a bad read
 #define FAST_CLICKS				6		// this many clicks between two frames is a quick turn (as the Pi EFIS)
 
-// The ring of items, in the Pi EFIS's order (it also has the brightness
-// after the QNH)
-const KnobItem KNOB_RING[] = { ITEM_QNH, ITEM_HEADING_BUG, ITEM_ALTITUDE_BOX, ITEM_ALTITUDE_BUG, ITEM_PITCH_OFFSET };
+// The ring of items, the brightness and the pitch offset last as on the Pi
+// EFIS. The Qualia's backlight can only be switched on or off, so it has no
+// brightness item.
+const KnobItem KNOB_RING[] = { ITEM_QNH, ITEM_HEADING_BUG, ITEM_ALTITUDE_BOX, ITEM_ALTITUDE_BUG,
+#ifdef BOARD_WAVESHARE_2_8C
+	ITEM_BRIGHTNESS,
+#endif
+	ITEM_PITCH_OFFSET };
 const int KNOB_RING_SIZE = sizeof(KNOB_RING) / sizeof(KNOB_RING[0]);
 
 // The knob's state
 static int ringIndex = 0;					// the selected item's place in the ring
 static bool buttonDown = false;
 static uint32_t pressStart = 0;
-static int holdStage = 2;					// 0 pressed, 1 past LONG_PRESS_MS, 2 past LONG_HOLD_MS (or done)
+static int holdStage = 3;					// 0 pressed, 1 past LONG_PRESS_MS, 2 past LONG_HOLD_MS, 3 past FULL_HOLD_MS
 static bool ignoreRelease = false;			// this press was a long hold: letting go does nothing
 static uint32_t lastActivity = 0;			// millis() of the last turn or push
+static DisplayMode screenBeforeHold = MODE_EFIS;	// where full brightness goes back to
+static bool inFlight = false;				// see updateInFlight()
 
 // From the Mac (DEBUG): clicks waiting to be used, and the button
 static int debugClicks = 0;
@@ -95,6 +109,9 @@ void adjustItem(KnobItem item, int clicks, bool fast) {
 		case ITEM_ALTITUDE_BOX:
 			// each click to the next of GPS, pressure and density altitude
 			altitudeSource = (AltitudeSource)((((int)altitudeSource + clicks) % 3 + 3) % 3);
+			break;
+		case ITEM_BRIGHTNESS:
+			setBrightness(brightness + clicks * BRIGHTNESS_STEP);
 			break;
 		case ITEM_PITCH_OFFSET:
 			setPitchOffset(pitchOffset + clicks * PITCH_OFFSET_STEP);
@@ -141,8 +158,8 @@ void syncItem(KnobItem item) {
 /*****************************************************************************
  * What the button did this frame, from whether it is down now: a push (let
  * go before LONG_PRESS_MS), the start of a long press (held LONG_PRESS_MS),
- * a long press let go (before LONG_HOLD_MS), or a hold (LONG_HOLD_MS; letting
- * go after it does nothing).
+ * a long press let go (before LONG_HOLD_MS), a hold (LONG_HOLD_MS; letting
+ * go after it does nothing), or a hold still held at FULL_HOLD_MS.
  *****************************************************************************/
 int buttonEvent(bool pressed, uint32_t now) {
 	int event = BUTTON_NONE;
@@ -169,33 +186,81 @@ int buttonEvent(bool pressed, uint32_t now) {
 		ignoreRelease = true;
 		event = BUTTON_HOLD;
 	}
+	if (pressed && holdStage == 2 && now - pressStart >= FULL_HOLD_MS) {
+		holdStage = 3;
+		event = BUTTON_FULL_HOLD;
+	}
 	return event;
 }
 
 /*****************************************************************************
- * Go to the next of the EFIS, the engine pages and the compass page (the
- * hold), and remember which for the next power-up (never the compass page,
- * which is left out unless the IMU sends what it needs)
+ * In flight or on the ground: above IN_FLIGHT_KT by the airspeed or the GPS is
+ * in flight, until there is a speed again and it is not above it. So a speed
+ * lost in flight changes nothing. No speed since power-up: on the ground. In
+ * flight the settings, and the pages opened from them, are left. Called once
+ * a frame, before the knob.
  *****************************************************************************/
-void switchDisplayMode() {
-	leaveCompassPage();
-	if (displayMode == MODE_EFIS) {
-		displayMode = MODE_ENGINE;
-	} else if (displayMode == MODE_ENGINE && compassReadingsArriving()) {
-		displayMode = MODE_COMPASS;
-	} else {
-		displayMode = MODE_EFIS;
+void updateInFlight() {
+	if ((valid.airspeed && airspeed > IN_FLIGHT_KT) || (valid.gps && groundSpeed > IN_FLIGHT_KT)) {
+		inFlight = true;
+	} else if (valid.airspeed || valid.gps) {
+		inFlight = false;
 	}
-	if (displayMode != MODE_COMPASS) {
-		preferences.putUChar("displayMode", (uint8_t)displayMode);
+	if (inFlight && displayMode != MODE_EFIS && displayMode != MODE_ENGINE) {
+		showScreen(lastFlightScreen);
+	}
+}
+
+/*****************************************************************************
+ * Show a screen. The EFIS and the engine pages are remembered for the next
+ * power-up, the settings and the pages opened from them never.
+ *****************************************************************************/
+void showScreen(DisplayMode screen) {
+	if (displayMode == MODE_COMPASS) leaveCompassPage();
+	if (displayMode == MODE_SETTINGS) leaveSettings();
+	displayMode = screen;
+	if (screen == MODE_EFIS || screen == MODE_ENGINE) {
+		lastFlightScreen = screen;
+		preferences.putUChar("displayMode", (uint8_t)screen);
 	}
 	// the EFIS starts again at home, the engine at its main page
 	ringIndex = 0;
+	knobItem = KNOB_RING[ringIndex];
 	knobEditing = false;
 	syncPending = false;
 	engineAlertArrived();
 #ifdef DEBUG
-	Serial.printf("%.1f s: display mode %s\n", millis() / 1000.0, displayMode == MODE_ENGINE ? "engine" : displayMode == MODE_COMPASS ? "compass" : "EFIS");
+	const char *const names[] = { "EFIS", "engine", "compass", "settings", "information" };
+	Serial.printf("%.1f s: screen %s\n", millis() / 1000.0, names[screen]);
+#endif
+}
+
+// The hold: the next screen
+void nextScreen() {
+	if (displayMode == MODE_EFIS) {
+		showScreen(MODE_ENGINE);
+	} else if (displayMode == MODE_ENGINE && !inFlight) {
+		showScreen(MODE_SETTINGS);
+	} else {
+		showScreen(MODE_EFIS);
+	}
+}
+
+// The full hold: full brightness, on the screen the hold started on
+void fullBrightness() {
+	if (displayMode != screenBeforeHold) {
+		showScreen(screenBeforeHold);
+	}
+	setBrightness(100);
+#ifdef BOARD_WAVESHARE_2_8C
+	if (displayMode == MODE_EFIS) {
+		while (KNOB_RING[ringIndex] != ITEM_BRIGHTNESS) ringIndex++;
+		knobItem = ITEM_BRIGHTNESS;
+		knobEditing = true;
+	}
+#endif
+#ifdef DEBUG
+	Serial.printf("%.1f s: full brightness\n", millis() / 1000.0);
 #endif
 }
 
@@ -251,13 +316,18 @@ void readKnob() {
 	}
 	int event = buttonEvent(pressed, now);
 
-	// The hold goes to the next of the EFIS, the engine and the compass page
+	// The holds are the same on every screen
 	if (event == BUTTON_HOLD) {
 		if (displayMode == MODE_ENGINE) {
 			engineKnob(event, 0);
 		}
-		switchDisplayMode();
-		knobItem = KNOB_RING[ringIndex];
+		screenBeforeHold = displayMode;
+		nextScreen();
+		return;
+	}
+	if (event == BUTTON_FULL_HOLD) {
+		fullBrightness();
+		lastActivity = now;
 		return;
 	}
 
@@ -272,6 +342,15 @@ void readKnob() {
 	// And the compass calibration page (CompassCal.ino)
 	if (displayMode == MODE_COMPASS) {
 		compassKnob(event, pressed ? 0 : clicks);
+		return;
+	}
+	// The settings, and their information page (Settings.ino)
+	if (displayMode == MODE_SETTINGS) {
+		settingsKnob(event, pressed ? 0 : clicks);
+		return;
+	}
+	if (displayMode == MODE_INFORMATION) {
+		informationKnob(event);
 		return;
 	}
 	KnobItem item = KNOB_RING[ringIndex];
@@ -340,6 +419,12 @@ uint16_t outlineColourFor(KnobItem item) {
 	return rgb565(item == knobItem ? SETTING_COLOUR : VS_OUTLINE_COLOUR);
 }
 
+// The fill of an item's box: very dark teal while it is being edited (as the
+// Pi EFIS)
+uint16_t fillColourFor(KnobItem item) {
+	return rgb565(item == knobItem && knobEditing ? EDITING_FILL_COLOUR : POINTER_BOX_COLOUR);
+}
+
 // True while an item's value is in the "off" half of the long press flash
 bool valueFlashedOff(KnobItem item) {
 	return syncPending && item == knobItem && (millis() % SYNC_FLASH_PERIOD_MS) >= SYNC_FLASH_PERIOD_MS / 2;
@@ -358,7 +443,7 @@ void knobDebugCommand(const char *line) {
 	} else if (line[1] == 'r') {
 		debugButton = false;
 	} else if (line[1] == 'm') {
-		switchDisplayMode();
+		nextScreen();
 	}
 }
 #endif

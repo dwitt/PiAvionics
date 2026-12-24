@@ -32,8 +32,11 @@
  * backupefis-efis-only.
  *
  * Compass calibration page (1.0.127): a ball that fills in as the IMU is
- * turned every way (CompassCal.ino, MagBall.h). It is only there while the
- * IMU sends its magnetometer readings (IMU_AHRS built with RAW_DATA).
+ * turned every way (CompassCal.ino, MagBall.h).
+ *
+ * Settings screen (1.0.133), on the ground only: the compass calibration, raw
+ * data recording and an information page (Settings.ino). The choices behind
+ * the screens and the knob are in ESP32-S3_EFIS/ROUND_DISPLAY_SELECTIONS.md.
  *
  * How it draws (triple buffering, 1.0.122): there are three picture buffers
  * in PSRAM, used in turn. The display shows one; a finished frame can wait in
@@ -83,7 +86,7 @@
 #include "CompassLink.h"			// sends the calibration to the IMU
 #include "EngineTypes.h"			// types for the engine pages (EngineData.ino, EngineDisplay.ino)		// the rotary encoder (Adafruit seesaw encoder on the STEMMA QT port)
 
-#define VERSION "1.0.132"
+#define VERSION "1.0.133"
 
 /*****************************************************************************
  * The board: the Waveshare ESP32-S3-LCD-2.8C with this on, the Qualia
@@ -528,6 +531,21 @@ const int VSPEED_COUNT = sizeof(vspeeds) / sizeof(vspeeds[0]);
 #define BALL_TUBE_HALF		58		// half the tube length (the circle is narrow down here)
 #define BALL_TUBE_HALF_HEIGHT	(BALL_DIAMETER / 2 + 2)		// the tube is 24 pixels high
 
+// The small boxes either side of it: the GPS fix on the right, and the sun
+// (the brightness) opposite. While the brightness is being changed the sun's
+// box turns into a dial.
+#define SMALL_BOX_TOP			440
+#define SMALL_BOX_WIDTH			36
+#define SMALL_BOX_HEIGHT		19
+#define SMALL_BOX_RADIUS		4
+#define GPS_FIX_BOX_LEFT		302
+#define SUN_BOX_LEFT			(SCREEN_SIZE - GPS_FIX_BOX_LEFT - SMALL_BOX_WIDTH)	// 142
+#define DIAL_CENTRE_X			157
+#define DIAL_CENTRE_Y			433
+#define DIAL_RADIUS				25
+#define DIAL_ARC_RADIUS			17
+#define BRIGHTNESS_STEP			2		// percent a click (as the Pi EFIS)
+
 // The QNH box at the bottom right, in cyan (as the GI 275)
 #define QNH_BOX_LEFT		360		// the inner side of the QNH box (the mirror of the heading bug box)
 #define QNH_BOX_RIGHT		446
@@ -611,6 +629,7 @@ const int VSPEED_COUNT = sizeof(vspeeds) / sizeof(vspeeds[0]);
 #define VS_BOX_COLOUR			0x202020	// dark grey inside of the vertical speed box
 #define VS_OUTLINE_COLOUR		0xA0A0A0	// grey outline of the vertical speed box and the bug boxes
 #define SETTING_COLOUR			0x20E0D0	// cyan: values the pilot sets (QNH), as the GI 275
+#define EDITING_FILL_COLOUR		0x003C48	// very dark teal inside a box being edited (as the Pi EFIS)
 #define TREND_COLOUR			0xFF00FF	// magenta trend vectors (as the GI 275)
 #define GPS_TEXT_COLOUR			0xFF6AFF	// GPS readouts: magenta lightened so small digits are easy to read (as the Pi EFIS)
 #define VNE_EXCEEDED_COLOUR		0xFF0000	// red inside of the airspeed box above Vne
@@ -751,6 +770,13 @@ static bool qnhMismatch = false;
 //    setting the QNH from the GPS
 static int gpsFix3d = 0;
 static float gpsVdop = 99.0;
+// The rest of 0x65: fix quality (0 none, 1 GPS, 2 WAAS), satellites used,
+// horizontal dilution, and the magnetic declination (degrees, + East)
+#define GPS_NO_DECLINATION	0x7F
+static int gpsFixQuality = 0, gpsSatellites = 0, gpsDeclination = GPS_NO_DECLINATION;
+static float gpsHdop = 99.0;
+static uint32_t timeGpsStatus = 0;			// when 0x65 last arrived
+static uint8_t utcDateBytes[4] = {};		// year - 2000, month, day, hour (0x66)
 
 //----------------------------------------------------------------------------
 // The bugs (the pilot's targets). Fixed test values for now; they will be
@@ -815,7 +841,7 @@ static bool encoderWasPressed = false;
 
 // Which bug the encoder changes
 // The items the knob sets, and what it is doing (see UserInput.ino)
-enum KnobItem { ITEM_QNH, ITEM_HEADING_BUG, ITEM_ALTITUDE_BOX, ITEM_ALTITUDE_BUG, ITEM_PITCH_OFFSET };
+enum KnobItem { ITEM_QNH, ITEM_HEADING_BUG, ITEM_ALTITUDE_BOX, ITEM_ALTITUDE_BUG, ITEM_BRIGHTNESS, ITEM_PITCH_OFFSET };
 static KnobItem knobItem = ITEM_QNH;	// the selected item
 static bool knobEditing = false;		// true while the knob changes it
 static bool syncPending = false;		// a long press is held: the item's value flashes
@@ -832,10 +858,14 @@ static AltitudeSource altitudeSource = SOURCE_GPS;
 static uint32_t pitchOffsetChanged = 0;
 static Preferences preferences;
 
-// What the display shows: the EFIS, the engine pages or the compass page
-// (switched by a hold of the knob; the first two are kept in flash for the
-// next power-up)
+// What the display shows (switched by a hold of the knob, showScreen() in
+// UserInput.ino), and which of the EFIS and the engine pages was shown last
+// (kept in flash for the next power-up)
 static DisplayMode displayMode = MODE_EFIS;
+static DisplayMode lastFlightScreen = MODE_EFIS;
+
+static int brightness = 100;				// of the backlight, 0 (off) to 100. Always 100 at power-up
+static bool recordRawData = false;			// keep asking the IMU for its raw data (Settings.ino), kept in flash
 
 //----------------------------------------------------------------------------
 // Rates worked out on the display (see updateTrends())
@@ -945,12 +975,10 @@ void setup() {
 	if (!setupDisplay()) {
 		Serial.println("Display failed to start");
 	}
-#ifdef BOARD_WAVESHARE_2_8C
-	wsSetBacklight(100);
-#else
+#ifndef BOARD_WAVESHARE_2_8C
 	expander->pinMode(PCA_TFT_BACKLIGHT, OUTPUT);
-	expander->digitalWrite(PCA_TFT_BACKLIGHT, HIGH);
 #endif
+	setBrightness(100);
 
 	//------------------------------------------------------------------------
 	// Prepare the tables used when drawing every frame
@@ -976,6 +1004,8 @@ void setup() {
 	pitchOffset = constrain(preferences.getFloat("pitchOffset", 0.0), -PITCH_OFFSET_MAX, PITCH_OFFSET_MAX);
 	// The display mode shown last, and the engine hours (EngineData.ino)
 	displayMode = preferences.getUChar("displayMode", MODE_EFIS) == MODE_ENGINE ? MODE_ENGINE : MODE_EFIS;
+	lastFlightScreen = displayMode;
+	recordRawData = preferences.getBool("rawData", false);
 	loadEngineTimers();
 	compassSetup();				// the compass calibration page (CompassCal.ino)
 	// The speeds last received from the EFIS, if any (Speeds.ino)
@@ -1046,7 +1076,9 @@ void loop() {
 	updateValidity();
 	updateStatus();
 	updateTrends();
+	updateInFlight();
 	readKnob();
+	askForExtraData();			// from the IMU, for the compass page and the recording (CompassCal.ino)
 	qnhService();
 	speedsService();			// answers to the EFIS's request for the speeds (Speeds.ino)
 	updateAltitudeAlert();
@@ -1057,12 +1089,14 @@ void loop() {
 		drawEnginePage();			// the engine pages instead (EngineDisplay.ino)
 	} else if (displayMode == MODE_COMPASS) {
 		drawCompassPage();			// the compass calibration page (CompassCal.ino)
+	} else if (displayMode == MODE_SETTINGS) {
+		drawSettings();				// (Settings.ino)
+	} else if (displayMode == MODE_INFORMATION) {
+		drawInformation();
 	} else {
 		drawEfis();
 	}
-#ifdef BENCH_BUILD
-	drawBenchMark();			// over everything, in both modes
-#endif
+	drawTopMark();				// over everything, on every screen
 
 	// Show the finished picture, and wait until the other buffer is free
 	// to draw the next frame into
@@ -1133,6 +1167,8 @@ void drawEfis() {
 	if (valid.slip) {
 		drawSlipBall();
 	}
+	drawGpsBox();
+	drawBrightness();
 	drawAnnunciations();		// on top of everything
 	headingMicros += micros() - startMicros;
 }
@@ -1516,6 +1552,17 @@ bool altitudeAlertFlashedOff() {
 	return (int32_t)(alertFlashUntil - now) > 0 && (now % ALERT_FLASH_PERIOD_MS) >= ALERT_FLASH_PERIOD_MS / 2;
 }
 
+// A good fix, for the simulation
+void simulateGpsStatus() {
+	gpsFixQuality = 2;
+	gpsFix3d = 3;
+	gpsSatellites = 11;
+	gpsHdop = 0.9;
+	gpsVdop = 1.3;
+	gpsDeclination = -10;
+	timeGpsStatus = stampFor(true);
+}
+
 /*****************************************************************************
  * Simulated flight data
  * Slow, smooth movements so the display can be checked without the CAN bus.
@@ -1550,6 +1597,7 @@ void simulateMotion() {
 	groundSpeed = 90.0;
 	gpsAltitude = 3500.0;
 	staticPressure = standardPressure(altitude);
+	simulateGpsStatus();
 	utcHour = 14;
 	utcMinute = 32;
 	heading = 330.0;
@@ -1577,6 +1625,7 @@ void simulateMotion() {
 	groundSpeed = airspeed + 6.0;							// a little tailwind
 	gpsAltitude = altitude + 60.0;							// GPS altitude a little above the altimeter
 	staticPressure = standardPressure(altitude);			// as the AIR module would measure it
+	simulateGpsStatus();
 #ifdef GSL_5_DIGIT_TEST
 	gpsAltitude = 12500.0;
 #endif
@@ -2166,7 +2215,8 @@ void drawAircraftSymbol() {
 	// While selected or edited, the offset ("+2.0°") in cyan just below the
 	// right wing, right justified at the wing tip, on a darkened background
 	// (as the Pi EFIS, which has it right of the wing: here the altitude
-	// pointer box is there). Bold while editing.
+	// pointer box is there). While editing, the outline and fill of a box
+	// being edited.
 	//------------------------------------------------------------------------
 	if (cyanEdge > 0 && !valueFlashedOff(ITEM_PITCH_OFFSET)) {
 		char text[8];
@@ -2188,15 +2238,14 @@ void drawAircraftSymbol() {
 		for (int row = top; row <= top + bh + 6; row++) {
 			darkenRow(row, boxLeft, right);
 		}
+		if (knobEditing) {
+			drawChoiceBox(boxLeft - 3, top - 3, right - boxLeft + 7, bh + 13, true, true);
+		}
 		int textRight = right - degreeSpace - 3;
 		int baseline = top + 3 - by;
 		canvas->setTextColor(cyan);
 		canvas->setCursor(textRight - textAdvance(&FreeSans12pt7b, text), baseline);
 		canvas->print(text);
-		if (knobEditing) {
-			canvas->setCursor(textRight - textAdvance(&FreeSans12pt7b, text) + 1, baseline);	// bold: twice, a pixel apart
-			canvas->print(text);
-		}
 		canvas->drawCircle(textRight + 4, top + 5, 2, cyan);			// the degree sign
 	}
 }
@@ -2824,7 +2873,7 @@ void drawQnhBox() {
 
 	// The box runs off the edge of the circle like the bug boxes;
 	// grey outline, cyan and thicker when the knob has it (as the Pi EFIS)
-	drawEdgeBox(false, QNH_BOX_TOP, QNH_BOX_HEIGHT, QNH_BOX_LEFT, outlineColourFor(ITEM_QNH), outlineWidthFor(ITEM_QNH));
+	drawEdgeBoxFilled(false, QNH_BOX_TOP, QNH_BOX_HEIGHT, QNH_BOX_LEFT, fillColourFor(ITEM_QNH), outlineColourFor(ITEM_QNH), outlineWidthFor(ITEM_QNH));
 
 	// The value then INHG in the small built in font (IN above HG), centred
 	// vertically on the value, the two right justified in the part of the box
@@ -3115,6 +3164,98 @@ void drawSlipBall() {
 	int lineOffset = BALL_DIAMETER / 2 + 2;
 	canvas->fillRect(CENTRE_X - lineOffset - 1, top + 1, 2, bottom - top - 1, rgb565(LINE_COLOUR));
 	canvas->fillRect(CENTRE_X + lineOffset, top + 1, 2, bottom - top - 1, rgb565(LINE_COLOUR));
+}
+
+/*****************************************************************************
+ * The GPS fix, right of the slip ball: 3D or 2D, coloured by the horizontal
+ * dilution with the Pi EFIS's limits (hsi.mjs _dopColor; its cyan is white
+ * here, where cyan means chosen with the knob), or GPS in red with a line
+ * through it when there is no fix or no word from the GPS.
+ *****************************************************************************/
+// The words and their colour, NULL when there is no fix
+const char *gpsFixText(uint32_t &colour) {
+	colour = WARNING_COLOUR;
+	if (!gpsStatusFresh() || gpsFix3d < 2) {
+		return NULL;
+	}
+	if (gpsFix3d == 2) {
+		colour = CAUTION_COLOUR;
+		return "2D";
+	}
+	colour = gpsHdop < 1.5 ? STANDARD_RATE_COLOUR : gpsHdop < 3 ? LINE_COLOUR : gpsHdop < 5 ? CAUTION_COLOUR : WARNING_COLOUR;
+	return "3D";
+}
+
+void drawGpsBox() {
+	const int x = GPS_FIX_BOX_LEFT, y = SMALL_BOX_TOP, w = SMALL_BOX_WIDTH, h = SMALL_BOX_HEIGHT;
+	canvas->fillRoundRect(x, y, w, h, SMALL_BOX_RADIUS, rgb565(POINTER_BOX_COLOUR));
+	canvas->drawRoundRect(x, y, w, h, SMALL_BOX_RADIUS, rgb565(VS_OUTLINE_COLOUR));
+	uint32_t colour;
+	const char *text = gpsFixText(colour);
+	textMidAt(&FreeSans7pt7b, x + w / 2, y + h / 2, text ? text : "GPS", rgb565(colour));
+	if (text == NULL) {
+		for (int i = 0; i <= 1; i++) {
+			canvas->drawLine(x + 3 + i, y + h - 3, x + w - 5 + i, y + 2, rgb565(colour));
+		}
+	}
+}
+
+/*****************************************************************************
+ * The brightness, left of the slip ball: a sun. Chosen with the knob its box
+ * has the thin cyan outline; while it is being changed the box turns into a
+ * dial, with the sun in the middle and an arc that fills up as it gets
+ * brighter. (Only on a board that can dim its backlight.)
+ *****************************************************************************/
+void setBrightness(int percent) {
+	brightness = constrain(percent, 0, 100);
+#ifdef BOARD_WAVESHARE_2_8C
+	wsSetBacklight(brightness);
+#else
+	expander->digitalWrite(PCA_TFT_BACKLIGHT, brightness > 0 ? HIGH : LOW);
+#endif
+}
+
+void drawSun(int x, int y, uint16_t colour) {
+	canvas->fillCircle(x, y, 3, colour);
+	canvas->drawFastHLine(x - 8, y, 3, colour);
+	canvas->drawFastHLine(x + 6, y, 3, colour);
+	canvas->drawFastVLine(x, y - 8, 3, colour);
+	canvas->drawFastVLine(x, y + 6, 3, colour);
+	for (int i = 4; i <= 5; i++) {
+		canvas->drawPixel(x - i, y - i, colour);
+		canvas->drawPixel(x + i, y - i, colour);
+		canvas->drawPixel(x - i, y + i, colour);
+		canvas->drawPixel(x + i, y + i, colour);
+	}
+}
+
+void drawBrightness() {
+#ifdef BOARD_WAVESHARE_2_8C
+	uint16_t cyan = rgb565(SETTING_COLOUR), white = rgb565(LINE_COLOUR);
+	bool selected = knobItem == ITEM_BRIGHTNESS;
+	if (!selected || !knobEditing) {
+		const int x = SUN_BOX_LEFT, y = SMALL_BOX_TOP, w = SMALL_BOX_WIDTH, h = SMALL_BOX_HEIGHT;
+		const int out = selected ? 1 : 0;			// the thin outline of an item chosen: 2 pixels, one outside the box
+		canvas->fillRoundRect(x - out, y - out, w + 2 * out, h + 2 * out, SMALL_BOX_RADIUS + out, outlineColourFor(ITEM_BRIGHTNESS));
+		canvas->fillRoundRect(x + 1, y + 1, w - 2, h - 2, SMALL_BOX_RADIUS - 1, rgb565(POINTER_BOX_COLOUR));
+		drawSun(x + w / 2, y + h / 2, white);
+		return;
+	}
+	// The dial: open at the bottom, from off at the lower left round to full
+	canvas->fillCircle(DIAL_CENTRE_X, DIAL_CENTRE_Y, DIAL_RADIUS, cyan);
+	canvas->fillCircle(DIAL_CENTRE_X, DIAL_CENTRE_Y, DIAL_RADIUS - 3, rgb565(EDITING_FILL_COLOUR));
+	const int sweep = 270;
+	for (int pass = 0; pass < 2; pass++) {
+		int end = pass == 0 ? sweep : sweep * brightness / 100;
+		for (int a = 0; a <= end; a += 3) {
+			float angle = (a - sweep / 2) * DEG_TO_RAD;
+			canvas->fillCircle(DIAL_CENTRE_X + lroundf(DIAL_ARC_RADIUS * sinf(angle)), DIAL_CENTRE_Y - lroundf(DIAL_ARC_RADIUS * cosf(angle)),
+				pass == 0 ? 1 : 2, pass == 0 ? rgb565(VS_OUTLINE_COLOUR) : white);
+			if (pass == 1 && brightness == 0) break;
+		}
+	}
+	drawSun(DIAL_CENTRE_X, DIAL_CENTRE_Y, white);
+#endif
 }
 
 /*****************************************************************************
@@ -3552,7 +3693,7 @@ void drawBugBoxes() {
 	// The selected airspeed and altitude boxes under them, sharing the GPS
 	// boxes' bottom outline (drawn after, so a selected box's cyan shows)
 	drawEdgeBox(true, BUG_BOX2_TOP, BUG_BOX_HEIGHT, TAS_BOX_INNER, grey, 1);		// the true airspeed box (not selectable)
-	drawEdgeBox(false, BUG_BOX2_TOP, BUG_BOX_HEIGHT, ALT_BUG_BOX_INNER,
+	drawEdgeBoxFilled(false, BUG_BOX2_TOP, BUG_BOX_HEIGHT, ALT_BUG_BOX_INNER, fillColourFor(ITEM_ALTITUDE_BUG),
 		outlineColourFor(ITEM_ALTITUDE_BUG), outlineWidthFor(ITEM_ALTITUDE_BUG));
 	if (knobItem == ITEM_ALTITUDE_BOX) {
 		// the altitude box above shares its bottom line with this box: draw its
@@ -3656,7 +3797,7 @@ void drawBugBoxes() {
 	// edge of the circle like the top boxes, with a small heading bug
 	//------------------------------------------------------------------------
 	const int right = HDG_BUG_BOX_INNER;					// the inner side
-	drawEdgeBox(true, QNH_BOX_TOP, QNH_BOX_HEIGHT, right,
+	drawEdgeBoxFilled(true, QNH_BOX_TOP, QNH_BOX_HEIGHT, right, fillColourFor(ITEM_HEADING_BUG),
 		outlineColourFor(ITEM_HEADING_BUG), outlineWidthFor(ITEM_HEADING_BUG));
 	const int left = CENTRE_X - rowHalfWidth[QNH_BOX_TOP + QNH_BOX_HEIGHT / 2] + 4;	// the visible part
 	int whole = (int)lroundf(headingBug) % 360;
@@ -3802,28 +3943,34 @@ void drawEdgeBoxOutline(bool leftSide, int top, int height, int inner, uint16_t 
 // advance (how far the cursor moves after it). For the digits of these fonts
 // it is the same for every digit, unlike the width of their shapes.
 //----------------------------------------------------------------------------
-#ifdef BENCH_BUILD
 /*****************************************************************************
- * A bench build (see BENCH_BUILD): BENCH and the version in a black box at
- * the top of the screen
+ * The black box at the top of every screen: for a bench build (BENCH_BUILD)
+ * BENCH and the version, and in any build RAW while the IMU's raw data
+ * arrives. Nothing otherwise.
  *****************************************************************************/
-void drawBenchMark() {
-	const char *text = "BENCH " VERSION;
+void drawTopMark() {
+	char text[40] = "";
 	uint32_t colour = LINE_COLOUR;
+#ifdef BENCH_BUILD
+	strcpy(text, "BENCH " VERSION);
 #ifdef CAN_LOGGER
 	// The version for the first 10 seconds, then the recording
-	char logText[24];
 	if (millis() > 10000) {
-		colour = logMarkText(logText, sizeof(logText));
-		text = logText;
+		colour = logMarkText(text, sizeof(text));
 	}
 #endif
+#endif
+	if (rawDataArriving()) {
+		strlcat(text, text[0] ? " RAW" : "RAW", sizeof(text));
+	}
+	if (text[0] == 0) {
+		return;
+	}
 	int halfWidth = (textAdvance(&FreeSans7pt7b, text) + 14) / 2;
 	canvas->fillRoundRect(CENTRE_X - halfWidth, BENCH_MARK_TOP, 2 * halfWidth, BENCH_MARK_HEIGHT, 4, rgb565(OUTLINE_COLOUR));
 	canvas->drawRoundRect(CENTRE_X - halfWidth, BENCH_MARK_TOP, 2 * halfWidth, BENCH_MARK_HEIGHT, 4, rgb565(VS_OUTLINE_COLOUR));
 	textMidAt(&FreeSans7pt7b, CENTRE_X, BENCH_MARK_TOP + BENCH_MARK_HEIGHT / 2, text, rgb565(colour));
 }
-#endif
 
 int textAdvance(const GFXfont *font, const char *text) {
 	int width = 0;
@@ -3948,7 +4095,7 @@ void drawGpsBoxes() {
 	char text[8];
 
 	drawEdgeBox(true, BUG_BOX_TOP, BUG_BOX_HEIGHT, GS_BOX_INNER, outline, 1);
-	drawEdgeBox(false, BUG_BOX_TOP, BUG_BOX_HEIGHT, GSL_BOX_INNER,
+	drawEdgeBoxFilled(false, BUG_BOX_TOP, BUG_BOX_HEIGHT, GSL_BOX_INNER, fillColourFor(ITEM_ALTITUDE_BOX),
 		outlineColourFor(ITEM_ALTITUDE_BOX), outlineWidthFor(ITEM_ALTITUDE_BOX));
 
 	// The label starting at labelLeft (left justified, so it never moves),
