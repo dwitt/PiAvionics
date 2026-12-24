@@ -22,7 +22,7 @@ On the engine screen the pages are what you choose between, so turning still mea
 
 | No. | Where | Now | Suggestion | David |
 |---|---|---|---|---|
-| 24 | EFIS, item being changed | Thick cyan outline only. The Pi also fills the box with very dark teal | **Change:** the same fill as the Pi | **Yes**, the same as the Pi (2026-12-24) |
+| 24 | EFIS, item being changed | Thick cyan outline only. The Pi also fills the box with very dark teal. The pitch offset turns bold here, not on the Pi | **Change:** the same fill as the Pi, and no bold | **Yes**, the same as the Pi (2026-12-24) |
 | 25 | EFIS, left alone for 10 seconds | QNH keeps a thin cyan outline. The Pi shows no outline, and the first click only brings it back | **Change:** the same as the Pi, resting on QNH | |
 | 26 | Compass page, hold 1 second | Wipes the ball at once, or starts the turn test again. A 3 second hold let go too soon does this too | **Change:** START AGAIN becomes a line in the menu, and the hold does nothing | |
 | 27 | Compass page, turning | Turns the ball to look round it | Keep: there is nothing to choose until the menu is open | |
