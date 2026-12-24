@@ -178,11 +178,15 @@ bool wsStartPanel() {
 	spi_bus_add_device(SPI2_HOST, &device, &wsPanelSpi);
 
 	wsPanelOperations(waveshare_2_8c_init_operations, sizeof(waveshare_2_8c_init_operations));
-#ifdef DISPLAY_UPSIDE_DOWN
-	wsPanelOperations(upside_down_operations, sizeof(upside_down_operations));
-#endif
 	wsExpanderBit(WS_EXPANDER_CS_BIT, true);	// done: release the display's CS
 	return true;
+}
+
+// The same later on, with the display's CS
+void wsSendToPanel(const uint8_t *ops, size_t length) {
+	wsExpanderBit(WS_EXPANDER_CS_BIT, false);
+	wsPanelOperations(ops, length);
+	wsExpanderBit(WS_EXPANDER_CS_BIT, true);
 }
 
 /*****************************************************************************

@@ -6,11 +6,11 @@
  * here (UserInput.ino), and above IN_FLIGHT_KT the display leaves it by itself.
  *
  * The knob works as on the EFIS's items: a turn chooses a line (a thin cyan
- * outline), a push opens it or starts changing it (a thick outline and the
- * dark teal fill), a turn then changes it, and a push finishes.
+ * outline), and a push opens it, or switches it on or off.
  *    AIRSPEED LIMITS       opens the page of Vso, Vs1, Vfe, Vno and Vne
  *    V-SPEEDS              opens the page of Vr, Vx, Vy and Vg (SpeedsPage.ino).
  *                          DIFFER in amber: not the same as the Pi EFIS's
+ *    SCREEN                opens the page of how this screen looks (ScreenPage.ino)
  *    COMPASS CALIBRATION   opens the ball (CompassCal.ino)
  *    RECORD RAW DATA       on: this display keeps asking the IMU for its raw
  *                          readings, whatever is shown, so that the recording
@@ -19,50 +19,34 @@
  *    INFORMATION           the versions, what is on the bus, and the GPS
  *****************************************************************************/
 
-#define SETTINGS_EDIT_MS		10000	// a line left alone while it is changed: finished
 #define SETTINGS_ROW_SPACING	46
 #define SETTINGS_HALF_WIDTH		165
 
-enum SettingsRow { SETTINGS_LIMITS, SETTINGS_VSPEEDS, SETTINGS_COMPASS, SETTINGS_RAW_DATA, SETTINGS_INFORMATION, SETTINGS_ROWS };
+enum SettingsRow { SETTINGS_LIMITS, SETTINGS_VSPEEDS, SETTINGS_SCREEN, SETTINGS_COMPASS, SETTINGS_RAW_DATA, SETTINGS_INFORMATION, SETTINGS_ROWS };
 static int settingsRow = 0;
-static bool settingsEditing = false;
-static uint32_t settingsTime = 0;			// the last turn or push
 
 /*****************************************************************************
  * The knob on this screen (from readKnob(), UserInput.ino)
  *****************************************************************************/
 void settingsKnob(int event, int clicks) {
-	if (clicks != 0 || event != BUTTON_NONE) {
-		settingsTime = millis();
-	}
-	if (settingsEditing && millis() - settingsTime >= SETTINGS_EDIT_MS) {
-		settingsEditing = false;
-	}
 	if (clicks != 0) {
-		if (settingsEditing) {
-			setRecordRawData(clicks % 2 != 0 ? !recordRawData : recordRawData);
-		} else {
-			settingsRow = ((settingsRow + clicks) % SETTINGS_ROWS + SETTINGS_ROWS) % SETTINGS_ROWS;
-		}
+		settingsRow = ((settingsRow + clicks) % SETTINGS_ROWS + SETTINGS_ROWS) % SETTINGS_ROWS;
 	}
 	if (event == BUTTON_PUSH) {
 		if (settingsRow == SETTINGS_LIMITS) {
 			showScreen(MODE_LIMITS);
 		} else if (settingsRow == SETTINGS_VSPEEDS) {
 			showScreen(MODE_VSPEEDS);
+		} else if (settingsRow == SETTINGS_SCREEN) {
+			showScreen(MODE_SCREEN);
 		} else if (settingsRow == SETTINGS_COMPASS) {
 			showScreen(MODE_COMPASS);
 		} else if (settingsRow == SETTINGS_INFORMATION) {
 			showScreen(MODE_INFORMATION);
 		} else {
-			settingsEditing = !settingsEditing;
+			setRecordRawData(!recordRawData);
 		}
 	}
-}
-
-// The settings are left: nothing is being changed any more
-void leaveSettings() {
-	settingsEditing = false;
 }
 
 void setRecordRawData(bool on) {
@@ -87,11 +71,10 @@ void drawSettings() {
 	uint16_t white = rgb565(LINE_COLOUR), grey = rgb565(TAPE_TEXT_COLOUR), cyan = rgb565(SETTING_COLOUR);
 	drawPageBackground("SETTINGS");
 	const int top = CENTRE_Y - (SETTINGS_ROWS - 1) * SETTINGS_ROW_SPACING / 2;
-	const char *const names[SETTINGS_ROWS] = { "AIRSPEED LIMITS", "V-SPEEDS", "COMPASS CALIBRATION", "RECORD RAW DATA", "INFORMATION" };
+	const char *const names[SETTINGS_ROWS] = { "AIRSPEED LIMITS", "V-SPEEDS", "SCREEN", "COMPASS CALIBRATION", "RECORD RAW DATA", "INFORMATION" };
 	for (int i = 0; i < SETTINGS_ROWS; i++) {
 		int y = top + i * SETTINGS_ROW_SPACING;
-		bool selected = i == settingsRow, editing = selected && settingsEditing;
-		drawChoiceBox(CENTRE_X - SETTINGS_HALF_WIDTH, y - 20, 2 * SETTINGS_HALF_WIDTH, 40, selected, editing);
+		drawChoiceBox(CENTRE_X - SETTINGS_HALF_WIDTH, y - 20, 2 * SETTINGS_HALF_WIDTH, 40, i == settingsRow, false);
 		textAt(&FreeSans12pt7b, CENTRE_X - SETTINGS_HALF_WIDTH + 16, y + 8, names[i], white);
 		if (i == SETTINGS_RAW_DATA) {
 			const char *value = recordRawData ? "ON" : "OFF";

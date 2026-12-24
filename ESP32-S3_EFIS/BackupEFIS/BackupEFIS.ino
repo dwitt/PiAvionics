@@ -71,7 +71,7 @@
 #include <esp_lcd_panel_rgb.h>		// Espressif RGB display driver (part of the ESP32 core)
 #include <esp_lcd_panel_ops.h>
 #include <esp_cache.h>				// to write the drawing out of the CPU cache to PSRAM
-#include <esp32s3/rom/cache.h>		// to read the next rows for the display into the cache early (fillBounceUpsideDown())
+#include <esp32s3/rom/cache.h>		// to read the next rows for the display into the cache early (fillBounceBuffer())
 #include "FreeSansBold12pt7b.h"	// font for the pitch ladder and tape labels
 #include "FreeSansBold18pt7b.h"	// font for the airspeed in the pointer box
 #include "FreeSans12pt7b.h"		// regular (not bold) fonts for the tape labels
@@ -87,7 +87,7 @@
 #include "SettingsShare.h"			// keeps the aircraft settings the same on every display (Speeds.ino)
 #include "EngineTypes.h"			// types for the engine pages (EngineData.ino, EngineDisplay.ino)		// the rotary encoder (Adafruit seesaw encoder on the STEMMA QT port)
 
-#define VERSION "1.0.140"
+#define VERSION "1.0.141"
 
 /*****************************************************************************
  * The board: the Waveshare ESP32-S3-LCD-2.8C with this on, the Qualia
@@ -103,15 +103,15 @@
 
 /*****************************************************************************
  * The display turned over: the knob goes through the bezel at the lower
- * right, which puts the display's own top at the bottom. With this on the
+ * right, which puts the display's own top at the bottom. When turned over the
  * picture is turned 180 degrees with no extra work for the drawing: the
  * display itself sends the columns out right to left, and the rows go to it
- * bottom first (fillBounceUpsideDown()). The display's own setting for the
+ * bottom first (fillBounceBuffer()). The display's own setting for the
  * rows (MADCTL, 0x36) does nothing on these panels. The driver only lets the
  * sketch fill the bounce buffer when it has no picture buffers of its own,
- * so then the sketch makes the three buffers itself.
+ * so the sketch makes the three buffers itself. TURNED OVER on the screen
+ * page of the settings switches it (ScreenPage.ino, turnDisplayOver()).
  *****************************************************************************/
-#define DISPLAY_UPSIDE_DOWN
 
 #ifdef BOARD_WAVESHARE_2_8C
 // (its set up commands are in WaveshareBoard.ino)
@@ -156,8 +156,8 @@
 #error "AIRCRAFT_BUILD: comment out DEBUG, SIMULATE, SERIAL_CAN_BRIDGE, CAN_LOGGER and every _TEST switch"
 #endif
 //----------------------------------------------------------------------------
-// Sent after the display's set up commands when DISPLAY_UPSIDE_DOWN is on:
-// the columns backwards (SDIR, 0xC7, in command bank 0)
+// Sent by turnDisplayOver(): the columns backwards, or the usual way (SDIR,
+// 0xC7, in command bank 0)
 //----------------------------------------------------------------------------
 static const uint8_t upside_down_operations[] = {
 	BEGIN_WRITE,
@@ -166,6 +166,15 @@ static const uint8_t upside_down_operations[] = {
 	WRITE_C8_D8, 0xC7, 0x04,							// columns right to left
 	WRITE_COMMAND_8, 0xFF,
 	WRITE_BYTES, 5, 0x77, 0x01, 0x00, 0x00, 0x00,	// back to the normal commands
+	END_WRITE,
+};
+static const uint8_t right_way_up_operations[] = {
+	BEGIN_WRITE,
+	WRITE_COMMAND_8, 0xFF,
+	WRITE_BYTES, 5, 0x77, 0x01, 0x00, 0x00, 0x10,
+	WRITE_C8_D8, 0xC7, 0x00,							// columns left to right
+	WRITE_COMMAND_8, 0xFF,
+	WRITE_BYTES, 5, 0x77, 0x01, 0x00, 0x00, 0x00,
 	END_WRITE,
 };
 
@@ -239,12 +248,11 @@ static SemaphoreHandle_t bufferFreeSemaphore = NULL;
 static volatile uint32_t refreshCount = 0;
 static uint32_t shownAfter[FRAME_BUFFERS];	// refreshCount when each buffer was handed to the display
 
-#ifdef DISPLAY_UPSIDE_DOWN
 // The buffer last handed to the display (swapBuffers()), and the one being
-// sent to it this refresh (fillBounceUpsideDown())
+// sent to it this refresh (fillBounceBuffer()), and which way up
 static uint16_t * volatile handedBuffer = NULL;
 static uint16_t *sendingBuffer = NULL;
-#endif
+static volatile bool displayTurnedOver = true;		// (turnDisplayOver())
 
 /*****************************************************************************
  * Display geometry
@@ -872,6 +880,10 @@ void canSend(uint16_t id, const uint8_t *data);
 static SettingsShare settingsShare(DEVICE_ROUND, canSend);
 
 static int brightness = 100;				// of the backlight, 0 (off) to 100. Always 100 at power-up
+// How this screen looks (ScreenPage.ino), kept in flash
+enum SlipCue { SLIP_BOTH, SLIP_BALL, SLIP_TRAPEZOID };
+static bool vspeedTagsShown = true, rateMarksShown = true;
+static uint8_t slipCue = SLIP_BOTH;
 static bool recordRawData = false;			// keep asking the IMU for its raw data (Settings.ino), kept in flash
 
 //----------------------------------------------------------------------------
@@ -1013,6 +1025,7 @@ void setup() {
 	displayMode = preferences.getUChar("displayMode", MODE_EFIS) == MODE_ENGINE ? MODE_ENGINE : MODE_EFIS;
 	lastFlightScreen = displayMode;
 	recordRawData = preferences.getBool("rawData", false);
+	loadScreenSettings();		// how the screen looks, and which way up (ScreenPage.ino)
 	loadEngineTimers();
 	compassSetup();				// the compass calibration page (CompassCal.ino)
 	// The aircraft speeds saved in the flash, if any (Speeds.ino)
@@ -1102,6 +1115,8 @@ void loop() {
 		drawInformation();
 	} else if (displayMode == MODE_LIMITS || displayMode == MODE_VSPEEDS) {
 		drawSpeedsPage();			// (SpeedsPage.ino)
+	} else if (displayMode == MODE_SCREEN) {
+		drawScreenPage();			// (ScreenPage.ino)
 	} else {
 		drawEfis();
 	}
@@ -1146,7 +1161,7 @@ void drawEfis() {
 	if (valid.attitude) {
 		drawBankArc();
 		drawRollPointer();
-		if (valid.slip) {
+		if (valid.slip && slipCue != SLIP_BALL) {
 			drawSlipSkid();
 		}
 		drawAircraftSymbol();
@@ -1175,7 +1190,7 @@ void drawEfis() {
 
 	startMicros = micros();
 	drawHeadingTape();
-	if (valid.slip) {
+	if (valid.slip && slipCue != SLIP_TRAPEZOID) {
 		drawSlipBall();
 	}
 	drawGpsFix();
@@ -1237,36 +1252,37 @@ static bool IRAM_ATTR onBufferFree(esp_lcd_panel_handle_t panel, const esp_lcd_r
 	return higherPriorityTaskWoken == pdTRUE;
 }
 
-#ifdef DISPLAY_UPSIDE_DOWN
 //----------------------------------------------------------------------------
 // Called by the display driver (in an interrupt) to fill half of the bounce
 // buffer, a few rows at a time, from the picture buffer: the copy the driver
-// would make itself, with the rows taken from the bottom of the picture up.
+// would make itself, or when turned over with the rows taken from the bottom
+// of the picture up.
 // A refresh starts at pos_px 0; the buffer handed over last is sent from
 // then on (as the driver itself does).
 //
 // Then, as the driver does, it starts the cache reading the rows needed next
-// from PSRAM (the rows above these), in the background while the drawing
+// from PSRAM, in the background while the drawing
 // carries on. Without that each copy waited for PSRAM inside the interrupt,
 // with the drawing stopped: the EFIS page fell from 26 to 20 frames a second.
 //----------------------------------------------------------------------------
-static bool IRAM_ATTR fillBounceUpsideDown(esp_lcd_panel_handle_t panel, void *bounceBuffer, int pos_px, int len_bytes, void *userData) {
+static bool IRAM_ATTR fillBounceBuffer(esp_lcd_panel_handle_t panel, void *bounceBuffer, int pos_px, int len_bytes, void *userData) {
 	if (pos_px == 0) {
 		sendingBuffer = handedBuffer;
 	}
+	bool turned = displayTurnedOver;
 	uint16_t *out = (uint16_t *)bounceBuffer;
 	int row = pos_px / SCREEN_SIZE;
 	int rows = len_bytes / (SCREEN_SIZE * 2);
 	for (int i = 0; i < rows; i++) {
 		if (sendingBuffer != NULL) {
-			memcpy(out + i * SCREEN_SIZE, sendingBuffer + (SCREEN_SIZE - 1 - (row + i)) * SCREEN_SIZE, SCREEN_SIZE * 2);
+			memcpy(out + i * SCREEN_SIZE, sendingBuffer + (turned ? SCREEN_SIZE - 1 - (row + i) : row + i) * SCREEN_SIZE, SCREEN_SIZE * 2);
 		} else {
 			memset(out + i * SCREEN_SIZE, 0, SCREEN_SIZE * 2);	// before the first picture
 		}
 	}
 
-	// The rows needed next: the ones above these, or the bottom of the next
-	// picture after the top row
+	// The rows needed next: the ones after these, or the start of the next
+	// picture after the last row
 	int nextRow = row + rows;
 	uint16_t *next = sendingBuffer;
 	if (nextRow >= SCREEN_SIZE) {
@@ -1274,11 +1290,24 @@ static bool IRAM_ATTR fillBounceUpsideDown(esp_lcd_panel_handle_t panel, void *b
 		next = handedBuffer;
 	}
 	if (next != NULL) {
-		Cache_Start_DCache_Preload((uint32_t)(next + (SCREEN_SIZE - nextRow - rows) * SCREEN_SIZE), rows * SCREEN_SIZE * 2, 0);
+		Cache_Start_DCache_Preload((uint32_t)(next + (turned ? SCREEN_SIZE - nextRow - rows : nextRow) * SCREEN_SIZE), rows * SCREEN_SIZE * 2, 0);
 	}
 	return false;
 }
+
+//----------------------------------------------------------------------------
+// Turn the picture over, or back: the columns by the display itself, the rows
+// as they are sent (fillBounceBuffer())
+//----------------------------------------------------------------------------
+void turnDisplayOver(bool over) {
+	const uint8_t *operations = over ? upside_down_operations : right_way_up_operations;
+#ifdef BOARD_WAVESHARE_2_8C
+	wsSendToPanel(operations, sizeof(upside_down_operations));
+#else
+	expander->batchOperation(operations, sizeof(upside_down_operations));
 #endif
+	displayTurnedOver = over;
+}
 
 //----------------------------------------------------------------------------
 // Start the display:
@@ -1305,9 +1334,6 @@ bool setupDisplay() {
 	expander->sendCommand(0x01);		// software reset of the display
 	delay(120);
 	expander->batchOperation(PANEL_INIT_OPERATIONS, sizeof(PANEL_INIT_OPERATIONS));
-#ifdef DISPLAY_UPSIDE_DOWN
-	expander->batchOperation(upside_down_operations, sizeof(upside_down_operations));
-#endif
 #endif
 
 	// 2. The RGB output. The pins are the Qualia's (see pins_arduino.h for
@@ -1334,12 +1360,8 @@ bool setupDisplay() {
 #endif
 	config.data_width = 16;
 	config.bits_per_pixel = 16;
-#ifdef DISPLAY_UPSIDE_DOWN
 	config.num_fbs = 0;
-	config.flags.no_fb = 1;								// the buffers are the sketch's (fillBounceUpsideDown())
-#else
-	config.num_fbs = FRAME_BUFFERS;						// triple buffering
-#endif
+	config.flags.no_fb = 1;								// the buffers are the sketch's (fillBounceBuffer())
 	config.bounce_buffer_size_px = SCREEN_SIZE * BOUNCE_BUFFER_ROWS;
 	config.sram_trans_align = 8;
 	config.psram_trans_align = 64;
@@ -1366,9 +1388,6 @@ bool setupDisplay() {
 	for (int i = 0; i < 16; i++) {
 		config.data_gpio_nums[i] = (gpio_num_t)dataPins[i];
 	}
-#ifndef DISPLAY_UPSIDE_DOWN
-	config.flags.fb_in_psram = 1;						// picture buffers in PSRAM
-#endif
 
 	if (esp_lcd_new_rgb_panel(&config, &panel) != ESP_OK) {
 		return false;
@@ -1378,31 +1397,19 @@ bool setupDisplay() {
 	bufferFreeSemaphore = xSemaphoreCreateBinary();
 	esp_lcd_rgb_panel_event_callbacks_t callbacks = {};
 	callbacks.on_frame_buf_complete = onBufferFree;
-#ifdef DISPLAY_UPSIDE_DOWN
-	callbacks.on_bounce_empty = fillBounceUpsideDown;	// the rows bottom first
-#endif
+	callbacks.on_bounce_empty = fillBounceBuffer;
 	esp_lcd_rgb_panel_register_event_callbacks(panel, &callbacks, NULL);
 
 	esp_lcd_panel_reset(panel);
 	esp_lcd_panel_init(panel);
 
 	// 3. A canvas for each picture buffer, all cleared to black
-#ifdef DISPLAY_UPSIDE_DOWN
 	for (int i = 0; i < FRAME_BUFFERS; i++) {
 		frameBuffers[i] = (uint16_t *)heap_caps_aligned_alloc(64, SCREEN_SIZE * SCREEN_SIZE * 2, MALLOC_CAP_SPIRAM);
 		if (frameBuffers[i] == NULL) {
 			return false;
 		}
 	}
-#else
-	void *buffer0 = NULL;
-	void *buffer1 = NULL;
-	void *buffer2 = NULL;
-	esp_lcd_rgb_panel_get_frame_buffer(panel, FRAME_BUFFERS, &buffer0, &buffer1, &buffer2);
-	frameBuffers[0] = (uint16_t *)buffer0;
-	frameBuffers[1] = (uint16_t *)buffer1;
-	frameBuffers[2] = (uint16_t *)buffer2;
-#endif
 	for (int i = 0; i < FRAME_BUFFERS; i++) {
 		shownAfter[i] = 0;
 		canvases[i] = new BufferCanvas(frameBuffers[i]);
@@ -1413,9 +1420,7 @@ bool setupDisplay() {
 
 	// Draw into buffer 0 first
 	drawIndex = 0;
-#ifdef DISPLAY_UPSIDE_DOWN
 	handedBuffer = frameBuffers[0];
-#endif
 	canvas = canvases[drawIndex];
 	return true;
 }
@@ -1439,11 +1444,7 @@ void swapBuffers() {
 	// Hand it over. Because the buffer is one of the driver's own, it is
 	// switched to, not copied. The count is read after, so a refresh that
 	// ends in between only makes the wait below one refresh longer.
-#ifdef DISPLAY_UPSIDE_DOWN
-	handedBuffer = finished;							// sent from the next refresh (fillBounceUpsideDown())
-#else
-	esp_lcd_panel_draw_bitmap(panel, 0, 0, SCREEN_SIZE, SCREEN_SIZE, finished);
-#endif
+	handedBuffer = finished;							// sent from the next refresh (fillBounceBuffer())
 	shownAfter[drawIndex] = refreshCount;
 
 	// The next buffer, once the display has moved past it (it was handed
@@ -2076,7 +2077,7 @@ void drawBankArc() {
 
 	// The standard rate turn marks (see STANDARD_RATE_HEIGHT)
 	float tas = trueAirspeed();
-	if (trueAirspeedValid() && tas >= STANDARD_RATE_MIN_TAS) {
+	if (rateMarksShown && trueAirspeedValid() && tas >= STANDARD_RATE_MIN_TAS) {
 		const float knotsToMetresPerSecond = 0.514444;
 		const float gravity = 9.80665;
 		float bank = atanf(tas * knotsToMetresPerSecond * 3.0 * DEG_TO_RAD / gravity);	// radians
@@ -2320,7 +2321,7 @@ void drawAirspeedTape() {
 	// Failed: the tape covered, a red X over it, and no pointer box
 	if (!valid.airspeed) {
 		drawFailedTape(true, "IAS");
-		drawVSpeedList();				// the V-speeds as a list instead (as the Pi EFIS)
+		if (vspeedTagsShown) drawVSpeedList();				// the V-speeds as a list instead (as the Pi EFIS)
 		return;
 	}
 
@@ -2425,7 +2426,7 @@ void drawAirspeedTape() {
 	// The V-speed tags (see VSPEED_TAG_HEIGHT), last so they are over the
 	// pointer box, where all of a tag fits in the tape window
 	//------------------------------------------------------------------------
-	for (int i = 0; i < VSPEED_COUNT; i++) {
+	for (int i = 0; vspeedTagsShown && i < VSPEED_COUNT; i++) {
 		int y = (int)lroundf(speedToY(vspeeds[i].knots));
 		if (y - VSPEED_TAG_HEIGHT / 2 >= SPEED_TAPE_TOP && y + VSPEED_TAG_HEIGHT / 2 <= SPEED_TAPE_BOTTOM) {
 			drawVSpeedTag(y, vspeeds[i].letter);

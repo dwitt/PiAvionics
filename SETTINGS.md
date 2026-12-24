@@ -230,6 +230,6 @@ Done 2026-12-24: the speeds are groups 6 and 7. The Pi keeps sending 0x460/0x461
 - [x] Full settings table: SETTINGS_TABLE.md, gone through group by group with David 2026-12-22. Everything Keep except tach time (dropped); fuel built in but off until a sender is fitted.
 - [x] Message layout and storage design (built for the speeds, 2026-12-24).
 - [x] Airspeed limits and V-speeds changed on the round display (1.0.140) or the Pi (server 1.7.20, page 0.8.63), 2026-12-24.
-- [ ] The round display's own settings that only the Pi has: V-speed tags, standard rate marks, slip cue, orientation (David, 2026-12-24).
+- [x] The round display's own settings that only the Pi had: V-speed tags, standard rate marks, slip cue, orientation (round display 1.0.141, Settings, SCREEN, 2026-12-24).
 - [ ] Menu on the round display; first engine group end to end (pulses per rev and limits), Pi engine page using it.
 - [ ] The rest, one group at a time.
