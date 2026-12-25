@@ -69,6 +69,11 @@ tools and the calibration scripts' screens were only skimmed.
   - What: the filter only starts over after more than 1 s without data. A 0.9 s dropout during a 25 deg/s roll leaves the bank about 20 degrees wrong, sent as good, and the accelerometer pulls it back at only about 0.5 deg/s, so it takes about a minute. A restart would settle in 1 to 2 s.
   - Sure: Checked (the path). The trigger is an I2C glitch.
   - Fix idea: restart the filter after any outage longer than about 0.2 s, or send the markers until it has settled again.
+  - **Decided 2026-12-25 (not started):** not a plain restart (a restart sets pitch and roll from the raw accelerometer, which reads wings level in a balanced turn, and throws away the heading and the gyro drift). Instead:
+    - After any dropout long enough to be marked failed (0.2 s), keep the attitude, heading and gyro drift and put the filter back into its quick-settle phase (the fast correction it uses just after a start, which allows for the turn using the speed). A 20 degree error is then gone in about 2 s.
+    - Send the "not valid" markers for those 2 s.
+    - The restart after more than 1 s stays, but its markers are lengthened from about 0.1 s to 2 s as well (see also item 38).
+    - Limit that remains: quick-settle in a turn needs airspeed or GPS speed on the bus.
 
 - [ ] **7. IMU: the heading is not re-seeded when the magnetometer comes back**
   - Where: `Sensors/IMU_AHRS/IMU_AHRS.ino:995` to `:1007`, `:1097`
