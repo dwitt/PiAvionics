@@ -80,6 +80,8 @@ tools and the calibration scripts' screens were only skimmed.
   - What: after the magnetometer has been lost for some minutes the gyro-only heading has drifted. When it returns the heartbeat says OK at once, but the heading creeps back over 20 s (100 s while turning), tens of degrees off with no flag. The compass command path restarts the filter for this reason; this path does not.
   - Sure: Reported (I read the lines around it, not the whole path).
   - Fix idea: when the magnetometer returns after a long loss, set the heading from it straight away.
+  - Sure (2026-12-25): Checked. The pull back is at the normal 20 s rate (slower in a turn), and part of the error is learned as gyro drift meanwhile.
+  - **Decided 2026-12-25 (not started):** when the magnetometer returns after being marked failed, set the heading from it in one step, as the filter does at a start, from the average of the first few readings (about 0.1 s). Pitch, roll and the gyro drift are kept. Done after every loss, short or long.
 
 - [ ] **8. Pi: a QNH change can be ignored**
   - Where: `EFIS/qnh_state.py:95`
