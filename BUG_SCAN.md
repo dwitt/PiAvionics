@@ -142,6 +142,7 @@ tools and the calibration scripts' screens were only skimmed.
   - What: the setter skips a value equal to `_value`, but `_value` is set to 0 once and never again. An exact 0 is never drawn after a non-zero value, so the pointer stays on the last reading. Usually 10 to 30 ft/min out; more if the value drops straight to 0. It also redraws every frame for every non-zero value.
   - Sure: Checked.
   - Fix idea: store the value after drawing.
+  - **Decided 2026-12-25 (not started):** fix as in the fix idea.
 
 - [ ] **13. AIR: vertical speed over-reads by roughly 6 to 8 %**
   - Where: `Sensors/AIR_Module/AIR_Module.ino:1050`, `:1173`, `:1185`
