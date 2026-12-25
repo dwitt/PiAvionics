@@ -27,12 +27,21 @@ tools and the calibration scripts' screens were only skimmed.
   - What: the server gives cross-track as positive when the aircraft is right of course, and the page draws the bar to the right for a positive value. Right of course, the bar is on the right, but the course is on the left. Flying towards the bar takes you further off.
   - Sure: Checked. I ran the server's calculation: east of a northbound leg gives +4.2 NM.
   - Fix idea: draw the bar at minus the cross-track on the page, and add a test.
+  - **Decided 2026-12-25: fix it** (not started).
 
 - [ ] **2. AIR module: a restart in flight loses or corrupts airspeed**
   - Where: `Sensors/AIR_Module/MS4525DO.cpp:44` and `:265`, `Sensors/AIR_Module/AIR_Module.ino:774` and `:819`
   - What: the pitot sensor is zeroed at every start, and the "is the sensor there" test only passes within about 270 Pa of zero (about 41 kt). A restart above 41 kt (watchdog, power dip, master cycled): pitot "not found", airspeed failed until the next start on the ground. A restart below 41 kt with air on the pitot: that pressure becomes the zero, so airspeed under-reads and is flagged good (zeroed at 35 kt, a true 60 kt reads about 49). The AOA sensor is the same.
   - Sure: Checked. ISSUES.md item 8 notes the zero is only taken at power-up, but not this result.
   - Fix idea: tell that the sensor is there from its I2C answer and status bits, not from the pressure. Keep the last good zero in flash, and take a new one only at a power-on start with the pressure near zero and steady.
+  - **Decided 2026-12-25 (not started):**
+    - The zero is kept in the AIR module's own flash (the Feather's), written only when a new zero is taken at a start, never in flight.
+    - At each start the saved zero is used straight away. A new zero is taken only if the reading is steady and within 36 Pa (15 kt) either way of the **saved** zero (relative to the last zero, not to the factory zero), so slow drift is followed in small steps. It is saved only if it differs by more than a few counts.
+    - Over the limit: keep the saved zero and report "zero not taken" in the heartbeat. Each start also reports how far the new zero is from the saved one, to learn the real drift. If that comes near 36 Pa, raise the limit to about 20 kt (65 Pa).
+    - First power-up or a replaced sensor (no saved zero): assume on the ground and not moving, take the zero as read. To go in the technical manual and the user manuals.
+    - A manual zero command on USB only for now (from a display later, ISSUES.md item 9).
+    - A wide absolute check stays as a fault test only: a zero more than about 270 Pa from the factory value flags the pitot as failed.
+    - Sensor figures (±1 psi part, about 1 Pa per count): accuracy ±34 Pa, long-term drift ±69 Pa, total error band ±138 Pa over -10 to 85 C; measured noise at rest about 5 Pa.
 
 - [ ] **3. Character display: shows simulated data as real if its CAN chip is not found**
   - Where: `Sensors/Backup_Display/Backup_Display.ino:931` and `:965`
