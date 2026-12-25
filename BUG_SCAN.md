@@ -57,12 +57,12 @@ tools and the calibration scripts' screens were only skimmed.
   - Fix idea: read the knob with our own checked read, as the round display does, and throw away more than 20 clicks in one read.
   - **Decided 2026-12-25: fix it as in the fix idea, the button read too** (not started).
 
-- [ ] **5. Round display: a failed knob read during a press counts as letting go**
+- [x] **5. Round display: a failed knob read during a press counts as letting go**
   - Where: `ESP32-S3_EFIS/BackupEFIS/UserInput.ino:303`, `:162`, `:340`
   - What: on a failed button read `pressed` stays false. Only the "change screens" hold is protected. One push with a bad read in the middle becomes two pushes. A 3 s hold with a bad read fires the sync (QNH from GPS sent to the bus, pitch offset zeroed) or the choice on a DO NOT MATCH page. The file's header says "a bad bus can never make a press".
   - Sure: Checked. How often depends on the I2C error rate, which is not measured.
   - Fix idea: on a failed read keep the button as it was at the last good read.
-  - **Decided 2026-12-25: fix it as in the fix idea** (not started).
+  - **Fixed 2026-12-25** (round display 1.0.154): a failed read leaves the button as it was at the last good read. If the reads go on failing for 0.5 s with the button down, the knob is taken as gone: the button counts as let go and that does nothing (no push, no sync, no change of screen). Built; not loaded, and not tried with real failed reads.
 
 - [ ] **6. IMU: a sensor dropout of 0.2 to 1 s resumes without a filter restart**
   - Where: `Sensors/IMU_AHRS/IMU_AHRS.ino:997`, `LONG_OUTAGE_MS` at `:154`

@@ -33,9 +33,12 @@
  *
  *    - A turn of more than MAX_CLICKS_PER_FRAME clicks between two frames
  *      cannot be a hand on the knob: it is a bad read and is ignored.
- *    - A knob read that fails on the I2C bus counts as no turn and not
- *      pressed (counted in the 5 s status line; with DEBUG every press and
- *      let go is printed).
+ *    - A knob read that fails on the I2C bus says nothing: it counts as no
+ *      turn, and the button stays as it was at the last good read, so a bad
+ *      read can neither press it nor let it go. Reads that go on failing for
+ *      BAD_BUTTON_MS mean the knob is gone: the button then counts as let go,
+ *      and that letting go does nothing (counted in the 5 s status line; with
+ *      DEBUG every press and let go is printed).
  *
  * With DEBUG, the knob can also be worked from the Mac over the USB serial
  * port (to test it), by lines mixed in with the CAN frames:
@@ -50,6 +53,7 @@
 #define IN_FLIGHT_KT			30		// above this airspeed or ground speed no settings (the IMU's rule for a compass save)
 #define SYNC_FLASH_PERIOD_MS	250		// one on/off cycle of the flash while a long press is held
 #define MAX_CLICKS_PER_FRAME	20		// more than this between two frames is a bad read
+#define BAD_BUTTON_MS			500		// button reads failing this long: the knob is gone, the button counts as let go
 
 // The ring of items, the brightness and the pitch offset last as on the Pi
 // EFIS. The Qualia's backlight can only be switched on or off, so it has no
@@ -64,6 +68,8 @@ const int KNOB_RING_SIZE = sizeof(KNOB_RING) / sizeof(KNOB_RING[0]);
 // The knob's state
 static int ringIndex = 0;					// the selected item's place in the ring
 static bool buttonDown = false;
+static bool knobDown = false;				// the knob's own button at its last good read
+static uint32_t knobButtonRead = 0;			// millis() of that read
 static uint32_t pressStart = 0;
 static int holdStage = 3;					// 0 pressed, 1 past LONG_PRESS_MS, 2 past LONG_HOLD_MS, 3 past FULL_HOLD_MS
 static uint32_t lastActivity = 0;			// millis() of the last turn or push
@@ -289,10 +295,11 @@ void readKnob() {
 	// (DEBUG) from the Mac
 	int clicks = debugClicks;
 	debugClicks = 0;
-	bool pressed = debugButton, badButton = false;
+	bool knobGone = false;
 	if (encoderFound) {
-		// A read that failed counts as no turn and not pressed, so a bad
-		// bus can never make a press or a hold
+		// A read that failed counts as no turn, and the button stays as it
+		// was at the last good read: a bad bus can never make a press, a
+		// hold or a letting go (see the top of this file)
 		int32_t delta;
 		bool down;
 		if (encoder.readDelta(delta)) {
@@ -301,12 +308,17 @@ void readKnob() {
 			knobBadReads++;
 		}
 		if (encoder.readPressed(SEESAW_SWITCH_PIN, down)) {
-			pressed = pressed || down;
+			knobDown = down;
+			knobButtonRead = now;
 		} else {
-			badButton = true;
 			knobBadReads++;
+			if (knobDown && now - knobButtonRead >= BAD_BUTTON_MS) {
+				knobDown = false;			// the knob stopped answering while it was pressed
+				knobGone = true;
+			}
 		}
 	}
+	bool pressed = debugButton || knobDown;
 #ifdef DEBUG
 	// Every press and let go, to find presses nobody made
 	static bool wasPressed = false;
@@ -328,6 +340,10 @@ void readKnob() {
 		lastActivity = now;
 	}
 	int event = buttonEvent(pressed, now);
+	if (knobGone && (event == BUTTON_PUSH || event == BUTTON_LONG_RELEASE || event == BUTTON_HOLD_RELEASE)) {
+		event = BUTTON_NONE;				// nobody let it go: no push, no sync, no change of screen
+		syncPending = false;
+	}
 
 	// The holds are the same on every screen
 	if (event == BUTTON_HOLD) {
@@ -338,9 +354,7 @@ void readKnob() {
 		return;
 	}
 	if (event == BUTTON_HOLD_RELEASE) {
-		if (!badButton) {				// (a failed read is not a hand letting go)
-			nextScreen();
-		}
+		nextScreen();
 		return;
 	}
 	if (event == BUTTON_FULL_HOLD) {

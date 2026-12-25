@@ -89,7 +89,7 @@
 #include "LiveValues.h"				// and the pitch offset and the bugs (Speeds.ino)
 #include "EngineTypes.h"			// types for the engine pages (EngineData.ino, EngineDisplay.ino)		// the rotary encoder (Adafruit seesaw encoder on the STEMMA QT port)
 
-#define VERSION "1.0.153"
+#define VERSION "1.0.154"
 
 /*****************************************************************************
  * The board: the Waveshare ESP32-S3-LCD-2.8C with this on, the Qualia
@@ -848,7 +848,7 @@ public:
 
 KnobSeesaw encoder(&Wire);
 static bool encoderFound = false;
-static uint32_t knobBadReads = 0;			// knob reads that failed (counted as no turn and not pressed)
+static uint32_t knobBadReads = 0;			// knob reads that failed (no turn, and the button as it was: UserInput.ino)
 static bool encoderWasPressed = false;
 
 // Which bug the encoder changes
