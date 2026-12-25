@@ -51,6 +51,7 @@ tools and the calibration scripts' screens were only skimmed.
     - A sensor that does not answer at a start now comes back when it does, using its saved zero. Before, it stayed off until the next start.
     - The manual zero is `!Z` on USB. It takes the zero as read and saves it, so it is also what to do after a sensor is replaced.
     - Loading 1.0.41 the first time counts as a first power-up: do it on the ground in still air with nothing on the pitot.
+  - **Both limits (steady 40 counts, write when more than 3 counts away) accepted by David, 2026-12-25.** To be checked against the `?` report over the first few starts with the real sensor.
 
 - [x] **3. Character display: shows simulated data as real if its CAN chip is not found**
   - Where: `Sensors/Backup_Display/Backup_Display.ino:931` and `:965`
