@@ -62,6 +62,7 @@ tools and the calibration scripts' screens were only skimmed.
   - What: on a failed button read `pressed` stays false. Only the "change screens" hold is protected. One push with a bad read in the middle becomes two pushes. A 3 s hold with a bad read fires the sync (QNH from GPS sent to the bus, pitch offset zeroed) or the choice on a DO NOT MATCH page. The file's header says "a bad bus can never make a press".
   - Sure: Checked. How often depends on the I2C error rate, which is not measured.
   - Fix idea: on a failed read keep the button as it was at the last good read.
+  - **Decided 2026-12-25: fix it as in the fix idea** (not started).
 
 - [ ] **6. IMU: a sensor dropout of 0.2 to 1 s resumes without a filter restart**
   - Where: `Sensors/IMU_AHRS/IMU_AHRS.ino:997`, `LONG_OUTAGE_MS` at `:154`
