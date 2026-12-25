@@ -102,6 +102,7 @@ tools and the calibration scripts' screens were only skimmed.
   - What: `load()` resets the waypoints and the active leg but not the Direct-To start point. With Direct-To active, a new or changed plan is flown from the old Direct-To point to the new plan's waypoint 1, until cancel, a leg select or the next waypoint.
   - Sure: Checked.
   - Fix idea: clear the Direct-To in `load()`.
+  - **Decided 2026-12-25: fix it as in the fix idea** (not started). A re-save of the same plan also cancels a Direct-To, which is accepted.
 
 - [ ] **11. Pi HSI: the heading box shows a heading that should be blanked**
   - Where: `EFIS/support/efis-display.js:1108`, `EFIS/support/hsi.mjs:1398` and `:1454`
