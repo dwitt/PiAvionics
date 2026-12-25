@@ -109,6 +109,7 @@ tools and the calibration scripts' screens were only skimmed.
   - What: after 300 s without the magnetometer the number should read "---". The page blanks it, then writes the gyro-only heading back in the same frame at full brightness. The PFD heading tape is hidden correctly.
   - Sure: Checked.
   - Fix idea: only pass the heading to the HSI when the status says to show it.
+  - **Decided 2026-12-25: fix it as in the fix idea** (not started).
 
 ---
 
