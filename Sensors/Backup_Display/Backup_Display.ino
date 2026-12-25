@@ -6,7 +6,7 @@
   Core:     Earle Philhower "Raspberry Pi Pico/RP2040" (board: Adafruit Feather RP2040)
   Library:  Adafruit LiquidCrystal
 
-  The flight page, fed from the CAN bus (or simulated, see M below):
+  The flight page, fed from the CAN bus (or simulated, but only by the M 1 command below):
       IAS 105|HHH|ALT 4520
       VS +500|HHH|HDG  270
       OAT 12C|_o_|   G 1.0       (the o is the slip ball, the _ a line under it)
@@ -60,6 +60,9 @@
   (setup1/loop1). The LCD writes are slow (tens of ms) and would let the MCP2515's two receive buffers overflow.
 
   A value that is missing or stale shows as dashes. Valid ages follow Protocol/CAN_PROTOCOL.md.
+  If the CAN chip (MCP2515) does not answer at the start, every value is dashes and NO CAN shows on the bottom line of
+  each page but the Engine page (no room there), in place of the status letters on the Flight page. Until 1.7.47 the
+  display then showed simulated data, with the status letters all OK.
   Status letters I A G E (IMU, AIR, GPS, EFIS): the letter when the module's heartbeat says OK, a lower case letter when it
   says degraded or starting. When no heartbeat has come for 3 s, or it says failed, the lower case letter flashes against a
   dash: quickly for the first 5 s as the warning, then slowly for as long as the fault lasts. The letter still says which
@@ -67,7 +70,7 @@
 
   USB serial commands (115200), the P R S A U commands act on the simulation:
       B <0|1>  backlight off / on
-      M <0|1>  0 = real CAN data, 1 = simulated data (the default is simulated if the CAN chip is not found)
+      M <0|1>  0 = real CAN data (the default, always), 1 = simulated data
       P <deg>  hold the pitch (positive = nose up)      R <deg>  hold the roll (positive turns the horizon clockwise, as on the EFIS)
       C <khz>  I2C clock in kHz (default 400)
       A        back to the moving simulation
@@ -75,7 +78,13 @@
       U <ms>   horizon update period in ms (default 100, 0 = as fast as the display allows)
       S <hz>   sweep the roll +/-45 degrees and the pitch +/-10 degrees at this many cycles per second (0 = off)
   Each turn or push of the encoder prints the mode, selected field, QNH and page. Once a second the serial port shows how many
-  horizon updates were made and the mean time of one, the CAN frames per second and the QNH state.
+  horizon updates were made and the mean time of one, the CAN frames per second, the QNH state and the encoder reads that failed.
+
+  Encoder reads: the seesaw library's own reads do not say when a read failed and return whatever was in memory, which
+  can be a turn of thousands of clicks (in QNH adjust: the QNH clamped to 28.00 or 31.00 and sent to every device) or
+  a push nobody made. So the encoder is read with our own checked reads (KnobSeesaw, as the round display): a failed
+  read is no turn and leaves the button as it was at the last good read, and more than ENCODER_MAX_CLICKS in one read
+  is thrown away.
 */
 
 #include <Wire.h>
@@ -84,7 +93,7 @@
 #include <EEPROM.h>
 #include "src/Adafruit_MCP2515/src/Adafruit_MCP2515.h"   // patched copy, see Sensors/Libraries/README.md
 
-#define VERSION "1.7.46"
+#define VERSION "1.7.47"
 
 const uint8_t LCD_COLS = 20;
 const uint8_t LCD_ROWS = 4;
@@ -152,6 +161,7 @@ const uint8_t ENCODER_I2C_ADDRESS = 0x36;
 const uint8_t SEESAW_SWITCH_PIN = 24;
 const int ENCODER_SIGN = -1;          // a clockwise turn gives a negative count on this encoder
 const unsigned long ENCODER_POLL_MS = 10;
+const int ENCODER_MAX_CLICKS = 20;    // more than this in one read cannot be a hand on the knob: a bad read, thrown away
 const unsigned long MARKER_FLASH_MS = 500;
 
 // fields, in clockwise order around the display
@@ -190,8 +200,33 @@ const float HZ_MAX_ROLL_DEG = 60.0f;
 
 Adafruit_LiquidCrystal lcd(0);       // I2C address 0x20 + 0 (A0-A2 not jumpered)
 Adafruit_MCP2515 can(CAN_CS_PIN);
-Adafruit_seesaw encoder;
+// The seesaw library's getEncoderDelta() and digitalRead() ignore a failed I2C read and return whatever was in their
+// buffer. These two reads say whether they worked (the same class as in the round display, BackupEFIS.ino).
+class KnobSeesaw : public Adafruit_seesaw {
+public:
+  KnobSeesaw(TwoWire *bus = NULL) : Adafruit_seesaw(bus) {}
+
+  // The turn since the last read. False if the read failed.
+  bool readDelta(int32_t &delta) {
+    uint8_t buf[4];
+    if (!read(SEESAW_ENCODER_BASE, SEESAW_ENCODER_DELTA, buf, 4)) return false;
+    delta = (int32_t)(((uint32_t)buf[0] << 24) | ((uint32_t)buf[1] << 16) | ((uint32_t)buf[2] << 8) | buf[3]);
+    return true;
+  }
+
+  // Whether the button on 'pin' is pressed (it pulls the pin low). False if the read failed.
+  bool readPressed(uint8_t pin, bool &pressed) {
+    uint8_t buf[4];
+    if (!read(SEESAW_GPIO_BASE, SEESAW_GPIO_BULK, buf, 4)) return false;
+    const uint32_t pins = ((uint32_t)buf[0] << 24) | ((uint32_t)buf[1] << 16) | ((uint32_t)buf[2] << 8) | buf[3];
+    pressed = (pins & (1ul << pin)) == 0;
+    return true;
+  }
+};
+
+KnobSeesaw encoder;
 bool encoderFound = false;
+volatile uint32_t encoderBadReads = 0;      // encoder reads that failed or gave too many clicks, for the serial report
 
 Field selectedField = FIELD_PAGE;           // a turn at power-up changes the page; push, then turn, to reach the QNH
 bool adjusting = true;
@@ -225,6 +260,7 @@ struct Heartbeat {
 Heartbeat heartbeats[4];                             // indexed by the node number: 0 EFIS, 1 IMU, 2 AIR, 3 GPS
 volatile uint32_t canFrames = 0;                     // frames received, for the once-a-second report
 bool canUp = false;
+volatile bool canTried = false;      // setup() has tried to start the CAN chip (it first waits up to 3 s for USB serial)
 volatile int qnhValue = 2992;                        // inHg x 100; core 0 writes, core 1 reads (see QNH below)
 volatile bool qnhIsSet = false;                      // false: 29.92 "not set", never sent
 volatile bool qnhMismatch = false;
@@ -349,7 +385,10 @@ void viewFromCan(View &v, uint32_t now) {
 }
 
 // --- Simulation (M 1) -------------------------------------------------------------------------------------------------
-bool simulate = false;
+bool simulate = false;               // only ever set by the M 1 command
+
+// The CAN chip did not answer at the start: nothing can be shown, and each page says NO CAN
+bool noCan() { return canTried && !canUp && !simulate; }
 bool holdPitch = false, holdRoll = false;
 float heldPitch = 0, heldRoll = 0;
 unsigned long horizonPeriodMs = 100;
@@ -560,10 +599,11 @@ bool encoderBegin() {
   const char *names[] = { "Wire", "Wire1" };
   for (uint8_t i = 0; i < 2; i++) {
     if (i == 1) { Wire1.begin(); Wire1.setClock(I2C_CLOCK_HZ); }
-    encoder = Adafruit_seesaw(buses[i]);
+    encoder = KnobSeesaw(buses[i]);
     if (encoder.begin(ENCODER_I2C_ADDRESS)) {
       encoder.pinMode(SEESAW_SWITCH_PIN, INPUT_PULLUP);
-      encoder.getEncoderDelta();     // discard turns made before now
+      int32_t before;
+      encoder.readDelta(before);     // discard turns made before now
       Serial.printf("Encoder found on %s, seesaw version %lu\n", names[i], encoder.getVersion() >> 16);
       return true;
     }
@@ -615,10 +655,14 @@ void encoderPoll() {
   if (!encoderFound || now - lastPoll < ENCODER_POLL_MS) return;
   lastPoll = now;
 
-  const int32_t delta = encoder.getEncoderDelta();
+  // A read that failed is no turn, and more than ENCODER_MAX_CLICKS in one read is not a hand on the knob (see the top)
+  int32_t delta = 0;
+  if (!encoder.readDelta(delta)) { delta = 0; encoderBadReads++; }
+  else if (abs(delta) > ENCODER_MAX_CLICKS) { delta = 0; encoderBadReads++; }
   if (delta != 0) encoderTurned(ENCODER_SIGN * delta);
 
-  const bool pressed = !encoder.digitalRead(SEESAW_SWITCH_PIN);   // active low
+  bool pressed = wasPressed;                 // a read that failed leaves the button as it was at the last good read
+  if (!encoder.readPressed(SEESAW_SWITCH_PIN, pressed)) { pressed = wasPressed; encoderBadReads++; }
   if (wasPressed && !pressed) {              // toggled on release, as on the EFIS
     if ((page == PAGE_ENGINE || page == PAGE_CYLINDERS) && alarmUnacknowledged()) {   // a flashing alarm: the push acknowledges it instead
       alarmAcknowledge();
@@ -927,8 +971,8 @@ void setup() {
 
   speedsLoad();
   canUp = can.begin(CAN_BAUDRATE);
-  Serial.println(canUp ? "CAN bus OK" : "CAN bus (MCP2515) NOT FOUND, simulating");
-  simulate = !canUp;
+  Serial.println(canUp ? "CAN bus OK" : "CAN bus (MCP2515) NOT FOUND: no data, NO CAN on the display (M 1 for simulated data)");
+  canTried = true;
 }
 
 void loop() {
@@ -1042,8 +1086,12 @@ void drawFlightText(const View &v, uint32_t now) {
   statusText(status, now);
   const int qnhNow = qnhValue;
   const char qnhFlag = !qnhIsSet ? '?' : (qnhMismatch ? '!' : ' ');
-  snprintf(buf, sizeof(buf), "PG %d   %c%c%c%c   %d.%02d%c", page, status[0], status[1], status[2], status[3], qnhNow / 100,
-           qnhNow % 100, qnhFlag);
+  if (noCan()) {
+    snprintf(buf, sizeof(buf), "PG %d  NO CAN  %d.%02d%c", page, qnhNow / 100, qnhNow % 100, qnhFlag);
+  } else {
+    snprintf(buf, sizeof(buf), "PG %d   %c%c%c%c   %d.%02d%c", page, status[0], status[1], status[2], status[3], qnhNow / 100,
+             qnhNow % 100, qnhFlag);
+  }
   putMarker(buf, FIELD_PAGE, now);
   putMarker(buf, FIELD_QNH, now);
   printAt(0, 3, buf, 20);
@@ -1109,7 +1157,9 @@ void drawGpsText(const View &v, uint32_t now) {
   snprintf(buf, sizeof(buf), "%-8s   %9s", a, b);
   printAt(0, 2, buf, 20);
 
-  if (!v.hasFixStatus) {
+  if (noCan()) {
+    snprintf(buf, sizeof(buf), "PG %d  NO CAN", page);
+  } else if (!v.hasFixStatus) {
     snprintf(buf, sizeof(buf), "PG %d  NOFIX", page);
   } else if (v.fixType < 2) {
     snprintf(buf, sizeof(buf), "PG %d  NOFIX %dsat", page, v.sats);
@@ -1245,7 +1295,7 @@ void drawCylindersText(const View &v, uint32_t now) {
   printAt(0, 1, buf, 20);
   cylinderRow(buf, sizeof(buf), 'C', v.hasCht, v.cht, ALARM_CHT, now);
   printAt(0, 2, buf, 20);
-  snprintf(buf, sizeof(buf), "PG %d", page);
+  snprintf(buf, sizeof(buf), "PG %d%s", page, noCan() ? "  NO CAN" : "");
   putMarker(buf, FIELD_PAGE, now);
   printAt(0, 3, buf, 20);
 }
@@ -1276,7 +1326,7 @@ void drawSystemText(uint32_t now) {
   snprintf(buf, sizeof(buf), "CAN%3lu/s UP %lu:%02lu:%02lu", (unsigned long)canRate, s / 3600, (s / 60) % 60, s % 60);
   printAt(0, 2, buf, 20);
 
-  snprintf(buf, sizeof(buf), "PG %d", page);
+  snprintf(buf, sizeof(buf), "PG %d%s", page, noCan() ? "  NO CAN" : "");
   putMarker(buf, FIELD_PAGE, now);
   printAt(0, 3, buf, 20);
 }
@@ -1300,7 +1350,7 @@ void drawVersionsText(uint32_t now) {
   snprintf(buf, sizeof(buf), "G %-8sE %s", gps, efis);
   printAt(0, 1, buf, 20);
   printAt(0, 2, "D " VERSION, 20);
-  snprintf(buf, sizeof(buf), "PG %d", page);
+  snprintf(buf, sizeof(buf), "PG %d%s", page, noCan() ? "  NO CAN" : "");
   putMarker(buf, FIELD_PAGE, now);
   printAt(0, 3, buf, 20);
 }
@@ -1352,8 +1402,9 @@ void loop1() {
   if (now - lastReport >= 1000) {
     const uint32_t frames = canFrames;
     canRate = frames - lastFrames;
-    Serial.printf("%lu horizon updates/s, %lu us each, CAN %lu frames/s, QNH %d set=%d mismatch=%d\n", updates,
-                  updates ? updateMicros / updates : 0, (unsigned long)canRate, (int)qnhValue, (int)qnhIsSet, (int)qnhMismatch);
+    Serial.printf("%lu horizon updates/s, %lu us each, CAN %lu frames/s, QNH %d set=%d mismatch=%d, %lu bad encoder reads\n", updates,
+                  updates ? updateMicros / updates : 0, (unsigned long)canRate, (int)qnhValue, (int)qnhIsSet, (int)qnhMismatch,
+                  (unsigned long)encoderBadReads);
     lastFrames = frames;
     updates = updateMicros = 0;
     lastReport = now;

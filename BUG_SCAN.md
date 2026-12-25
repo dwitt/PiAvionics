@@ -43,19 +43,19 @@ tools and the calibration scripts' screens were only skimmed.
     - A wide absolute check stays as a fault test only: a zero more than about 270 Pa from the factory value flags the pitot as failed.
     - Sensor figures (±1 psi part, about 1 Pa per count): accuracy ±34 Pa, long-term drift ±69 Pa, total error band ±138 Pa over -10 to 85 C; measured noise at rest about 5 Pa.
 
-- [ ] **3. Character display: shows simulated data as real if its CAN chip is not found**
+- [x] **3. Character display: shows simulated data as real if its CAN chip is not found**
   - Where: `Sensors/Backup_Display/Backup_Display.ino:931` and `:965`
   - What: `simulate = !canUp`. If the MCP2515 does not answer at start (or after a watchdog restart in flight), the Flight page shows moving made-up airspeed, altitude and horizon, with the status letters I A G E all OK. The only clues are "29.92?" and "CAN 0/s" on the System page.
   - Sure: Checked. It is documented in the sketch as the default, but it contradicts "missing or stale shows as dashes".
   - Fix idea: never simulate by default; with no CAN chip show dashes and "NO CAN". Simulation only by the `M1` command.
-  - **Decided 2026-12-25: fix it as in the fix idea** (not started).
+  - **Fixed 2026-12-25** (character display 1.7.47): it never simulates unless told to with `M 1`. With no CAN chip every value is dashes and NO CAN shows on the bottom line of every page but the Engine page (no room there; its values are all dashes). On the Flight page it takes the place of the status letters. Built; not loaded, and not seen on the display.
 
-- [ ] **4. Character display: a failed knob read can become a huge turn**
+- [x] **4. Character display: a failed knob read can become a huge turn**
   - Where: `Sensors/Backup_Display/Backup_Display.ino:618`; the Adafruit seesaw library's `getEncoderDelta()` (it ignores a failed read and returns whatever was in memory)
   - What: in QNH adjust, one failed I2C read can give thousands of clicks, which clamps the QNH to 28.00 or 31.00 and sends it at once. The AIR module and every display take it, and all altitudes shift by up to 1,000 to 1,900 ft. The button read on `:621` has the same weakness (a false push).
   - Sure: Checked in the code and the library. Possible in practice: it needs one failed read.
   - Fix idea: read the knob with our own checked read, as the round display does, and throw away more than 20 clicks in one read.
-  - **Decided 2026-12-25: fix it as in the fix idea, the button read too** (not started).
+  - **Fixed 2026-12-25** (character display 1.7.47): the knob and its button are read with our own checked reads, the same as the round display. A failed read is no turn and leaves the button as it was; more than 20 clicks in one read is thrown away. The once-a-second serial line counts the bad reads. Built; not loaded.
 
 - [x] **5. Round display: a failed knob read during a press counts as letting go**
   - Where: `ESP32-S3_EFIS/BackupEFIS/UserInput.ino:303`, `:162`, `:340`
