@@ -55,6 +55,7 @@ tools and the calibration scripts' screens were only skimmed.
   - What: in QNH adjust, one failed I2C read can give thousands of clicks, which clamps the QNH to 28.00 or 31.00 and sends it at once. The AIR module and every display take it, and all altitudes shift by up to 1,000 to 1,900 ft. The button read on `:621` has the same weakness (a false push).
   - Sure: Checked in the code and the library. Possible in practice: it needs one failed read.
   - Fix idea: read the knob with our own checked read, as the round display does, and throw away more than 20 clicks in one read.
+  - **Decided 2026-12-25: fix it as in the fix idea, the button read too** (not started).
 
 - [ ] **5. Round display: a failed knob read during a press counts as letting go**
   - Where: `ESP32-S3_EFIS/BackupEFIS/UserInput.ino:303`, `:162`, `:340`
