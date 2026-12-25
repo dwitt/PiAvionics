@@ -48,6 +48,7 @@ tools and the calibration scripts' screens were only skimmed.
   - What: `simulate = !canUp`. If the MCP2515 does not answer at start (or after a watchdog restart in flight), the Flight page shows moving made-up airspeed, altitude and horizon, with the status letters I A G E all OK. The only clues are "29.92?" and "CAN 0/s" on the System page.
   - Sure: Checked. It is documented in the sketch as the default, but it contradicts "missing or stale shows as dashes".
   - Fix idea: never simulate by default; with no CAN chip show dashes and "NO CAN". Simulation only by the `M1` command.
+  - **Decided 2026-12-25: fix it as in the fix idea** (not started).
 
 - [ ] **4. Character display: a failed knob read can become a huge turn**
   - Where: `Sensors/Backup_Display/Backup_Display.ino:618`; the Adafruit seesaw library's `getEncoderDelta()` (it ignores a failed read and returns whatever was in memory)
