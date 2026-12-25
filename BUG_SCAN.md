@@ -149,6 +149,7 @@ tools and the calibration scripts' screens were only skimmed.
   - What: an altitude sample is taken at the first sensor pass 100 ms or more after the last, so samples are about 106 to 108 ms apart. Thirty of them span about 3.2 s but are divided by 3.0 s. 500 ft/min shows about 535. Worse whenever the loop slows (item 19).
   - Sure: Checked (the logic). The size is calculated, not measured.
   - Fix idea: store the time with each sample and divide by the real time between them.
+  - **Decided 2026-12-25 (not started):** fix as in the fix idea. Checked again: the sensors are read every 11 to 12 ms, so the samples are 106 to 110 ms apart.
 
 - [ ] **14. Pi: the slip ball jumps after a data gap**
   - Where: `EFIS/support/attitude-indicator.mjs:555`, `EFIS/support/slipBall.mjs:168`
