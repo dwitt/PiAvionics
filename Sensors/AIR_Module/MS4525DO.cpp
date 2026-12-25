@@ -43,13 +43,21 @@ bool MS4525DO::begin(uint8_t addr, TwoWire *theWire) {
 // ----------------------------------------------------------------------------
 
 bool MS4525DO::init() {
-    uint8_t value = 0;
-    value = readByte() & 0x3F;
-    if (value == 0x00) {
-        return false; // Sensor not found
+    // The sensor is there if it answers with a normal or stale status and a count that is not at either end of the
+    // scale (a pulled-up or pulled-down bus). Until 1.1.1 the test was a count within 256 of mid-scale, which is a
+    // pressure within about 270 Pa of zero: a module that restarted in flight above 41 kt did not find its sensor.
+    bool found = false;
+    for (int tries = 0; tries < 5 && !found; tries++) {
+        uint8_t buffer[2] = {0};
+        if (i2c_dev->read(buffer, 2)) {
+            const uint16_t raw_data = (buffer[0] << 8) | buffer[1];
+            const uint8_t status = (raw_data & 0xC000) >> 14;
+            const uint16_t count = raw_data & 0x3FFF;
+            found = (status == 0b00 || status == 0b10) && count != 0 && count != 0x3FFF;
+        }
+        if (!found) delay(5);
     }
-    // expect a value of 0x1F or 0x20
-    if (value != 0x1F && value != 0x20) {
+    if (!found) {
         return false; // Sensor not found
     }
     _sensorID = 0x20;
@@ -57,7 +65,7 @@ bool MS4525DO::init() {
     // set some sane default values
     setPressureRange(MS4525DO_001);
     setOutputType(MS4525DO_Type_A);
-    zeroPressureSensor();
+    // (no zero is taken here any more: see MS4525DO.h)
 
     return true;
 }
@@ -262,10 +270,11 @@ void MS4525DO::setOutputType(MS4525D_Output_Type type) {
 #define ZERO_INTERVAL_MS  5
 #define ZERO_MAX_TRIES    200
 
-void MS4525DO::zeroPressureSensor() {
+bool MS4525DO::measureZero(int16_t &offset, uint16_t &spread) {
     int32_t pZeroSum = 0;
     int good = 0;
     int discarded = 0;
+    uint16_t lowest = 0xFFFF, highest = 0;
 
     for (int tries = 0; tries < ZERO_MAX_TRIES && good < ZERO_SAMPLES; tries++) {
         uint16_t pCount = readRawPressureCount();   // 0 = bad or stale status
@@ -275,13 +284,26 @@ void MS4525DO::zeroPressureSensor() {
             } else {
                 pZeroSum += pCount;
                 good++;
+                if (pCount < lowest) lowest = pCount;
+                if (pCount > highest) highest = pCount;
             }
         }
         delay(ZERO_INTERVAL_MS);
     }
 
-    if (good > 0) {
-        _pZeroCountOffset = 0x2000 - (int16_t)(pZeroSum / good);
+    if (good == 0) {
+        return false;
+    }
+    offset = 0x2000 - (int16_t)(pZeroSum / good);
+    spread = highest - lowest;
+    return true;
+}
+
+void MS4525DO::zeroPressureSensor() {
+    int16_t offset;
+    uint16_t spread;
+    if (measureZero(offset, spread)) {
+        _pZeroCountOffset = offset;
     }
 }
 

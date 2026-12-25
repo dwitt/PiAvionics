@@ -29,7 +29,7 @@ tools and the calibration scripts' screens were only skimmed.
   - Fix idea: draw the bar at minus the cross-track on the page, and add a test.
   - **Fixed 2026-12-25** (page 0.8.71, hsi.mjs 1.0.21): the bar is drawn on the other side; the sign is tested in `EFIS/tests/test_flightplan.py`. Seen on the Mac, not yet on the Pi.
 
-- [ ] **2. AIR module: a restart in flight loses or corrupts airspeed**
+- [x] **2. AIR module: a restart in flight loses or corrupts airspeed**
   - Where: `Sensors/AIR_Module/MS4525DO.cpp:44` and `:265`, `Sensors/AIR_Module/AIR_Module.ino:774` and `:819`
   - What: the pitot sensor is zeroed at every start, and the "is the sensor there" test only passes within about 270 Pa of zero (about 41 kt). A restart above 41 kt (watchdog, power dip, master cycled): pitot "not found", airspeed failed until the next start on the ground. A restart below 41 kt with air on the pitot: that pressure becomes the zero, so airspeed under-reads and is flagged good (zeroed at 35 kt, a true 60 kt reads about 49). The AOA sensor is the same.
   - Sure: Checked. ISSUES.md item 8 notes the zero is only taken at power-up, but not this result.
@@ -42,6 +42,15 @@ tools and the calibration scripts' screens were only skimmed.
     - A manual zero command on USB only for now (from a display later, ISSUES.md item 9).
     - A wide absolute check stays as a fault test only: a zero more than about 270 Pa from the factory value flags the pitot as failed.
     - Sensor figures (±1 psi part, about 1 Pa per count): accuracy ±34 Pa, long-term drift ±69 Pa, total error band ±138 Pa over -10 to 85 C; measured noise at rest about 5 Pa.
+  - **Fixed 2026-12-25 as decided** (AIR module 1.0.41, MS4525DO driver 1.1.2). Built; the rules were run on the Mac with the code cut out of the sketch (first start, inside and outside 36 Pa, not steady, no answer, drift followed in steps, fault limit, damaged record). Not loaded, so not tried with the real sensors or the real flash.
+    - The AOA sensor gets the same, with its own saved zero.
+    - "Zero not taken" in the heartbeat: sensors bit 4 (pitot) and bit 5 (AOA) are set when a new zero was taken at this start, clear when the saved one is in use. No display shows them yet.
+    - The drift record is in the module's `?` report on USB: the zero in use, the saved one, what this start read, how many Pa apart and how steady.
+    - "Steady" is: the 32 readings no more than 40 counts (42 Pa) apart. This is a guess from the 5 Pa noise; the `?` report shows the real figure at each start.
+    - "A few counts": a new zero is written to the flash when it is more than 3 counts (3 Pa) from the saved one.
+    - A sensor that does not answer at a start now comes back when it does, using its saved zero. Before, it stayed off until the next start.
+    - The manual zero is `!Z` on USB. It takes the zero as read and saves it, so it is also what to do after a sensor is replaced.
+    - Loading 1.0.41 the first time counts as a first power-up: do it on the ground in still air with nothing on the pitot.
 
 - [x] **3. Character display: shows simulated data as real if its CAN chip is not found**
   - Where: `Sensors/Backup_Display/Backup_Display.ino:931` and `:965`

@@ -12,6 +12,7 @@
  *****************************************************************************/
 
 #include <Wire.h>               // I2C library
+#include <EEPROM.h>             // a flash sector: the saved pitot and AOA zero
 #include "src/Adafruit_MCP2515/src/Adafruit_MCP2515.h"   // for CAN bus FeatherWing
 #include "src/StatusLED/StatusLED.h"         // status LED: startup colours and runtime heartbeat
 #include "src/SendTimer/SendTimer.h"         // send each CAN message every period +/- 20 ms
@@ -31,7 +32,7 @@
 /*****************************************************************************
  * Firmware version - increment the patch number on every change
  *****************************************************************************/
-#define VERSION "1.0.40"
+#define VERSION "1.0.41"
 
 // Set to 0 to run without the AOA sensor (Wire1, GPIO8/9). With 0, Wire1 is not
 // touched at all and a missing AOA sensor does not stop startup.
@@ -51,6 +52,8 @@ ModuleInfo moduleInfo("AIR_Module", VERSION, __DATE__, __TIME__);
 #define HB_STATIC  0x04
 #define HB_OAT     0x08
 #define HB_ALL     (HB_PITOT | HB_AOA | HB_STATIC | HB_OAT)
+#define HB_PITOT_ZEROED 0x10    // a new zero was taken at this start (or by the !Z command); clear: the saved zero is in
+#define HB_AOA_ZEROED   0x20    // use. They are not sensors: the state does not look at them
 
 #define PRESSURE_FAIL_COUNT   20      // bad samples in a row (0.2 s at 100 Hz) before a sensor is invalid
 #define PRESSURE_GOOD_COUNT   5       // good samples in a row before it is valid again
@@ -84,6 +87,67 @@ struct PressureChannel {
 };
 
 static PressureChannel pitotChan("Pitot"), aoaChan("AOA"), staticChan("Static");
+
+/*****************************************************************************
+ * The pitot and AOA zero (1.0.41, BUG_SCAN.md item 2)
+ *
+ * Each MS4525DO reads a few Pa off zero with no pressure across it, differently
+ * for each part and slowly changing. Up to 1.0.40 the zero was measured at every
+ * start and kept in memory only. A restart in flight (watchdog, power dip) then
+ * took the pressure of the airspeed as the zero: zeroed at 35 kt, a true 60 kt
+ * read about 49, sent as good.
+ *
+ * Now the zero is kept in the flash (the EEPROM sector) and used straight away at
+ * every start. A new zero is measured as well, and taken only if the readings are
+ * steady (no more than ZERO_STEADY_COUNTS apart) and it is within ZERO_LIMIT_COUNTS
+ * (36 Pa, the pressure of 15 kt) of the SAVED zero, either way. Measured against
+ * the last zero, not the factory one, slow drift is followed in small steps. It is
+ * written to the flash only when it differs from the saved one by more than
+ * ZERO_SAVE_COUNTS, and never in flight. Otherwise the saved zero is kept and the
+ * heartbeat says no new zero was taken (HB_PITOT_ZEROED, HB_AOA_ZEROED clear).
+ *
+ * No saved zero (the first power-up, or the flash was erased): the module assumes
+ * it is on the ground and not moving, and takes the zero as it reads. So the first
+ * power-up must be in still air with nothing on the pitot. The same after a sensor
+ * is replaced: send !Z on USB, on the ground in still air, to take and save a new
+ * zero whatever the saved one is.
+ *
+ * A zero more than ZERO_FAULT_COUNTS (about 270 Pa) from the factory zero is not a
+ * zero: the sensor is flagged as failed. This is only a fault test.
+ *
+ * The '?' report shows, for each sensor, the zero in use, the saved one, what this
+ * start read and how far apart: watch this to learn the real drift. If it comes
+ * near 36 Pa on the ground, raise ZERO_LIMIT_COUNTS to about 62 (65 Pa, 20 kt).
+ *
+ * One count is about 1.05 Pa. Sensor figures (+-1 psi part): accuracy +-34 Pa,
+ * long-term drift +-69 Pa, total error band +-138 Pa over -10 to 85 C; noise at
+ * rest about 5 Pa.
+ *****************************************************************************/
+#define ZERO_LIMIT_COUNTS   34      // 36 Pa, 15 kt
+#define ZERO_STEADY_COUNTS  40      // readings further apart than this are not a steady pressure
+#define ZERO_SAVE_COUNTS    3
+#define ZERO_FAULT_COUNTS   256     // about 270 Pa
+#define ZERO_PA_PER_COUNT   1.0521f // 2 psi over 80 % of 16383 counts
+#define ZERO_MARK           0x5A31
+
+enum { ZERO_PITOT = 0, ZERO_AOA = 1, ZERO_SENSORS = 2 };
+
+struct ZeroRecord {                 // as kept in the flash
+  uint16_t mark;
+  int16_t offset[ZERO_SENSORS];     // counts, as MS4525DO::setZeroOffset()
+  uint8_t have[ZERO_SENSORS];
+  uint8_t checksum;
+};
+
+struct ZeroState {                  // what happened at this start, for the '?' report
+  bool haveSaved = false, measured = false, taken = false;
+  int16_t saved = 0, fresh = 0;
+  uint16_t spread = 0;
+  const char *result = "not tried";
+};
+
+static ZeroRecord zeroRecord = {};
+static ZeroState zeroState[ZERO_SENSORS];
 static SensorHealth oatHealth(OAT_FAIL_COUNT, OAT_GOOD_COUNT, 0);
 static const char *oatReason = "none";
 
@@ -611,7 +675,7 @@ static bool pressureSampleOk(PressureChannel &ch, uint8_t status, float hPa, flo
   bool ok = (status == 0);
   if (ok && (hPa < lo || hPa > hi)) { ok = false; r = "out of range"; }
   if (ok && ch.health.stuck(ch.last, &hPa, 1)) { ok = false; r = "value not changing"; }
-  if (!ch.usable) { ok = false; r = "not found at start-up"; }
+  if (!ch.usable) { ok = false; r = "no usable zero (see the zero in this report)"; }
   if (injected) { ok = false; r = "injected fault"; }
   if (!ok) ch.reason = r;
   return ok;
@@ -621,7 +685,118 @@ static uint8_t hbSensorMask() {
   return (pitotChan.health.valid() ? HB_PITOT : 0) |
          (aoaChan.health.valid()   ? HB_AOA   : 0) |
          (staticChan.health.valid() ? HB_STATIC : 0) |
-         (oatHealth.valid()        ? HB_OAT   : 0);
+         (oatHealth.valid()        ? HB_OAT   : 0) |
+         (zeroState[ZERO_PITOT].taken ? HB_PITOT_ZEROED : 0) |
+         (zeroState[ZERO_AOA].taken   ? HB_AOA_ZEROED   : 0);
+}
+
+//----------------------------------------------------------------------------
+// The pitot and AOA zero: see the top of the file
+//----------------------------------------------------------------------------
+static uint8_t zeroChecksum(const ZeroRecord &r) {
+  const uint8_t *b = (const uint8_t *)&r;
+  uint8_t sum = 0xA5;
+  for (size_t i = 0; i < offsetof(ZeroRecord, checksum); i++) sum = (uint8_t)((sum << 1) | (sum >> 7)) ^ b[i];
+  return sum;
+}
+
+// At start-up: the record from the flash, or an empty one if it is missing or damaged
+static void zeroLoad() {
+  EEPROM.begin(256);
+  ZeroRecord r;
+  EEPROM.get(0, r);
+  if (r.mark == ZERO_MARK && r.checksum == zeroChecksum(r)) {
+    zeroRecord = r;
+  } else {
+    zeroRecord = {};
+    zeroRecord.mark = ZERO_MARK;
+  }
+}
+
+// Write one sensor's zero to the flash (a flash sector: everything stops for a moment). Only at a start or on !Z.
+static void zeroSave(uint8_t which, int16_t offset) {
+  zeroRecord.offset[which] = offset;
+  zeroRecord.have[which] = 1;
+  zeroRecord.checksum = zeroChecksum(zeroRecord);
+  EEPROM.put(0, zeroRecord);
+  EEPROM.commit();
+}
+
+// At a start: decide the zero of one sensor. answered = the sensor was found. Returns whether the sensor can be
+// used: with a saved zero it can, even if it did not answer just now (it comes back when it does).
+static bool zeroAtStart(MS4525DO &sensor, uint8_t which, bool answered) {
+  ZeroState &z = zeroState[which];
+  z.haveSaved = zeroRecord.have[which];
+  z.saved = zeroRecord.offset[which];
+  if (z.haveSaved) sensor.setZeroOffset(z.saved);       // in use straight away
+  z.measured = answered && sensor.measureZero(z.fresh, z.spread);
+  if (!z.measured) {
+    z.result = z.haveSaved ? "no readings at the start, saved zero in use" : "no readings at the start and no saved zero";
+    return z.haveSaved;
+  }
+  if (!z.haveSaved) {                                   // the first power-up: on the ground and not moving
+    if (abs(z.fresh) > ZERO_FAULT_COUNTS) {
+      z.result = "first zero too far from the factory zero: SENSOR FAULT";
+      return false;
+    }
+    sensor.setZeroOffset(z.fresh);
+    zeroSave(which, z.fresh);
+    z.taken = true;
+    z.result = "no saved zero: taken as read and saved";
+    return true;
+  }
+  if (z.spread > ZERO_STEADY_COUNTS) {
+    z.result = "readings not steady, saved zero in use";
+  } else if (abs(z.fresh - z.saved) > ZERO_LIMIT_COUNTS) {
+    z.result = "more than 36 Pa from the saved zero, saved zero in use";
+  } else if (abs(z.fresh) > ZERO_FAULT_COUNTS) {
+    z.result = "zero too far from the factory zero: SENSOR FAULT";
+    return false;
+  } else {
+    sensor.setZeroOffset(z.fresh);
+    z.taken = true;
+    if (abs(z.fresh - z.saved) > ZERO_SAVE_COUNTS) {
+      zeroSave(which, z.fresh);
+      z.result = "new zero taken and saved";
+    } else {
+      z.result = "new zero taken (as the saved one, not written)";
+    }
+  }
+  return true;
+}
+
+// The !Z command: take a new zero now and save it, whatever the saved one is. On the ground, in still air.
+static void zeroByCommand(MS4525DO &sensor, uint8_t which, PressureChannel &ch) {
+  ZeroState &z = zeroState[which];
+  Serial.print(ch.name); Serial.print(" zero: ");
+  if (!sensor.measureZero(z.fresh, z.spread)) {
+    Serial.println("no readings, nothing changed");
+    return;
+  }
+  z.measured = true;
+  if (abs(z.fresh) > ZERO_FAULT_COUNTS) {
+    Serial.print(z.fresh); Serial.println(" counts is too far from the factory zero, nothing changed");
+    return;
+  }
+  sensor.setZeroOffset(z.fresh);
+  zeroSave(which, z.fresh);
+  z.haveSaved = true;
+  z.saved = z.fresh;
+  z.taken = true;
+  z.result = "zeroed by the !Z command and saved";
+  ch.usable = true;
+  Serial.print(z.fresh); Serial.print(" counts, readings "); Serial.print(z.spread); Serial.println(" counts apart, saved");
+}
+
+static void printZero(Print &out, const char *name, MS4525DO &sensor, const ZeroState &z) {
+  out.print(name); out.print(" zero: "); out.print(sensor.zeroOffset()); out.print(" counts in use");
+  if (z.haveSaved) { out.print(", saved "); out.print(z.saved); }
+  if (z.measured) {
+    out.print(", this start read "); out.print(z.fresh);
+    if (z.haveSaved) { out.print(" ("); out.print(abs(z.fresh - z.saved) * ZERO_PA_PER_COUNT, 0); out.print(" Pa from the saved one)"); }
+    out.print(", readings "); out.print(z.spread); out.print(" counts apart");
+  }
+  out.print(": "); out.println(z.result);
 }
 
 static bool canUp = false;            // heartbeat is only sent once the CAN bus is running
@@ -641,6 +816,10 @@ static void canReport(Print &out) {
   printChannel(out, "AOA pressure", aoaChan.health, aoaChan.reason);
   printChannel(out, "Static pressure", staticChan.health, staticChan.reason);
   printChannel(out, "OAT (RTD)", oatHealth, oatReason);
+  printZero(out, "Pitot", ms4525do_pitot, zeroState[ZERO_PITOT]);
+  #if AOA_ENABLED
+  printZero(out, "AOA", ms4525do_aoa, zeroState[ZERO_AOA]);
+  #endif
   out.print("RTD samples dropped for a fault: "); out.println(rtdFaultCount);
   #if FAULT_INJECT
   out.print("Test build: injected faults pitot "); out.print(injectPitotFail);
@@ -663,7 +842,7 @@ static uint8_t airModuleState(uint8_t mask) {
   return startupFailed ? MODULE_STATE_FAILED
        : !setupDone    ? MODULE_STATE_STARTING
        : noAirData     ? MODULE_STATE_FAILED
-       : (mask == HB_ALL) ? MODULE_STATE_OK
+       : ((mask & HB_ALL) == HB_ALL) ? MODULE_STATE_OK
                           : MODULE_STATE_DEGRADED;
 }
 
@@ -699,19 +878,28 @@ static void airService() {
 }
 
 //----------------------------------------------------------------------------
-// Fault injection for tests (USB serial commands, see ModuleInfo setCommandHook).
-// Each command is "!" followed by a letter. Capital = fault on, lower case = off:
+// USB serial commands (see ModuleInfo setCommandHook). Each is "!" followed by a letter.
+//   !Z  take a new pitot and AOA zero now and save it (on the ground, in still air: see
+//       "The pitot and AOA zero" at the top). Always there.
+// Fault injection for tests (FAULT_INJECT builds only). Capital = fault on, lower case = off:
 //   !P/!p pitot   !A/!a AOA   !S/!s static pressure   !O/!o OAT (RTD)
 //   !h  hang the main loop (the watchdog should restart the module)
 // While a fault is injected the sensor's samples are treated as failed reads.
 //----------------------------------------------------------------------------
-#if FAULT_INJECT
 static bool bangSeen = false;
 
-static void faultCommand(char c) {
+static void usbCommand(char c) {
   if (c == '!') { bangSeen = true; return; }
   if (!bangSeen) return;
   bangSeen = false;
+  if (c == 'Z') {
+    zeroByCommand(ms4525do_pitot, ZERO_PITOT, pitotChan);
+    #if AOA_ENABLED
+    zeroByCommand(ms4525do_aoa, ZERO_AOA, aoaChan);
+    #endif
+    return;
+  }
+  #if FAULT_INJECT
   switch (c) {
     case 'P': injectPitotFail = true; break;
     case 'p': injectPitotFail = false; break;
@@ -723,8 +911,8 @@ static void faultCommand(char c) {
     case 'o': injectOatFail = false; break;
     case 'h': while (true) {}
   }
+  #endif
 }
-#endif
 
 /*****************************************************************************
  * Setup Code
@@ -743,9 +931,7 @@ void setup() {
   if (rp2040.getResetReason() == RP2040::WDT_RESET) moduleInfo.log("Restarted by the watchdog");
   moduleInfo.setModuleNumber(MODULE_NUM_AIR);
   moduleInfo.setReportHook(canReport);
-  #if FAULT_INJECT
-  moduleInfo.setCommandHook(faultCommand);
-  #endif
+  moduleInfo.setCommandHook(usbCommand);
   moduleInfo.setHealth(MODULE_STATE_STARTING, 0);
   led.setServiceCallback(airService);   // '?' report and heartbeat during LED waits
 
@@ -771,8 +957,11 @@ void setup() {
   // Provide the address and the I2C interface to use.
   // --------------------------------------------------------------------------
 
+  zeroLoad();         // the saved pitot and AOA zero ("The pitot and AOA zero" at the top)
   ms4525do_pitot_success = ms4525do_pitot.begin(MS45X5DO_PITOT_I2C_ADDRESS, &Wire);
   moduleInfo.log(ms4525do_pitot_success ? "MS4525DO pitot OK" : "MS4525DO pitot NOT FOUND");
+  pitotChan.usable = zeroAtStart(ms4525do_pitot, ZERO_PITOT, ms4525do_pitot_success);
+  moduleInfo.log(zeroState[ZERO_PITOT].taken ? "Pitot zero: new" : "Pitot zero: NOT TAKEN (see the '?' report)");
   
   // --------------------------------------------------------------------------
   // Connect to the MS4525DO aoa  pressure sensor
@@ -788,6 +977,8 @@ void setup() {
 
   ms4525do_aoa_success = ms4525do_aoa.begin(MS45X5DO_AOA_I2C_ADDRESS, &Wire1);
   moduleInfo.log(ms4525do_aoa_success ? "MS4525DO aoa OK" : "MS4525DO aoa NOT FOUND");
+  aoaChan.usable = zeroAtStart(ms4525do_aoa, ZERO_AOA, ms4525do_aoa_success);
+  moduleInfo.log(zeroState[ZERO_AOA].taken ? "AOA zero: new" : "AOA zero: NOT TAKEN (see the '?' report)");
   #else
   ms4525do_aoa_success = true;   // not used, so it must not stop startup
   moduleInfo.log("MS4525DO aoa DISABLED (AOA_ENABLED 0)");
@@ -816,13 +1007,15 @@ void setup() {
   // --------------------------------------------------------------------------
 
   // A sensor that is not found no longer stops the module: it is reported invalid in the
-  // heartbeat and the others keep working. An MS4525DO that was not found stays off until
-  // the next start (it is zeroed at start-up, which cannot be done in flight). Without CAN
-  // the module cannot report anything, so it still stops.
-  pitotChan.usable = ms4525do_pitot_success;
-  aoaChan.usable = ms4525do_aoa_success;
-  if (!ms4525do_pitot_success) pitotChan.health.markInvalid();
-  if (!ms4525do_aoa_success) aoaChan.health.markInvalid();
+  // heartbeat and the others keep working. An MS4525DO that did not answer at the start comes
+  // back when it does, with its saved zero (1.0.41; before, it stayed off until the next start,
+  // because it could only be zeroed at start-up). With no saved zero, or a zero that is a
+  // sensor fault, it stays off (usable false, set by zeroAtStart). Without CAN the module
+  // cannot report anything, so it still stops.
+  if (!ms4525do_pitot_success || !pitotChan.usable) pitotChan.health.markInvalid();
+  #if AOA_ENABLED
+  if (!ms4525do_aoa_success || !aoaChan.usable) aoaChan.health.markInvalid();
+  #endif
   if (!ssc_success) staticChan.health.markInvalid();      // can recover: the SSC needs no zeroing
   if (!rtdAvailable) moduleInfo.log("**WARNING** no OAT");
 
@@ -834,7 +1027,7 @@ void setup() {
 
   setupDone = true;
 
-  moduleInfo.log(hbSensorMask() == (HB_PITOT | HB_AOA | HB_STATIC) ?
+  moduleInfo.log((hbSensorMask() & HB_ALL) == (HB_PITOT | HB_AOA | HB_STATIC) ?
                  "All peripherals connected" : "**WARNING** running with a sensor missing");
 
   led.go();               // solid green for 2 s, then the runtime heartbeat takes over

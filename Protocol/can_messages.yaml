@@ -824,9 +824,17 @@ messages:
         bit 2 static pressure SSC, bit 3 outside air temperature (MAX31865 RTD).
         All four follow the live health of the sensor. A sensor that is not found at
         start-up no longer stops the module: its bit is clear and the others keep working.
-        An MS4525DO (pitot, AOA) that was missing at start-up stays invalid until the next
-        restart, because it is zeroed at start-up. State 2 when any bit is clear; state 3
-        only when neither the pitot nor the static pressure works (or CAN did not start).
+        An MS4525DO (pitot, AOA) that was missing at start-up stayed invalid until the next
+        restart up to AIR_Module 1.0.40, because it was zeroed at start-up. From 1.0.41 its zero
+        is kept in the module's flash, so it comes back when it answers. State 2 when any of
+        bits 0 to 3 is clear; state 3 only when neither the pitot nor the static pressure works
+        (or CAN did not start).
+      - >
+        From AIR_Module 1.0.41, bit 4 (pitot) and bit 5 (AOA) say that a new zero was taken at
+        this start (or by the !Z command on USB). Clear means the zero saved in the flash is in
+        use: the reading at the start was not steady or was more than 36 Pa (15 kt) from the
+        saved zero, as after a restart in flight. They are not sensors and do not change the
+        state. No receiver uses them yet.
     code:
       sender: "AIR_Module.ino (sendHeartbeat), ModuleInfo library"
       receiver: "aio_server.py process_heartbeat_message; Backup_Display.ino canHandleFrame; BackupEFIS InstrumentStatus.ino"

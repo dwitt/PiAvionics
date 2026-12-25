@@ -263,6 +263,10 @@ Status: **Open**, **Monitoring** (fix applied, watching), **Fixed**.
   both ports then (no wind, no cover with a pressure difference), and does not track
   temperature drift. A zero command over CAN (issue 9) would address that.
 - Reference: TE MS45xx Auto-Zero application note in `Sensors/Reference/MS4525DO/`.
+- 2026-12-25 (AIR_Module v1.0.41, BUG_SCAN.md item 2): the zero is now kept in the module's flash and used at
+  every start. A new one is taken only when the reading is steady and within 36 Pa of the saved zero, so a
+  restart in flight no longer takes the airspeed as the zero. `!Z` on USB takes and saves a new zero. See
+  "The pitot and AOA zero" at the top of `AIR_Module.ino`.
 
 ### 7. GPS module needed an RP2040 reset to pick up a fix after a full repower
 - Old firmware set the GPS baud once at boot (9600 -> 115200), sent config commands

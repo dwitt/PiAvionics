@@ -10,7 +10,7 @@
 #include <Adafruit_Sensor.h>
 #include <Wire.h>
 
-#define MS4525DO_VERSION "1.1.1"
+#define MS4525DO_VERSION "1.1.2"
 #define MS4525DO_ADDRESS (0x28)     // Default I2C address for MS4525DO
 
 class MS4525DO;
@@ -90,7 +90,14 @@ public:
     void setPressureRange(MS4525DO_Pressure_Range range);
     void setOutputType(MS4525D_Output_Type type);
 
-    void zeroPressureSensor();
+    // The zero. init() no longer takes one (1.1.2): the sketch decides which zero to use (AIR_Module keeps one in its
+    // flash). The offset is in counts, added to each reading; one count is about 1.05 Pa on the 1 psi sensor.
+    void zeroPressureSensor();          // measure the zero and use it, whatever it is (as init() did until 1.1.1)
+    // Measure the zero without using it: the offset that makes the average reading zero, and how far apart the
+    // readings were (largest minus smallest, counts). False if the sensor gave no good readings.
+    bool measureZero(int16_t &offset, uint16_t &spread);
+    void setZeroOffset(int16_t offset) { _pZeroCountOffset = offset; }
+    int16_t zeroOffset() const { return _pZeroCountOffset; }
     
     // Initialization
     bool begin(uint8_t addr = MS4525DO_ADDRESS, TwoWire *theWire = &Wire);
