@@ -109,6 +109,7 @@ tools and the calibration scripts' screens were only skimmed.
   - Sure: Checked.
   - Fix idea: when a QNH is taken from the bus, forget what the page last reported (compare with the value held).
   - **Fixed 2026-12-25** (server 1.7.32, qnh_state 1.0.4): a value from the page is a change when it differs from the value the server holds. The record of the page's last report is gone: it was only there for pages older than 0.8.0 (20 October), which sent the QNH every second. Such an old page would now override the bus; no page that old is in use. Tested on the Mac, not yet on the Pi.
+  - **Accepted without the old-page protection by David, 2026-12-25.**
 
 - [x] **9. Pi HSI: keeps the old course after the flight plan is removed or fails to load**
   - Where: `EFIS/aio_server.py:1853` and `:1216`
