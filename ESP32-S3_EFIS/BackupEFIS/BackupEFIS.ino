@@ -89,7 +89,7 @@
 #include "LiveValues.h"				// and the pitch offset and the bugs (Speeds.ino)
 #include "EngineTypes.h"			// types for the engine pages (EngineData.ino, EngineDisplay.ino)		// the rotary encoder (Adafruit seesaw encoder on the STEMMA QT port)
 
-#define VERSION "1.0.152"
+#define VERSION "1.0.153"
 
 /*****************************************************************************
  * The board: the Waveshare ESP32-S3-LCD-2.8C with this on, the Qualia
@@ -254,6 +254,8 @@ static uint32_t shownAfter[FRAME_BUFFERS];	// refreshCount when each buffer was 
 // sent to it this refresh (fillBounceBuffer()), and which way up
 static uint16_t * volatile handedBuffer = NULL;
 static uint16_t *sendingBuffer = NULL;
+static void *bounceHalves[2] = {};				// the two halves of the bounce buffer
+static volatile uint32_t feedSlips = 0;			// times the driver changed to giving the wrong half, or back
 static volatile bool displayTurnedOver = true;		// (turnDisplayOver())
 
 /*****************************************************************************
@@ -1244,11 +1246,11 @@ void printFrameRate() {
 #ifndef SERIAL_CAN_BRIDGE
 		canStatusText(canText, sizeof(canText));
 #endif
-		Serial.printf("%.1f frames per second, sky and ground %.1f ms, pitch ladder %.1f ms, airspeed tape %.1f ms, altitude tape %.1f ms, heading %.1f ms, swap and wait %.1f ms, longest frame %.1f ms, last print %.1f ms, encoder %s, %lu bad knob reads, %lu CAN frames, %s\n",
+		Serial.printf("%.1f frames per second, sky and ground %.1f ms, pitch ladder %.1f ms, airspeed tape %.1f ms, altitude tape %.1f ms, heading %.1f ms, swap and wait %.1f ms, longest frame %.1f ms, last print %.1f ms, %lu feed slips, encoder %s, %lu bad knob reads, %lu CAN frames, %s\n",
 			frameCount * 1000.0 / (millis() - frameTimeStamp),
 			skyMicros / 1000.0 / frameCount, ladderMicros / 1000.0 / frameCount, speedTapeMicros / 1000.0 / frameCount,
 			altTapeMicros / 1000.0 / frameCount, headingMicros / 1000.0 / frameCount,
-			waitMicros / 1000.0 / frameCount, longestFrameMicros / 1000.0, lastPrintMicros / 1000.0,
+			waitMicros / 1000.0 / frameCount, longestFrameMicros / 1000.0, lastPrintMicros / 1000.0, (unsigned long)feedSlips,
 			encoderFound ? "found" : "not found", (unsigned long)knobBadReads, (unsigned long)canFrameCount, canText);
 #ifdef CAN_LOGGER
 		logStatusPrint();
@@ -1294,14 +1296,31 @@ static bool IRAM_ATTR onBufferFree(esp_lcd_panel_handle_t panel, const esp_lcd_r
 // from PSRAM, in the background while the drawing
 // carries on. Without that each copy waited for PSRAM inside the interrupt,
 // with the drawing stopped: the EFIS page fell from 26 to 20 frames a second.
+//
+// Which half: the rows decide, not the driver. The driver counts the halves
+// sent and never sets the count back, so one interrupt missed (interrupts
+// held up for about a millisecond) left it giving the wrong half from then
+// on: the picture 10 rows out, with snow, because each half was filled while
+// it was being sent. A refresh always starts from the first half, so the
+// first rows belong in the first half, the next in the second, and so on. The
+// driver's first two calls, at the start, are for the first and second half.
 //----------------------------------------------------------------------------
 static bool IRAM_ATTR fillBounceBuffer(esp_lcd_panel_handle_t panel, void *bounceBuffer, int pos_px, int len_bytes, void *userData) {
 	if (pos_px == 0) {
 		sendingBuffer = handedBuffer;
 	}
 	bool turned = displayTurnedOver;
-	uint16_t *out = (uint16_t *)bounceBuffer;
 	int row = pos_px / SCREEN_SIZE;
+	int half = (row / BOUNCE_BUFFER_ROWS) & 1;
+	if (bounceHalves[half] == NULL) {
+		bounceHalves[half] = bounceBuffer;
+	}
+	static bool slipped = false;
+	if ((bounceHalves[half] != bounceBuffer) != slipped) {
+		slipped = !slipped;
+		feedSlips = feedSlips + 1;
+	}
+	uint16_t *out = (uint16_t *)bounceHalves[half];
 	int rows = len_bytes / (SCREEN_SIZE * 2);
 	for (int i = 0; i < rows; i++) {
 		if (sendingBuffer != NULL) {
