@@ -135,6 +135,9 @@ For the backup display David chose push to enter, push to exit and no timeout, s
   - `on_user(inhg_x100, now)`: from the controller page. Counts as a user change **only if it differs from the previous value the
     page reported** (not from the server's state), so an old page that keeps repeating a stale value cannot override a bus value.
     Clamp to 2800..3100, adopt, send 0x2E at once, mark set.
+    *Changed 2026-12-25 (qnh_state 1.0.4): it now counts as a change when it differs from the value the server holds. The
+    page has sent its QNH only on a person's change since 0.8.0, and the old rule ignored a person setting the page back
+    to the value it had before another device changed the QNH (BUG_SCAN.md item 8).*
   - `tick(now)`: if set and silent for the drawn delay, send the held value on 0x2E and draw a new delay.
   - Nothing is saved to disk.
   - Read the AIR module's reported QNH (0x2B bytes 5-7), compare it with the held value, and send `qnh_mismatch` in the JSON.

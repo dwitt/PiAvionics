@@ -1,7 +1,7 @@
 """ Asynchronous I/O based webserver to handle page and websocket"""
 # pyright: reportMissingImports=false
 
-VERSION = "1.7.31"
+VERSION = "1.7.32"
 
 import asyncio
 import ipaddress

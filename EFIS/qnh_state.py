@@ -14,7 +14,7 @@ Nothing is stored. After a restart the value comes from the bus, or is 29.92 fla
 
 import random
 
-VERSION = "1.0.3"
+VERSION = "1.0.4"
 
 QNH_MIN = 2800                 # inHg x 100 (28.00)
 QNH_MAX = 3100                 # inHg x 100 (31.00)
@@ -53,7 +53,6 @@ class QnhState:
         self._delay = self._draw_delay()
         self._last_send = None
         self._pending = False             # a changed value waiting to go out (the 20 ms guard)
-        self._page_reported = None        # the value the controller page reported last
         # the AIR module's report (0x2B bytes 5-7)
         self._air_value = None            # None = it sent the invalid marker
         self._air_not_set = False
@@ -88,13 +87,12 @@ class QnhState:
     # --- from the page ------------------------------------------------------
 
     def on_user(self, qnh, now):
-        """The controller page reported its QNH (inHg x 100). It is a change by a person only when it differs from the
-        previous value the page reported, so a page repeating an old value cannot override a value that came from
-        the bus. Before the page has reported anything it is compared with the value held here (the page sends the
-        QNH only when it changes). Returns True if it was a change."""
-        previous = self.value if self._page_reported is None else self._page_reported
-        self._page_reported = qnh
-        if qnh == previous:
+        """The controller page reported its QNH (inHg x 100). It is a change by a person when it differs from the
+        value held here: the page follows the value held here, and sends its QNH only when the person changes it
+        (since page 0.8.0). It was compared with the page's own previous report until 1.0.4, which ignored a person
+        setting the page back to the value it had before another device changed the QNH. Returns True if it was a
+        change."""
+        if qnh == self.value:
             return False
         if not QNH_MIN <= qnh <= QNH_MAX:
             return False

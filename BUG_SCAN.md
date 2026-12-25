@@ -83,12 +83,12 @@ tools and the calibration scripts' screens were only skimmed.
   - Sure (2026-12-25): Checked. The pull back is at the normal 20 s rate (slower in a turn), and part of the error is learned as gyro drift meanwhile.
   - **Decided 2026-12-25 (not started):** when the magnetometer returns after being marked failed, set the heading from it in one step, as the filter does at a start, from the average of the first few readings (about 0.1 s). Pitch, roll and the gyro drift are kept. Done after every loss, short or long.
 
-- [ ] **8. Pi: a QNH change can be ignored**
+- [x] **8. Pi: a QNH change can be ignored**
   - Where: `EFIS/qnh_state.py:95`
   - What: the server compares a new value from the page with the last value the page reported, and a QNH taken from the bus does not update that. Pi set to 30.05, another display sets 30.06, you click the Pi back to 30.05: "no change", the page snaps back after 1.5 s, and it does the same on every retry until you move two or more clicks away.
   - Sure: Checked.
   - Fix idea: when a QNH is taken from the bus, forget what the page last reported (compare with the value held).
-  - **Decided 2026-12-25: fix it as in the fix idea** (not started).
+  - **Fixed 2026-12-25** (server 1.7.32, qnh_state 1.0.4): a value from the page is a change when it differs from the value the server holds. The record of the page's last report is gone: it was only there for pages older than 0.8.0 (20 October), which sent the QNH every second. Such an old page would now override the bus; no page that old is in use. Tested on the Mac, not yet on the Pi.
 
 - [ ] **9. Pi HSI: keeps the old course after the flight plan is removed or fails to load**
   - Where: `EFIS/aio_server.py:1853` and `:1216`

@@ -1,6 +1,6 @@
 """Tests for qnh_state.py (standard library only; run anywhere):
     python3 -m unittest discover -s tests          (from the EFIS directory)"""
-VERSION = "1.0.2"
+VERSION = "1.0.3"
 
 import os
 import sys
@@ -114,12 +114,23 @@ class TestUser(unittest.TestCase):
         self.assertIsNone(s.due(1005.11))          # inside 20 ms: waits
         self.assertEqual(s.due(1005.13), 3002)     # then sends the latest value
 
-    def test_an_old_page_repeating_a_stale_value_cannot_override_the_bus(self):
+    def test_setting_the_page_back_to_its_value_before_the_bus_changed_it_is_a_change(self):
         s = make()
-        s.on_user(3000, 1005.0)                    # page reported 30.00
-        s.on_can(0x2D, *frame(3010), 1005.5)       # the bus says 30.10
-        self.assertFalse(s.on_user(3000, 1006.0))  # page repeats 30.00: not a change
-        self.assertEqual(s.value, 3010)
+        s.on_user(3005, 1005.0)                    # the person set 30.05 on the page
+        s.due(1005.0)
+        s.on_can(0x2F, *frame(3006), 1005.5)       # another display set 30.06, and the page follows it
+        self.assertTrue(s.on_user(3005, 1006.0))   # the person clicks the page back to 30.05
+        self.assertEqual(s.value, 3005)
+        self.assertEqual(s.due(1006.0), 3005)      # and it goes to the bus
+
+    def test_a_page_repeating_the_value_held_is_not_a_change(self):
+        s = make()
+        s.on_user(3000, 1005.0)
+        s.due(1005.0)
+        self.assertFalse(s.on_user(3000, 1006.0))
+        s.on_can(0x2D, *frame(3010), 1006.5)
+        self.assertFalse(s.on_user(3010, 1007.0))  # the page followed the bus
+        self.assertIsNone(s.due(1007.0))
 
     def test_a_bus_frame_cancels_a_waiting_change(self):
         s = make()
