@@ -90,12 +90,12 @@ tools and the calibration scripts' screens were only skimmed.
   - Fix idea: when a QNH is taken from the bus, forget what the page last reported (compare with the value held).
   - **Fixed 2026-12-25** (server 1.7.32, qnh_state 1.0.4): a value from the page is a change when it differs from the value the server holds. The record of the page's last report is gone: it was only there for pages older than 0.8.0 (20 October), which sent the QNH every second. Such an old page would now override the bus; no page that old is in use. Tested on the Mac, not yet on the Pi.
 
-- [ ] **9. Pi HSI: keeps the old course after the flight plan is removed or fails to load**
+- [x] **9. Pi HSI: keeps the old course after the flight plan is removed or fails to load**
   - Where: `EFIS/aio_server.py:1853` and `:1216`
   - What: removing the plan clears only the plan, the waypoint list and the active leg. The course, cross-track, distance, waypoint name, TO/FROM and CDI scale keep their last values, so the HSI shows a frozen course and CDI with GPS valid. A file that never loads is also retried and logged every 5 s for ever.
   - Sure: Checked.
   - Fix idea: clear all the navigation values when there is no plan; remember a file that failed so it is not retried until it changes.
-  - **Decided 2026-12-25: fix it as in the fix idea** (not started).
+  - **Fixed 2026-12-25** (server 1.7.33): with no plan every navigation value is cleared, and a file that does not load is tried once, then again only when it changes. Tested on the Mac, not yet on the Pi.
 
 - [ ] **10. Pi: Direct-To survives loading a new plan**
   - Where: `EFIS/flightplan.py:132` (`load()`), `EFIS/aio_server.py:1828`

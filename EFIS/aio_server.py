@@ -1,7 +1,7 @@
 """ Asynchronous I/O based webserver to handle page and websocket"""
 # pyright: reportMissingImports=false
 
-VERSION = "1.7.32"
+VERSION = "1.7.33"
 
 import asyncio
 import ipaddress
@@ -1823,10 +1823,22 @@ async def send_to_client(web_socket_response, web_socket, text):
 # -----------------------------------------------------------------------------
 # --- Monitor flight plan directory for new/changed .fpl files              ---
 # -----------------------------------------------------------------------------
+def clear_navigation(data):
+    """No flight plan (the file was removed, or the newest one does not load): the plan and everything worked out
+    from it go, so the HSI does not keep the last course, waypoint and CDI as if the plan were still flown."""
+    data._flight_plan = None
+    data.route_waypoints = None
+    data.active_leg = None
+    data.direct_to_active = False
+    data._dtk_true = data._bearing_true = None
+    data.dtk = data.bearing = data.xtrack = data.cdi_auto_nm = None
+    data.dist = data.to_from = data.wpt_id = data.route_name = None
+
+
 async def monitor_flight_plan(data):
     """Monitor ~/flightplans for new/changed .fpl files and load the newest."""
     fp = FlightPlan()
-    last_loaded_file = None
+    last_loaded_file = None     # the file tried last, loaded or not
     last_mtime = 0
 
     while True:
@@ -1841,6 +1853,10 @@ async def monitor_flight_plan(data):
                     newest = fpl_files[0]
                     mtime = newest.stat().st_mtime
                     if newest != last_loaded_file or mtime != last_mtime:
+                        # (a file that does not load is remembered as well, so it is not tried and logged again
+                        # every few seconds: only when it changes)
+                        last_loaded_file = newest
+                        last_mtime = mtime
                         if fp.load(newest):
                             data._flight_plan = fp
                             data.route_waypoints = [
@@ -1848,18 +1864,13 @@ async def monitor_flight_plan(data):
                                 for w in fp.waypoints
                             ]
                             data.active_leg = fp.active_leg
-                            last_loaded_file = newest
-                            last_mtime = mtime
+                            data.direct_to_active = fp.direct_to_active
                         else:
-                            data._flight_plan = None
-                            data.route_waypoints = None
-                            data.active_leg = None
+                            clear_navigation(data)
                 else:
                     if last_loaded_file is not None:
                         print("No flight plan files found")
-                        data._flight_plan = None
-                        data.route_waypoints = None
-                        data.active_leg = None
+                        clear_navigation(data)
                         last_loaded_file = None
         except Exception as e:
             print(f"Error checking flight plans: {e}")

@@ -1,7 +1,7 @@
 """Runs the real aio_server handlers and receive loop with a fake CAN reader.
 Needs the server's own libraries (aiohttp, python-can, ...), so it is skipped where they are not
 installed (for example on the Mac) and is run on the Pi:  python3 -m unittest discover -s tests -v"""
-VERSION = "1.7.9"
+VERSION = "1.7.10"
 
 import asyncio
 import contextlib
@@ -802,6 +802,91 @@ class KnobConnectTests(unittest.TestCase):
             resets, result, _ = self.connect([RuntimeError("0xff")] * 50)
         self.assertEqual(result, (None, None))
         self.assertEqual(resets, [False])
+
+
+def fpl_text(*points):
+    """A Garmin flight plan file with these (id, lat, lon) points"""
+    ns = "http://www8.garmin.com/xmlschemas/FlightPlan/v1"
+    table = "".join(f"<waypoint><identifier>{i}</identifier><type>USER WAYPOINT</type><lat>{lat}</lat><lon>{lon}</lon>"
+                    f"</waypoint>" for i, lat, lon in points)
+    route = "".join(f"<route-point><waypoint-identifier>{i}</waypoint-identifier><waypoint-type>USER WAYPOINT"
+                    f"</waypoint-type></route-point>" for i, _, _ in points)
+    return (f'<?xml version="1.0" encoding="utf-8"?><flight-plan xmlns="{ns}"><waypoint-table>{table}</waypoint-table>'
+            f"<route><route-name>TEST</route-name>{route}</route></flight-plan>")
+
+
+@unittest.skipIf(srv is None, "aio_server cannot be imported here")
+class FlightPlanMonitorTests(unittest.TestCase):
+    """monitor_flight_plan(): what the HSI is left with when the plan goes away (BUG_SCAN.md item 9)"""
+
+    def setUp(self):
+        self.data = srv.AvionicsData()
+        self.times = {}
+        self.folder = tempfile.mkdtemp(prefix="efis_fpl_")
+        self.file = os.path.join(self.folder, "plan.fpl")
+
+    def write(self, text):
+        with open(self.file, "w") as f:
+            f.write(text)
+
+    def watch(self, *steps):
+        """Run the monitor; each step is done after it has had time to look at the folder"""
+        output = io.StringIO()
+
+        async def go():
+            task = asyncio.ensure_future(srv.monitor_flight_plan(self.data))
+            for step in steps:
+                await asyncio.sleep(0.05)
+                result = step()
+                if asyncio.iscoroutine(result):
+                    await result
+            await asyncio.sleep(0.05)
+            task.cancel()
+
+        with mock.patch.object(srv, "FLIGHTPLAN_DIR", srv.Path(self.folder)), \
+                mock.patch.object(srv, "FLIGHTPLAN_POLL_INTERVAL", 0.005), contextlib.redirect_stdout(output):
+            asyncio.run(go())
+        return output.getvalue()
+
+    async def fly(self):
+        """A GPS position on the first leg, so the navigation values are worked out"""
+        try:
+            await srv.process_can_messages(FakeReader([gps_position_frame(45_500_000, -74_900_000)]), self.data, self.times)
+        except asyncio.CancelledError:
+            pass
+
+    def navigation(self):
+        d = self.data
+        return (d._dtk_true, d._bearing_true, d.dtk, d.bearing, d.xtrack, d.cdi_auto_nm, d.dist, d.to_from, d.wpt_id,
+                d.route_name, d.route_waypoints, d.active_leg, d._flight_plan)
+
+    def test_a_plan_is_loaded_and_navigated(self):
+        self.write(fpl_text(("A", 45.0, -75.0), ("B", 46.0, -75.0)))
+        self.watch(self.fly)
+        self.assertEqual((self.data.wpt_id, self.data.to_from, self.data.active_leg), ("B", "TO", 1))
+        self.assertGreater(self.data.xtrack, 4.0)                  # east of a northbound leg: right of course
+
+    def test_removing_the_plan_clears_the_navigation(self):
+        self.write(fpl_text(("A", 45.0, -75.0), ("B", 46.0, -75.0)))
+        out = self.watch(self.fly, lambda: os.remove(self.file))
+        self.assertEqual(self.navigation(), (None,) * 13)
+        self.assertFalse(self.data.direct_to_active)
+        self.assertIn("No flight plan files found", out)
+
+    def test_a_plan_that_no_longer_loads_clears_the_navigation(self):
+        self.write(fpl_text(("A", 45.0, -75.0), ("B", 46.0, -75.0)))
+        self.watch(self.fly, lambda: self.write("<not a flight plan"))
+        self.assertEqual(self.navigation(), (None,) * 13)
+
+    def test_a_file_that_does_not_load_is_tried_once(self):
+        self.write("<not a flight plan")
+        out = self.watch(lambda: None, lambda: None)               # many looks at the folder
+        self.assertEqual(out.count("Error parsing flight plan XML"), 1)
+
+    def test_a_file_that_did_not_load_is_tried_again_when_it_changes(self):
+        self.write("<not a flight plan")
+        self.watch(lambda: self.write(fpl_text(("A", 45.0, -75.0), ("B", 46.0, -75.0))), self.fly)
+        self.assertEqual(self.data.wpt_id, "B")
 
 
 if __name__ == "__main__":
