@@ -4,7 +4,7 @@ import math
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-VERSION = "1.0.1"
+VERSION = "1.0.2"
 
 # Earth radius in nautical miles (WGS84 mean radius)
 EARTH_RADIUS_NM = 3440.065
@@ -140,6 +140,7 @@ class FlightPlan:
                 print(f"Warning: route waypoint {rp_id} ({rp_type}) not in waypoint table")
 
         self.active_leg = min(1, len(self.waypoints) - 1)  # start targeting first waypoint after departure
+        self.direct_to_origin = None  # a Direct-To belongs to the plan it was made in: a new or changed plan starts on its first leg
         self._filepath = filepath
 
         print(f"Loaded flight plan: {self.route_name} ({len(self.waypoints)} waypoints)")

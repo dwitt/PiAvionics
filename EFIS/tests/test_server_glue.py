@@ -1,7 +1,7 @@
 """Runs the real aio_server handlers and receive loop with a fake CAN reader.
 Needs the server's own libraries (aiohttp, python-can, ...), so it is skipped where they are not
 installed (for example on the Mac) and is run on the Pi:  python3 -m unittest discover -s tests -v"""
-VERSION = "1.7.10"
+VERSION = "1.7.11"
 
 import asyncio
 import contextlib
@@ -877,6 +877,23 @@ class FlightPlanMonitorTests(unittest.TestCase):
         self.write(fpl_text(("A", 45.0, -75.0), ("B", 46.0, -75.0)))
         self.watch(self.fly, lambda: self.write("<not a flight plan"))
         self.assertEqual(self.navigation(), (None,) * 13)
+
+    def test_a_changed_plan_cancels_a_direct_to(self):
+        self.write(fpl_text(("A", 45.0, -75.0), ("B", 46.0, -75.0), ("C", 46.0, -74.0)))
+
+        def direct_to():
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertTrue(self.data._flight_plan.activate_direct_to(2, 45.2, -74.5))
+
+        def flying_direct():
+            self.assertTrue(self.data.direct_to_active)
+            self.assertEqual(self.data.wpt_id, "C")
+
+        # (one run of the monitor: it keeps the same plan object from file to file, as the server does)
+        self.watch(self.fly, direct_to, self.fly, flying_direct,
+                   lambda: self.write(fpl_text(("X", 44.0, -76.0), ("Y", 44.0, -75.0))), self.fly)
+        self.assertFalse(self.data.direct_to_active)
+        self.assertEqual((self.data.wpt_id, self.data.active_leg), ("Y", 1))
 
     def test_a_file_that_does_not_load_is_tried_once(self):
         self.write("<not a flight plan")

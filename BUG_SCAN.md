@@ -97,12 +97,12 @@ tools and the calibration scripts' screens were only skimmed.
   - Fix idea: clear all the navigation values when there is no plan; remember a file that failed so it is not retried until it changes.
   - **Fixed 2026-12-25** (server 1.7.33): with no plan every navigation value is cleared, and a file that does not load is tried once, then again only when it changes. Tested on the Mac, not yet on the Pi.
 
-- [ ] **10. Pi: Direct-To survives loading a new plan**
+- [x] **10. Pi: Direct-To survives loading a new plan**
   - Where: `EFIS/flightplan.py:132` (`load()`), `EFIS/aio_server.py:1828`
   - What: `load()` resets the waypoints and the active leg but not the Direct-To start point. With Direct-To active, a new or changed plan is flown from the old Direct-To point to the new plan's waypoint 1, until cancel, a leg select or the next waypoint.
   - Sure: Checked.
   - Fix idea: clear the Direct-To in `load()`.
-  - **Decided 2026-12-25: fix it as in the fix idea** (not started). A re-save of the same plan also cancels a Direct-To, which is accepted.
+  - **Fixed 2026-12-25** (server 1.7.34, flightplan 1.0.2): loading a plan clears the Direct-To. A re-save of the same plan also cancels a Direct-To, which is accepted. Tested on the Mac, not yet on the Pi.
 
 - [x] **11. Pi HSI: the heading box shows a heading that should be blanked**
   - Where: `EFIS/support/efis-display.js:1108`, `EFIS/support/hsi.mjs:1398` and `:1454`
