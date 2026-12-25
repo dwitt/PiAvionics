@@ -22,12 +22,12 @@ tools and the calibration scripts' screens were only skimmed.
 
 ## A. Fix before flying (wrong flight data on a display)
 
-- [ ] **1. Pi HSI: the CDI bar is on the wrong side**
+- [x] **1. Pi HSI: the CDI bar is on the wrong side**
   - Where: `EFIS/support/hsi.mjs:1332` (drawn at `:420`), `EFIS/support/efis-display.js:1160`, `EFIS/flightplan.py:56`
   - What: the server gives cross-track as positive when the aircraft is right of course, and the page draws the bar to the right for a positive value. Right of course, the bar is on the right, but the course is on the left. Flying towards the bar takes you further off.
   - Sure: Checked. I ran the server's calculation: east of a northbound leg gives +4.2 NM.
   - Fix idea: draw the bar at minus the cross-track on the page, and add a test.
-  - **Decided 2026-12-25: fix it** (not started).
+  - **Fixed 2026-12-25** (page 0.8.71, hsi.mjs 1.0.21): the bar is drawn on the other side; the sign is tested in `EFIS/tests/test_flightplan.py`. Seen on the Mac, not yet on the Pi.
 
 - [ ] **2. AIR module: a restart in flight loses or corrupts airspeed**
   - Where: `Sensors/AIR_Module/MS4525DO.cpp:44` and `:265`, `Sensors/AIR_Module/AIR_Module.ino:774` and `:819`

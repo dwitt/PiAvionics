@@ -1,6 +1,6 @@
 'use strict';
 
-export const VERSION = '1.0.20';
+export const VERSION = '1.0.21';
 
 import { Container, Graphics, TextStyle, Text } from './pixi.mjs';
 
@@ -19,7 +19,7 @@ export class HSI {
         this._groundTrack = 0;
         this._bugValue = null;       // the heading bug, set by the page from the PFD's (one bug, as the G5); null: not set
         this._groundSpeed = 0;
-        this._courseDeviation = 0;   // cross-track error in NM
+        this._courseDeviation = 0;   // cross-track error in NM (positive: the aircraft is right of course)
         this._toFrom = null;         // "TO", "FROM", or null
         this._headingShown = true;   // false when the heading cannot be trusted (see setHeadingDisplay)
         this._gpsValid = true;       // false when the GPS data cannot be trusted (see gpsValid)
@@ -1334,7 +1334,9 @@ export class HSI {
         // Convert NM to pixels: full scale (±cdiFullScaleNM) maps to ±2 dots
         const dotSpacing = this._needle.dotSpacing;
         const maxOffsetPx = 2 * dotSpacing;  // two dots = full scale
-        let offsetPx = (nm / this.cdiFullScaleNM) * maxOffsetPx;
+        // The bar shows where the course is: the cross-track error is positive with the aircraft right of course
+        // (flightplan.py), and the course is then to the left, so the bar moves the other way
+        let offsetPx = -(nm / this.cdiFullScaleNM) * maxOffsetPx;
         // Clamp to full-scale deflection
         offsetPx = Math.max(-maxOffsetPx, Math.min(maxOffsetPx, offsetPx));
         this._drawCdiBar(Math.round(offsetPx));
