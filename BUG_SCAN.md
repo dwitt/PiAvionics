@@ -88,6 +88,7 @@ tools and the calibration scripts' screens were only skimmed.
   - What: the server compares a new value from the page with the last value the page reported, and a QNH taken from the bus does not update that. Pi set to 30.05, another display sets 30.06, you click the Pi back to 30.05: "no change", the page snaps back after 1.5 s, and it does the same on every retry until you move two or more clicks away.
   - Sure: Checked.
   - Fix idea: when a QNH is taken from the bus, forget what the page last reported (compare with the value held).
+  - **Decided 2026-12-25: fix it as in the fix idea** (not started).
 
 - [ ] **9. Pi HSI: keeps the old course after the flight plan is removed or fails to load**
   - Where: `EFIS/aio_server.py:1853` and `:1216`
