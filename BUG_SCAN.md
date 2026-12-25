@@ -92,6 +92,7 @@ tools and the calibration scripts' screens were only skimmed.
     - 0.5 s without readings in straight flight or a standard turn in 0.2 g bumps: 2.2 and 2.4 degrees, the same as with no dropout.
     - The 38 tests there were before give the same results within 0.5 degrees, all inside their limits.
     - Not checked against a recording of the real sensors (no card with a log was in the Mac).
+  - **Accepted as built by David, 2026-12-25.**
 
 - [x] **7. IMU: the heading is not re-seeded when the magnetometer comes back**
   - Where: `Sensors/IMU_AHRS/IMU_AHRS.ino:995` to `:1007`, `:1097`
