@@ -95,6 +95,7 @@ tools and the calibration scripts' screens were only skimmed.
   - What: removing the plan clears only the plan, the waypoint list and the active leg. The course, cross-track, distance, waypoint name, TO/FROM and CDI scale keep their last values, so the HSI shows a frozen course and CDI with GPS valid. A file that never loads is also retried and logged every 5 s for ever.
   - Sure: Checked.
   - Fix idea: clear all the navigation values when there is no plan; remember a file that failed so it is not retried until it changes.
+  - **Decided 2026-12-25: fix it as in the fix idea** (not started).
 
 - [ ] **10. Pi: Direct-To survives loading a new plan**
   - Where: `EFIS/flightplan.py:132` (`load()`), `EFIS/aio_server.py:1828`
