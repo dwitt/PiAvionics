@@ -1,0 +1,548 @@
+# Bug scan, 2026-12-25
+
+A read-through of all our code for bugs, at commit `faa00c2` (round display 1.0.153, server 1.7.31,
+page 0.8.70, AIR 1.0.40, IMU 1.0.25, GPS 1.0.12, character display 1.7.46). Nothing was changed by
+the scan and nothing was run on hardware.
+
+How to use this list: tick an item when it is fixed, or strike it out when we decide to leave it.
+Each item says where it is, what goes wrong, how sure we are, and one idea for a fix (an idea only,
+to be talked over).
+
+How sure:
+- **Checked** — I read the code myself and it does what the item says.
+- **Reported** — a reviewer traced it; I have not re-read it.
+- **Possible** — the code allows it, but it needs something we have not seen or measured.
+
+Sizes such as "about 4 degrees" are calculations, not measurements.
+
+Not covered: MotionCal's third-party C code, `Legacy/`, the fonts, the PixiJS library. A few bench
+tools and the calibration scripts' screens were only skimmed.
+
+---
+
+## A. Fix before flying (wrong flight data on a display)
+
+- [ ] **1. Pi HSI: the CDI bar is on the wrong side**
+  - Where: `EFIS/support/hsi.mjs:1332` (drawn at `:420`), `EFIS/support/efis-display.js:1160`, `EFIS/flightplan.py:56`
+  - What: the server gives cross-track as positive when the aircraft is right of course, and the page draws the bar to the right for a positive value. Right of course, the bar is on the right, but the course is on the left. Flying towards the bar takes you further off.
+  - Sure: Checked. I ran the server's calculation: east of a northbound leg gives +4.2 NM.
+  - Fix idea: draw the bar at minus the cross-track on the page, and add a test.
+
+- [ ] **2. AIR module: a restart in flight loses or corrupts airspeed**
+  - Where: `Sensors/AIR_Module/MS4525DO.cpp:44` and `:265`, `Sensors/AIR_Module/AIR_Module.ino:774` and `:819`
+  - What: the pitot sensor is zeroed at every start, and the "is the sensor there" test only passes within about 270 Pa of zero (about 41 kt). A restart above 41 kt (watchdog, power dip, master cycled): pitot "not found", airspeed failed until the next start on the ground. A restart below 41 kt with air on the pitot: that pressure becomes the zero, so airspeed under-reads and is flagged good (zeroed at 35 kt, a true 60 kt reads about 49). The AOA sensor is the same.
+  - Sure: Checked. ISSUES.md item 8 notes the zero is only taken at power-up, but not this result.
+  - Fix idea: tell that the sensor is there from its I2C answer and status bits, not from the pressure. Keep the last good zero in flash, and take a new one only at a power-on start with the pressure near zero and steady.
+
+- [ ] **3. Character display: shows simulated data as real if its CAN chip is not found**
+  - Where: `Sensors/Backup_Display/Backup_Display.ino:931` and `:965`
+  - What: `simulate = !canUp`. If the MCP2515 does not answer at start (or after a watchdog restart in flight), the Flight page shows moving made-up airspeed, altitude and horizon, with the status letters I A G E all OK. The only clues are "29.92?" and "CAN 0/s" on the System page.
+  - Sure: Checked. It is documented in the sketch as the default, but it contradicts "missing or stale shows as dashes".
+  - Fix idea: never simulate by default; with no CAN chip show dashes and "NO CAN". Simulation only by the `M1` command.
+
+- [ ] **4. Character display: a failed knob read can become a huge turn**
+  - Where: `Sensors/Backup_Display/Backup_Display.ino:618`; the Adafruit seesaw library's `getEncoderDelta()` (it ignores a failed read and returns whatever was in memory)
+  - What: in QNH adjust, one failed I2C read can give thousands of clicks, which clamps the QNH to 28.00 or 31.00 and sends it at once. The AIR module and every display take it, and all altitudes shift by up to 1,000 to 1,900 ft. The button read on `:621` has the same weakness (a false push).
+  - Sure: Checked in the code and the library. Possible in practice: it needs one failed read.
+  - Fix idea: read the knob with our own checked read, as the round display does, and throw away more than 20 clicks in one read.
+
+- [ ] **5. Round display: a failed knob read during a press counts as letting go**
+  - Where: `ESP32-S3_EFIS/BackupEFIS/UserInput.ino:303`, `:162`, `:340`
+  - What: on a failed button read `pressed` stays false. Only the "change screens" hold is protected. One push with a bad read in the middle becomes two pushes. A 3 s hold with a bad read fires the sync (QNH from GPS sent to the bus, pitch offset zeroed) or the choice on a DO NOT MATCH page. The file's header says "a bad bus can never make a press".
+  - Sure: Checked. How often depends on the I2C error rate, which is not measured.
+  - Fix idea: on a failed read keep the button as it was at the last good read.
+
+- [ ] **6. IMU: a sensor dropout of 0.2 to 1 s resumes without a filter restart**
+  - Where: `Sensors/IMU_AHRS/IMU_AHRS.ino:997`, `LONG_OUTAGE_MS` at `:154`
+  - What: the filter only starts over after more than 1 s without data. A 0.9 s dropout during a 25 deg/s roll leaves the bank about 20 degrees wrong, sent as good, and the accelerometer pulls it back at only about 0.5 deg/s, so it takes about a minute. A restart would settle in 1 to 2 s.
+  - Sure: Checked (the path). The trigger is an I2C glitch.
+  - Fix idea: restart the filter after any outage longer than about 0.2 s, or send the markers until it has settled again.
+
+- [ ] **7. IMU: the heading is not re-seeded when the magnetometer comes back**
+  - Where: `Sensors/IMU_AHRS/IMU_AHRS.ino:995` to `:1007`, `:1097`
+  - What: after the magnetometer has been lost for some minutes the gyro-only heading has drifted. When it returns the heartbeat says OK at once, but the heading creeps back over 20 s (100 s while turning), tens of degrees off with no flag. The compass command path restarts the filter for this reason; this path does not.
+  - Sure: Reported (I read the lines around it, not the whole path).
+  - Fix idea: when the magnetometer returns after a long loss, set the heading from it straight away.
+
+- [ ] **8. Pi: a QNH change can be ignored**
+  - Where: `EFIS/qnh_state.py:95`
+  - What: the server compares a new value from the page with the last value the page reported, and a QNH taken from the bus does not update that. Pi set to 30.05, another display sets 30.06, you click the Pi back to 30.05: "no change", the page snaps back after 1.5 s, and it does the same on every retry until you move two or more clicks away.
+  - Sure: Checked.
+  - Fix idea: when a QNH is taken from the bus, forget what the page last reported (compare with the value held).
+
+- [ ] **9. Pi HSI: keeps the old course after the flight plan is removed or fails to load**
+  - Where: `EFIS/aio_server.py:1853` and `:1216`
+  - What: removing the plan clears only the plan, the waypoint list and the active leg. The course, cross-track, distance, waypoint name, TO/FROM and CDI scale keep their last values, so the HSI shows a frozen course and CDI with GPS valid. A file that never loads is also retried and logged every 5 s for ever.
+  - Sure: Checked.
+  - Fix idea: clear all the navigation values when there is no plan; remember a file that failed so it is not retried until it changes.
+
+- [ ] **10. Pi: Direct-To survives loading a new plan**
+  - Where: `EFIS/flightplan.py:132` (`load()`), `EFIS/aio_server.py:1828`
+  - What: `load()` resets the waypoints and the active leg but not the Direct-To start point. With Direct-To active, a new or changed plan is flown from the old Direct-To point to the new plan's waypoint 1, until cancel, a leg select or the next waypoint.
+  - Sure: Checked.
+  - Fix idea: clear the Direct-To in `load()`.
+
+- [ ] **11. Pi HSI: the heading box shows a heading that should be blanked**
+  - Where: `EFIS/support/efis-display.js:1108`, `EFIS/support/hsi.mjs:1398` and `:1454`
+  - What: after 300 s without the magnetometer the number should read "---". The page blanks it, then writes the gyro-only heading back in the same frame at full brightness. The PFD heading tape is hidden correctly.
+  - Sure: Checked.
+  - Fix idea: only pass the heading to the HSI when the status says to show it.
+
+---
+
+## B. Displayed values, smaller effect
+
+- [ ] **12. Pi VSI: the pointer does not return to zero**
+  - Where: `EFIS/support/vsi-indicator.mjs:334`
+  - What: the setter skips a value equal to `_value`, but `_value` is set to 0 once and never again. An exact 0 is never drawn after a non-zero value, so the pointer stays on the last reading. Usually 10 to 30 ft/min out; more if the value drops straight to 0. It also redraws every frame for every non-zero value.
+  - Sure: Checked.
+  - Fix idea: store the value after drawing.
+
+- [ ] **13. AIR: vertical speed over-reads by roughly 6 to 8 %**
+  - Where: `Sensors/AIR_Module/AIR_Module.ino:1050`, `:1173`, `:1185`
+  - What: an altitude sample is taken at the first sensor pass 100 ms or more after the last, so samples are about 106 to 108 ms apart. Thirty of them span about 3.2 s but are divided by 3.0 s. 500 ft/min shows about 535. Worse whenever the loop slows (item 19).
+  - Sure: Checked (the logic). The size is calculated, not measured.
+  - Fix idea: store the time with each sample and divide by the real time between them.
+
+- [ ] **14. Pi: the slip ball jumps after a data gap**
+  - Where: `EFIS/support/attitude-indicator.mjs:555`, `EFIS/support/slipBall.mjs:168`
+  - What: the smoothing uses the time since the last update with no limit. After an 8 s gap (aligning, an IMU dropout) the step is 20 times too big, so the ball can peg to one side for about 2 s. `Math.asin` at `attitude-indicator.mjs:525` gives NaN if the overshoot passes 1 g.
+  - Sure: Checked.
+  - Fix idea: limit the step to 1 (take the new value) and clamp before `asin`.
+
+- [ ] **15. Pi: the clock freezes without warning if GPS time stops**
+  - Where: `EFIS/support/efis-display.js:1235`, `EFIS/support/tempTimeDisplay.mjs:76`, `EFIS/aio_server.py:1386`, `EFIS/module_status.py:65`
+  - What: the server never clears the hour and minute, there is no time-out for the 0x66 time message, and the time box has no validity flag. If the GPS module dies at 14:32 the box shows 14:32 for the rest of the flight.
+  - Sure: Checked.
+  - Fix idea: a time-out for 0x66 like the other GPS messages, and dashes in the box when it is old.
+
+- [ ] **16. Round display: false airspeed trend after a restart or a dropout**
+  - Where: `ESP32-S3_EFIS/BackupEFIS/BackupEFIS.ino:1525` (`updateTrends()`)
+  - What: the trend is worked out from the change since the last frame, whether or not the airspeed was valid, and starts from 0. After a restart in flight at 110 kt, or when air data returns, the trend line pegs for about 6 s and the digits go yellow ("trend reaches Vne") for about 2 s.
+  - Sure: Checked.
+  - Fix idea: start the trend again (rate 0, last = now) whenever the airspeed becomes valid.
+
+- [ ] **17. IMU: indicated airspeed is used as true airspeed in the turn correction**
+  - Where: `Sensors/IMU_AHRS/IMU_AHRS.ino:455`, `:1098`
+  - What: at 8,000 ft density altitude true airspeed is about 1.13 times indicated, so the correction is about 11 % short. A steady 30 degree bank settles about 4 degrees low (45 degrees: about 6.5 low), then shows a few degrees the other way after roll-out.
+  - Sure: Checked (the code). The sizes are calculated.
+  - Fix idea: have the AIR module's true airspeed on the bus (or work it out in the IMU from pressure altitude and OAT) and use that.
+
+- [ ] **18. Round display: fuel level ramps up from zero after power-up**
+  - Where: `ESP32-S3_EFIS/BackupEFIS/EngineData.ino:119`, `:251`, `:272`
+  - What: the first fuel reading is smoothed from 0, so the level (and the SET FULL / SET EMPTY number) climbs for 10 to 15 s. The Pi takes the first reading at once.
+  - Sure: Reported.
+  - Fix idea: take the first reading as it is, as the Pi does.
+
+- [ ] **19. AIR: a hung I2C bus stretches every time-out and filter**
+  - Where: `Sensors/AIR_Module/AIR_Module.ino:55`, `:70`, `:1060`
+  - What: fail counts and filter constants are per sample. Each of the six reads per pass can take the 25 ms time-out. With the pitot/static bus hung, "0.2 s" to mark a sensor failed becomes 2 s or more, with the last airspeed and altitude sent as good meanwhile. With only the AOA bus hung, the pass slows to about 16 Hz: altitude lags (about 1 s becomes about 6 s) and vertical speed over-reads about 24 %.
+  - Sure: Possible. It needs a fault that times out (clock line held low), not a plain no-answer.
+  - Fix idea: make the fail time and the filters depend on time, not on the number of samples; do not read a sensor that is marked failed on every pass.
+
+- [ ] **20. Pi VSI: not limited at full scale**
+  - Where: `EFIS/support/vsi-indicator.mjs:377`
+  - What: above about 2,300 ft/min either way the pointer leaves the VSI box and goes under the heading tape or the Menu button, instead of stopping at the end.
+  - Sure: Reported.
+  - Fix idea: stop the pointer at the end of the scale.
+
+---
+
+## C. Knobs and settings
+
+- [ ] **21. Round display: the full-brightness hold reads past the end of the knob list**
+  - Where: `ESP32-S3_EFIS/BackupEFIS/UserInput.ino:269`
+  - What: the code looks for the brightness item starting from the selected one. With pitch offset selected (the last item, one click anticlockwise from home) it runs off the end of the list. Most likely it lands on a 4 by accident; it could also crash and restart the display.
+  - Sure: Checked.
+  - Fix idea: search from the start of the list.
+
+- [ ] **22. Pi: the full-brightness hold does nothing if the lower knob is already editing brightness**
+  - Where: `EFIS/support/brightness.mjs:336`, `EFIS/support/efis-display.js:694`
+  - What: the hold sets brightness to 100, then the edit code works the value out again from the knob position and overwrites it. Dim to 0 with the lower knob, hold 6 s: it stays 0, though the Pi log says "full brightness". The QNH knob's hold fails the same way.
+  - Sure: Checked (code read; the reviewer also ran it).
+  - Fix idea: re-anchor the knob to the new brightness when the value is set from outside.
+
+- [ ] **23. Pi: a knob press is timed on the page's clock**
+  - Where: `EFIS/support/knobReader.mjs:76`
+  - What: the page times a press from the last message that said "pressed", with no check that messages are still arriving. If they stop for 1 s while pressed, a short push becomes a long press (a sync on release). A 6 s gap gives "full brightness". This may explain the full-brightness events with nobody at the knob.
+  - Sure: Possible. The code allows it; a gap at the same moment as a push has not been reproduced.
+  - Fix idea: time the press on the server and send the events, or ignore the time while messages are old.
+
+- [ ] **24. Pi: a meter calibration is recalculated when another line is typed**
+  - Where: `EFIS/support/airspeedLimitsPanel.mjs:334` and `:226`
+  - What: every digit typed on any line stores the live reading again, and the correction is worked out from it. Volts reading 12.4, "Meter says" 12.6 gives +0.2. If the reading moves and you then type on another line, a different correction is saved without a word (or refused if it is over 1 V).
+  - Sure: Checked.
+  - Fix idea: store the reading only when a digit is typed on the "Meter says" line.
+
+- [ ] **25. Round display: the fuel flow sender cannot be turned OFF, and its steps are coarse**
+  - Where: `ESP32-S3_EFIS/BackupEFIS/EngineSettings.ino:1037`, field at `:299`
+  - What: each click moves 100 pulses per gallon. The comment says 10 up to 10,000 and the Pi allows steps of 10, so a number such as 68,250 cannot be set here. Stepping down from the lowest value gives 900, which is neither valid nor OFF (999), so the knob stops and OFF cannot be reached.
+  - Sure: Checked.
+  - Fix idea: handle OFF below as well as OFF above, and make the steps what the comment says.
+
+- [ ] **26. Both displays: a limit at the very top of its Fahrenheit range goes wrong in Celsius**
+  - Where: Pi `EFIS/support/engineOilPages.mjs:28`, `EFIS/support/engineCylinderPages.mjs:21`, `EFIS/support/units.mjs:37`; round display `ESP32-S3_EFIS/BackupEFIS/EngineSettings.ino:438`
+  - What: oil temperature 350 F, CHT 600 F and lean 30 F round to one more than the page's own top value in C. On the Pi the page then refuses to save anything until it is retyped. On the round display the limit reads "OFF" while it is still in use.
+  - Sure: Reported (two reviewers found it separately, one on each display).
+  - Fix idea: work out the top of the range in C so it includes the F top value.
+
+- [ ] **27. Round displays: two with the same display number ignore each other's QNH**
+  - Where: `ESP32-S3_EFIS/BackupEFIS/Qnh.ino:74`
+  - What: a frame with our own ID is dropped as "our own, echoed back", but on the real bus a display never hears itself, so this only drops the other display's QNH. If they are set differently each keeps sending and the AIR module flips between the two. SAME DISPLAY NO. is shown, but the number can only be changed on the ground. 1 is the default number.
+  - Sure: Checked.
+  - Fix idea: take a QNH frame with our own ID like any other (except through the serial bridge, which does echo).
+
+- [ ] **28. Round display: a QNH frame already waiting can undo a click**
+  - Where: `ESP32-S3_EFIS/BackupEFIS/Qnh.ino:73`
+  - What: if another device's once-a-second QNH frame arrives in the same loop as a knob click, it is handled on the next loop and replaces the new value, though the new value was sent later. This display then shows the old value while the others hold the new one. A small chance per click.
+  - Sure: Reported.
+  - Fix idea: after a change here, ignore other frames for a short hold time, as the live values already do.
+
+- [ ] **29. Pi: a typed meter value is shown in the wrong form once the line is left**
+  - Where: `EFIS/support/airspeedLimitsPanel.mjs:211`, `EFIS/support/engineElectricalPages.mjs:50` and `:75`
+  - What: amps "Meter says" 5.2 shows as "5.20 mA"; volts 12.6 shows as "+12.6 V". The saved number is right; only the display misleads.
+  - Sure: Reported.
+  - Fix idea: show the typed value in the meter's own form until it is saved.
+
+- [ ] **30. Pi: negative Celsius temperatures cannot be typed**
+  - Where: `EFIS/support/units.mjs:58`, `EFIS/support/airspeedLimitsPanel.mjs:289`
+  - What: the page says "-18 to 176" but the oil temperature pages have no "+/-" key. A value set from the round display shows, but cannot be retyped.
+  - Sure: Reported.
+  - Fix idea: add the "+/-" key to the temperature fields.
+
+- [ ] **31. Round display: the first click of the altitude bug is not limited**
+  - Where: `ESP32-S3_EFIS/BackupEFIS/UserInput.ino:98` (the sync at `:143` is limited)
+  - What: above about 12,550 ft the bug appears above the allowed range, is never shared, and another display's bug replaces it within a second.
+  - Sure: Reported.
+  - Fix idea: limit it the same way as the sync.
+
+---
+
+## D. Bus, libraries and modules
+
+- [ ] **32. Pi: the repo's `can0.service` lacks the bus-off fix**
+  - Where: `EFIS/linux/can0.service:8`; `EFIS/PiEFIS_Setup_Guide.md:44` and `:292`
+  - What: ISSUES.md says the Pi's own copy has `restart-ms 100` (added after can0 went bus-off and never recovered). The repo copy does not, and the setup guide says to copy the repo file, so a rebuilt SD card loses the fix. The guide also says `oscillator=12000000` where ISSUES.md gives the running value as 16000000.
+  - Sure: Checked (the file). What is on the Pi now was not looked at.
+  - Fix idea: copy the Pi's working file and config line into the repo and the guide.
+
+- [ ] **33. Feathers: CAN receive is one frame deep**
+  - Where: `Sensors/Libraries/Adafruit_MCP2515/src/Adafruit_MCP2515.cpp:148` and `:351`
+  - What: the chip's "roll over to the second buffer" bit is never set, so every wanted frame goes to the first buffer. A second one arriving before the sketch has read the first is dropped. The AIR module reads one frame per pass and accepts all of 0x20 to 0x3F. The character display has no filter at all, so the whole bus goes through one buffer.
+  - Sure: Checked (the code). The chip's behaviour is from the datasheet as remembered, and the loss rate is not measured.
+  - Fix idea: set the roll-over bit, and read until empty on each pass.
+
+- [ ] **34. Feathers: `filter()` writes the wrong registers**
+  - Where: `Sensors/Libraries/Adafruit_MCP2515/src/Adafruit_MCP2515.cpp:31` and `:360`
+  - What: a fault in the Adafruit library. Filters 3 to 5 are at 0x10, 0x14 and 0x18, but the code writes 0x0C to 0x17. That sets a pin control register, leaves set-up mode half way through, and never writes filter 5. Harmless today, but the second buffer's filters are not what the code thinks.
+  - Sure: Checked.
+  - Fix idea: correct the register addresses in our copy.
+
+- [ ] **35. Feathers: a frame with a length code of 9 to 15 overruns the receive buffer**
+  - Where: `Sensors/Libraries/Adafruit_MCP2515/src/Adafruit_MCP2515.cpp:302`
+  - What: the length code is used as the byte count without limiting it to 8, so such a frame writes past the 8-byte buffer and crashes the module. None of our devices sends one.
+  - Sure: Checked.
+  - Fix idea: limit the count to 8.
+
+- [ ] **36. Feathers: one 10 ms transmit stall silences a module for 500 ms**
+  - Where: `Sensors/Libraries/Adafruit_MCP2515/src/Adafruit_MCP2515.cpp:216` (our patch)
+  - What: a heartbeat that cannot get on the bus for 10 ms marks the transmitter "down", and attitude and air data are then skipped too for 500 ms. Nothing starts the chip again if it resets by itself. A frame that lost arbitration once is counted as failed.
+  - Sure: Possible. Unlikely at about 10 % bus load.
+  - Fix idea: mark "down" only for real bus errors; start the chip again after a long silence.
+
+- [ ] **37. IMU: the in-flight sensor re-start can spin for ever**
+  - Where: `Sensors/Libraries/Adafruit_LSM6DS/Adafruit_LSM6DS.cpp:206`, called from `Sensors/IMU_AHRS/IMU_AHRS.ino:1015`
+  - What: the reset waits for a bit to clear with no time limit, and a failed read looks like "not clear". The watchdog restarts the board after 2 s. If the chip is still silent, start-up halts for good, so a brief connector fault costs the attitude until a power cycle.
+  - Sure: Possible. The chip must stop answering between being found and being reset.
+  - Fix idea: a time limit on the wait; do not halt at start-up, keep retrying.
+
+- [ ] **38. IMU: "filter ready" counts calls, not a started filter**
+  - Where: `Sensors/IMU_AHRS/IMU_AHRS.ino:1100`, `Sensors/Libraries/AttitudeFilter/AttitudeFilter.cpp:49`
+  - What: the filter does not start while the acceleration is under 0.5 g, but the count of updates still goes up. A restart during 0.1 s or more below 0.5 g sends level and heading 000 as good.
+  - Sure: Possible. Rare.
+  - Fix idea: count only updates the filter really used.
+
+- [ ] **39. Character display: one-letter test commands are always live on USB**
+  - Where: `Sensors/Backup_Display/Backup_Display.ino:500`
+  - What: a stray `h` hangs it until the watchdog restarts it, `b` turns the backlight off, `m1` starts the simulation, `c` with no number sets the I2C clock to 0. Each also stalls for 1 s. The IMU guards its test commands with `!`.
+  - Sure: Checked. It needs something on USB sending bytes (the Pi, when used for remote flashing).
+  - Fix idea: the same `!` guard, and a build switch that is off for flight.
+
+- [ ] **40. `FAULT_INJECT 1` is still set in the AIR, GPS and IMU sketches**
+  - Where: `Sensors/AIR_Module/AIR_Module.ino:72`, `Sensors/GPS_Module/GPS_Module.ino:202`, `Sensors/IMU_AHRS/IMU_AHRS.ino:162`
+  - What: each is marked "0 for flight". With it on, `!h` over USB hangs the loop on purpose.
+  - Sure: Checked. Already on the open list.
+  - Fix idea: set to 0 for the flight builds.
+
+- [ ] **41. GPS: the serial buffer is the default 32 bytes**
+  - Where: `Sensors/GPS_Module/GPS_Module.ino:320`
+  - What: at 115200 baud any stall of the loop over about 2.7 ms while the GPS is sending loses a character. The sentence is then rejected and that data is 1 s old. All four send timers start together, and the once-a-minute magnetic variation sum can stall it too.
+  - Sure: Possible. Not measured.
+  - Fix idea: `Serial1.setFIFOSize(512)` before `begin`.
+
+- [ ] **42. GPS: gaps in the fix message while the GPS chip is silent**
+  - Where: `Sensors/GPS_Module/GPS_Module.ino:534` and `:715`
+  - What: the re-start of the GPS chip blocks the loop for up to 3 s, so the 0x65 message can be about 4 s apart against a 3.5 s time-out. The EFIS then flips between "no fix" and "status lost".
+  - Sure: Reported (by arithmetic).
+  - Fix idea: send 0x65 before the re-start, or do the re-start in steps.
+
+- [ ] **43. GPS: speed and track from before an outage go out with a new position**
+  - Where: `Sensors/GPS_Module/GPS_Module.ino:551`, `:598`, `:618`
+  - What: the fix flag is set by the first sentence, before the one that carries speed and track. For one message after a fix is regained, old speed and track go out beside a new position. At midnight UTC one frame can carry yesterday's date.
+  - Sure: Possible. It assumes the order the chip sends its sentences in.
+  - Fix idea: send speed and track only after a new RMC sentence.
+
+- [ ] **44. AIR: the first frames after a start carry values not yet measured**
+  - Where: `Sensors/Libraries/SensorHealth/SensorHealth.h:83`, `Sensors/AIR_Module/AIR_Module.ino:966` and `:999`
+  - What: sensors start as "valid", so the first pass sends static pressure 0.0 and airspeed 0 as good, and the altitude settles from about 9,500 ft over the first few samples. Mostly hidden by the 2 s wait for a QNH.
+  - Sure: Reported.
+  - Fix idea: start as "not valid" until the first good sample.
+
+---
+
+## E. Pi server and page, robustness
+
+- [ ] **45. Pi: an error in the page's frame loop freezes both screens with no flag**
+  - Where: `EFIS/support/efis-display.js:271` and `:1035`
+  - What: the loop has no catch. One error skips the drawing, and NO DATA is drawn by the same loop, so it never appears: the last picture stays. No trigger was found with today's data.
+  - Sure: Possible.
+  - Fix idea: catch errors in the loop, log them to the Pi, and show a flag.
+
+- [ ] **46. Pi: a server task that stops with an error stops silently**
+  - Where: `EFIS/aio_server.py:2224`
+  - What: the tasks are gathered with errors kept back, so a task that fails just ends with no log, leaving its values frozen. No input that causes it was found.
+  - Sure: Reported (as a weakness, not a bug).
+  - Fix idea: wrap each task so an error is logged and the task starts again.
+
+- [ ] **47. Pi: a failed backlight write drops the page's connection**
+  - Where: `EFIS/aio_server.py:610`
+  - What: a write error from the backlight file is not caught, so the connection closes, the page reconnects after 1 s and sends the brightness again, and it repeats every second.
+  - Sure: Possible. Whether the write can fail on this Pi is not known.
+  - Fix idea: catch `OSError` there too.
+
+- [ ] **48. Pi: a display setting can be reported saved but not written**
+  - Where: `EFIS/display_settings.py:135`
+  - What: the save runs in a thread. If a second setting changes while the first is being written (about 3 s after the first change), the thread marks everything saved, and the second change is lost at the next restart.
+  - Sure: Reported. It depends on timing.
+  - Fix idea: count changes, and mark saved only if nothing changed during the write.
+
+- [ ] **49. Pi: settings saves have a moment with no settings file**
+  - Where: `EFIS/aircraft_settings.py:633`, `EFIS/display_settings.py:102`
+  - What: the old file is renamed to `.bak` and then the new one renamed into place. A power cut between the two leaves only `.bak` and `.tmp`, and the loaders do not read `.bak`, so every group would load as defaults. The window is microseconds.
+  - Sure: Reported.
+  - Fix idea: copy to `.bak` instead of renaming, or read `.bak` when the file is missing (as the engine times already do).
+
+- [ ] **50. Pi: the settings panel leaks a little memory on every key tap**
+  - Where: `EFIS/support/airspeedLimitsPanel.mjs:446`, `EFIS/support/orientationPanel.mjs:127`
+  - What: about 30 drawing contexts are left behind at each redraw. A few KB each, and mostly on the ground.
+  - Sure: Reported (checked against the PixiJS source by the reviewer).
+  - Fix idea: `destroy({ children: true, context: true })`.
+
+- [ ] **51. Pi: the engine page is rebuilt about 10 times a second while the engine runs**
+  - Where: `EFIS/support/engineDisplay.mjs:238`
+  - What: the "has anything changed" check includes the unrounded RPM and OAT, so about 45 text objects are thrown away and made again on nearly every message. No leak; the cost on the Pi was not measured.
+  - Sure: Possible.
+  - Fix idea: compare what is shown (rounded values).
+
+---
+
+## F. Settings sharing, corner cases
+
+- [ ] **52. A group agreed by two displays can be overwritten silently**
+  - Where: `ESP32-S3_EFIS/BackupEFIS/SettingsShare.h:244`
+  - What: with four devices that were powered two and two, and saved different values a different number of times, the pair with the lower count takes the other pair's copy with no DO NOT MATCH. The header says such a group "is never overwritten".
+  - Sure: Possible. It needs at least four devices split two and two.
+  - Fix idea: to talk over; the version rule needs a closer look.
+
+- [ ] **53. False DO NOT MATCH after two quick saves**
+  - Where: `ESP32-S3_EFIS/BackupEFIS/SettingsShare.h:244` to `:246`
+  - What: if a device saves again about 0.1 s after a save, before hearing that the other took the first, both report a mismatch that does not clear by itself. Likelier from the Pi than from a knob.
+  - Sure: Possible.
+  - Fix idea: to talk over with item 52.
+
+- [ ] **54. Pitch offset change numbers exactly 128 apart never agree**
+  - Where: `ESP32-S3_EFIS/BackupEFIS/LiveValues.h:92`
+  - What: neither side takes the other's value and both answer on every loop (up to 50 frames a second each), for ever, with different offsets.
+  - Sure: Reported (the logic). The state is unlikely.
+  - Fix idea: at exactly 128 apart, the higher value wins.
+
+- [ ] **55. The "chosen" flag is normally sent only once**
+  - Where: `ESP32-S3_EFIS/BackupEFIS/SettingsShare.h:55`, 13 groups in `Speeds.ino:31`
+  - What: a group's summary comes round every 13 s or more, but the flag lasts 10 s. If that one frame is missed the pilot must choose again. The 15 s "differs" time has only about 1.5 s to spare.
+  - Sure: Reported (by arithmetic).
+  - Fix idea: lengthen both times now that there are 13 groups.
+
+- [ ] **56. A bench display can overwrite the aircraft's engine hours**
+  - Where: `ESP32-S3_EFIS/BackupEFIS/EngineTimes.h:93`
+  - What: the later "set number" wins. A display whose flash holds a higher set number from bench work would overwrite the hours on every display and the Pi when it joins the bus. By design, but worth knowing.
+  - Sure: Reported.
+  - Fix idea: to talk over (a way to clear a display's times before it goes in the aircraft).
+
+---
+
+## G. Engine pages, minor
+
+- [ ] **57. MIN OIL P and MIN VOLTS are usually the start or stop dip**
+  - Where: `ESP32-S3_EFIS/BackupEFIS/EngineData.ino:642`
+  - What: "running" starts at 500 RPM, before oil pressure has risen, and stays on during spin-down.
+  - Sure: Possible. It depends on how fast oil pressure builds on the real engine.
+  - Fix idea: start the minimums some seconds after "running", and stop them when RPM falls.
+
+- [ ] **58. Engine hours read up to 0.05 h apart on two pages**
+  - Where: `ESP32-S3_EFIS/BackupEFIS/EngineDisplay.ino:1018` against `EngineSettings.ino:1329` and `:1654`
+  - What: the timers page rounds, the settings pages round down (86.46 h reads 86.5 and 86.4).
+  - Sure: Reported.
+  - Fix idea: round down on both.
+
+- [ ] **59. Lean mode: a cylinder with no EGT at the start never peaks**
+  - Where: `ESP32-S3_EFIS/BackupEFIS/EngineData.ino:815` and `:829`
+  - What: if a probe has no value when lean mode starts, its start and peak are "not a number", so it never peaks after it recovers and its peak mark is drawn from a bad value.
+  - Sure: Reported. Rare.
+  - Fix idea: take the start and peak from the first good reading.
+
+- [ ] **60. Low and high limits set very close together latch a caution**
+  - Where: `ESP32-S3_EFIS/BackupEFIS/EngineData.ino:665`, `EFIS/engine_data.py:221`
+  - What: if a low and a high limit of one value are closer than twice the dead band (volts 13.9 and 14.0 is allowed), a caution once raised stays until the value is missing. The same on both displays.
+  - Sure: Reported. Not reachable with sensible limits.
+  - Fix idea: the settings check refuses limits closer than twice the dead band.
+
+- [ ] **61. Character display: RPM pulses and engine limits are fixed in the code**
+  - Where: `Sensors/Backup_Display/Backup_Display.ino:137` and `:261`
+  - What: they will differ from the other displays when the shared settings are changed.
+  - Sure: Reported. Known: the Feather's engine settings were dropped earlier.
+  - Fix idea: to talk over.
+
+- [ ] **62. A failed RPM pickup switches off the low oil pressure alarm**
+  - Where: both displays' "running" rule
+  - What: RPM under 500 means "not running", which stops the low oil pressure alarm. A failed pickup in flight does the same. By design, but worth knowing.
+  - Sure: Reported.
+  - Fix idea: to talk over (for example, treat a known oil pressure above a threshold as "running" too).
+
+---
+
+## H. Display details
+
+- [ ] **63. Pi: heading reads "360" just below north**
+  - Where: `EFIS/support/headingIndicator.mjs:103`, `EFIS/support/hsi.mjs:1454`
+  - What: 359.5 to 359.9 shows 360 while the tape is labelled 000. The comment says this is prevented.
+  - Sure: Reported.
+  - Fix idea: wrap after rounding.
+
+- [ ] **64. Pi: route list with no plan, or a new plan of the same length**
+  - Where: `EFIS/support/routeOverlay.mjs:116` and `:70`
+  - What: Route with no plan gives a dark panel with nothing on it. A different plan with the same number of waypoints, loaded while the list is open, leaves the old names, and Leg or Direct To then acts on the new plan.
+  - Sure: Possible.
+  - Fix idea: show "NO FLIGHT PLAN"; compare the names as well.
+
+- [ ] **65. Pi: altitude tape label pops in below sea level**
+  - Where: `EFIS/support/ribbon.mjs:753`
+  - What: between about -76 and -99 ft of each hundred the lowest label is not drawn. Appearance only.
+  - Sure: Reported.
+
+- [ ] **66. Round display: the altitude box shows 0 below sea level**
+  - Where: `ESP32-S3_EFIS/BackupEFIS/BackupEFIS.ino:2770`
+  - What: the pointer box shows 0 for any altitude below zero while the tape is right. The comment says "for now".
+  - Sure: Checked.
+
+- [ ] **67. Character display: two rows too long**
+  - Where: `Sensors/Backup_Display/Backup_Display.ino:1022` and `:1117`
+  - What: at -10 C or colder the bar beside the slip ball is cut off; HDOP of 10 or more with 10 or more satellites loses its last digit. The values shown are right.
+  - Sure: Reported.
+
+- [ ] **68. Short or extended frames are not checked on two displays**
+  - Where: `Sensors/Backup_Display/Backup_Display.ino:895`, `ESP32-S3_EFIS/BackupEFIS/CanInput.ino:300`
+  - What: a frame shorter than expected is read as if the missing bytes were 0, so a short 0x28 would show 0 kt and 0 ft as good. No device sends such frames today.
+  - Sure: Reported.
+  - Fix idea: check the length before reading, as the IMU does.
+
+---
+
+## I. Round display, other
+
+- [ ] **69. Cache write-back holds interrupts off (a lead for the one feed slip at each start)**
+  - Where: `ESP32-S3_EFIS/BackupEFIS/BackupEFIS.ino:1496` (every frame) and `:1472` (three times at start)
+  - What: the whole 460 KB picture is written back in one go with interrupts held off on the display's core. Held longer than about 0.5 ms it refills a strip late; longer than about 0.9 ms it loses an interrupt, which is the feed slip. The reviewer thinks the call may no longer be needed.
+  - Sure: Possible. The hold-off time is not measured.
+  - Fix idea: try a build without the call and watch the slip count and the picture.
+
+- [ ] **70. Flash saves from the drawing loop can hold up the picture feed**
+  - Where: `ESP32-S3_EFIS/BackupEFIS/BackupEFIS.ino:2336`, `EngineData.ino:206`
+  - What: a flash write stops both cores. Small writes are short (my test on 2026-12-24 showed no slips), but when the storage recycles a page (estimated every 30 to 40 engine minutes) the erase takes tens of ms: repeated strips for a couple of refreshes and some CAN frames lost. It recovers by itself.
+  - Sure: Possible.
+  - Fix idea: measure a page erase first.
+
+- [ ] **71. Logger: a full or failing card gets a new empty file every 3 s**
+  - Where: `ESP32-S3_EFIS/BackupEFIS/CanLogger.ino:239` and `:123`
+  - What: about 1,200 empty files an hour, the mark flipping between REC and REC FAIL. The display itself is not affected.
+  - Sure: Checked (the code).
+  - Fix idea: after a failed write, wait much longer, and stop after a few tries.
+
+- [ ] **72. Logger: if it cannot get memory at start, the display gets no CAN data**
+  - Where: `ESP32-S3_EFIS/BackupEFIS/CanLogger.ino:252`
+  - What: the receive task is never made, so every instrument fails with NO DATA. Unlikely, and only in builds with the logger.
+  - Sure: Reported.
+  - Fix idea: carry on without the logger.
+
+- [ ] **73. No watchdog covers the round display's main loop**
+  - Where: `ESP32-S3_EFIS/BackupEFIS/BackupEFIS.ino` (no watchdog calls)
+  - What: if the loop ever stopped, the driver would go on showing the last picture: a frozen horizon. No way to stop the loop was found.
+  - Sure: Reported (as a weakness).
+  - Fix idea: a task watchdog on the loop.
+
+---
+
+## J. Documents, scripts and tools
+
+- [ ] **74. `copytopiefis.sh` prints "Done" even when some copies failed**
+  - Where: `EFIS/copytopiefis.sh:24` to `:56`, `:102`
+  - What: about 70 separate copies with no check. One failure leaves a mix of old and new files on the Pi.
+  - Sure: Reported.
+  - Fix idea: stop at the first failure and say which file.
+
+- [ ] **75. `flash_remote.sh` does not check the sketch against the board**
+  - Where: `Sensors/flash_remote.sh:21` and `:66`
+  - What: `flash_remote.sh AIR_Module <IMU serial>` would put AIR firmware on the IMU. A part serial number that matches two boards puts the first into boot mode, then fails and leaves it there.
+  - Sure: Reported.
+  - Fix idea: a table of serial number to sketch, and refuse a part number that matches more than one board.
+
+- [ ] **76. Message list wording**
+  - Where: `Protocol/can_messages.yaml`; `EFIS/efis_heartbeat.py`
+  - What: 0x48 roll is described as the NED convention, but the IMU sends left wing down positive (both displays expect that). The note on 0x86 and 0x87 gives the send order the wrong way round. The EFIS heartbeat's uptime wraps after 18.2 h where the list says it stops at 65535 (nothing reads it).
+  - Sure: Reported. No effect on any display.
+  - Fix idea: correct the wording; stop the uptime at 65535.
+
+- [ ] **77. Bench simulator handles the QNH differently from the real AIR module**
+  - Where: `Sensors/Utilities/Bench_Sim/bench_sim.py`
+  - What: it accepts 27.00 to 32.00 with no hPa cross-check (the real one: 28.00 to 31.00, checked), and never says "QNH not set". Bench only.
+  - Sure: Reported.
+
+- [ ] **78. Calibration scripts start their fit from a matrix with Y and Z swapped**
+  - Where: `Sensors/Calibration/MotionCal.py:416`, `Sensors/Calibration/magnetometer-calibration.py:137`
+  - What: the starting values unpack as a Y/Z swap, and a mirrored answer scores as well as the true one, so the fit can say "Excellent" with axes swapped. These scripts do not write to the IMU.
+  - Sure: Reported (the start value). The result was not run.
+
+- [ ] **79. The README's MotionCal steps no longer change the compass**
+  - Where: `Sensors/Libraries/CompassStore/CompassStore.h:98`, `Sensors/Calibration/README.md`
+  - What: once a calibration has been saved from the round display, a new MotionCal one written the old way is never used, though the read-back tool shows it.
+  - Sure: Reported.
+  - Fix idea: correct the README.
+
+- [ ] **80. Calibration tool ignores a failed write**
+  - Where: `DW_Sensor_Calibration/Sensor_Calibration_EEPROM.cpp:19` and `:61`
+  - What: `IMU_Calibration` prints "Wrote calibration" even with no storage chip answering.
+  - Sure: Reported.
+
+- [ ] **81. GPS position has about 1 m resolution on the bus**
+  - Where: `Sensors/GPS_Module/GPS_Module.ino:626`
+  - What: the position goes through a 32-bit float before it is packed, so it is good to about 1 m, not the 0.1 m the format could carry. Sender and readers agree. A note only.
+  - Sure: Reported.
+
+---
+
+## What came out clean
+
+- CAN messages: every sender and reader checked agrees with `Protocol/can_messages.yaml`; nothing uses the retired IDs 0x468 to 0x47B.
+- Engine: conversions, limits, alerts and time-outs agree rule for rule between the Pi and the round display.
+- IMU: no error found in the attitude filter maths or the calibration order.
+- Round display: no memory faults in the drawing code; the picture-feed fix in 1.0.153 is correct against the driver source.
+- Pi page: number wheels, tape maths for positive values, heading wrap, reconnect, units.
