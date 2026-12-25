@@ -104,12 +104,12 @@ tools and the calibration scripts' screens were only skimmed.
   - Fix idea: clear the Direct-To in `load()`.
   - **Decided 2026-12-25: fix it as in the fix idea** (not started). A re-save of the same plan also cancels a Direct-To, which is accepted.
 
-- [ ] **11. Pi HSI: the heading box shows a heading that should be blanked**
+- [x] **11. Pi HSI: the heading box shows a heading that should be blanked**
   - Where: `EFIS/support/efis-display.js:1108`, `EFIS/support/hsi.mjs:1398` and `:1454`
   - What: after 300 s without the magnetometer the number should read "---". The page blanks it, then writes the gyro-only heading back in the same frame at full brightness. The PFD heading tape is hidden correctly.
   - Sure: Checked.
   - Fix idea: only pass the heading to the HSI when the status says to show it.
-  - **Decided 2026-12-25: fix it as in the fix idea** (not started).
+  - **Fixed 2026-12-25** (page 0.8.72, hsi.mjs 1.0.22): the HSI no longer writes the number while the heading is blanked, so the box stays at "---". Seen on the Mac, not yet on the Pi.
 
 ---
 

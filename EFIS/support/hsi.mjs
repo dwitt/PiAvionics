@@ -1,6 +1,6 @@
 'use strict';
 
-export const VERSION = '1.0.21';
+export const VERSION = '1.0.22';
 
 import { Container, Graphics, TextStyle, Text } from './pixi.mjs';
 
@@ -1452,8 +1452,11 @@ export class HSI {
         // Rotate rose (negative because heading-up means rotating card opposite)
         this.roseContainer.rotation = -value * Math.PI / 180;
 
-        // Update digital readout (zero-padded 3 digits)
-        this.headingText.text = String(Math.round(value)).padStart(3, '0') + '°';   // 256°, as on the G5's HSI
+        // Update digital readout (zero-padded 3 digits). Not while the heading is blanked (setHeadingDisplay):
+        // the page still passes the gyro-only heading every frame, and the readout stays '---'
+        if (this._headingShown) {
+            this.headingText.text = String(Math.round(value)).padStart(3, '0') + '°';   // 256°, as on the G5's HSI
+        }
 
         // Reposition ground track indicator relative to new heading
         const trackOffset = (this._groundTrack - value) * Math.PI / 180;
