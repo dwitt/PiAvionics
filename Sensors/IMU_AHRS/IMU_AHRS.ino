@@ -65,7 +65,7 @@
 /*****************************************************************************
  * Firmware version - increment the patch number on every change
  *****************************************************************************/
-#define VERSION "1.0.25"
+#define VERSION "1.0.26"
 
 /*****************************************************************************
  * Extra data: the sensor readings the filter gets (calibrated, and the
@@ -153,6 +153,23 @@ static bool canUp = false;			// heartbeat is only sent once the CAN bus is runni
 #define SENSOR_STUCK_COUNT	100		// identical samples in a row = chip locked up
 #define LONG_OUTAGE_MS		1000	// after this long without data the AHRS starts over
 
+// The accelerometer and gyro came back after being marked failed (1.0.26, BUG_SCAN.md item 6). Up to LONG_OUTAGE_MS
+// the attitude filter carries its attitude through the gap (it assumes the rotation went on at the average of the
+// rate before and after) and then lets the accelerometer correct it quickly; after longer it starts over. Either way
+// the attitude and accelerations are sent as the invalid marker, and the heartbeat says STARTING, until the filter
+// says the horizon has settled: about 2 s, longer while the accelerometer cannot be used (turning with no speed).
+// Before, a dropout of up to 1 s carried on with what was left: 20 degrees of bank wrong after 0.9 s in a roll, sent
+// as good and corrected at 0.5 deg/s. (OLD_FILTER: as before.)
+static bool filterSettling = false;
+
+// The magnetometer came back after being marked failed (1.0.26, BUG_SCAN.md item 7): the gyro has carried the heading
+// alone and it has drifted. The heading is set in one step from the average of the last MAG_SEED_SAMPLES readings (the
+// good ones that made it valid again); pitch, roll and the gyro zero are kept. Until that is done the magnetometer
+// is not given to the filter and the heartbeat still says it is lost. Before, the heading crept back over 20 s (100 s
+// in a turn) with the heartbeat saying OK, and part of the error was learned as gyro drift.
+#define MAG_SEED_SAMPLES	5
+static bool magSeedPending = false;
+
 // Watchdog: started at the end of setup() (a failed start-up stays halted on purpose, showing its POST code and sending
 // its heartbeat). loop() feeds it, so the chip restarts if a pass stops for WATCHDOG_MS, for example an I2C transaction
 // stuck on a bad wire. I2C transactions give up after I2C_TIMEOUT_MS. A restart costs the attitude: the filter starts over.
@@ -176,7 +193,7 @@ static uint32_t ismOutageMs = 0;	// length of the last accel/gyro outage
 // run once: level, heading 000, 0 G (seen on a bench restart 2026-11-15). Reset when the filter is restarted.
 #define FILTER_READY_UPDATES 10
 static uint16_t filterUpdates = 0;
-static bool filterReady() { return filterUpdates >= FILTER_READY_UPDATES; }
+static bool filterReady() { return filterUpdates >= FILTER_READY_UPDATES && !filterSettling; }
 #if defined(OLD_FILTER)
 static float magSynthErr = 0;		// average difference real - predicted field, uT (shown in '?')
 #endif
@@ -185,11 +202,11 @@ static float magSynthErr = 0;		// average difference real - predicted field, uT 
 static void publishHealth() {
 	uint8_t mask = 0;
 	if (ismHealth.valid()) mask |= HB_ISM330DHCX;
-	if (magHealth.valid()) mask |= HB_LIS3MDL;
+	if (magHealth.valid() && !magSeedPending) mask |= HB_LIS3MDL;	// (back, and the heading set from it again)
 	if (calibrationLoaded) mask |= HB_CALIBRATION;
 	uint8_t state = MODULE_STATE_OK;
 	if (!ismHealth.valid()) state = MODULE_STATE_FAILED;
-	else if (!filterReady()) state = MODULE_STATE_STARTING;	// the filter has not settled its first updates yet
+	else if (!filterReady()) state = MODULE_STATE_STARTING;	// the filter has not settled: its first updates, or after a dropout
 	else if (mask != HB_ALL) state = MODULE_STATE_DEGRADED;
 	hbSensors = mask;
 	moduleState = state;
@@ -467,6 +484,8 @@ static void filterReport(Print &out) {
 	out.print(", heading "); out.print(filter.heading(), 1);
 	out.print(", gyro zero (deg/s)");
 	for (int i = 0; i < 3; i++) { out.print(' '); out.print(bias[i] * SENSORS_RADS_TO_DPS, 2); }
+	if (filterSettling) out.print(", settling after a dropout (no attitude sent)");
+	if (magSeedPending) out.print(", heading from the gyro alone");
 	out.println();
 	out.print("Speed (kt): airspeed "); if (isnan(air)) out.print("none"); else out.print(air / KNOT_MS, 0);
 	out.print(", GPS "); if (isnan(gps)) out.print("none"); else out.print(gps / KNOT_MS, 0);
@@ -987,6 +1006,26 @@ void loop() {
 		magOk = !allZero && !stuck;
 	}
 
+	// The magnetometer's calibration (here, not with the others below, so that the readings are kept while the
+	// accelerometer and gyro are away too: both often drop out and come back together)
+	static float magField[3];			// the field given to the filter, uT
+	static bool haveMag = false;
+	static float magRecent[MAG_SEED_SAMPLES][3];	// the last good readings, calibrated
+	static uint8_t magRun = 0, magNext = 0;			// good readings in a row (to MAG_SEED_SAMPLES), and where the next one goes
+	if (magOk) {
+		magClean[0] = mag.magnetic.x;
+		magClean[1] = mag.magnetic.y;
+		magClean[2] = mag.magnetic.z;
+		for (int i = 0; i < 3; i++) magField[i] = magClean[i];
+		compassStore.apply(magField);
+		haveMag = true;
+		for (int i = 0; i < 3; i++) magRecent[magNext][i] = magField[i];
+		magNext = (magNext + 1) % MAG_SEED_SAMPLES;
+		if (magRun < MAG_SEED_SAMPLES) magRun++;
+	} else {
+		magRun = 0;
+	}
+
 	// ------------------------------------------------------------------------
 	// Sensor health: valid / invalid, heartbeat, and re-initialising a sensor
 	// that went away (a wing that was replaced has lost its settings)
@@ -1003,7 +1042,13 @@ void loop() {
 			resyncTurnRate = true;
 			#endif
 		}
+		#if !defined(OLD_FILTER)
+		filterSettling = true;						// and until the horizon has settled (see filterSettling)
+		#endif
 	}
+	#if !defined(OLD_FILTER)
+	if (!magHealth.valid()) magSeedPending = true;	// the gyro carries the heading alone from here
+	#endif
 	if (ismChanged || magChanged) publishHealth();
 
 	bool retryIsm = ismHealth.retryDue(SENSOR_RETRY_MS);
@@ -1038,16 +1083,6 @@ void loop() {
 	// ------------------------------------------------------------------------
 	// Apply the calibration to each of the sensors
 	// ------------------------------------------------------------------------
-	static float magField[3];			// the field given to the filter, uT
-	static bool haveMag = false;
-	if (magOk) {
-		magClean[0] = mag.magnetic.x;
-		magClean[1] = mag.magnetic.y;
-		magClean[2] = mag.magnetic.z;
-		for (int i = 0; i < 3; i++) magField[i] = magClean[i];
-		compassStore.apply(magField);
-		haveMag = true;
-	}
 	cal.calibrate(accel);
 	cal.calibrate(gyro);
 
@@ -1092,12 +1127,24 @@ void loop() {
 	static uint32_t lastSampleTime = 0;
 	const float sampleDt = (sampleTime - lastSampleTime) * 1e-6f;	// measured, not assumed. The filter limits a long gap
 	lastSampleTime = sampleTime;
+	if (magSeedPending && magHealth.valid() && magRun >= MAG_SEED_SAMPLES) {	// the magnetometer is back: see magSeedPending
+		float average[3] = {0, 0, 0};
+		for (int k = 0; k < MAG_SEED_SAMPLES; k++) for (int i = 0; i < 3; i++) average[i] += magRecent[k][i] / MAG_SEED_SAMPLES;
+		if (filter.setHeading(average)) {		// (not before the filter has started)
+			magSeedPending = false;
+			publishHealth();
+		}
+	}
 	filter.update(gyro.gyro.x, gyro.gyro.y, gyro.gyro.z,
 				  accel.acceleration.x, accel.acceleration.y, accel.acceleration.z,
-				  (magHealth.valid() && haveMag) ? magField : NULL,		// without it the gyro carries the heading
+				  (magHealth.valid() && haveMag && !magSeedPending) ? magField : NULL,	// without it the gyro carries the heading
 				  AttitudeFilter::chooseSpeed(airspeedNow(), groundSpeedNow()), sampleDt);
+	if (filterSettling && filter.settled()) {	// the horizon has settled after a dropout: the attitude is sent again
+		filterSettling = false;
+		publishHealth();
+	}
 	#endif
-	if (!filterReady() && ++filterUpdates == FILTER_READY_UPDATES) publishHealth();	// now OK (or DEGRADED)
+	if (filterUpdates < FILTER_READY_UPDATES && ++filterUpdates == FILTER_READY_UPDATES) publishHealth();	// now OK (or DEGRADED)
 
 	#if defined(AHRS_DEBUG_OUTPUT)
 	if (Serial) Serial.print("Update took "); Serial.print(millis()-timestamp); Serial.println(" ms");

@@ -27,6 +27,9 @@ Runs on the Mac. Flies a simulated aircraft and compares the attitude filter in 
 `Libraries/AttitudeFilter` (NEW) with the truth, next to the method of FlyONSPEED's OnSpeed-Gen2 (FOS: airspeed
 correction in front of a Madgwick filter, horizon only). `./ahrs_sim/run.sh` runs every test; `./ahrs_sim/run.sh 48` runs
 NEW and FOS with 48 noise patterns. The field (53 uT, 69.5 degrees down) and the sensor errors are assumed, not measured.
+The last tests are sensor dropouts, handled as IMU_AHRS does (from 1.0.26): no accelerometer and gyro for 0.5 to 3 s, and
+a compass that returns after two minutes. Each line ends with how long no attitude was sent, or the heading error after
+the compass is back. `./ahrs_sim/run.sh before` runs them as the module handled them up to 1.0.25.
 
 ## ahrs_replay
 

@@ -64,7 +64,7 @@ tools and the calibration scripts' screens were only skimmed.
   - Fix idea: on a failed read keep the button as it was at the last good read.
   - **Fixed 2026-12-25** (round display 1.0.154): a failed read leaves the button as it was at the last good read. If the reads go on failing for 0.5 s with the button down, the knob is taken as gone: the button counts as let go and that does nothing (no push, no sync, no change of screen). Built; not loaded, and not tried with real failed reads.
 
-- [ ] **6. IMU: a sensor dropout of 0.2 to 1 s resumes without a filter restart**
+- [x] **6. IMU: a sensor dropout of 0.2 to 1 s resumes without a filter restart**
   - Where: `Sensors/IMU_AHRS/IMU_AHRS.ino:997`, `LONG_OUTAGE_MS` at `:154`
   - What: the filter only starts over after more than 1 s without data. A 0.9 s dropout during a 25 deg/s roll leaves the bank about 20 degrees wrong, sent as good, and the accelerometer pulls it back at only about 0.5 deg/s, so it takes about a minute. A restart would settle in 1 to 2 s.
   - Sure: Checked (the path). The trigger is an I2C glitch.
@@ -74,14 +74,24 @@ tools and the calibration scripts' screens were only skimmed.
     - Send the "not valid" markers for those 2 s.
     - The restart after more than 1 s stays, but its markers are lengthened from about 0.1 s to 2 s as well (see also item 38).
     - Limit that remains: quick-settle in a turn needs airspeed or GPS speed on the bus.
+  - **Fixed 2026-12-25, not quite as decided** (IMU 1.0.26, AttitudeFilter 1.0.3, ahrs_sim 1.0.4). Built and run in the simulator; not loaded, not tried on the bench.
+    - Why not as decided: in the simulator the quick-settle alone made a short dropout in rough air worse. With 0.2 g bumps, 0.5 s without readings in straight flight went from 1 degree of error (as it was) to 7 to 19 degrees, because for those seconds the horizon follows the bumps.
+    - What it does now: (1) through the gap the filter assumes the aircraft kept rotating at the average of the rate just before and just after it (it used to count any gap as 0.1 s). (2) The accelerometer may then correct quickly, but only by up to about a third of the rotation assumed in the gap. So a gap while rolling is put right quickly, and a gap while not rolling changes almost nothing.
+    - "Not valid" is sent (and the heartbeat says starting) until the filter says the horizon has settled, not for a fixed 2 s. That was 1.6 to 3.4 s in the tests. With no speed at all in a turn the accelerometer cannot be used, so nothing is sent until the turn ends (34 s in the test); before, a 30 degree error was sent as good for that time.
+    - The restart after more than 1 s is kept; its "not valid" time is now also until settled (5 s in the test, counting the 3 s without readings).
+    - Simulator, 0.9 s without readings while rolling into a 45 degree bank at about 25 deg/s, worst of 24 noise patterns, largest horizon error once the attitude is sent again: with airspeed in smooth air 2.0 degrees (was 30.6); rolling out 2.3 (27.7); with the GPS speed in a 20 kt wind 11.7 (30.6); in 0.2 g bumps 14.2 (30.0). In the last two the accelerometer itself is that far out in a steep turn, so part of the error stays for about 20 s.
+    - 0.5 s without readings in straight flight or a standard turn in 0.2 g bumps: 2.2 and 2.4 degrees, the same as with no dropout.
+    - The 38 tests there were before give the same results within 0.5 degrees, all inside their limits.
+    - Not checked against a recording of the real sensors (no card with a log was in the Mac).
 
-- [ ] **7. IMU: the heading is not re-seeded when the magnetometer comes back**
+- [x] **7. IMU: the heading is not re-seeded when the magnetometer comes back**
   - Where: `Sensors/IMU_AHRS/IMU_AHRS.ino:995` to `:1007`, `:1097`
   - What: after the magnetometer has been lost for some minutes the gyro-only heading has drifted. When it returns the heartbeat says OK at once, but the heading creeps back over 20 s (100 s while turning), tens of degrees off with no flag. The compass command path restarts the filter for this reason; this path does not.
   - Sure: Reported (I read the lines around it, not the whole path).
   - Fix idea: when the magnetometer returns after a long loss, set the heading from it straight away.
   - Sure (2026-12-25): Checked. The pull back is at the normal 20 s rate (slower in a turn), and part of the error is learned as gyro drift meanwhile.
   - **Decided 2026-12-25 (not started):** when the magnetometer returns after being marked failed, set the heading from it in one step, as the filter does at a start, from the average of the first few readings (about 0.1 s). Pitch, roll and the gyro drift are kept. Done after every loss, short or long.
+  - **Fixed 2026-12-25** (IMU 1.0.26, AttitudeFilter 1.0.3). When the magnetometer is good again the heading is set in one step from the average of the 5 good readings that made it count as back (0.05 s, not 0.1 s: waiting for more would only delay it). Pitch, roll and the gyro drift are kept. Until it is done the heartbeat still says the magnetometer is lost. Simulator: compass away for two minutes with a gyro zero the module never learned; heading error after it is back 3 degrees (5 in a turn), was 23. What is left is the zero that is off, not the return. Built; not loaded, not tried on the bench.
 
 - [x] **8. Pi: a QNH change can be ignored**
   - Where: `EFIS/qnh_state.py:95`
@@ -284,6 +294,7 @@ tools and the calibration scripts' screens were only skimmed.
   - What: the filter does not start while the acceleration is under 0.5 g, but the count of updates still goes up. A restart during 0.1 s or more below 0.5 g sends level and heading 000 as good.
   - Sure: Possible. Rare.
   - Fix idea: count only updates the filter really used.
+  - Note 2026-12-25: after a sensor dropout this is now covered (IMU 1.0.26 waits for the filter to say it has started and settled). At power-up and after a compass change it still counts calls.
 
 - [ ] **39. Character display: one-letter test commands are always live on USB**
   - Where: `Sensors/Backup_Display/Backup_Display.ino:500`

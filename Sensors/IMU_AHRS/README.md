@@ -67,6 +67,10 @@ arduino-cli monitor --port /dev/tty.usbmodem101 --config baudrate=115200
 - **Sensor Fusion**: our `AttitudeFilter` (from 1.0.22). It takes the turning force out of the accelerometer, using the
   airspeed (0x28) from 20 kt up, else the GPS ground speed (0x64). Without a speed the gyro carries a turn alone.
   `-DOLD_FILTER` builds the Adafruit NXP filter used before (the version then ends in `-OLD`); it shows a false bank in turns.
+- **Sensor dropouts** (from 1.0.26): after the accelerometer and gyro have been lost for up to about 1.2 s, the filter carries
+  the attitude through the gap and lets the accelerometer correct it quickly; after longer it starts over. No attitude is
+  sent (invalid markers, state STARTING) until the filter says the horizon has settled, about 2 s. When the magnetometer
+  returns, the heading is set from it in one step. Tested in `TestTools/ahrs_sim`
 - **CAN Bus Communication**: Sends attitude and acceleration data via CAN bus
 - **Compass calibration**: made on the round display and stored in the EEPROM in one of two slots, with its date, fit and number.
   A new one goes in the slot that is not in use, so the one before it is always there to go back to. The MotionCal

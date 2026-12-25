@@ -7,8 +7,8 @@ static float clampf(float v, float lo, float hi) { return v < lo ? lo : (v > hi 
 void AttitudeFilter::begin() {
     _q[0] = 1; _q[1] = _q[2] = _q[3] = 0;
     _bias[0] = _bias[1] = _bias[2] = 0;
-    _turnRate = _speedLag = _speedRate = _speedLast = _age = 0;
-    for (int i = 0; i < 3; i++) _gyroAvg[i] = _accAvg[i] = 0;
+    _turnRate = _speedLag = _speedRate = _speedLast = _age = _accAge = _settleLeft = 0;
+    for (int i = 0; i < 3; i++) _gyroAvg[i] = _accAvg[i] = _lastRate[i] = 0;
     _still = _magBias = 0;
     _rested = false;
     _started = _haveSpeed = _magUsed = false;
@@ -41,6 +41,7 @@ void AttitudeFilter::rotate(const float *r) {
 void AttitudeFilter::update(float gx, float gy, float gz, float ax, float ay, float az, const float *mag, float speed,
                             float dt) {
     if (!(dt > 0)) return;
+    const float gap = (_started && dt > GAP_MIN && dt <= GAP_MAX) ? dt : 0;     // readings were missed (see settled())
     if (dt > 0.1f) dt = 0.1f;       // a long gap: do not turn a stale rate into a big jump
 
     // --- Start: pitch and roll from the accelerometer, heading from the first magnetometer correction
@@ -67,9 +68,10 @@ void AttitudeFilter::update(float gx, float gy, float gz, float ax, float ay, fl
         _started = true;
     }
     const bool starting = _age < START_LENGTH;
+    const bool settling = _accAge < START_LENGTH || _settleLeft > 0;       // just started, or after a gap
     _age += dt;
-    const float grown = fmaxf(START_TIME, _age * START_GROWTH);
-    const float accTime = fminf(ACC_TIME, grown), magTime = fminf(MAG_TIME, grown);
+    const float accTime = _settleLeft > 0 ? START_TIME : fminf(ACC_TIME, fmaxf(START_TIME, _accAge * START_GROWTH));
+    const float magTime = fminf(MAG_TIME, fmaxf(START_TIME, _age * START_GROWTH));
     const bool moving = !isnan(speed) && speed >= MIN_SPEED;
 
     // --- Standing still: the gyro reads its bias
@@ -89,7 +91,12 @@ void AttitudeFilter::update(float gx, float gy, float gz, float ax, float ay, fl
 
     // --- Gyro
     const float w[3] = {gx - _bias[0], gy - _bias[1], gz - _bias[2]};
-    const float step[3] = {w[0] * dt, w[1] * dt, w[2] * dt};
+    float step[3] = {w[0] * dt, w[1] * dt, w[2] * dt};
+    if (gap > 0) {                  // through a gap: the average of the rate before and after it
+        for (int i = 0; i < 3; i++) step[i] = 0.5f * (_lastRate[i] + w[i]) * gap;
+        _settleLeft += GAP_SHARE * sqrtf(step[0] * step[0] + step[1] * step[1] + step[2] * step[2]);
+    }
+    for (int i = 0; i < 3; i++) _lastRate[i] = w[i];
     rotate(step);
 
     float R[3][3];
@@ -127,13 +134,15 @@ void AttitudeFilter::update(float gx, float gy, float gz, float ax, float ay, fl
 
     float fix[3] = {0, 0, 0};
     if (n > 0.1f && trust > 0) {
+        _accAge += trust * dt;
         float e[3] = {(a[1] * up[2] - a[2] * up[1]) / n, (a[2] * up[0] - a[0] * up[2]) / n, (a[0] * up[1] - a[1] * up[0]) / n};
         const float size = sqrtf(e[0] * e[0] + e[1] * e[1] + e[2] * e[2]);
-        const float k = trust / accTime * ((size > MAX_PULL && !starting) ? MAX_PULL / size : 1.0f);
+        const float k = trust / accTime * ((size > MAX_PULL && !settling) ? MAX_PULL / size : 1.0f);
         for (int i = 0; i < 3; i++) {
             fix[i] += e[i] * k * dt;
-            if (!starting) _bias[i] -= e[i] * k * (accTime / ACC_TIME) * dt / (4 * ACC_TIME);
+            if (!settling) _bias[i] -= e[i] * k * (accTime / ACC_TIME) * dt / (4 * ACC_TIME);
         }
+        if (_settleLeft > 0) _settleLeft -= size * k * dt;      // what the quick correction moved the horizon by
     }
 
     // --- Magnetometer: a rotation about the vertical only
@@ -148,7 +157,7 @@ void AttitudeFilter::update(float gx, float gy, float gz, float ax, float ay, fl
             const float k = ((turning && !starting) ? MAG_TURNING : 1.0f) / magTime;
             const float e = -atan2f(my, mx) * k;
             for (int i = 0; i < 3; i++) fix[i] += up[i] * e * dt;
-            if (!starting && !turning) {
+            if (!settling && !turning) {       // (a horizon that is still settling gives a wrong heading to learn from)
                 const float limit = _rested ? MAG_BIAS_REST : MAG_BIAS_NO_REST;
                 const float wanted = clampf(_magBias - e * (magTime / MAG_TIME) * dt / (4 * MAG_TIME), -limit, limit);
                 for (int i = 0; i < 3; i++) _bias[i] += up[i] * (wanted - _magBias);
@@ -158,6 +167,21 @@ void AttitudeFilter::update(float gx, float gy, float gz, float ax, float ay, fl
     }
     for (int i = 0; i < 3; i++) _bias[i] = clampf(_bias[i], -BIAS_LIMIT, BIAS_LIMIT);
     rotate(fix);
+}
+
+bool AttitudeFilter::setHeading(const float *mag) {
+    if (!_started || !mag) return false;
+    float R[3][3];
+    matrix(R);
+    const float m = sqrtf(mag[0] * mag[0] + mag[1] * mag[1] + mag[2] * mag[2]);
+    const float mx = R[0][0] * mag[0] + R[0][1] * mag[1] + R[0][2] * mag[2];
+    const float my = R[1][0] * mag[0] + R[1][1] * mag[1] + R[1][2] * mag[2];
+    const bool strengthOk = _magField <= 0 || fabsf(m - _magField) < MAG_TOLERANCE * _magField;
+    if (!strengthOk || !((mx * mx + my * my) > 0.01f * m * m)) return false;       // the same tests as update()
+    const float e = -atan2f(my, mx);
+    const float r[3] = {R[2][0] * e, R[2][1] * e, R[2][2] * e};     // about the vertical only
+    rotate(r);
+    return true;
 }
 
 float AttitudeFilter::roll() const {

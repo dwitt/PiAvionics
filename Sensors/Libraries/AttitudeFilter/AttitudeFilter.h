@@ -20,7 +20,7 @@
 #include <math.h>
 #include <stddef.h>
 
-#define ATTITUDE_FILTER_VERSION "1.0.2"
+#define ATTITUDE_FILTER_VERSION "1.0.3"
 
 class AttitudeFilter {
 public:
@@ -34,6 +34,26 @@ public:
     void setMagField(float uT) { _magField = uT; }
 
     void update(float gx, float gy, float gz, float ax, float ay, float az, const float *mag, float speed, float dt);
+
+    // A gap in the readings (dt from GAP_MIN to GAP_MAX: the sensor dropped out for a moment). The aircraft kept
+    // rotating, so update() turns the attitude by the gap times the average of the rate just before and just after
+    // it. That is only a guess, so for a short while the accelerometer may then correct the horizon quickly, as just
+    // after a start, but by no more in all than GAP_SHARE of the rotation assumed: a gap while rolling is put right in
+    // a second or two, and a gap in straight flight in rough air cannot be made worse by the bumps. The heading and
+    // the gyro bias are kept (begin() throws them away and starts from the accelerometer alone, which reads wings
+    // level in a balanced turn). Until 1.0.3 a gap counted as 0.1 s at the new rate and the rest was lost: 20 degrees
+    // of bank after 0.9 s without readings in a roll, corrected at 0.5 deg/s.
+    //
+    // settled() is false after a start until the accelerometer has corrected the horizon for SETTLE_LENGTH, and after
+    // a gap until that quick correction is used up. Only the time the accelerometer is trusted counts (not while
+    // turning with no speed, or in a hard bump). Until then the horizon may still be wrong.
+    bool settled() const { return _started && _accAge >= SETTLE_LENGTH && _settleLeft <= 0; }
+
+    // Set the heading from the magnetometer in one step, as at a start. Pitch, roll and the gyro bias are kept. For a
+    // magnetometer that comes back after the gyro has carried the heading alone: update() would pull the heading back
+    // over MAG_TIME and learn part of the error as gyro bias. False if it was not done: not started yet, or a
+    // reading that update() would not use either (wrong strength, or the field straight up or down).
+    bool setHeading(const float *mag);
 
     // The speed to give update(), m/s: the airspeed (it is the right one in wind) from MIN_AIRSPEED up, else the GPS
     // ground speed, else none. Either may be NAN. A blocked pitot (reads 0) therefore falls back to the GPS.
@@ -54,6 +74,10 @@ public:
     static constexpr float START_TIME = 0.5f;       // s, the same for both just after a start. From there it grows with
     static constexpr float START_GROWTH = 0.2f;     // the time since the start (age x this) to the values above
     static constexpr float START_LENGTH = 3.0f;     // s, no slow bias learning before this
+    static constexpr float SETTLE_LENGTH = 2.0f;    // s, see settled(): four times START_TIME, so an error is down to 2 %
+    static constexpr float GAP_MIN = 0.1f;          // s without readings: from here it is a gap (see settled())
+    static constexpr float GAP_MAX = 1.5f;          // s: a longer one is not bridged (the module starts the filter again)
+    static constexpr float GAP_SHARE = 0.35f;        // quick correction allowed after a gap, as a share of the rotation assumed
     static constexpr float MAX_PULL = 0.17f;        // the accelerometer never pulls harder than for a 10 deg error
 
     // Gyro bias. Standing still (no vibration, no rotation) the gyro reads its bias, learned in STILL_TIME. An aircraft
@@ -96,6 +120,11 @@ private:
     float _speedLag, _speedRate, _speedLast;    // for the forward acceleration
     float _gyroAvg[3], _accAvg[3], _still;      // stillness: averages, and how long, s
     float _age;                     // s since the start
+    float _accAge;                  // s the accelerometer has been trusted since the start: how quickly it corrects. It
+                                    // does not run while the accelerometer cannot be used, so the quick correction is
+                                    // still there when it can
+    float _settleLeft;              // rad the accelerometer may still move the horizon quickly after a gap
+    float _lastRate[3];             // the gyro at the last update, bias taken off, rad/s
     float _magField;
     bool _started, _haveSpeed, _magUsed;
 };
