@@ -271,6 +271,8 @@ tools and the calibration scripts' screens were only skimmed.
   - What: oil temperature 350 F, CHT 600 F and lean 30 F round to one more than the page's own top value in C. On the Pi the page then refuses to save anything until it is retyped. On the round display the limit reads "OFF" while it is still in use.
   - Sure: Reported (two reviewers found it separately, one on each display).
   - Fix idea: work out the top of the range in C so it includes the F top value.
+  - Confirmed 2026-12-26 by working out every value: only 350 F (shown 177, top 176), 600 F (316, top 315) and lean 30 F (17, top 16). EGT is fine.
+  - **Decided 2026-12-26 (not started), instead of the fix idea:** on both displays a number that rounds past the page's top value is shown as the top value. The kept limit does not change unless it is changed. (Raising the C top to 177 would not do: it is 351 F, past what may be kept.) Test all three on both displays, to C and back.
 
 - [ ] **27. Round displays: two with the same display number ignore each other's QNH**
   - Where: `ESP32-S3_EFIS/BackupEFIS/Qnh.ino:74`
