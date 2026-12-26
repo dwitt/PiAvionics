@@ -369,6 +369,7 @@ tools and the calibration scripts' screens were only skimmed.
   - Sure: Possible. The chip must stop answering between being found and being reset.
   - Fix idea: a time limit on the wait; do not halt at start-up, keep retrying.
   - **[WAITING] for the library's half (David, 2026-12-26):** the endless wait is in Adafruit's own code and already reported to them (github.com/adafruit/Adafruit_LSM6DS/issues/54). Our half, the halt at start-up in `IMU_AHRS.ino`, stays in the review.
+  - **Decided 2026-12-26 (not started), our half:** when the accelerometer/gyro does not answer at start-up, the IMU keeps trying it about once a second (as item 19 on the AIR module), reporting the failure as now, and restarts itself cleanly when it answers. The endless wait in the library is then ended by the watchdog and costs no attitude for good; the library is not touched. Bench test: disconnect the sensor, let the IMU restart, reconnect it.
 
 - [ ] **38. IMU: "filter ready" counts calls, not a started filter**
   - Where: `Sensors/IMU_AHRS/IMU_AHRS.ino:1100`, `Sensors/Libraries/AttitudeFilter/AttitudeFilter.cpp:49`
