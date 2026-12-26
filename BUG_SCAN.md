@@ -315,6 +315,8 @@ tools and the calibration scripts' screens were only skimmed.
   - Sure: Reported.
   - Fix idea: limit it the same way as the sync.
   - **Other display (compared 2026-12-25):** the Pi (`EFIS/support/selectedAltitudeDisplay.mjs:199`) has the same fault: the first click is not limited, the sync is. The server then refuses the value without a word. To match: fix both. Range and steps are the same on both (-1,000 to 12,500 ft, 25 ft a click, 100 ft when turned fast). One more difference: with no altitude the Pi starts the bug at 0, the round display uses its last altitude without checking that it is valid.
+  - Confirmed 2026-12-26 by reading the code on both. The heading bug's first click does not check for a valid heading either (`EFIS/support/headingIndicator.mjs:777`, `UserInput.ino:91`).
+  - **Decided 2026-12-26 (not started), the same on both displays:** the first click of the altitude bug is held to -1,000 to 12,500 ft. Without a valid altitude (altitude bug) or heading (heading bug) the first click does nothing and the dashes stay; a bug already set can still be moved.
 
 ---
 
