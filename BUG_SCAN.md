@@ -690,44 +690,52 @@ tools and the calibration scripts' screens were only skimmed.
   - What: about 70 separate copies with no check. One failure leaves a mix of old and new files on the Pi.
   - Sure: Reported.
   - Fix idea: stop at the first failure and say which file.
+  - **Decided 2026-12-26 (David, not started):** stop at the first failure, name the file, say the copy is not complete, and end with an error. To be done before the next copy to the Pi.
 
 - [ ] **75. `flash_remote.sh` does not check the sketch against the board**
   - Where: `Sensors/flash_remote.sh:21` and `:66`
   - What: `flash_remote.sh AIR_Module <IMU serial>` would put AIR firmware on the IMU. A part serial number that matches two boards puts the first into boot mode, then fails and leaves it there.
   - Sure: Reported.
   - Fix idea: a table of serial number to sketch, and refuse a part number that matches more than one board.
+  - **Decided 2026-12-26 (David, not started):** a table of serial number to sketch in the script (IMU `DF625857C7793E2F`, GPS `38503039350B242B`, AIR `38503039350B102C`; the Feather display's to be read); a mismatch or a board not in it is refused, and so is a part number that matches more than one board. To be done before the next load through the Pi.
 
 - [ ] **76. Message list wording**
   - Where: `Protocol/can_messages.yaml`; `EFIS/efis_heartbeat.py`
   - What: 0x48 roll is described as the NED convention, but the IMU sends left wing down positive (both displays expect that). The note on 0x86 and 0x87 gives the send order the wrong way round. The EFIS heartbeat's uptime wraps after 18.2 h where the list says it stops at 65535 (nothing reads it).
   - Sure: Reported. No effect on any display.
   - Fix idea: correct the wording; stop the uptime at 65535.
+  - **Decided 2026-12-26 (David, not started):** correct the wording (the sign of the roll checked in the IMU's code first) and stop the uptime at 65535, with the comment in `efis_heartbeat.py`.
 
 - [ ] **77. Bench simulator handles the QNH differently from the real AIR module**
   - Where: `Sensors/Utilities/Bench_Sim/bench_sim.py`
   - What: it accepts 27.00 to 32.00 with no hPa cross-check (the real one: 28.00 to 31.00, checked), and never says "QNH not set". Bench only.
   - Sure: Reported.
+  - **Decided 2026-12-26 (David, not started):** the real AIR module's rules: 28.00 to 31.00, the hPa check, and "QNH not set" until one is heard.
 
 - [ ] **78. Calibration scripts start their fit from a matrix with Y and Z swapped**
   - Where: `Sensors/Calibration/MotionCal.py:416`, `Sensors/Calibration/magnetometer-calibration.py:137`
   - What: the starting values unpack as a Y/Z swap, and a mirrored answer scores as well as the true one, so the fit can say "Excellent" with axes swapped. These scripts do not write to the IMU.
   - Sure: Reported (the start value). The result was not run.
+  - **Decided 2026-12-26 (David, not started):** start from the identity, `[1, 0, 0, 1, 0, 1]`, in both scripts. For a perfect sensor the present start already scores perfect with Y and Z swapped (worked out, not run: scipy is not installed). The scripts are for reference, never used with our IMU.
 
 - [ ] **79. The README's MotionCal steps no longer change the compass**
   - Where: `Sensors/Libraries/CompassStore/CompassStore.h:98`, `Sensors/Calibration/README.md`
   - What: once a calibration has been saved from the round display, a new MotionCal one written the old way is never used, though the read-back tool shows it.
   - Sure: Reported.
   - Fix idea: correct the README.
+  - **Decided 2026-12-26 (David, not started):** the README points to the round display's compass page and says when a MotionCal calibration still counts (only copied when nothing has been saved from the round display).
 
 - [ ] **80. Calibration tool ignores a failed write**
   - Where: `DW_Sensor_Calibration/Sensor_Calibration_EEPROM.cpp:19` and `:61`
   - What: `IMU_Calibration` prints "Wrote calibration" even with no storage chip answering.
   - Sure: Reported.
+  - **Decided 2026-12-26 (David, not started):** read the values back after the write and print "Wrote calibration" only if they match.
 
 - [ ] **81. GPS position has about 1 m resolution on the bus**
   - Where: `Sensors/GPS_Module/GPS_Module.ino:626`
   - What: the position goes through a 32-bit float before it is packed, so it is good to about 1 m, not the 0.1 m the format could carry. Sender and readers agree. A note only.
   - Sure: Reported.
+  - **Decided 2026-12-26 (David):** left as it is; the GPS itself is only good to a few metres.
 
 ---
 
