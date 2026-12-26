@@ -23,7 +23,7 @@
   gets a custom character (at most 4). The slip ball is 5 x 5 pixels and can straddle two cells, so it takes up to 2
   slots. The cells of the slip track that have no ball show the built-in _, level with the line drawn in the ball's glyphs.
 
-  Encoder (Adafruit seesaw rotary encoder with push button, I2C 0x36), same idea as the EFIS:
+  Encoder (Adafruit seesaw rotary encoder with push button, I2C 0x36 or 0x37), same idea as the EFIS:
       Adjusting (the start state): PG is selected and a turn changes the page. The marker next to the label is the built-in
           right arrow. (On the Flight page, push to select, turn to QNH, push to adjust it, 0.01 inHg per click.)
       Push: toggles between adjusting and selecting; on the Engine and Cylinders pages, while an engine alarm is flashing, it acknowledges the alarm instead.
@@ -94,7 +94,7 @@
 #include <EEPROM.h>
 #include "src/Adafruit_MCP2515/src/Adafruit_MCP2515.h"   // patched copy, see Sensors/Libraries/README.md
 
-#define VERSION "1.7.51"
+#define VERSION "1.7.52"
 
 #define FAULT_INJECT 1    // test commands on USB serial (above). Set it to 0 for flight: then nothing on USB can start the simulation
 
@@ -160,7 +160,7 @@ const float STANDARD_GRAVITY = 9.80665f;
 const uint32_t I2C_CLOCK_HZ = 400000;   // 100 kHz made one horizon update take 150 ms, 400 kHz takes 35 ms
 
 // encoder
-const uint8_t ENCODER_I2C_ADDRESS = 0x36;
+const uint8_t ENCODER_I2C_ADDRESSES[] = { 0x36, 0x37 };   // 0x37: a knob with its A0 pad bridged
 const uint8_t SEESAW_SWITCH_PIN = 24;
 const int ENCODER_SIGN = -1;          // a clockwise turn gives a negative count on this encoder
 const unsigned long ENCODER_POLL_MS = 10;
@@ -619,13 +619,15 @@ bool encoderBegin() {
   const char *names[] = { "Wire", "Wire1" };
   for (uint8_t i = 0; i < 2; i++) {
     if (i == 1) { Wire1.begin(); Wire1.setClock(I2C_CLOCK_HZ); }
-    encoder = KnobSeesaw(buses[i]);
-    if (encoder.begin(ENCODER_I2C_ADDRESS)) {
-      encoder.pinMode(SEESAW_SWITCH_PIN, INPUT_PULLUP);
-      int32_t before;
-      encoder.readDelta(before);     // discard turns made before now
-      Serial.printf("Encoder found on %s, seesaw version %lu\n", names[i], encoder.getVersion() >> 16);
-      return true;
+    for (uint8_t address : ENCODER_I2C_ADDRESSES) {
+      encoder = KnobSeesaw(buses[i]);
+      if (encoder.begin(address)) {
+        encoder.pinMode(SEESAW_SWITCH_PIN, INPUT_PULLUP);
+        int32_t before;
+        encoder.readDelta(before);     // discard turns made before now
+        Serial.printf("Encoder found on %s at 0x%02X, seesaw version %lu\n", names[i], address, encoder.getVersion() >> 16);
+        return true;
+      }
     }
   }
   Serial.println("Encoder not found on Wire or Wire1");

@@ -931,7 +931,7 @@ checks and manual changes below have not been done yet.
 
 **Loading**
 
-Versions: AIR 1.0.42, IMU 1.0.27, GPS 1.0.13, round display 1.0.158, Feather display 1.7.51, server 1.7.37, page 0.8.76.
+Versions: AIR 1.0.42, IMU 1.0.27, GPS 1.0.13, round display 1.0.158, Feather display 1.7.52 (1.7.51 at first; 1.7.52 also finds a knob at 0x37), server 1.7.37, page 0.8.76.
 They go together: the displays need the true airspeed from AIR 1.0.42 (with an older one the TAS shows dashes in
 flight) and the clock needs GPS 1.0.13.
 
