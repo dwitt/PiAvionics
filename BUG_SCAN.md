@@ -798,36 +798,44 @@ way each should go so the two match. How sure: Reported, unless it says Checked.
 - [ ] **92. When a knob counts as lost**
   - Where: `ESP32-S3_EFIS/BackupEFIS/UserInput.ino:56`, `EFIS/aio_server.py:153` and `:1930`
   - What: the round display goes by time (0.5 s without a good read). The Pi goes by count (3 failed reads), and a read slower than 0.2 s still counts as an answer. See item 23.
+  - **Decided 2026-12-26 (David):** nothing more than item 23.
 
 - [ ] **93. The Pi page holds its own QNH and bugs for 1.5 s**
   - Where: `EFIS/support/efis-display.js:112`, `EFIS/support/sharedBug.mjs:5`; both have the 0.5 s hold in `EFIS/live_values.py:27` and `ESP32-S3_EFIS/BackupEFIS/LiveValues.h:32`
   - What: the 1.5 s holds are on the Pi only. See item 28.
+  - **Decided 2026-12-26 (David):** left as it is; the page has to wait for its server's answer.
 
 - [ ] **94. Brightness at power-up**
   - Where: `ESP32-S3_EFIS/BackupEFIS/BackupEFIS.ino:902`, `EFIS/support/efis-display.js:1296`
   - What: the round display always starts at 100 %. A reloaded Pi page takes the brightness its server remembers; whether that lasts through a power cycle was not checked.
+  - **Decided 2026-12-26 (David):** left as it is. Checked: both start at 100 % at power-up.
 
 - [ ] **95. Heartbeats**
   - Where: `EFIS/module_status.py:108`, `ESP32-S3_EFIS/BackupEFIS/InstrumentStatus.ino:98`
   - What: the round display sends no heartbeat (see item 73). The Pi rejects a heartbeat whose first byte is not the module's number; the round display does not look at that byte.
+  - **Decided 2026-12-26 (David, not started):** the round display checks the first byte too, as the Pi. It sends no heartbeat of its own (item 73 restarts a stopped display).
 
 - [ ] **96. Settings sharing: differences outside the rule**
   - Where: `EFIS/speeds_can.py:264`, `ESP32-S3_EFIS/BackupEFIS/Speeds.ino:114`; `EFIS/settings_share.py:183`, `ESP32-S3_EFIS/BackupEFIS/SettingsShare.h:208`; `EFIS/aio_server.py:350`
   - What: a copy saved before the versions were added loads as 1/1 on the Pi and 0/0 on the round display, so the Pi's old copy wins without a word. The round display sends one group's data per pass, the Pi every group asked for. The Pi keeps settings frames in a queue of 128 and drops the oldest without a word.
+  - **Decided 2026-12-26 (David):** left as it is; it only concerns settings saved before 2026-12-24.
 
 - [ ] **97. A knob click and a bus frame in the same moment**
   - Where: `ESP32-S3_EFIS/BackupEFIS/Speeds.ino:225`, `EFIS/aio_server.py:855` and `:1447`
   - What: the round display notes its own change before each frame it hears, so the higher value wins. The Pi hears first and skips its own change if one was taken, so the other's wins.
   - Sure: Possible (worked out from the order of the code, not seen).
+  - **Decided 2026-12-26 (David):** left as it is; at worst one click on the Pi is lost.
 
 - [ ] **98. How often values are saved**
   - Where: `ESP32-S3_EFIS/BackupEFIS/BackupEFIS.ino:889` and `:403`, `EFIS/engine_times.py:32`, `EFIS/aio_server.py:205`
   - What: engine hours every 60 s of running on the round display, every 360 s on the Pi (to spare the SD card). Pitch offset 2 s after the last change on the round display (two keys), 3 s on the Pi (one file write).
   - Sure: Checked (the engine hours).
+  - **Decided 2026-12-26 (David):** left as it is; the higher count wins.
 
 - [ ] **99. An unused constant on the round display**
   - Where: `ESP32-S3_EFIS/BackupEFIS/BackupEFIS.ino:817`
   - What: `ENCODER_FAST_CLICKS 3` is not used anywhere. The quick turn is 6 clicks on both displays.
+  - **Decided 2026-12-26 (David, not started):** remove it.
 
 ---
 
