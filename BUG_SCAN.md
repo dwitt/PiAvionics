@@ -385,6 +385,7 @@ tools and the calibration scripts' screens were only skimmed.
   - What: a stray `h` hangs it until the watchdog restarts it, `b` turns the backlight off, `m1` starts the simulation, `c` with no number sets the I2C clock to 0. Each also stalls for 1 s. The IMU guards its test commands with `!`.
   - Sure: Checked. It needs something on USB sending bytes (the Pi, when used for remote flashing).
   - Fix idea: the same `!` guard, and a build switch that is off for flight.
+  - **Decided 2026-12-26 (not started):** as the fix idea, as the other modules: a `!` before any test command, and the same switch (`FAULT_INJECT`) that takes them all out for flight, on for now. Then part of item 40.
 
 - [ ] **40. `FAULT_INJECT 1` is still set in the AIR, GPS and IMU sketches**
   - Where: `Sensors/AIR_Module/AIR_Module.ino:72`, `Sensors/GPS_Module/GPS_Module.ino:202`, `Sensors/IMU_AHRS/IMU_AHRS.ino:162`
