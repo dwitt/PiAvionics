@@ -392,6 +392,7 @@ tools and the calibration scripts' screens were only skimmed.
   - What: each is marked "0 for flight". With it on, `!h` over USB hangs the loop on purpose.
   - Sure: Checked. Already on the open list.
   - Fix idea: set to 0 for the flight builds.
+  - **Decided 2026-12-26 (not started):** not a fault on the AIR, GPS and IMU modules: David decided on 2026-10-17 that the test commands stay in the flight build (`Sensors/FAILURE_DETECTION_PLAN.md`, "fault injection stays in the flight build"). Only correct the "0 for flight" comments there. The Feather display is different, it can run a simulation: its switch (item 39) is set to 0 for flight, as the round display's aircraft build has no simulation (PLAN.md 27).
 
 - [ ] **41. GPS: the serial buffer is the default 32 bytes**
   - Where: `Sensors/GPS_Module/GPS_Module.ino:320`
