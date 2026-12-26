@@ -264,10 +264,15 @@ void updateStatus() {
 	active[ANN_SETTINGS_DIFFER] = anySpeedsDiffer() && !inFlight;
 
 	// Note when each one came on (it flashes for FLASH_SECONDS); one that went
-	// away flashes again if it comes back
+	// away flashes again if it comes back. ENGINE is steady for alarms already
+	// acknowledged, or there at the start, and flashes for a new one
+	static bool engineNew = false;
+	bool engineNewNow = alarmUnacknowledged();
+	if (engineNewNow && !engineNew) annunciationOn[ANN_ENGINE] = false;		// (new: it comes on now)
+	engineNew = engineNewNow;
 	for (int i = 0; i < ANN_COUNT; i++) {
 		if (active[i] && !annunciationOn[i]) {
-			annunciationSince[i] = now;
+			annunciationSince[i] = (i == ANN_ENGINE && !engineNewNow) ? now - FLASH_SECONDS * 1000UL : now;
 		}
 #ifdef DEBUG
 		if (active[i] != annunciationOn[i]) {

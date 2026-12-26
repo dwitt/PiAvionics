@@ -6,7 +6,7 @@
  *
  *    - This display sends on 0x2C + its device number (qnhIdSend: 0x2F to 0x32
  *      for round displays 1 to 4) and adopts a valid frame from any ID in 0x2C
- *      to 0x33 (but not its own, which the bus can echo back).
+ *      to 0x33.
  *      A frame is 2 bytes hPa then 2 bytes inHg x 400, little endian; a frame
  *      outside 28.00 to 31.00 inHg, or whose two fields disagree by more
  *      than 1 hPa, is ignored.
@@ -15,6 +15,9 @@
  *      with no QNH frame on the bus (the keep alive). For the first 2 s after
  *      start up nothing is sent unless the knob is turned, to give the others
  *      time to speak.
+ *    - For QNH_HOLD_MS after a change here, a frame with the value from before
+ *      it is not taken, and this display's is sent again: it was on its way when
+ *      the knob was turned. Any other value is taken as usual.
  *    - Until a value is set or heard, the QNH is 29.92 and flashes once a
  *      second (as the Pi EFIS), and it is never sent. A push to edit it stops
  *      the flashing, and left at 29.92 it is then set to that: with the push to
@@ -31,6 +34,7 @@ const uint32_t QNH_LISTEN_MS = 2000;
 const uint32_t QNH_SILENCE_MS = 1000;
 const uint32_t QNH_SILENCE_JITTER_MS = 20;			// plus or minus, drawn once for each silent period
 const uint32_t QNH_MIN_SEND_GAP_MS = 20;			// never more than 50 frames a second
+const uint32_t QNH_HOLD_MS = 500;					// a frame from before a change made here cannot undo it for this long
 const uint32_t QNH_MISMATCH_AFTER_MS = 2000;
 const uint32_t QNH_AIR_REPORT_MAX_AGE_MS = 1500;
 const uint8_t AIR_FLAG_QNH_NOT_SET = 0x01;
@@ -45,6 +49,9 @@ const float QNH_SYNC_MAX_VDOP = 2.5;				// GPS vertical quality needed
 
 static int qnhValue = 2992;							// inHg x 100
 static bool qnhPending = false;						// a changed value waiting to go out
+static bool qnhHeld = false;						// changed here within QNH_HOLD_MS...
+static int qnhBefore = 0;							// ...from this value...
+static uint32_t qnhChangedAt = 0;					// ...last at
 static bool qnhEverSent = false;
 static uint32_t qnhLastSend = 0, qnhLastActivity = 0, qnhSilenceDelay = QNH_SILENCE_MS;	// activity = a QNH frame heard or sent
 static int airQnh = -1;								// -1 = the AIR module sent the "no value" marker
@@ -71,11 +78,15 @@ void qnhShow() {
  * A QNH frame (0x2C to 0x33) has arrived (called by handleCanFrame)
  *****************************************************************************/
 void qnhHeard(uint16_t id, const uint8_t *b) {
-	if (id == qnhIdSend) {
-		return;									// our own frame, echoed back
-	}
+	if (ownEcho(id, qnhIdSend)) return;
 	int hpa = int16At(b, 0), x4 = int16At(b, 2);
 	if (!qnhFrameValid(hpa, x4)) return;
+	if (qnhHeld && millis() - qnhChangedAt >= QNH_HOLD_MS) qnhHeld = false;
+	if (qnhHeld && x4 / 4 == qnhBefore && qnhBefore != qnhValue) {
+		qnhPending = true;						// sent before our change: say ours again
+		return;
+	}
+	qnhHeld = false;
 	qnhValue = x4 / 4;
 	qnhShow();
 	qnhIsSet = true;
@@ -107,16 +118,26 @@ void qnhSend(uint32_t now) {
 }
 
 /*****************************************************************************
+ * A person set the QNH here (several clicks within QNH_HOLD_MS of each other
+ * are one change)
+ *****************************************************************************/
+void qnhChange(int value) {
+	uint32_t now = millis();
+	if (!qnhHeld || now - qnhChangedAt >= QNH_HOLD_MS) qnhBefore = qnhValue;
+	qnhHeld = true;
+	qnhChangedAt = now;
+	qnhValue = value;
+	qnhShow();
+	qnhIsSet = true;
+	qnhPending = true;
+}
+
+/*****************************************************************************
  * Turned while editing the QNH: 0.01 inHg a click (as the Pi EFIS)
  *****************************************************************************/
 void qnhAdjust(int clicks) {
 	int next = constrain(qnhValue + clicks, QNH_MIN, QNH_MAX);
-	if (next != qnhValue || !qnhIsSet) {
-		qnhValue = next;
-		qnhShow();
-		qnhIsSet = true;
-		qnhPending = true;
-	}
+	if (next != qnhValue || !qnhIsSet) qnhChange(next);
 }
 
 /*****************************************************************************
@@ -146,12 +167,7 @@ int groundQnhFromGps() {
 // The long press: set the QNH from the GPS
 void qnhSync() {
 	int value = groundQnhFromGps();
-	if (value > 0) {
-		qnhValue = value;
-		qnhShow();
-		qnhIsSet = true;
-		qnhPending = true;
-	}
+	if (value > 0) qnhChange(value);
 }
 
 // True while the knob is changing the QNH

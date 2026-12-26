@@ -12,11 +12,11 @@ such frame on the bus:
     6-7  heading bug in degrees, 0 to 359
 The last bug heard is used, but a frame that only repeats one cannot undo a change just made here. The bugs are not kept
 without power. The pitch offset is, by every display, so the later change number wins: the one changed last, whichever
-display starts first. Times are in ms since the start."""
+display starts first (exactly 128 apart neither is later: the higher). Times are in ms since the start."""
 
 import struct
 
-VERSION = "1.0.1"
+VERSION = "1.0.2"
 
 ID_FIRST = 0x498
 ID_LAST = 0x49F
@@ -98,7 +98,8 @@ class LiveValues:
                 take = True
             elif i == PITCH:
                 ahead = (number - self.number) & 0xFF
-                take = 0 < ahead < 128 or (ahead == 0 and value > self.value[i])    # (changed on both at once: the higher)
+                take = (0 < ahead < 128 or (ahead == 128 and number > self.number)
+                        or (ahead == 0 and value > self.value[i]))      # (changed on both at once: the higher)
                 if not take and not (same and ahead == 0):
                     self._speak = True
             else:

@@ -124,6 +124,17 @@ int32_t int32At(const uint8_t *b, int i) {
 	return (int32_t)((uint32_t)b[i] | ((uint32_t)b[i + 1] << 8) | ((uint32_t)b[i + 2] << 16) | ((uint32_t)b[i + 3] << 24));
 }
 
+// Is this frame our own, coming back? Only the serial bridge does that. On the real bus a display never hears itself: a
+// frame with our number is another round display set to the same number, and counts like any other's (the screen says
+// SAME DISPLAY NO.).
+bool ownEcho(uint16_t id, uint16_t ownId) {
+#ifdef SERIAL_CAN_BRIDGE
+	return id == ownId;
+#else
+	return false;
+#endif
+}
+
 /*****************************************************************************
  * Decode one CAN frame (8 data bytes) into the display's variables. Frames
  * this display does not use are ignored.
@@ -233,10 +244,10 @@ void handleCanFrame(uint16_t id, const uint8_t *b) {
 		settingsShare.heard(id, b, millis());	// the settings the displays share (SettingsShare.h, Speeds.ino)
 
 	} else if (id >= ID_LIVE && id <= ID_LIVE_LAST) {
-		if (id != liveValues.id()) liveHeard(b);	// the pitch offset and the bugs (LiveValues.h, Speeds.ino)
+		if (!ownEcho(id, liveValues.id())) liveHeard(b);	// the pitch offset and the bugs (LiveValues.h, Speeds.ino)
 
 	} else if (id >= ID_TIMES && id <= ID_TIMES_LAST) {
-		if (id != engineTimes.id()) engineTimes.heard(b, millis());	// the engine hours (EngineTimes.h)
+		if (!ownEcho(id, engineTimes.id())) engineTimes.heard(b, millis());	// the engine hours (EngineTimes.h)
 
 	} else if (id >= 0x201 && id <= 0x209) {
 		handleRdacFrame(id, b);					// the engine (MGL RDAC XF), see EngineData.ino

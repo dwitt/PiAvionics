@@ -6,7 +6,7 @@ hears and publishes what evaluate() returns as "engine" in the JSON.
 The server keeps the facts; the web page decides what to show (wording, colours, flashing, the alert list),
 as in module_status.py. The rules are the round display's (ESP32-S3_EFIS/BackupEFIS/EngineData.ino), so the
 two agree:
-  - Conversions from Protocol/engine_conversions.yaml (version 1.1.4); the constants are copied here so the
+  - Conversions from Protocol/engine_conversions.yaml (version 1.1.11); the constants are copied here so the
     server needs no YAML (tests/test_engine_data.py checks them against the table where PyYAML is installed).
   - The RDAC sends by itself (nothing asks it). It sends no heartbeat, so it is lost when 0x208 stops.
   - Nothing alarms, and no sender counts as failed, for the first 10 s after start (the Blaze rule).
@@ -20,7 +20,10 @@ two agree:
     (past its end stop: a bad connection), or a thermocouple outside -50 to 1100 C has no value and is "failed" at
     once (the red X). For the ENGINE annunciation it must stay failed 1 s, and good again 10 s, so a loose one is
     not a new failure each time.
-  - Low oil pressure counts only with the engine running, once the RPM is known (until then always).
+  - The limits work as warning lights (David, 2026-12-26): they count with the engine stopped too. An alarm that is
+    already there when the 10 s end counts as acknowledged ("from_start"): the page shows it steady red, without
+    flashing. Once it has gone out it is an alarm like any other. Only the cautions for cold oil and for the
+    alternator need the engine turning.
   - Running: by RPM once it is known, until then by oil pressure.
 Units are those of the table: bar, degrees C, volts, amps, inHg, rpm. The page converts to psi and F.
 The manifold pressure sensor's scale is its data sheet's, and the volts and it have a small correction (settings). The
@@ -47,7 +50,7 @@ import aircraft_settings
 import engine_times
 import settings_share
 
-VERSION = "1.0.8"
+VERSION = "1.0.9"
 
 # -----------------------------------------------------------------------------
 # The RDAC frames (address 32: ID = 0x200 + type, Protocol/mgl_can_messages.yaml)
@@ -255,6 +258,8 @@ class EngineData:
         self.times = engine_times.EngineTimes(settings_share.PI)      # the flight time in it is the engine running since start
         self._count_part = 0.0            # part of a millisecond not counted yet
         self._last_now = None
+        self._starting = True             # the first 10 s
+        self._from_start = {k: ([False] * 4 if isinstance(x, list) else False) for k, x in self._levels.items()}
         self._worse = 0                   # counts the times something got worse (an alert arrived)
 
     def use(self, settings):
@@ -483,13 +488,10 @@ class EngineData:
         if inhibit or not v["rdac"]:
             levels = {"rpm": 0, "oil_p": 0, "oil_t": 0, "volts": 0, "amps": 0, "map": 0, "egt": [0] * 4, "cht": [0] * 4}
         else:
-            oil_p_counts = v["rpm"] is None or running
-            s = self.speed          # the low RPM limits too: a stopped engine is not an alarm
-            rpm_limits = (s["low_alarm"] if running else None, s["low_caution"] if running else None,
-                          s["high_caution"], s["high_alarm"], RPM_DEAD_BAND)
+            s = self.speed
+            rpm_limits = (s["low_alarm"], s["low_caution"], s["high_caution"], s["high_alarm"], RPM_DEAD_BAND)
             p = self.oil_p
-            oil_p_limits = (p["low_alarm"] if oil_p_counts else None, p["low_caution"] if oil_p_counts else None,
-                            p["high_caution"], p["high_alarm"], OILP_DEAD_BAND)
+            oil_p_limits = (p["low_alarm"], p["low_caution"], p["high_caution"], p["high_alarm"], OILP_DEAD_BAND)
             e = self.electrical
             hot = {group: (None, None, self.cylinders[f"{group}_high_caution"], self.cylinders[f"{group}_high_alarm"],
                            OILT_DEAD_BAND) for group in ("egt", "cht")}
@@ -500,8 +502,8 @@ class EngineData:
                                                     OILT_DEAD_BAND), before["oil_t"]),
                 "volts": alarm_level(v["volts"], (e["volts_low_alarm"], volts_low, e["volts_high_caution"], e["volts_high_alarm"],
                                                   VOLTS_DEAD_BAND), before["volts"]),
-                "amps": alarm_level(v["amps"], (e["amps_low_alarm"] if running else None, e["amps_low_caution"] if running else None,
-                                                e["amps_high_caution"], e["amps_high_alarm"], AMPS_DEAD_BAND), before["amps"]),
+                "amps": alarm_level(v["amps"], (e["amps_low_alarm"], e["amps_low_caution"], e["amps_high_caution"], e["amps_high_alarm"],
+                                                AMPS_DEAD_BAND), before["amps"]),
                 "map": alarm_level(v["map"], (None, None, e["map_high_caution"], e["map_high_alarm"], MAP_DEAD_BAND), before["map"]),
                 "egt": [alarm_level(v["egt"][i], hot["egt"], before["egt"][i]) for i in range(4)],
                 "cht": [alarm_level(v["cht"][i], hot["cht"], before["cht"][i]) for i in range(4)],
@@ -510,6 +512,16 @@ class EngineData:
 
         worse = any(levels[k] > before[k] for k in ("rpm", "oil_p", "oil_t", "volts", "amps", "map")) or \
             any(levels[k][i] > before[k][i] for k in ("egt", "cht") for i in range(4))
+        # what is there when the first 10 s end is not new
+        ending = self._starting and not inhibit
+        self._starting = inhibit
+        if ending:
+            worse = False
+        for k, level in levels.items():
+            if isinstance(level, list):
+                self._from_start[k] = [x == ALARM and (ending or f) for x, f in zip(level, self._from_start[k])]
+            else:
+                self._from_start[k] = level == ALARM and (ending or self._from_start[k])
         if self._update_senders(v["rdac"], bad, now):
             worse = True
         if worse:
@@ -554,7 +566,12 @@ class EngineData:
             "failed": {"oil_p": v["rdac"] and bad["oil_p"], "oil_t": v["rdac"] and bad["oil_t"],
                        "egt": [v["rdac"] and b for b in bad["egt"]], "cht": [v["rdac"] and b for b in bad["cht"]]},
             "levels": levels,                   # 0 normal, 1 caution, 2 alarm
+            "from_start": {k: list(x) if isinstance(x, list) else x for k, x in self._from_start.items()},      # an alarm that was there when the first 10 s ended
             "alert_level": max(all_levels),     # the worst, for the ENGINE annunciation
+            # every alarm was there at the start: ENGINE is steady too
+            "alert_from_start": ALARM in all_levels and all(
+                f for k, x in levels.items() for level, f in (zip(x, self._from_start[k]) if isinstance(x, list) else
+                                                              [(x, self._from_start[k])]) if level == ALARM),
             # for the amber ENGINE: the RDAC lost or a sender failed for 1 s (not in the first 10 s)
             "data_fault": not inhibit and (not v["rdac"] or any_failed),
             "worse_count": self._worse,         # goes up each time something gets worse (a new alert)

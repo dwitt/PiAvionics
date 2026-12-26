@@ -1,7 +1,7 @@
 """Settings kept the same on every display: settings_share.py (the Pi) and SettingsShare.h (the round display) on a
 made up bus together, with frames lost, displays unplugged, switched off and changed while apart.
 Run:  python3 tests/test_settings_share.py     (the round display's part needs a C++ compiler; without one, Pi only)"""
-VERSION = "1.0.1"
+VERSION = "1.0.2"
 
 import ctypes
 import os
@@ -203,9 +203,24 @@ class Rules(unittest.TestCase):
         for bus in self.pair():
             self.apart(bus)
             bus.on[3] = False
-            bus.run(16000)
+            bus.run(ss.DIFFERS_MS + 1000)
             self.assertFalse(any(s.differs for s in bus.states().values()))
             self.assertFalse(bus.nodes[2].choose(6, False, bus.now))
+
+    def test_a_second_change_right_after_the_first(self):
+        # the second comes while the other display is taking the first: that is not a disagreement
+        for first in (2, 3):
+            for wait in range(0, 600, 40):
+                for bus in self.pair():
+                    bus.nodes[2].load(6, A, 4, 4)
+                    bus.run(3000)
+                    bus.nodes[first].edit(6, B)
+                    bus.run(wait)
+                    bus.nodes[first].edit(6, C)
+                    for _ in range(100):
+                        bus.run(40)
+                        self.assertFalse(any(s.differs for s in bus.states().values()), wait)
+                    self.same(bus, C)
 
     def test_a_group_of_several_pieces(self):
         for bus in self.pair():
@@ -277,7 +292,7 @@ class Chance(unittest.TestCase):
 
         # In the end, all plugged in: the same, or both say they differ; after a choice the same
         bus.on[3], bus.loss = True, 0
-        bus.run(20000)
+        bus.run(ss.DIFFERS_MS + 5000)
         s = bus.states()
         if s[2].differs or s[3].differs:
             self.assertTrue(s[2].theirs == s[3].data and s[3].theirs == s[2].data, f"seed {seed}")
@@ -308,7 +323,7 @@ class Chance(unittest.TestCase):
                 self.assertTrue(bus.nodes[d].choose(6, r.random() < 0.5, bus.now))
             bus.run(r.randrange(80, 5000))
         bus.on, bus.loss = {d: True for d in devices}, 0
-        bus.run(20000)
+        bus.run(ss.DIFFERS_MS + 5000)
         for choices in range(len(devices) + 1):
             states = bus.states()
             differing = [d for d, s in states.items() if s.theirs]

@@ -2,7 +2,7 @@
 
 import { units, mapUnit, mapFrom, mapTo, mapFineText, unitField } from './units.mjs';
 
-export const VERSION = '1.0.1';
+export const VERSION = '1.0.2';
 
 /*****************************************************************************
  * The volts, amps and manifold pressure settings in the Menu, for airspeedLimitsPanel.mjs, the same as the round
@@ -157,7 +157,7 @@ export const ALTERNATOR = {
 export const AMPS = {
     ...common, title: 'Amps', fields: AMPS_FIELDS, extraKeys: ['+/-', 'Off'],
     reading: (values, engine) => 'Reading now:   ' + (has(engine, 'amps') ? signed(Math.round(engine.amps) + 0, 0) : '---') +
-        ' A     Low limits only with the engine running',
+        ' A     Low limits count with the engine off too',
 };
 export const AMPS_SENSOR = {
     ...common, title: 'Amps Sensor', fields: [AMPS_ZERO, AMPS_METER, AMPS_DIRECTION], extraKeys: ['.'],

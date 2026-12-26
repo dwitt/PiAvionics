@@ -26,7 +26,10 @@
  *    - Alarms and cautions as the Backup_Display and the Blaze: none in the
  *      first 10 s after power-up, an alarm flashes until the knob push
  *      acknowledges it, a value that leaves the alarm and comes back is a new
- *      alarm.
+ *      alarm. They work as warning lights (David, 2026-12-26): they count with
+ *      the engine stopped too, and an alarm that is already there when the 10 s
+ *      end counts as acknowledged, so it is steady red. Only the cautions for
+ *      cold oil and for the alternator need the engine turning.
  *    - Timers: flight time (the engine running since power-up), engine hours
  *      and the hours to the next oil change (both kept in flash, but not in a
  *      SIMULATE build), and the highest and lowest values of this flight.
@@ -102,11 +105,13 @@ const float MAP_DEAD_BAND = 0.2;				// inHg
 // LO is below the end of the sender's range and HI above it: a limit at the end counts
 const float OFF_SCALE_BEYOND = 0.01;
 
-// The engine is running (for the timers, and for the low oil pressure alarm
-// once the RPM is known): RPM at or above this, or until the RPM is
+// The engine is running (for the timers, this flight's lowest values and the
+// cold oil caution): RPM at or above this, or until the RPM is
 // calibrated, oil pressure at or above ENGINE_RUNNING_OILP_BAR
 #define ENGINE_RUNNING_RPM		500
 #define ENGINE_RUNNING_OILP_BAR	0.35	// 5 psi
+#define LOWEST_AFTER_MS			30000	// the lowest oil pressure and volts of this flight: from this long after the start,
+#define LOWEST_WAIT_S			5		// and only if the engine still runs this much later (to check at the first real run)
 
 //----------------------------------------------------------------------------
 // The raw values from the frames, and when each frame last arrived
@@ -137,7 +142,7 @@ struct Engine {
 	float oilT;					// degrees C
 	float volts, amps;
 	float egt[4], cht[4];		// degrees C
-	bool running;				// for the flight time and the alarms
+	bool running;				// for the times, the lowest values and the cold oil caution
 	bool hasFuel, hasFlow;
 	float fuel, flow;			// US gallons, and gallons an hour
 };
@@ -248,7 +253,8 @@ void handleRdacFrame(uint16_t id, const uint8_t *b) {
 	} else if (id == ID_RDAC_FUEL) {
 		for (int i = 0; i < 2; i++) {
 			rdacFuelRaw[i] = (uint16_t)int16At(b, 4 + 2 * i);
-			smoothRaw(&rdacFuelSmooth[i], rdacFuelRaw[i], SMOOTH_FUEL, FUEL_RAW_JUMP);
+			if (timeFuel == 0) rdacFuelSmooth[i] = rdacFuelRaw[i];		// the first: as it is
+			else smoothRaw(&rdacFuelSmooth[i], rdacFuelRaw[i], SMOOTH_FUEL, FUEL_RAW_JUMP);
 		}
 		timeFuel = now;
 	} else if (id == ID_RDAC_FUEL_FLOW) {
@@ -635,12 +641,10 @@ void updateEngine() {
 	engineTimes.count(dt, engine.hasRpm ? engine.rpm > 0 && engine.rpm >= countAboveRpm : engine.running, engine.running);
 	readFuel(engine);
 
-	// This flight's highest and lowest values (oil pressure and volts only
-	// with the engine running, or they would be the values before the start)
+	// This flight's highest and lowest values (oil pressure and volts in lowestValues())
 	if (engine.hasRpm) extremes.maxRpm = max(extremes.maxRpm, engine.rpm);
 	if (engine.hasOilT) extremes.maxOilT = max(extremes.maxOilT, engine.oilT);
-	if (engine.running && engine.hasOilP) extremes.minOilP = min(extremes.minOilP, engine.oilP);
-	if (engine.running && engine.hasVolts) extremes.minVolts = min(extremes.minVolts, engine.volts);
+	lowestValues(now);
 	for (int i = 0; i < 4; i++) {
 		if (engine.hasEgt[i]) extremes.maxEgt[i] = max(extremes.maxEgt[i], engine.egt[i]);
 		if (engine.hasCht[i]) extremes.maxCht[i] = max(extremes.maxCht[i], engine.cht[i]);
@@ -648,6 +652,34 @@ void updateEngine() {
 	extremes.any = extremes.any || engine.rdac;
 
 	updateLean();
+}
+
+// The lowest oil pressure and volts of this flight, without the start and the
+// stop: from LOWEST_AFTER_MS after the engine started running, and a value only
+// counts once the engine has run on for another LOWEST_WAIT_S. So the values of
+// each second wait their turn, and are forgotten when the engine stops
+void lowestValues(uint32_t now) {
+	static struct { float oilP, volts; } waiting[LOWEST_WAIT_S + 1];
+	static uint32_t runningSince = 0, second = 0;			// runningSince 0: not running
+	if (!engine.running) {
+		runningSince = 0;
+		return;
+	}
+	if (runningSince == 0) {
+		runningSince = stampFor(true);
+		for (auto &w : waiting) w = { 99, 99 };
+		second = now / 1000;
+	}
+	while (second != now / 1000) {
+		auto &w = waiting[++second % (LOWEST_WAIT_S + 1)];		// the oldest: its turn has come
+		extremes.minOilP = min(extremes.minOilP, w.oilP);
+		extremes.minVolts = min(extremes.minVolts, w.volts);
+		w = { 99, 99 };
+	}
+	if (now - runningSince < LOWEST_AFTER_MS) return;
+	auto &w = waiting[second % (LOWEST_WAIT_S + 1)];
+	if (engine.hasOilP) w.oilP = min(w.oilP, engine.oilP);
+	if (engine.hasVolts) w.volts = min(w.volts, engine.volts);
 }
 
 //----------------------------------------------------------------------------
@@ -697,22 +729,17 @@ float alternatorLimit() {
 void updateEngineAlarms(uint32_t now) {
 	int before[ALARM_CHANNELS];
 	memcpy(before, alarmNow, sizeof(before));
-	// Low oil pressure only counts with the engine running, once the RPM is
-	// known (until then it counts all the time, as on the Backup_Display)
-	bool oilPCounts = !engine.hasRpm || engine.running;
-	// Low RPM too: a stopped engine is not an alarm
-	alarmNow[ALARM_RPM] = alarmLevel(engine.hasRpm, engine.rpm, engine.running ? engineSpeed.lowAlarm : NAN,
-		engine.running ? engineSpeed.lowCaution : NAN, engineSpeed.highCaution, engineSpeed.highAlarm,
+	alarmNow[ALARM_RPM] = alarmLevel(engine.hasRpm, engine.rpm, engineSpeed.lowAlarm, engineSpeed.lowCaution, engineSpeed.highCaution, engineSpeed.highAlarm,
 		RPM_DEAD_BAND, before[ALARM_RPM], now);
 	const OilPressure &p = oilPressure;
-	alarmNow[ALARM_OILP] = alarmLevel(engine.hasOilP, engine.oilP + engine.oilPOffScale * OFF_SCALE_BEYOND, oilPCounts ? p.lowAlarm : NAN, oilPCounts ? p.lowCaution : NAN, p.highCaution, p.highAlarm,
+	alarmNow[ALARM_OILP] = alarmLevel(engine.hasOilP, engine.oilP + engine.oilPOffScale * OFF_SCALE_BEYOND, p.lowAlarm, p.lowCaution, p.highCaution, p.highAlarm,
 		OILP_DEAD_BAND_BAR, before[ALARM_OILP], now);
 	alarmNow[ALARM_OILT] = alarmLevel(engine.hasOilT, engine.oilT + engine.oilTOffScale * OFF_SCALE_BEYOND, NAN, coldOilLimit(now), oilTemperature.highCaution, oilTemperature.highAlarm,
 		TEMP_DEAD_BAND_C, before[ALARM_OILT], now);
 	alarmNow[ALARM_VOLTS] = alarmLevel(engine.hasVolts, engine.volts, electrical.voltsLowAlarm, fmaxf(electrical.voltsLowCaution, alternatorLimit()),
 		electrical.voltsHighCaution, electrical.voltsHighAlarm, VOLTS_DEAD_BAND, before[ALARM_VOLTS], now);
-	alarmNow[ALARM_AMPS] = alarmLevel(engine.hasAmps, engine.amps, engine.running ? electrical.ampsLowAlarm : NAN,
-		engine.running ? electrical.ampsLowCaution : NAN, electrical.ampsHighCaution, electrical.ampsHighAlarm, AMPS_DEAD_BAND, before[ALARM_AMPS], now);
+	alarmNow[ALARM_AMPS] = alarmLevel(engine.hasAmps, engine.amps, electrical.ampsLowAlarm, electrical.ampsLowCaution,
+		electrical.ampsHighCaution, electrical.ampsHighAlarm, AMPS_DEAD_BAND, before[ALARM_AMPS], now);
 	alarmNow[ALARM_MAP] = alarmLevel(engine.hasMap, engine.map, NAN, NAN, electrical.mapHighCaution, electrical.mapHighAlarm, MAP_DEAD_BAND, before[ALARM_MAP], now);
 	for (int i = 0; i < 4; i++) {
 		alarmNow[ALARM_EGT + i] = alarmLevel(engine.hasEgt[i], engine.egt[i], NAN, NAN, cylinders.egtHighCaution, cylinders.egtHighAlarm,
@@ -720,10 +747,15 @@ void updateEngineAlarms(uint32_t now) {
 		alarmNow[ALARM_CHT + i] = alarmLevel(engine.hasCht[i], engine.cht[i], NAN, NAN, cylinders.chtHighCaution, cylinders.chtHighAlarm,
 			TEMP_DEAD_BAND_C, before[ALARM_CHT + i], now);
 	}
+	// What is there when the first 10 s end is not new: an alarm counts as acknowledged
+	static bool starting = true;
+	bool ending = starting && now >= ENGINE_INHIBIT_MS;
+	if (ending) starting = false;
 	bool worse = false;
 	for (int i = 0; i < ALARM_CHANNELS; i++) {
 		if (alarmNow[i] < 2) alarmAcked[i] = false;		// gone: if it comes back it is a new alarm
-		if (alarmNow[i] > before[i]) worse = true;
+		else if (ending) alarmAcked[i] = true;
+		if (alarmNow[i] > before[i] && !ending) worse = true;
 	}
 	if (updateSenderFailures(now)) worse = true;		// (called every time: it keeps the times)
 	if (worse) {
@@ -812,7 +844,7 @@ void startLean() {
 	lean.started = millis();
 	lean.peakedCount = 0;
 	for (int i = 0; i < 4; i++) {
-		lean.start[i] = lean.peak[i] = engine.egt[i];
+		lean.start[i] = lean.peak[i] = NAN;		// (from its first good reading, updateLean())
 		lean.peaked[i] = false;
 		lean.order[i] = 0;
 	}
@@ -826,6 +858,7 @@ void updateLean() {
 	if (!lean.active) return;
 	for (int i = 0; i < 4; i++) {
 		if (!engine.hasEgt[i]) continue;
+		if (isnan(lean.start[i])) lean.start[i] = lean.peak[i] = engine.egt[i];
 		if (engine.egt[i] > lean.peak[i]) {
 			lean.peak[i] = engine.egt[i];
 		}

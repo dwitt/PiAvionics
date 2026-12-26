@@ -2,7 +2,7 @@
 
 > **Generated file. Do not edit.** Edit `Protocol/can_messages.yaml` and run `Protocol/.venv/bin/python Protocol/generate_can_docs.py`.
 
-Version 0.5.1 · reviewed 2026-12-26
+Version 0.5.2 · reviewed 2026-12-26
 
 Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares the QNH with the AIR module and the other displays, and sends its own heartbeat (0x700). The only command to a module is the 0x24 from a round EFIS to the IMU: compass calibrations, and asking for its extra data; there is no general way to address a module yet (see ISSUES.md issue 9).
 
@@ -393,7 +393,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 **Notes**
 
 - QNH block 0x2C to 0x33 (decided 2026-10-20, see EFIS/docs/QNH_PLAN.md). Any device with a QNH control may set the QNH and every device holds the value. One device sends on one ID only (0x2E EFIS, 0x2D backup display, 0x2F to 0x32 round displays 1 to 4, 0x2C spare); two devices never send the same ID. The payload is the same on all of them. Receivers take 0x2C to 0x33; the AIR module's hardware filter is ID 0x20, mask 0x7E0.
-- Rules. (1) Change: a person changes the QNH on a device, which sends the new value at once on its own ID, every change, at most one frame per 20 ms. (2) Hear: a device adopts a valid frame from any ID in the block; the last frame heard wins and CAN arbitration is the only arbiter. (3) Speak on silence: a device that holds a set value and has heard no QNH frame for 1000 ms +/- 20 ms (drawn once per silent period) sends its value. (4) Never invent: a device sends only a value a person entered or one it adopted; the 29.92 a device starts with ("not set") is never sent, unless a person goes to it and leaves it at 29.92, which enters it. (5) Silence is not a fault. (6) The AIR module reports the QNH it is using in 0x2B bytes 5-7, and a display flags a mismatch if its set value differs from that for more than 2 s.
+- Rules. (1) Change: a person changes the QNH on a device, which sends the new value at once on its own ID, every change, at most one frame per 20 ms. (2) Hear: a device adopts a valid frame from any ID in the block; the last frame heard wins and CAN arbitration is the only arbiter. For 0.5 s after a change by a person, a frame with the value from before it is not taken and the device sends its own again (it was on its way). (3) Speak on silence: a device that holds a set value and has heard no QNH frame for 1000 ms +/- 20 ms (drawn once per silent period) sends its value. (4) Never invent: a device sends only a value a person entered or one it adopted; the 29.92 a device starts with ("not set") is never sent, unless a person goes to it and leaves it at 29.92, which enters it. (5) Silence is not a fault. (6) The AIR module reports the QNH it is using in 0x2B bytes 5-7, and a display flags a mismatch if its set value differs from that for more than 2 s.
 - Receiver checks: inHg x 400 must be 11200 to 12400 (28.00 to 31.00 inHg), and the hPa field must agree with the inHg field to within 1 hPa. A frame that fails is ignored.
 - Power-up: a device listens for 2 s and adopts any valid frame. If it hears none it uses 29.92 flagged "not set". Nothing is stored in non-volatile memory.
 - The inHg field is x400, not x100 as the old Can Docs.md said. The AIR module divides it by 4 to get x100.
@@ -1237,7 +1237,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 **Notes**
 
 - The aircraft settings that every display shares, 0x480 to 0x497: eight IDs for each kind of message, one per device (see Device numbers), so two never send the same ID. Any display can change a group, on the ground (the Pi also changes the clock in the air). EFIS/settings_share.py and BackupEFIS SettingsShare.h hold the same rules.
-- Rules. (1) A version above its base was changed there since the displays last agreed. (2) Same checksum: in step, both take the higher version as version and base. (3) No copy, or not changed here and the other's is newer and made from this one: ask for it (0x490 block) and use it. (4) Changed on both: nothing is overwritten, both say they differ, and the pilot chooses (with several, one at a time); the copy chosen gets a new version, and for 10 s its summary says which copy it replaces. (5) Built-in values are never sent.
+- Rules. (1) A version above its base was changed there since the displays last agreed. (2) Same checksum: in step, both take the higher version as version and base. (3) No copy, or not changed here and the other's is newer and made from this one: ask for it (0x490 block) and use it. (4) Changed on both: nothing is overwritten, both say they differ, and the pilot chooses (with several, one at a time); the copy chosen gets a new version, and for 30 s its summary says which copy it replaces. A display that is asked for a copy that will be taken counts that version as agreed. (5) Built-in values are never sent.
 
 **Code**
 
@@ -1530,13 +1530,15 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 |:-----:|-------|------|------|-------------|
 | 0-1 | `wanted` | uint16 |  | A bit for each group: bit 1 the engine speed settings, bit 2 oil pressure, bit 3 the cylinders, bit 4 the volts, amps and manifold pressure, bit 5 the times, bit 6 the airspeed limits, bit 7 the V-speeds, bit 8 the units, bit 9 the fuel, bit 10 the clock, bit 12 oil temperature, bits 13 and 14 the custom oil senders' points |
 | 2 | `device` | uint8 |  | Who is asked: 1 backup display, 2 Pi EFIS, 3 to 6 round displays 1 to 4. Only it answers |
-| 3-7 | `reserved` | uint8 |  | Always 0 |
+| 3 | `taking` | uint8 |  | 1: the copy will be taken, so the one asked counts it as agreed. 0: only to show how the two differ (always 0 before server 1.7.35 and BackupEFIS 1.0.155) |
+| 4-5 | `version` | uint16 |  | The version asked for, from the other's summary |
+| 6-7 | `reserved` | uint8 |  | Always 0 |
 
 **Byte layout**
 
 | Byte | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
 |------|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
-| Field | `wanted` (1/2) | `wanted` (2/2) | `device` | `reserved` (1/5) | `reserved` (2/5) | `reserved` (3/5) | `reserved` (4/5) | `reserved` (5/5) |
+| Field | `wanted` (1/2) | `wanted` (2/2) | `device` | `taking` | `version` (1/2) | `version` (2/2) | `reserved` (1/2) | `reserved` (2/2) |
 
 **Notes**
 
@@ -1558,13 +1560,15 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 |:-----:|-------|------|------|-------------|
 | 0-1 | `wanted` | uint16 |  | A bit for each group: bit 1 the engine speed settings, bit 2 oil pressure, bit 3 the cylinders, bit 4 the volts, amps and manifold pressure, bit 5 the times, bit 6 the airspeed limits, bit 7 the V-speeds, bit 8 the units, bit 9 the fuel, bit 10 the clock, bit 12 oil temperature, bits 13 and 14 the custom oil senders' points |
 | 2 | `device` | uint8 |  | Who is asked: 1 backup display, 2 Pi EFIS, 3 to 6 round displays 1 to 4. Only it answers |
-| 3-7 | `reserved` | uint8 |  | Always 0 |
+| 3 | `taking` | uint8 |  | 1: the copy will be taken, so the one asked counts it as agreed. 0: only to show how the two differ (always 0 before server 1.7.35 and BackupEFIS 1.0.155) |
+| 4-5 | `version` | uint16 |  | The version asked for, from the other's summary |
+| 6-7 | `reserved` | uint8 |  | Always 0 |
 
 **Byte layout**
 
 | Byte | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
 |------|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
-| Field | `wanted` (1/2) | `wanted` (2/2) | `device` | `reserved` (1/5) | `reserved` (2/5) | `reserved` (3/5) | `reserved` (4/5) | `reserved` (5/5) |
+| Field | `wanted` (1/2) | `wanted` (2/2) | `device` | `taking` | `version` (1/2) | `version` (2/2) | `reserved` (1/2) | `reserved` (2/2) |
 
 **Notes**
 
@@ -1586,13 +1590,15 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 |:-----:|-------|------|------|-------------|
 | 0-1 | `wanted` | uint16 |  | A bit for each group: bit 1 the engine speed settings, bit 2 oil pressure, bit 3 the cylinders, bit 4 the volts, amps and manifold pressure, bit 5 the times, bit 6 the airspeed limits, bit 7 the V-speeds, bit 8 the units, bit 9 the fuel, bit 10 the clock, bit 12 oil temperature, bits 13 and 14 the custom oil senders' points |
 | 2 | `device` | uint8 |  | Who is asked: 1 backup display, 2 Pi EFIS, 3 to 6 round displays 1 to 4. Only it answers |
-| 3-7 | `reserved` | uint8 |  | Always 0 |
+| 3 | `taking` | uint8 |  | 1: the copy will be taken, so the one asked counts it as agreed. 0: only to show how the two differ (always 0 before server 1.7.35 and BackupEFIS 1.0.155) |
+| 4-5 | `version` | uint16 |  | The version asked for, from the other's summary |
+| 6-7 | `reserved` | uint8 |  | Always 0 |
 
 **Byte layout**
 
 | Byte | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
 |------|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
-| Field | `wanted` (1/2) | `wanted` (2/2) | `device` | `reserved` (1/5) | `reserved` (2/5) | `reserved` (3/5) | `reserved` (4/5) | `reserved` (5/5) |
+| Field | `wanted` (1/2) | `wanted` (2/2) | `device` | `taking` | `version` (1/2) | `version` (2/2) | `reserved` (1/2) | `reserved` (2/2) |
 
 **Notes**
 
@@ -1614,13 +1620,15 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 |:-----:|-------|------|------|-------------|
 | 0-1 | `wanted` | uint16 |  | A bit for each group: bit 1 the engine speed settings, bit 2 oil pressure, bit 3 the cylinders, bit 4 the volts, amps and manifold pressure, bit 5 the times, bit 6 the airspeed limits, bit 7 the V-speeds, bit 8 the units, bit 9 the fuel, bit 10 the clock, bit 12 oil temperature, bits 13 and 14 the custom oil senders' points |
 | 2 | `device` | uint8 |  | Who is asked: 1 backup display, 2 Pi EFIS, 3 to 6 round displays 1 to 4. Only it answers |
-| 3-7 | `reserved` | uint8 |  | Always 0 |
+| 3 | `taking` | uint8 |  | 1: the copy will be taken, so the one asked counts it as agreed. 0: only to show how the two differ (always 0 before server 1.7.35 and BackupEFIS 1.0.155) |
+| 4-5 | `version` | uint16 |  | The version asked for, from the other's summary |
+| 6-7 | `reserved` | uint8 |  | Always 0 |
 
 **Byte layout**
 
 | Byte | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
 |------|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
-| Field | `wanted` (1/2) | `wanted` (2/2) | `device` | `reserved` (1/5) | `reserved` (2/5) | `reserved` (3/5) | `reserved` (4/5) | `reserved` (5/5) |
+| Field | `wanted` (1/2) | `wanted` (2/2) | `device` | `taking` | `version` (1/2) | `version` (2/2) | `reserved` (1/2) | `reserved` (2/2) |
 
 **Notes**
 
@@ -1642,13 +1650,15 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 |:-----:|-------|------|------|-------------|
 | 0-1 | `wanted` | uint16 |  | A bit for each group: bit 1 the engine speed settings, bit 2 oil pressure, bit 3 the cylinders, bit 4 the volts, amps and manifold pressure, bit 5 the times, bit 6 the airspeed limits, bit 7 the V-speeds, bit 8 the units, bit 9 the fuel, bit 10 the clock, bit 12 oil temperature, bits 13 and 14 the custom oil senders' points |
 | 2 | `device` | uint8 |  | Who is asked: 1 backup display, 2 Pi EFIS, 3 to 6 round displays 1 to 4. Only it answers |
-| 3-7 | `reserved` | uint8 |  | Always 0 |
+| 3 | `taking` | uint8 |  | 1: the copy will be taken, so the one asked counts it as agreed. 0: only to show how the two differ (always 0 before server 1.7.35 and BackupEFIS 1.0.155) |
+| 4-5 | `version` | uint16 |  | The version asked for, from the other's summary |
+| 6-7 | `reserved` | uint8 |  | Always 0 |
 
 **Byte layout**
 
 | Byte | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
 |------|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
-| Field | `wanted` (1/2) | `wanted` (2/2) | `device` | `reserved` (1/5) | `reserved` (2/5) | `reserved` (3/5) | `reserved` (4/5) | `reserved` (5/5) |
+| Field | `wanted` (1/2) | `wanted` (2/2) | `device` | `taking` | `version` (1/2) | `version` (2/2) | `reserved` (1/2) | `reserved` (2/2) |
 
 **Notes**
 
@@ -1683,7 +1693,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 
 **Notes**
 
-- Changed on any display, in the air too. 0x498 to 0x49F, one ID per device as 0x480. The last bug heard is used, but one without its changed bit cannot undo a change made here in the last 500 ms. A later pitch change number (up to 127 more) wins; with the same one the higher offset. A device that hears an older pitch offset, or a frame without one it has, answers. Nothing is sent in the first 2 s after a start unless a person changes it or it is an answer. A frame with any value out of range is ignored. EFIS/live_values.py and BackupEFIS LiveValues.h hold the same rules.
+- Changed on any display, in the air too. 0x498 to 0x49F, one ID per device as 0x480. The last bug heard is used, but one without its changed bit cannot undo a change made here in the last 500 ms. A later pitch change number (exactly 128 apart the higher; up to 127 more) wins; with the same one the higher offset. A device that hears an older pitch offset, or a frame without one it has, answers. Nothing is sent in the first 2 s after a start unless a person changes it or it is an answer. A frame with any value out of range is ignored. EFIS/live_values.py and BackupEFIS LiveValues.h hold the same rules.
 
 **Code**
 
@@ -1829,7 +1839,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 | Bytes | Field | Type | Unit | Description |
 |:-----:|-------|------|------|-------------|
 | 0-2 | `engine_time` | uint24 | min | At most 6500 hours |
-| 3 | `set_number` | uint8 |  | One more each time a person types in the engine hours (255 is followed by 0) |
+| 3 | `set_number` | uint8 |  | One more each time a person types in the engine hours (255 is followed by 1). 0: never typed in, and any other wins over it |
 | 4-5 | `oil_changed_at` | uint16 | h (raw × 0.1) | The engine hours at the last oil change |
 | 6-7 | `flight_time` | uint16 | s | The engine running since the power came on. 65535: just set back to 0 |
 
@@ -1841,7 +1851,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 
 **Notes**
 
-- Every display counts for itself, and takes the others' as follows (0x4A0 to 0x4A7, one ID per device as 0x480). A later set number (up to 127 more) wins with all it says; with the same one the higher engine time and the later oil change win. The flight time is taken only in the first 25 s after a start, so a display that restarts in flight gets it back. EFIS/engine_times.py and BackupEFIS EngineTimes.h hold the same rules.
+- Every display counts for itself, and takes the others' as follows (0x4A0 to 0x4A7, one ID per device as 0x480). A later set number (up to 127 more; exactly 128 apart the higher) wins with all it says; with the same one the higher engine time and the later oil change win. The flight time is taken only in the first 25 s after a start, so a display that restarts in flight gets it back. EFIS/engine_times.py and BackupEFIS EngineTimes.h hold the same rules.
 
 **Code**
 
@@ -1863,7 +1873,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 | Bytes | Field | Type | Unit | Description |
 |:-----:|-------|------|------|-------------|
 | 0-2 | `engine_time` | uint24 | min | At most 6500 hours |
-| 3 | `set_number` | uint8 |  | One more each time a person types in the engine hours (255 is followed by 0) |
+| 3 | `set_number` | uint8 |  | One more each time a person types in the engine hours (255 is followed by 1). 0: never typed in, and any other wins over it |
 | 4-5 | `oil_changed_at` | uint16 | h (raw × 0.1) | The engine hours at the last oil change |
 | 6-7 | `flight_time` | uint16 | s | The engine running since the power came on. 65535: just set back to 0 |
 
@@ -1892,7 +1902,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 | Bytes | Field | Type | Unit | Description |
 |:-----:|-------|------|------|-------------|
 | 0-2 | `engine_time` | uint24 | min | At most 6500 hours |
-| 3 | `set_number` | uint8 |  | One more each time a person types in the engine hours (255 is followed by 0) |
+| 3 | `set_number` | uint8 |  | One more each time a person types in the engine hours (255 is followed by 1). 0: never typed in, and any other wins over it |
 | 4-5 | `oil_changed_at` | uint16 | h (raw × 0.1) | The engine hours at the last oil change |
 | 6-7 | `flight_time` | uint16 | s | The engine running since the power came on. 65535: just set back to 0 |
 
@@ -1921,7 +1931,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 | Bytes | Field | Type | Unit | Description |
 |:-----:|-------|------|------|-------------|
 | 0-2 | `engine_time` | uint24 | min | At most 6500 hours |
-| 3 | `set_number` | uint8 |  | One more each time a person types in the engine hours (255 is followed by 0) |
+| 3 | `set_number` | uint8 |  | One more each time a person types in the engine hours (255 is followed by 1). 0: never typed in, and any other wins over it |
 | 4-5 | `oil_changed_at` | uint16 | h (raw × 0.1) | The engine hours at the last oil change |
 | 6-7 | `flight_time` | uint16 | s | The engine running since the power came on. 65535: just set back to 0 |
 
@@ -1950,7 +1960,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 | Bytes | Field | Type | Unit | Description |
 |:-----:|-------|------|------|-------------|
 | 0-2 | `engine_time` | uint24 | min | At most 6500 hours |
-| 3 | `set_number` | uint8 |  | One more each time a person types in the engine hours (255 is followed by 0) |
+| 3 | `set_number` | uint8 |  | One more each time a person types in the engine hours (255 is followed by 1). 0: never typed in, and any other wins over it |
 | 4-5 | `oil_changed_at` | uint16 | h (raw × 0.1) | The engine hours at the last oil change |
 | 6-7 | `flight_time` | uint16 | s | The engine running since the power came on. 65535: just set back to 0 |
 

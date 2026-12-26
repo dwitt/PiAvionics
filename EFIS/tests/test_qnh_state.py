@@ -1,6 +1,6 @@
 """Tests for qnh_state.py (standard library only; run anywhere):
     python3 -m unittest discover -s tests          (from the EFIS directory)"""
-VERSION = "1.0.3"
+VERSION = "1.0.4"
 
 import os
 import sys
@@ -141,6 +141,36 @@ class TestUser(unittest.TestCase):
         s.on_can(0x2D, *frame(3050), 1005.016)
         self.assertIsNone(s.due(1005.05))
         self.assertEqual(s.value, 3050)
+
+
+class TestHold(unittest.TestCase):
+    def changed(self):
+        s = make()
+        s.on_can(0x2D, *frame(3000), 1000.0)
+        for i, value in enumerate((3001, 3002, 3003)):          # three clicks, one change
+            s.on_user(value, 1010.0 + i * 0.3)
+            s.due(1010.0 + i * 0.3)
+        return s                                                # last changed at 1010.6
+
+    def test_a_frame_from_before_the_change_is_refused_and_ours_is_sent_again(self):
+        s = self.changed()
+        self.assertIsNone(s.on_can(0x2F, *frame(3000), 1010.7))
+        self.assertEqual((s.value, s.due(1010.7)), (3003, 3003))
+        self.assertIsNone(s.due(1010.8))
+
+    def test_another_value_is_taken(self):
+        s = self.changed()
+        self.assertEqual(s.on_can(0x2F, *frame(3010), 1010.7), 3010)
+        self.assertEqual(s.on_can(0x2F, *frame(3000), 1010.8), 3000)    # and then the old one too: a person's change
+
+    def test_after_half_a_second_the_old_value_is_taken(self):
+        s = self.changed()
+        self.assertEqual(s.on_can(0x2F, *frame(3000), 1011.11), 3000)
+
+    def test_turned_back_to_the_value_before(self):
+        s = self.changed()
+        s.on_user(3000, 1010.8)
+        self.assertEqual(s.on_can(0x2F, *frame(3000), 1010.9), 3000)
 
 
 class TestSilence(unittest.TestCase):

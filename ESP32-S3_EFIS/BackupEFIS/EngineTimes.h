@@ -13,7 +13,9 @@
  *    4-5   the engine time at the last oil change, in 0.1 h
  *    6-7   flight time in seconds; 65535: just set back to 0 by a person
  * The more minutes win, so a display that was off or is new catches up. Typed
- * in hours can be fewer, so a later set number wins before that. The later oil
+ * in hours can be fewer, so a later set number wins before that. Set number 0 is
+ * never set: any other wins over it. (A display from the bench can hold a later one
+ * than the aircraft's: clear it before fitting it, SETTINGS.md 7.7.) The later oil
  * change wins. A display that starts takes the flight time from the others.
  *****************************************************************************/
 #pragma once
@@ -67,7 +69,7 @@ public:
 		seconds = tenths * 360;
 		partMs = 0;
 		oilChangedAt = tenths > since ? tenths - since : 0;
-		setNumber++;
+		setNumber = setNumber == 255 ? 1 : setNumber + 1;		// (0: never set)
 		sendNow = true;
 		keep();
 		return true;
@@ -90,14 +92,14 @@ public:
 		uint32_t minutes = b[0] | (b[1] << 8) | ((uint32_t)b[2] << 16);
 		uint16_t oil = b[4] | (b[5] << 8), flight = b[6] | (b[7] << 8);
 		if (minutes > TIMES_MOST * 6 || oil > minutes / 6) return;		// (not possible)
-		uint8_t later = b[3] - setNumber;
-		if (later != 0 && later < 128) {
+		bool same = b[3] == setNumber;
+		if (!same && laterSet(b[3], setNumber)) {
 			seconds = minutes * 60;
 			partMs = 0;
 			setNumber = b[3];
 			oilChangedAt = oil;
 			keep();
-		} else if (later == 0) {
+		} else if (same) {
 			if (minutes > seconds / 60) {
 				unsaved += minutes * 60 - seconds;		// (kept with the next that are counted)
 				seconds = minutes * 60;
@@ -143,6 +145,13 @@ private:
 	uint32_t partMs = 0, unsaved = 0, sentAt = 0;
 	uint8_t resetFrames = 0;
 	bool sendNow = true;			// (at the start too)
+
+	// Is set number a, another than b, the later one? (Exactly 128 apart neither is: the higher)
+	static bool laterSet(uint8_t a, uint8_t b) {
+		if (a == 0 || b == 0) return b == 0;
+		uint8_t ahead = a - b;
+		return ahead < 128 || (ahead == 128 && a > b);
+	}
 
 	void keep() {
 		unsaved = 0;

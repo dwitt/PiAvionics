@@ -1,6 +1,6 @@
 'use strict';
 
-export const VERSION = '1.0.18';
+export const VERSION = '1.0.19';
 
 import { Container, Graphics, TextStyle, Text } from './pixi.mjs';
 import { FAILURE_LOOK } from './failureLook.mjs';
@@ -227,10 +227,11 @@ export class EngineDisplay {
      * @param {number} now The current time in milliseconds (for the flashing)
      ************************************************************************/
     update(engine, now = 0) {
-        // a new alarm flashes (filled) for a few seconds, then stays steady; so does a caution that becomes an alarm
+        // a new alarm flashes (filled) for a few seconds, then stays steady; so does a caution that becomes an alarm.
+        // One that was there at the start is steady
         this._flashTimes.keepOnly(engine.alerts.map((alert) => alert.text));
         const alerts = engine.alerts.map((alert) => {
-            const age = (now - this._flashTimes.seen(alert.text, alert.level, now)) / 1000;
+            const age = (now - this._flashTimes.seen(alert.text, alert.level, now, !!alert.steady)) / 1000;
             const filled = alert.level == 2 && age < FAILURE_LOOK.flashSeconds &&
                            Math.floor(age * FAILURE_LOOK.flashChangesPerSecond) % 2 == 0;
             return { text: alert.text, level: alert.level, filled: filled };

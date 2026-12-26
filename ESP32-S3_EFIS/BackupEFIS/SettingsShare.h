@@ -13,7 +13,8 @@
  *    base      the version it last agreed with another display on
  * so version above base means changed here since then. Every display sends a
  * short summary of its groups in turn; one that finds it is behind asks for
- * the group and takes it. A group changed on two displays while they were
+ * the group and takes it; the one it asks counts that as agreed, so a second change
+ * right after is not a disagreement. A group changed on two displays while they were
  * apart is never overwritten: both show that they differ, and the pilot
  * chooses. A display with only its built-in values says so and never sends
  * them.
@@ -25,8 +26,9 @@
  *                             that copy follows
  *    data     0x488 + device: group, piece, then piece 0: version (2), length,
  *                             checksum (2), layout; piece 1, 2 ...: 6 bytes
- *    request  0x490 + device: the groups wanted (a bit each, 2 bytes), and the
- *                             device asked
+ *    request  0x490 + device: the groups wanted (a bit each, 2 bytes), the
+ *                             device asked, 1 if the copy will be taken (0: only
+ *                             to show how they differ), and its version (2)
  * Numbers are little endian. Times are in milliseconds.
  *****************************************************************************/
 #pragma once
@@ -51,8 +53,10 @@ const uint8_t SHARE_HAS_COPY = 0x01, SHARE_DIFFERS = 0x02, SHARE_CHOICE = 0x04;	
 const uint32_t SHARE_SUMMARY_MS = 1000;		// one group's summary this often, in turn
 const uint32_t SHARE_ASK_AGAIN_MS = 500;	// no answer: ask again
 const uint8_t SHARE_ASK_TIMES = 3;			// (then not until its next summary)
-const uint32_t SHARE_DIFFERS_MS = 15000;	// the other not heard for this long: nothing to choose from
-const uint32_t SHARE_CHOSEN_MS = 10000;		// the other has this long to follow a choice
+// These two are longer than two rounds of the summaries (13 groups, one a second: a round is 13 s), so that one lost
+// frame does not matter. Longer again if there are ever more than 14 groups
+const uint32_t SHARE_DIFFERS_MS = 45000;	// the other not heard for this long: nothing to choose from
+const uint32_t SHARE_CHOSEN_MS = 30000;		// the other has this long to follow a choice
 
 // What to do about another device's copy
 enum ShareAnswer { SHARE_NOTHING, SHARE_IN_STEP, SHARE_THEY_FOLLOW, SHARE_TAKE, SHARE_MISMATCH };
@@ -163,7 +167,14 @@ public:
 		if (kind == ID_SETTINGS_REQUEST) {
 			if (b[2] != device) return;
 			for (int i = 0; i < count; i++) {
-				if (groups[i].has && (at(b, 0) >> groups[i].number & 1)) groups[i].sendData = true;
+				ShareGroup &g = groups[i];
+				if (!g.has || !(at(b, 0) >> g.number & 1)) continue;
+				g.sendData = true;
+				uint16_t taken = at(b, 4);			// this version, or one from just before another change here
+				if (b[3] == 1 && taken > g.base && taken <= g.version && !g.differs) {	// agreed up to there
+					g.base = taken;
+					g.save = true;
+				}
 			}
 			return;
 		}
@@ -285,6 +296,8 @@ private:
 		uint8_t b[8] = {};
 		put(b, 0, 1 << g.number);
 		b[2] = g.wantDevice;
+		b[3] = decide(g, g.wanted) == SHARE_TAKE;
+		put(b, 4, g.wanted.version);
 		send(ID_SETTINGS_REQUEST + device, b);
 	}
 

@@ -18,7 +18,7 @@
  * The last bug heard is used, but a frame that only repeats one cannot undo a
  * change just made here. The bugs are not kept without power. The pitch offset
  * is, by every display, so the later change number wins: the one changed last,
- * whichever display starts first.
+ * whichever display starts first (exactly 128 apart neither is later: the higher).
  *****************************************************************************/
 #pragma once
 #include <stdint.h>
@@ -90,7 +90,7 @@ public:
 				take = true;
 			} else if (i == LIVE_PITCH) {
 				const uint8_t ahead = b[3] - number;
-				take = (ahead > 0 && ahead < 128) || (ahead == 0 && v[i] > value[i]);	// (changed on both at once: the higher)
+				take = (ahead > 0 && ahead < 128) || (ahead == 128 && b[3] > number) || (ahead == 0 && v[i] > value[i]);	// (changed on both at once: the higher)
 				if (!take && !(same && ahead == 0)) speak = true;
 			} else {
 				take = !same && ((fresh & bit) || !(held & bit));

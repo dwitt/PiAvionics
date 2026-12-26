@@ -34,7 +34,7 @@ import json
 import os
 import threading
 
-VERSION = "1.0.13"
+VERSION = "1.0.14"
 
 SAVE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "aircraft_settings.json")
 
@@ -95,7 +95,7 @@ DEFAULT_ENGINE_SPEED = {
     "pulses_1": 6,          # pulses a revolution on the RDAC's RPM 1: the alternator stator (AeroVee manual)
     "pulses_2": None,       # RPM 2, the ring gear: not used yet
     "show": "rpm1",         # the RPM used: "rpm1", "rpm2" or "highest" (of the two)
-    "low_alarm": None,      # RPM; the low limits only count with the engine running
+    "low_alarm": None,      # RPM; the low limits count with the engine stopped too
     "low_caution": None,
     "green_from": 800,
     "high_caution": 3800,
@@ -351,7 +351,7 @@ DEFAULT_ELECTRICAL = {
     "volts_correction": 0,
     "alternator_below": 13,     # not charging: a caution below this with the RPM above alternator_rpm
     "alternator_rpm": 1500,
-    "amps_low_alarm": None,     # the low limits only count with the engine running
+    "amps_low_alarm": None,     # the low limits count with the engine stopped too
     "amps_low_caution": None,
     "amps_high_caution": None,
     "amps_high_alarm": None,

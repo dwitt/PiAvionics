@@ -67,7 +67,7 @@ import { DisplaySettings, fetchSaved } from './displaySettings.mjs';
 
 // ----------------------------------------------------------------------------
 
-const VERSION = "0.8.72";
+const VERSION = "0.8.73";
 
 // The engine settings the displays share (aircraft_settings.py)
 const ENGINE_GROUPS = ['engine_speed', 'oil_pressure', 'oil_temperature', 'oil_pressure_points', 'oil_temperature_points', 'cylinders', 'electrical', 'times', 'units', 'fuel'];
@@ -1501,7 +1501,7 @@ function updateFailureDisplay(status) {
         if (engine.alert_level == 2) {
             const firstCaution = annunciations.findIndex((item) => item.level === CAUTION);
             annunciations.splice(firstCaution < 0 ? annunciations.length : firstCaution, 0,
-                                 { text: 'ENGINE', level: WARNING });
+                                 { text: 'ENGINE', level: WARNING, steady: engine.alert_from_start });
         } else if (engine.alert_level == 1 || engine.data_fault) {
             annunciations.push({ text: 'ENGINE', level: CAUTION });
         }

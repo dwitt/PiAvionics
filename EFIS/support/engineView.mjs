@@ -7,7 +7,7 @@ import { mapScale } from './engineElectricalPages.mjs';
 import { fuelText } from './engineFuelPage.mjs';
 import { units, tempUnit, tempFrom, oilPFrom, oilPText, oilPUnit, mapFrom, mapText, mapUnit } from './units.mjs';
 
-export const VERSION = '1.0.6';
+export const VERSION = '1.0.7';
 
 /*****************************************************************************
  * What the page shows, in the units chosen (units.mjs), from the server's engine facts (engine_data.py) and the
@@ -16,7 +16,8 @@ export const VERSION = '1.0.6';
  * 'LO' or 'HI' to show in place of the number (oilPOffScale, oilTOffScale).
  * With one CHT probe on each head (chtHeads) cht has the left and the right head's, and then two nulls.
  * The annunciations are in the round display's order (EngineDisplay.ino):
- * alarms, failed senders, cautions.
+ * alarms, failed senders, cautions. An alarm that was there at the start is
+ * marked steady (it does not flash).
  * @param {object} facts "engine" from the server (null or undefined: none yet)
  * @param {number} oat
  * @param {object} settings the aircraft settings (engine_speed, oil_pressure, oil_temperature, cylinders, electrical), for the gauges; one that
@@ -48,40 +49,39 @@ export function engineView(facts, oat, settings) {
     const levels = facts.levels, failed = facts.failed;
     const offScale = (name) => facts.off_scale && facts.off_scale[name] ? facts.off_scale[name].toUpperCase() : null;
     const alerts = [];
-    const single = (level, name, wanted) => { if (level == wanted) alerts.push({ text: name, level: wanted }); };
+    const known = facts.from_start || {};
+    const add = (text, level, steady) => alerts.push(level == 2 && steady ? { text: text, level: level, steady: true } : { text: text, level: level });
+    const single = (key, name, wanted) => { if (levels[key] == wanted) add(name, wanted, known[key]); };
     // a group (EGT or CHT): the name and the cylinders at this level, "CHT 2 3"
-    const group = (name, list, wanted) => {
-        const cylinders = [];
-        list.forEach((level, i) => { if (level == wanted) cylinders.push(i + 1); });
-        if (cylinders.length > 0) alerts.push({ text: name + ' ' + cylinders.join(' '), level: wanted });
+    const group = (key, name, wanted) => {
+        const probes = levels[key].flatMap((level, i) => level == wanted ? [i] : []);
+        if (probes.length == 0) return;
+        let which = probes.map((i) => i + 1).join(' ');
+        if (key == 'cht' && facts.cht_heads) which = probes.length > 1 ? 'BOTH' : ['LEFT', 'RIGHT'][probes[0]];
+        add(name + ' ' + which, wanted, known[key] && probes.every((i) => known[key][i]));
     };
-    const cht = (wanted) => {
-        const heads = ['LEFT', 'RIGHT'].filter((name, i) => levels.cht[i] == wanted);
-        if (!facts.cht_heads) group('CHT', levels.cht, wanted);
-        else if (heads.length > 0) alerts.push({ text: 'CHT ' + (heads.length > 1 ? 'BOTH' : heads[0]), level: wanted });
-    };
-    single(levels.oil_p, 'OIL PRESS', 2);
-    single(levels.oil_t, 'OIL TEMP', 2);
-    cht(2);
-    group('EGT', levels.egt, 2);
-    single(levels.rpm, 'RPM', 2);
-    single(levels.volts, 'VOLTS', 2);
-    single(levels.amps, 'AMPS', 2);
-    single(levels.map, 'MAP', 2);
+    single('oil_p', 'OIL PRESS', 2);
+    single('oil_t', 'OIL TEMP', 2);
+    group('cht', 'CHT', 2);
+    group('egt', 'EGT', 2);
+    single('rpm', 'RPM', 2);
+    single('volts', 'VOLTS', 2);
+    single('amps', 'AMPS', 2);
+    single('map', 'MAP', 2);
     if (failed.oil_p) alerts.push({ text: 'OIL P SENDER', level: 1 });
     if (failed.oil_t) alerts.push({ text: 'OIL T SENDER', level: 1 });
     for (let i = 0; i < 4; i++) {
         if (failed.egt[i]) alerts.push({ text: 'EGT ' + (i + 1) + ' PROBE', level: 1 });
         if (failed.cht[i]) alerts.push({ text: 'CHT ' + (facts.cht_heads ? 'LR'[i] : i + 1) + ' PROBE', level: 1 });
     }
-    single(levels.oil_p, 'OIL PRESS', 1);
-    single(levels.oil_t, 'OIL TEMP', 1);
-    cht(1);
-    group('EGT', levels.egt, 1);
-    single(levels.rpm, 'RPM', 1);
-    single(levels.volts, 'VOLTS', 1);
-    single(levels.amps, 'AMPS', 1);
-    single(levels.map, 'MAP', 1);
+    single('oil_p', 'OIL PRESS', 1);
+    single('oil_t', 'OIL TEMP', 1);
+    group('cht', 'CHT', 1);
+    group('egt', 'EGT', 1);
+    single('rpm', 'RPM', 1);
+    single('volts', 'VOLTS', 1);
+    single('amps', 'AMPS', 1);
+    single('map', 'MAP', 1);
     return {
         rdac: true,
         map: facts.map_inhg == null ? null : mapFrom(facts.map_inhg, 1), mapText: facts.map_inhg == null ? null : mapText(facts.map_inhg),

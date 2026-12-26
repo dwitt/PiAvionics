@@ -6,21 +6,22 @@ against each other).
 
 Any display can change any group. Each keeps its own copy, with a version (one more at every change) and a base (the
 version it last agreed with another display on), so a version above its base means it was changed here since then. Every
-display sends a short summary of its groups in turn; one that finds it is behind asks for the group and takes it. A
-group changed on two displays while they were apart is never overwritten: both show that they differ, and the pilot
+display sends a short summary of its groups in turn; one that finds it is behind asks for the group and takes it; the
+one it asks counts that as agreed, so a second change right after is not a disagreement. A group changed on two displays while they were apart is never overwritten: both show that they differ, and the pilot
 chooses. A display with only its built-in values says so and never sends them.
 
     summary  0x480 + device: group, version (2), base (2), checksum (2), flags. Just after a choice, flagged CHOICE:
              the checksum of the copy that was not chosen in place of the base (which is the version), so that only
              that copy follows
     data     0x488 + device: group, piece, then piece 0: version (2), length, checksum (2), layout; piece 1, 2 ...: 6 bytes
-    request  0x490 + device: the groups wanted (a bit each, 2 bytes), and the device asked
+    request  0x490 + device: the groups wanted (a bit each, 2 bytes), the device asked, 1 if the copy will be taken
+             (0: only to show how they differ), and its version (2)
 
 Numbers are little endian. Times are in milliseconds. Standard library only.
 """
 import struct
 
-VERSION = "1.0.1"
+VERSION = "1.0.2"
 
 SUMMARY_ID = 0x480
 DATA_ID = 0x488
@@ -40,8 +41,10 @@ HAS_COPY, DIFFERS, CHOICE = 0x01, 0x02, 0x04    # the summary's flags
 SUMMARY_MS = 1000               # one group's summary this often, in turn
 ASK_AGAIN_MS = 500              # no answer: ask again
 ASK_TIMES = 3                   # (then not until its next summary)
-DIFFERS_MS = 15000              # the other not heard for this long: nothing to choose from
-CHOSEN_MS = 10000               # the other has this long to follow a choice
+# These two are longer than two rounds of the summaries (13 groups, one a second: a round is 13 s), so that one lost frame
+# does not matter. Longer again if there are ever more than 14 groups
+DIFFERS_MS = 45000              # the other not heard for this long: nothing to choose from
+CHOSEN_MS = 30000               # the other has this long to follow a choice
 
 NOTHING, IN_STEP, THEY_FOLLOW, TAKE, MISMATCH = range(5)
 
@@ -140,11 +143,15 @@ class SettingsShare:
         if source in (self.device, 0):
             return
         if kind == REQUEST_ID:
-            wanted, asked = struct.unpack_from("<HB", b)
+            wanted, asked, taking, version = struct.unpack_from("<HBBH", b)
             if asked == self.device:
                 for g in self.groups.values():
                     if g.has and wanted >> g.number & 1:
                         g.send_data = True
+                        # it takes this version, or one from just before another change here: agreed up to there
+                        if taking == 1 and g.base < version <= g.version and not g.differs:
+                            g.base = version
+                            g.save = True
             return
         g = self.groups.get(b[0])
         if g is None:
@@ -239,7 +246,8 @@ class SettingsShare:
         g.want_at = now
         g.want_times += 1
         g.pieces = None
-        self._send(REQUEST_ID + self.device, struct.pack("<HB5x", 1 << g.number, g.want_device))
+        self._send(REQUEST_ID + self.device, struct.pack(
+            "<HBBH2x", 1 << g.number, g.want_device, self._decide(g, g.wanted) == TAKE, g.wanted.version))
 
     def _piece_heard(self, g, source, b):
         if g.want_device != source:

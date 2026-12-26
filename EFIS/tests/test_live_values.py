@@ -1,7 +1,7 @@
 """The pitch offset and the bugs kept the same on every display: live_values.py (the Pi) and LiveValues.h (the round
 display), the two given the same things to do, and together on a made up bus.
 Run:  python3 tests/test_live_values.py     (the round display's part needs a C++ compiler; without one, Pi only)"""
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 
 import ctypes
 import os
@@ -95,6 +95,23 @@ class Rules(unittest.TestCase):
             if answer:
                 first.heard(answer, 5020)
             self.assertEqual((old.state(), new.state()), ((1, 5, -5, 0, 0),) * 2)
+
+    def test_numbers_exactly_128_apart_agree(self):
+        kinds = [(Pi, Pi)] + ([(Pi, Round), (Round, Round)] if LIBRARY else [])
+        for x, y in kinds:
+            for number in range(256):
+                for pitches in ((10, 20), (20, 10), (15, 15)):
+                    a, b, frames = x(2), y(3), 0
+                    a.load(pitches[0], number), b.load(pitches[1], (number + 128) & 255)
+                    for now in range(2000, 4000, 20):
+                        for d, other in ((a, b), (b, a)):
+                            payload = d.due(now)
+                            if payload:
+                                frames += 1
+                                other.heard(payload, now)
+                    self.assertEqual(a.state(), b.state())
+                    self.assertEqual(a.state()[1], max(number, (number + 128) & 255))
+                    self.assertLess(frames, 6)
 
     def test_a_display_that_restarts_in_flight_gets_the_bugs_back(self):
         a, b = Pi(3), Pi(2)

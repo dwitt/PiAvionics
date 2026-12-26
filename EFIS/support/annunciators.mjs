@@ -4,7 +4,7 @@ import { FAILURE_LOOK } from './failureLook.mjs';
 import { WARNING } from './instrumentStatus.mjs';
 import { FlashTimes } from './flashTimes.mjs';
 
-export const VERSION = '1.1.1';
+export const VERSION = '1.1.2';
 
 /*****************************************************************************
  * The annunciator strip: short red warnings and amber cautions stacked
@@ -39,7 +39,7 @@ export class Annunciators {
 
     /**
      * Draw the current annunciations. Call every frame.
-     * @param {Array} annunciations List of {text, level} with warnings first
+     * @param {Array} annunciations List of {text, level} with warnings first (steady: do not flash it)
      * @param {number} now The current time in milliseconds
      */
     update(annunciations, now) {
@@ -50,7 +50,7 @@ export class Annunciators {
         this._flashTimes.keepOnly(annunciations.map((item) => item.text));
         this._flashStart = {};
         for (const item of items) {
-            this._flashStart[item.text] = this._flashTimes.seen(item.text, item.level === WARNING ? 2 : 1, now);
+            this._flashStart[item.text] = this._flashTimes.seen(item.text, item.level === WARNING ? 2 : 1, now, !!item.steady);
         }
 
         // rebuild the lines only when the list changed

@@ -1256,7 +1256,7 @@ void drawElectricalNotes(const SettingPage &p, bool changing, const char *proble
 			line(318, "TURN UNTIL THIS SAYS THE SAME", grey);
 			break;
 		case MODE_AMPS:
-			if (!changing) line(366, "LOW LIMITS ONLY WITH THE ENGINE RUNNING", grey);
+			if (!changing) line(366, "LOW LIMITS COUNT WITH ENGINE OFF TOO", grey);
 			break;
 		case MODE_AMPS_SENSOR:
 			line(314, "REVERSED IF CHARGING READS MINUS", grey);

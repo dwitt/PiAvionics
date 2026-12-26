@@ -1,7 +1,7 @@
 """The engine hours kept the same on every display: engine_times.py (the Pi) and EngineTimes.h (the round display),
 the two given the same things to do, and together on a made up bus.
 Run:  python3 tests/test_engine_times.py     (the round display's part needs a C++ compiler; without one, Pi only)"""
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 
 import ctypes
 import os
@@ -155,7 +155,28 @@ class Rules(unittest.TestCase):
             bus.nodes[2].set_hours(5)
             bus.run(1)
             for s in bus.states():
-                self.assertEqual(s[:2], (1800, 0))
+                self.assertEqual(s[:2], (1800, 1))           # (0 is "never set")
+
+    def test_a_display_never_set_never_wins(self):
+        kinds = [Pi] + ([Round] if LIBRARY else [])
+        for kind in kinds:
+            for number in range(1, 256):
+                aircraft, bench = kind(2), kind(3)
+                aircraft.load(3600 * 100, number, 900), bench.load(3600 * 500, 0, 4900)
+                aircraft.heard(bench.due(0), 30000), bench.heard(aircraft.due(0), 30000)
+                self.assertEqual(aircraft.state()[:3], (3600 * 100, number, 900))
+                self.assertEqual(bench.state()[:3], (3600 * 100, number, 900))
+
+    def test_set_numbers_exactly_128_apart_agree(self):
+        for kind in [Pi] + ([Round] if LIBRARY else []):
+            for number in range(1, 256):
+                other = (number + 128) & 255
+                a, b = kind(2), kind(3)
+                a.load(3600 * 100, number, 900), b.load(3600 * 200, other, 1900)
+                first, second = a.due(0), b.due(0)
+                a.heard(second, 30000), b.heard(first, 30000)
+                self.assertEqual(a.state()[:3], b.state()[:3])
+                self.assertEqual(a.state()[1], max(number, other))
 
     def test_oil_changed_and_flight_reset(self):
         for bus in self.buses():

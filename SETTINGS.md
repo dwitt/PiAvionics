@@ -189,7 +189,7 @@ A typical group is 20 to 30 bytes, so 4 to 6 frames. The receiver collects the p
 
 ### 7.5 Request
 
-Bytes 0-1: a bit per wanted group. Byte 2: the device asked, which answers at once.
+Bytes 0-1: a bit per wanted group. Byte 2: the device asked, which answers at once. Byte 3: 1 when the copy will be taken (the device asked then counts that version as agreed, so a second change right after is not a mismatch), 0 when it is only wanted to show how the two differ. Bytes 4-5: the version asked for.
 
 ### 7.6 Live values (pitch offset, selected altitude, heading bug)
 
@@ -219,6 +219,14 @@ As the QNH: sent on a change, the last frame heard is used, a device holding a s
 | 6-7 | flight time, seconds; 65535 for just set back to 0 (said twice) |
 
 Highest wins, as decided: a device takes engine time from any frame with a higher set number, or the same set number and more minutes. The set number is needed because typing in the logbook hours can lower the count, and plain "highest wins" would undo it. Oil change: the latest "changed at" wins. Flight time: a display that restarts in flight takes the running flight time back.
+
+Set number 0 means nobody has typed the hours in: any other set number wins over it. Exactly 128 apart, the higher wins.
+
+**Before fitting a display that has been used on the bench** (its set number can be later than the aircraft's, and its test hours would then replace the real ones on every display):
+
+- [ ] Round display: load the firmware with everything erased (`EraseFlash=all`), then set its display number again. It takes the settings and the hours from the other displays.
+- [ ] Pi: delete `engine_times.json` and `engine_times.json.bak` in `~/EFIS/` with the server stopped.
+- [ ] The first installation: clear all of them, then type the real engine hours in once, on one display.
 
 ### 7.8 Bus load
 

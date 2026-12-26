@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { engineView } from '../../support/engineView.mjs';
 import { useUnits } from '../../support/units.mjs';
 
-export const VERSION = '1.0.5';
+export const VERSION = '1.0.6';
 useUnits({ temperature: 'F', oil_pressure: 'psi', manifold_pressure: 'inHg' });       // these tests are in F (units.test.mjs has the others)
 
 // The server's facts (engine_data.py) for a healthy engine, in the server's units (bar, degrees C)
@@ -44,6 +44,16 @@ test('the alert list is in the round display order: alarms, failed senders, caut
     const texts = engineView(f, 22).alerts.map((a) => a.level + ' ' + a.text);
     assert.deepEqual(texts, ['2 OIL PRESS', '2 CHT 4', '2 EGT 4', '1 OIL T SENDER', '1 CHT 1 PROBE',
                              '1 OIL TEMP', '1 CHT 2 3', '1 RPM', '1 VOLTS']);
+});
+
+test('an alarm from the start is steady; a group only when all its probes are', () => {
+    const f = facts();
+    f.levels = { ...f.levels, oil_p: 2, volts: 1, cht: [0, 2, 2, 0], egt: [2, 0, 0, 0] };
+    f.from_start = { oil_p: true, volts: false, cht: [false, true, false, false], egt: [true, false, false, false] };
+    const list = () => engineView(f, 22).alerts.map((a) => a.text + (a.steady ? ' steady' : ''));
+    assert.deepEqual(list(), ['OIL PRESS steady', 'CHT 2 3', 'EGT 1 steady', 'VOLTS']);
+    f.from_start.cht = [false, true, true, false];
+    assert.deepEqual(list(), ['OIL PRESS steady', 'CHT 2 3 steady', 'EGT 1 steady', 'VOLTS']);
 });
 
 test('the amps and the manifold pressure: alerts after the volts, levels, the gauge from the settings', () => {

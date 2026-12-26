@@ -4,7 +4,8 @@ No CAN and no websocket in here, so every rule can be tested alone. The server f
 
 Rules (see Protocol/can_messages.yaml, ID block 0x2C to 0x33):
   1. Change: a person changes the QNH, the new value is sent at once (at most one frame per 20 ms).
-  2. Hear: a valid frame from any ID in the block is adopted. The last frame heard wins.
+  2. Hear: a valid frame from any ID in the block is adopted. The last frame heard wins, except that for HOLD_S after a
+     change here a frame with the value from before it is not taken, and the new value is sent again.
   3. Speak on silence: a held, set value is sent after 1000 ms +/- 20 ms without a QNH frame.
   4. Never invent: the 29.92 of "not set" is never sent, unless a person accepts it as the QNH.
   5. Silence is not a fault.
@@ -14,7 +15,7 @@ Nothing is stored. After a restart the value comes from the bus, or is 29.92 fla
 
 import random
 
-VERSION = "1.0.4"
+VERSION = "1.0.5"
 
 QNH_MIN = 2800                 # inHg x 100 (28.00)
 QNH_MAX = 3100                 # inHg x 100 (31.00)
@@ -26,6 +27,7 @@ LISTEN_S = 2.0                 # at start, wait this long for a frame before set
 SILENCE_S = 1.0                # a set value is sent after this much silence...
 SILENCE_JITTER_S = 0.020       # ...plus or minus this, drawn once for each silent period
 MIN_SEND_GAP_S = 0.020         # guard: never more than 50 frames a second
+HOLD_S = 0.5                   # a frame from before a change made here cannot undo it for this long
 MISMATCH_AFTER_S = 2.0         # AIR's value must disagree this long before it is flagged
 AIR_REPORT_MAX_AGE_S = 1.5     # an AIR report older than this is not used (the 0x2B timeout)
 AIR_NOT_SET_FLAG = 0x01        # 0x2B byte 7 bit 0
@@ -53,6 +55,8 @@ class QnhState:
         self._delay = self._draw_delay()
         self._last_send = None
         self._pending = False             # a changed value waiting to go out (the 20 ms guard)
+        self._before = None               # the value before a change made here, until HOLD_S after the change...
+        self._changed_at = None           # ...which was at this time
         # the AIR module's report (0x2B bytes 5-7)
         self._air_value = None            # None = it sent the invalid marker
         self._air_not_set = False
@@ -72,11 +76,19 @@ class QnhState:
         """A QNH frame from the bus. Returns the new value (inHg x 100) if it was adopted, else None."""
         if not valid_frame(can_id, qnh_hpa, qnh_x4):
             return None
+        if (self._held(now) and qnh_x4 // 4 == self._before != self.value):
+            self._pending = True          # it was on its way when the QNH was changed here: say ours again
+            return None
+        self._before = None
         self.value = qnh_x4 // 4
         self.is_set = True
         self._pending = False             # whatever was waiting is older than this frame
         self._activity(now)
         return self.value
+
+    def _held(self, now):
+        """True for HOLD_S after a change made here."""
+        return self._before is not None and now - self._changed_at < HOLD_S
 
     def on_air_report(self, qnh_in_use, flags, now):
         """The AIR module's report from 0x2B bytes 5-6 (int16, 0x7FFF = invalid) and byte 7."""
@@ -96,6 +108,9 @@ class QnhState:
             return False
         if not QNH_MIN <= qnh <= QNH_MAX:
             return False
+        if not self._held(now):           # (several clicks within HOLD_S of each other are one change)
+            self._before = self.value
+        self._changed_at = now
         self.value = qnh
         self.is_set = True
         self._pending = True

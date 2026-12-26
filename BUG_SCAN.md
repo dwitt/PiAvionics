@@ -205,13 +205,14 @@ tools and the calibration scripts' screens were only skimmed.
     - Try the IMU part in `Sensors/TestTools/ahrs_sim` first. Update `Protocol/can_messages.yaml` and the generated documents. The IMU's CAN receive filter must let 0x2A through.
   - **Module half done 2026-12-26 (not loaded):** AIR 1.0.42 sends the true airspeed in bytes 3-4 of 0x2A (0.1 knot), and IMU 1.0.27 uses it. Simulator, 8,000 ft, two minutes of turning: horizon error at 30 degrees of bank 2.9 with the indicated airspeed, 0.5 with the true one; at 45 degrees 3.3 (5.9 after the turn) and 0.6. The Pi and the round display are still to do.
 
-- [ ] **18. Round display: fuel level ramps up from zero after power-up**
+- [x] **18. Round display: fuel level ramps up from zero after power-up**
   - Where: `ESP32-S3_EFIS/BackupEFIS/EngineData.ino:119`, `:251`, `:272`
   - What: the first fuel reading is smoothed from 0, so the level (and the SET FULL / SET EMPTY number) climbs for 10 to 15 s. The Pi takes the first reading at once.
   - Sure: Reported.
   - Fix idea: take the first reading as it is, as the Pi does.
   - **Other display (compared 2026-12-25):** the Pi (`EFIS/engine_data.py:290`) takes the first reading as it is. The smoothing is otherwise the same on both (0.1 of each 500 ms reading; a change of more than 200 is taken at once). Correction to the text above: because of that 200 rule the round display ramps only when the first sender number is 200 or less. To match: follow the Pi.
   - **Decided 2026-12-26 (not started):** the round display takes the first reading as it is, as the Pi does.
+  - **Fixed 2026-12-26 (not loaded):** Round 1.0.155.
 
 - [x] **19. AIR: a hung I2C bus stretches every time-out and filter**
   - Where: `Sensors/AIR_Module/AIR_Module.ino:55`, `:70`, `:1060`
@@ -281,15 +282,16 @@ tools and the calibration scripts' screens were only skimmed.
   - Confirmed 2026-12-26 by working out every value: only 350 F (shown 177, top 176), 600 F (316, top 315) and lean 30 F (17, top 16). EGT is fine.
   - **Decided 2026-12-26 (not started), instead of the fix idea:** on both displays a number that rounds past the page's top value is shown as the top value. The kept limit does not change unless it is changed. (Raising the C top to 177 would not do: it is 351 F, past what may be kept.) Test all three on both displays, to C and back.
 
-- [ ] **27. Round displays: two with the same display number ignore each other's QNH**
+- [x] **27. Round displays: two with the same display number ignore each other's QNH**
   - Where: `ESP32-S3_EFIS/BackupEFIS/Qnh.ino:74`
   - What: a frame with our own ID is dropped as "our own, echoed back", but on the real bus a display never hears itself, so this only drops the other display's QNH. If they are set differently each keeps sending and the AIR module flips between the two. SAME DISPLAY NO. is shown, but the number can only be changed on the ground. 1 is the default number.
   - Sure: Checked.
   - Fix idea: take a QNH frame with our own ID like any other (except through the serial bridge, which does echo).
   - **Other display (compared 2026-12-25):** the Pi (`EFIS/qnh_state.py:71`) does not have the fault: it takes a QNH from any ID in the block and has no own-ID test. To match: follow the Pi. See also item 91: the same own-ID drop affects the bugs, the pitch offset and the engine hours.
   - **Decided 2026-12-26 (not started):** as the Pi: a QNH from any ID is taken, also one with this display's own number, except when built for the serial bridge (it does send our own frames back). With item 91. SAME DISPLAY NO. stays.
+  - **Fixed 2026-12-26 (not loaded):** Round 1.0.155: a QNH from any ID is taken, and the live values and engine times with this display's number too; only the serial bridge build drops its own.
 
-- [ ] **28. Round display: a QNH frame already waiting can undo a click**
+- [x] **28. Round display: a QNH frame already waiting can undo a click**
   - Where: `ESP32-S3_EFIS/BackupEFIS/Qnh.ino:73`
   - What: if another device's once-a-second QNH frame arrives in the same loop as a knob click, it is handled on the next loop and replaces the new value, though the new value was sent later. This display then shows the old value while the others hold the new one. A small chance per click.
   - Sure: Reported.
@@ -297,6 +299,7 @@ tools and the calibration scripts' screens were only skimmed.
   - **Other display (compared 2026-12-25):** the Pi server (`EFIS/qnh_state.py:71`) has the same rule (the last frame heard wins) and no hold, so it is partly there too. The page hides it for 1.5 s, then shows the old value. To match: the same hold in both `qnh_state.py` and `Qnh.ino`. A plain hold also ignores another person's real change during that time. The other QNH rules are the same on both (28.00 to 31.00, 0.01 a click, sent at once, repeated every second).
   - Confirmed 2026-12-26 by reading the code, and the Feather (`Sensors/Backup_Display/Backup_Display.ino:707`) has it too. It lasts about 1 s, until a display repeats its value: then either the click comes back or it is lost on all.
   - **Decided 2026-12-26 (not started), instead of a plain hold, the same on the Pi, the round display and the Feather:** for 0.5 s after a change here, a frame with the value from before the change is not taken and our value is sent again. Any other value is taken as usual, so another person's change still counts. Update `EFIS/docs/QNH_PLAN.md`.
+  - **Fixed 2026-12-26 (not loaded):** qnh_state 1.0.5, round 1.0.155, Feather 1.7.48. Several clicks less than 0.5 s apart count as one change. Tests added; QNH_PLAN.md updated.
 
 - [ ] **29. Pi: a typed meter value is shown in the wrong form once the line is left**
   - Where: `EFIS/support/airspeedLimitsPanel.mjs:211`, `EFIS/support/engineElectricalPages.mjs:50` and `:75`
@@ -510,7 +513,7 @@ tools and the calibration scripts' screens were only skimmed.
   - Confirmed 2026-12-26 by simulation with the Pi's class. In the aircraft all displays are on one bus, so not expected. Two single displays changed while apart always ask (200 of 200).
   - **Decided 2026-12-26 (not started):** the rule stays (a full fix needs more history than the message has room for). Only correct the comment "never overwritten" in both files and in SETTINGS.md.
 
-- [ ] **53. False DO NOT MATCH after two quick saves**
+- [x] **53. False DO NOT MATCH after two quick saves**
   - Where: `ESP32-S3_EFIS/BackupEFIS/SettingsShare.h:244` to `:246`
   - What: if a device saves again about 0.1 s after a save, before hearing that the other took the first, both report a mismatch that does not clear by itself. Likelier from the Pi than from a knob.
   - Sure: Possible.
@@ -518,8 +521,9 @@ tools and the calibration scripts' screens were only skimmed.
   - **Other display (compared 2026-12-25):** the Pi (`EFIS/settings_share.py:206`) has the same rule line for line, so the same fault. The fix goes into both files, with item 52.
   - Confirmed 2026-12-26 by simulation: a second save about 0.03 s after the first was asked for. With 5 % of the frames lost and 6 saves on one display: 5 false mismatches and 2 not agreed in 150 runs.
   - **Decided 2026-12-26 (not started):** a display that sends its group's data, and does not show DO NOT MATCH for it, counts it as agreed (base = version, saved), in both files. Simulated: 0 false mismatches and 0 not agreed in 150, real conflicts still all shown (200 of 200). Add these cases to `tests/test_settings_share.py`.
+  - **Fixed 2026-12-26 (not loaded):** Changed a little from the decision, because a random test showed a change could be lost without a word when both displays had been changed and data was only sent to show the difference. The request now says whether the copy will be taken and which version (0x490 bytes 3 to 5, before always 0), and the display asked counts that version as agreed. 2,500 random runs with nothing lost; a second change up to 0.6 s after the first never shows DO NOT MATCH.
 
-- [ ] **54. Pitch offset change numbers exactly 128 apart never agree**
+- [x] **54. Pitch offset change numbers exactly 128 apart never agree**
   - Where: `ESP32-S3_EFIS/BackupEFIS/LiveValues.h:92`
   - What: neither side takes the other's value and both answer on every loop (up to 50 frames a second each), for ever, with different offsets.
   - Sure: Reported (the logic). The state is unlikely.
@@ -527,28 +531,31 @@ tools and the calibration scripts' screens were only skimmed.
   - **Other display (compared 2026-12-25):** the Pi (`EFIS/live_values.py:100`) has the same rule, so the same fault. The fix goes into both files. "The higher value wins" does not settle equal offsets with numbers 128 apart, so the number needs a rule too.
   - Confirmed 2026-12-26 by simulation with the Pi's class: 100 frames a second between two displays, for ever, also with equal offsets.
   - **Decided 2026-12-26 (not started):** at exactly 128 apart the higher change number wins (not the higher value, which does not settle equal offsets), one line in both files. Simulated: every pair and 1,500 random groups of 3 to 5 displays agree. Add these cases to `tests/test_live_values.py`.
+  - **Fixed 2026-12-26 (not loaded):** Tests for all 256 numbers.
 
-- [ ] **55. The "chosen" flag is normally sent only once**
+- [x] **55. The "chosen" flag is normally sent only once**
   - Where: `ESP32-S3_EFIS/BackupEFIS/SettingsShare.h:55`, 13 groups in `Speeds.ino:31`
   - What: a group's summary comes round every 13 s or more, but the flag lasts 10 s. If that one frame is missed the pilot must choose again. The 15 s "differs" time has only about 1.5 s to spare.
   - Sure: Reported (by arithmetic).
   - Fix idea: lengthen both times now that there are 13 groups.
   - **Other display (compared 2026-12-25):** the Pi (`EFIS/settings_share.py:40`) has the same times (summary 1 s, differs 15 s, chosen 10 s) and the same 13 groups, so the same fault. Change the same constants in both files. A point on the text above: the flag also goes out with the group's ordinary summary if that falls inside the 10 s, so "sent only once" may be the less common case (by arithmetic).
   - **Decided 2026-12-26 (not started):** both longer than two rounds of the 13 groups, in both files: chosen 30 s, differs 45 s. Simulated with item 53's fix, 100 runs each at 0, 2 and 5 % of the frames lost: the message no longer goes away by itself (was 0, 6 and 18) and every choice is taken (was 0, 1 and 1 not). DO NOT MATCH then stays up to 45 s after the other display is switched off. Tie the times to the number of groups in a comment.
+  - **Fixed 2026-12-26 (not loaded):** 30 s and 45 s. With all 13 groups and 1 frame in 20 lost: DO NOT MATCH never went out by itself and a choice was always taken.
 
-- [ ] **56. A bench display can overwrite the aircraft's engine hours**
+- [x] **56. A bench display can overwrite the aircraft's engine hours**
   - Where: `ESP32-S3_EFIS/BackupEFIS/EngineTimes.h:93`
   - What: the later "set number" wins. A display whose flash holds a higher set number from bench work would overwrite the hours on every display and the Pi when it joins the bus. By design, but worth knowing.
   - Sure: Reported.
   - Fix idea: to talk over (a way to clear a display's times before it goes in the aircraft).
   - **Other display (compared 2026-12-25):** the Pi (`EFIS/engine_times.py:106`) has the same rule: a bench Pi's `engine_times.json` would overwrite the aircraft's hours in the same way. A way to clear the times before fitting is needed on both. Also on both: set numbers exactly 128 apart mean neither takes the other's (as item 54).
   - **Decided 2026-12-26 (not started):** no new screen. A display is cleared before it goes in the aircraft, and takes the hours from the others: the round display is loaded with the flash erased (`EraseFlash=all`; its display number is then set again), on the Pi `engine_times.json` and its `.bak` are deleted. Written in a short checklist "before fitting a display". At the first installation all are cleared and the real hours typed in once. In both files: set number 0 means never set, so it never wins over another number (and the count skips 0 when it goes round), and at exactly 128 apart the higher number wins (as item 54).
+  - **Fixed 2026-12-26 (not loaded):** 0 is never set; tests for every number. The checklist before fitting a display is in SETTINGS.md 7.7.
 
 ---
 
 ## G. Engine pages, minor
 
-- [ ] **57. MIN OIL P and MIN VOLTS are usually the start or stop dip**
+- [x] **57. MIN OIL P and MIN VOLTS are usually the start or stop dip**
   - Where: `ESP32-S3_EFIS/BackupEFIS/EngineData.ino:642`
   - What: "running" starts at 500 RPM, before oil pressure has risen, and stays on during spin-down.
   - Sure: Possible. It depends on how fast oil pressure builds on the real engine.
@@ -556,6 +563,7 @@ tools and the calibration scripts' screens were only skimmed.
   - **Other display (compared 2026-12-25):** the Pi keeps no minimums (only the highest EGT and CHT), so there is nothing to match. The "running" rule is the same on both.
   - Manuals checked 2026-12-26 (David asked): the Blaze EMS-2 (page 7) has a MIN / MAX page; its picture shows a minimum only for the battery, and nothing is said about the start or stop. The Garmin AXIS guides show no such page (it records once a second); the installation manual's run-up check expects oil pressure within 30 s of the start.
   - **Decided 2026-12-26 (not started):** MIN OIL P stays. Both minimums start 30 s after "running", and a new low counts only if the engine is still running 5 s later. The alarms are not changed. Check the 30 and 5 s against the first real engine run.
+  - **Fixed 2026-12-26 (not loaded):** Round 1.0.155. Tried on the Mac with a made up run: the start and the stop do not count, a dip in between does.
 
 - [ ] **58. Engine hours read up to 0.05 h apart on two pages**
   - Where: `ESP32-S3_EFIS/BackupEFIS/EngineDisplay.ino:1018` against `EngineSettings.ino:1329` and `:1654`
@@ -565,13 +573,14 @@ tools and the calibration scripts' screens were only skimmed.
   - **Other display (compared 2026-12-25):** the Pi (`EFIS/support/engineTimesPages.mjs:17`) rounds down everywhere it shows the hours. To match: follow the Pi, round down on the round display's timers page.
   - **Decided 2026-12-26 (not started):** the timers page rounds down, as the Pi and the settings pages (they differ half the time now).
 
-- [ ] **59. Lean mode: a cylinder with no EGT at the start never peaks**
+- [x] **59. Lean mode: a cylinder with no EGT at the start never peaks**
   - Where: `ESP32-S3_EFIS/BackupEFIS/EngineData.ino:815` and `:829`
   - What: if a probe has no value when lean mode starts, its start and peak are "not a number", so it never peaks after it recovers and its peak mark is drawn from a bad value.
   - Sure: Reported. Rare.
   - Fix idea: take the start and peak from the first good reading.
   - **Other display (compared 2026-12-25):** the Pi has no lean page (only the Lean Mode settings), so there is nothing to match. The rule chosen here is the one a Pi lean page would copy.
   - **Decided 2026-12-26 (not started):** the start and peak are taken from that cylinder's first good reading. A cylinder that comes back after its peak is not marked. Test in the simulation with a probe that has no reading at the start.
+  - **Fixed 2026-12-26 (not loaded):** Round 1.0.155. Tried on the Mac with a probe that comes good after lean mode started.
 
 - [ ] **60. Low and high limits set very close together latch a caution**
   - Where: `ESP32-S3_EFIS/BackupEFIS/EngineData.ino:665`, `EFIS/engine_data.py:221`
@@ -588,7 +597,7 @@ tools and the calibration scripts' screens were only skimmed.
   - Correction 2026-12-26: David had not dropped this. On 2026-12-24 David said the Feather is display only, a listener except for the QNH; that was wrongly noted here as its engine settings being dropped.
   - **Decided 2026-12-26 (David, not started):** the Feather follows the others: it takes the engine limits and the RPM pulses per revolution from the bus, as it does the speeds; nothing is set on it. New work, not a fix: after this review (SETTINGS.md section 9, the Feather's line). Another sender or probe type still needs a change in its code.
 
-- [ ] **62. A failed RPM pickup switches off the low oil pressure alarm**
+- [x] **62. A failed RPM pickup switches off the low oil pressure alarm**
   - Where: both displays' "running" rule
   - What: RPM under 500 means "not running", which stops the low oil pressure alarm. A failed pickup in flight does the same. By design, but worth knowing.
   - Sure: Reported.
@@ -599,6 +608,7 @@ tools and the calibration scripts' screens were only skimmed.
     - Unchanged: the 10 s after power-up, the cold oil and alternator cautions (they need the RPM), the engine hours, and MIN OIL P (item 57), which still use "running".
     - Accepted: started without oil pressure, the alarm stays steady red and does not start to flash.
     - This replaces the idea of counting the engine as running above 30 kt. It changes PLAN.md item 25 (below the running RPM no alarm for zero values). Check: the Feather's alarms at power-up against this when it is given the shared limits (item 61); SETTINGS.md, the comments and the manuals' text.
+  - **Fixed 2026-12-26 (not loaded):** engine_data 1.0.9, page 0.8.73, round 1.0.155. ENGINE on the EFIS page is steady too for an alarm that was there at the start, and flashes when a new one comes. The note on the amps page now says the low limits count with the engine off too.
 
 ---
 
@@ -807,11 +817,12 @@ way each should go so the two match. How sure: Reported, unless it says Checked.
   - What: the Pi shows "OAT ---°C"; the round display leaves the OAT out.
   - **Decided 2026-12-26 (David, not started):** the round display shows "OAT ---" as the Pi, with and without a fuel sender fitted (`EngineDisplay.ino:783` and `:852`).
 
-- [ ] **91. Two round displays with the same number also ignore each other's bugs, pitch offset and engine hours**
+- [x] **91. Two round displays with the same number also ignore each other's bugs, pitch offset and engine hours**
   - Where: `ESP32-S3_EFIS/BackupEFIS/CanInput.ino:236` and `:239`; the Pi drops its own ID for the bugs and pitch offset at `EFIS/aio_server.py:1446`
   - What: as item 27, for the other shared values. On the real bus a display never hears itself, so the test only drops the other display's frames.
   - Sure: Checked (the round display's two lines).
   - **Decided 2026-12-26 (not started):** the round display's two tests go, with item 27 and in the same way. The Pi's own-ID test can stay: there is only one Pi.
+  - **Fixed 2026-12-26 (not loaded):** With item 27.
 
 - [ ] **92. When a knob counts as lost**
   - Where: `ESP32-S3_EFIS/BackupEFIS/UserInput.ino:56`, `EFIS/aio_server.py:153` and `:1930`

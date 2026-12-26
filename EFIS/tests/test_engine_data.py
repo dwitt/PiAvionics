@@ -1,6 +1,6 @@
 """Tests for engine_data.py (standard library only; the table check needs PyYAML and is skipped without it):
     python3 -m unittest discover -s tests          (from the EFIS directory)"""
-VERSION = "1.0.9"
+VERSION = "1.0.10"
 
 import os
 import struct
@@ -91,7 +91,7 @@ class TestConversions(unittest.TestCase):
             self.skipTest("Protocol/engine_conversions.yaml not here (the Pi has no Protocol folder)")
         with open(TABLE) as f:
             t = yaml.safe_load(f)
-        self.assertEqual(t["version"], "1.1.10", "the table changed: check the constants in engine_data.py")
+        self.assertEqual(t["version"], "1.1.11", "the table changed: check the constants in engine_data.py")
         self.assertEqual(t["resistive_input"]["full_scale"], ed.ADC_FULL_SCALE)
         self.assertEqual(t["resistive_input"]["pullup_ohm"]["oil_pressure"], ed.OILP_PULLUP_OHM)
         self.assertEqual(t["resistive_input"]["pullup_ohm"]["oil_temp"], ed.OILT_PULLUP_OHM)
@@ -197,7 +197,7 @@ class TestBenchFrames(unittest.TestCase):
         self.assertEqual(f["levels"]["oil_p"], ed.ALARM)               # 7.9 psi, below 10
         self.assertEqual(f["levels"]["volts"], ed.CAUTION)             # 11.94 V, below 12.0
         self.assertEqual(f["alert_level"], ed.ALARM)
-        self.assertEqual(f["worse_count"], 1)
+        self.assertEqual(f["worse_count"], 0)                          # there at the start: not new
         self.assertFalse(f["data_fault"])
 
     def test_rpm_from_the_stator(self):
@@ -207,10 +207,29 @@ class TestBenchFrames(unittest.TestCase):
         self.assertEqual(f["rpm"], 3200)
         self.assertTrue(f["running"])
 
-    def test_stopped_engine_has_no_low_oil_pressure_alarm(self):
-        f = Feed().run(11)                                             # RPM 0, 7.9 psi
-        self.assertEqual(f["levels"]["oil_p"], ed.NORMAL)
-        self.assertEqual(f["running_s"], 0)
+    def test_the_low_oil_pressure_warning_works_as_a_light(self):
+        feed = Feed()
+        f = feed.run(11)                                               # stopped, 7.9 psi: on, and known from the start
+        self.assertEqual((f["levels"]["oil_p"], f["running_s"]), (ed.ALARM, 0))
+        self.assertTrue(f["from_start"]["oil_p"] and f["alert_from_start"])
+        limits = feed.engine.oil_p
+        feed.engine.oil_p = dict(limits, low_alarm=0.2, low_caution=0.3)
+        feed.frames[0x208] = rpm_frame(2500)
+        f = feed.run(5)                                                # started, good pressure: out
+        self.assertEqual((f["levels"]["oil_p"], f["from_start"]["oil_p"], f["alert_from_start"]), (ed.NORMAL, False, False))
+        count = f["worse_count"]
+        feed.engine.oil_p = limits
+        feed.frames[0x208] = rpm_frame(0)
+        f = feed.run(5)                                                # stopped: on again, a new alarm
+        self.assertEqual((f["levels"]["oil_p"], f["from_start"]["oil_p"], f["alert_from_start"]), (ed.ALARM, False, False))
+        self.assertEqual(f["worse_count"], count + 1)
+
+    def test_a_new_alarm_beside_one_from_the_start(self):
+        feed = Feed()
+        feed.run(11)
+        feed.engine.speed = dict(SPEED, low_alarm=700)
+        f = feed.run(1)
+        self.assertEqual((f["from_start"]["oil_p"], f["from_start"]["rpm"], f["alert_from_start"]), (True, False, False))
 
     def test_rpm_2_and_the_higher_of_the_two(self):
         feed = Feed()
@@ -234,8 +253,8 @@ class TestBenchFrames(unittest.TestCase):
     def test_rpm_limits_from_the_settings(self):
         feed = Feed()
         feed.engine.speed = dict(SPEED, low_alarm=700, low_caution=1000, high_caution=3000, high_alarm=3500)
-        for rpm, level in ((0, ed.NORMAL), (600, ed.ALARM), (900, ed.CAUTION), (2000, ed.NORMAL), (3100, ed.CAUTION),
-                           (3600, ed.ALARM), (300, ed.NORMAL)):       # (stopped: the low ones do not count)
+        for rpm, level in ((0, ed.ALARM), (600, ed.ALARM), (900, ed.CAUTION), (2000, ed.NORMAL), (3100, ed.CAUTION),
+                           (3600, ed.ALARM), (300, ed.ALARM)):        # (stopped: the low ones count too)
             feed.frames[0x208] = rpm_frame(rpm)
             self.assertEqual(feed.run(11)["levels"]["rpm"], level, rpm)
         feed.engine.speed = dict(SPEED, high_caution=None, high_alarm=None)
@@ -325,8 +344,8 @@ class TestElectrical(unittest.TestCase):
         for amps, level in ((-11, 2), (-6, 1), (0, 0), (16, 1), (21, 2)):
             feed = self.feed(raw_amps=2046 + round(amps / 0.015), **sensor, **limits)
             self.assertEqual(feed.run(11)["levels"]["amps"], level, amps)
-            self.set(feed, rpm=0, raw_amps=2046 + round(amps / 0.015))      # stopped: no low ones
-            self.assertEqual(feed.run(5)["levels"]["amps"], level if amps > 0 else 0, amps)
+            self.set(feed, rpm=0, raw_amps=2046 + round(amps / 0.015))      # stopped: the same
+            self.assertEqual(feed.run(5)["levels"]["amps"], level, amps)
 
     def test_map(self):
         f = self.feed(raw_map=1457, map_correction=0.07, map_high_caution=29, map_high_alarm=35).run(11)

@@ -58,7 +58,11 @@ Today the Pi EFIS is the only device that can set the QNH, and the AIR module is
 1. **Change.** When a person changes the QNH on a device, that device sends the new value at once on its own ID. Every change is
    sent as it happens (no rate limit), so the others follow the dial live. A device does not send more often than every 20 ms
    (at most 50 frames a second), always sending the latest value, as a guard against a bouncing encoder.
-2. **Hear.** When a device hears a valid QNH frame from any ID, it adopts that value. The last frame heard wins. CAN arbitration only
+2. **Hear.** When a device hears a valid QNH frame from any ID, it adopts that value. The last frame heard wins, with one
+   exception (2026-12-26, BUG_SCAN.md item 28, the same on the Pi, the round display and the Feather): for 0.5 s after a person
+   changes the QNH on a device, a frame with the value from before that change is not taken, and the device sends its own value
+   again. That frame was on its way when the knob was turned. Any other value is taken as usual, so another person's change
+   still counts. Several clicks less than 0.5 s apart are one change. CAN arbitration only
    decides which of two simultaneous frames goes first; both are delivered, in the same order, to every device.
 3. **Speak on silence.** A device that holds a confirmed value and has heard no QNH frame for 1000 ms +/- 20 ms (drawn once for each
    silent period) sends its held value on its own ID. Every device hears it, which resets all their silence timers. So the

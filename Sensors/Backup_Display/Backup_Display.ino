@@ -93,7 +93,7 @@
 #include <EEPROM.h>
 #include "src/Adafruit_MCP2515/src/Adafruit_MCP2515.h"   // patched copy, see Sensors/Libraries/README.md
 
-#define VERSION "1.7.47"
+#define VERSION "1.7.48"
 
 const uint8_t LCD_COLS = 20;
 const uint8_t LCD_ROWS = 4;
@@ -682,12 +682,16 @@ const uint32_t QNH_LISTEN_MS = 2000;
 const uint32_t QNH_SILENCE_MS = 1000;
 const uint32_t QNH_SILENCE_JITTER_MS = 20;           // plus or minus, drawn once for each silent period
 const uint32_t QNH_MIN_SEND_GAP_MS = 20;             // never more than 50 frames a second
+const uint32_t QNH_HOLD_MS = 500;                    // a frame from before a change made here cannot undo it for this long
 const uint32_t QNH_MISMATCH_AFTER_MS = 2000;
 const uint32_t QNH_AIR_REPORT_MAX_AGE_MS = 1500;
 const uint8_t AIR_FLAG_QNH_NOT_SET = 0x01;
 const float INHG_X100_TO_HPA = 1.0f / 2.95299875f;
 
 static bool qnhPending = false;                      // a changed value waiting to go out
+static bool qnhHeld = false;                         // changed here within QNH_HOLD_MS...
+static int qnhBefore = 0;                            // ...from this value...
+static uint32_t qnhChangedAt = 0;                    // ...last at
 static bool qnhEverSent = false;
 static uint32_t qnhLastSend = 0, qnhLastActivity = 0, qnhSilenceDelay = QNH_SILENCE_MS;   // activity = QNH frame heard or sent
 static int airQnh = -1;                              // -1 = the AIR module sent the invalid marker
@@ -707,6 +711,12 @@ bool qnhFrameValid(int hpa, int x4) {
 void qnhHeard(const uint8_t *b, uint32_t now) {
   const int hpa = int16At(b, 0), x4 = int16At(b, 2);
   if (!qnhFrameValid(hpa, x4)) return;
+  if (qnhHeld && now - qnhChangedAt >= QNH_HOLD_MS) qnhHeld = false;
+  if (qnhHeld && x4 / 4 == qnhBefore && qnhBefore != qnhValue) {
+    qnhPending = true;                               // sent before our change: say ours again
+    return;
+  }
+  qnhHeld = false;
   qnhValue = x4 / 4;
   qnhIsSet = true;
   qnhPending = false;                                // whatever was waiting is older than this frame
@@ -744,6 +754,10 @@ void qnhService(uint32_t now) {
     const int clicks = (int32_t)rp2040.fifo.pop();
     const int next = constrain(qnhValue + clicks, QNH_MIN, QNH_MAX);
     if (next != qnhValue) {
+      // several clicks within QNH_HOLD_MS of each other are one change
+      if (!qnhHeld || now - qnhChangedAt >= QNH_HOLD_MS) qnhBefore = qnhValue;
+      qnhHeld = true;
+      qnhChangedAt = now;
       qnhValue = next;
       qnhIsSet = true;
       qnhPending = true;
