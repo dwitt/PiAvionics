@@ -523,6 +523,7 @@ tools and the calibration scripts' screens were only skimmed.
   - Sure: Reported (by arithmetic).
   - Fix idea: lengthen both times now that there are 13 groups.
   - **Other display (compared 2026-12-25):** the Pi (`EFIS/settings_share.py:40`) has the same times (summary 1 s, differs 15 s, chosen 10 s) and the same 13 groups, so the same fault. Change the same constants in both files. A point on the text above: the flag also goes out with the group's ordinary summary if that falls inside the 10 s, so "sent only once" may be the less common case (by arithmetic).
+  - **Decided 2026-12-26 (not started):** both longer than two rounds of the 13 groups, in both files: chosen 30 s, differs 45 s. Simulated with item 53's fix, 100 runs each at 0, 2 and 5 % of the frames lost: the message no longer goes away by itself (was 0, 6 and 18) and every choice is taken (was 0, 1 and 1 not). DO NOT MATCH then stays up to 45 s after the other display is switched off. Tie the times to the number of groups in a comment.
 
 - [ ] **56. A bench display can overwrite the aircraft's engine hours**
   - Where: `ESP32-S3_EFIS/BackupEFIS/EngineTimes.h:93`
