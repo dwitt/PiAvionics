@@ -205,6 +205,7 @@ tools and the calibration scripts' screens were only skimmed.
   - Sure: Reported.
   - Fix idea: take the first reading as it is, as the Pi does.
   - **Other display (compared 2026-12-25):** the Pi (`EFIS/engine_data.py:290`) takes the first reading as it is. The smoothing is otherwise the same on both (0.1 of each 500 ms reading; a change of more than 200 is taken at once). Correction to the text above: because of that 200 rule the round display ramps only when the first sender number is 200 or less. To match: follow the Pi.
+  - **Decided 2026-12-26 (not started):** the round display takes the first reading as it is, as the Pi does.
 
 - [ ] **19. AIR: a hung I2C bus stretches every time-out and filter**
   - Where: `Sensors/AIR_Module/AIR_Module.ino:55`, `:70`, `:1060`
