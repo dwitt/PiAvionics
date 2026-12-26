@@ -567,6 +567,7 @@ tools and the calibration scripts' screens were only skimmed.
   - What: if a low and a high limit of one value are closer than twice the dead band (volts 13.9 and 14.0 is allowed), a caution once raised stays until the value is missing. The same on both displays.
   - Sure: Reported. Not reachable with sensible limits.
   - Fix idea: the settings check refuses limits closer than twice the dead band.
+  - **Decided 2026-12-26 (David):** left as it is; no sensible limits are that close.
 
 - [ ] **61. Character display: RPM pulses and engine limits are fixed in the code**
   - Where: `Sensors/Backup_Display/Backup_Display.ino:137` and `:261`
@@ -581,6 +582,12 @@ tools and the calibration scripts' screens were only skimmed.
   - What: RPM under 500 means "not running", which stops the low oil pressure alarm. A failed pickup in flight does the same. By design, but worth knowing.
   - Sure: Reported.
   - Fix idea: to talk over (for example, treat a known oil pressure above a threshold as "running" too).
+  - **Decided 2026-12-26 (David, not started): the warnings work as warning lights,** on the Pi and the round display, as the Blaze EMS-2 (plain limits, its alarm output held off for 10 s after power-up) and the Garmin AXIS by default (an alert whenever the value is in the range; messages there at power-up count as acknowledged):
+    - The low oil pressure limits always count, the engine running or not (as on the Feather). The low RPM and low amps limits too (off unless set).
+    - An alarm already there when the first 10 s after power-up end counts as acknowledged: steady red, no flashing. It goes out when the value is good. One that comes later (the engine stopping) flashes until acknowledged.
+    - Unchanged: the 10 s after power-up, the cold oil and alternator cautions (they need the RPM), the engine hours, and MIN OIL P (item 57), which still use "running".
+    - Accepted: started without oil pressure, the alarm stays steady red and does not start to flash.
+    - This replaces the idea of counting the engine as running above 30 kt. It changes PLAN.md item 25 (below the running RPM no alarm for zero values). Check: the Feather's alarms at power-up against this when it is given the shared limits (item 61); SETTINGS.md, the comments and the manuals' text.
 
 ---
 
