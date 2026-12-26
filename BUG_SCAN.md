@@ -944,10 +944,10 @@ flight) and the clock needs GPS 1.0.13.
 - [ ] 17: the IMU receives the true airspeed (0x2A).
 - 19: dropped 2026-12-26, not tested on the hardware. It meant shorting the AIR clock wire to ground, which could do damage.
 - 37: dropped 2026-12-26, not tested on the hardware. It meant disconnecting the IMU's sensor, which could do damage.
-- [ ] 42, 43: partly done 2026-12-26. GPS `!N` for 20 s: GPS NO DATA on the round display after about 5.5 s, off about 2.5 s after `!n`, and the
-  fix was back. Still to do: see on the bus that the fix message (0x65) goes on meanwhile, and the order the chip sends its sentences in.
+- [x] 42, 43, 2026-12-26: GPS `!N` for 20 s and 75 s. The fix message (0x65) went on once a second, longest gap 1.02 s, with no fix and
+  0 satellites; position, speed and time stopped. GPS NO DATA on the round display after about 5.5 s, off about 2.5 s after `!n`.
 - [ ] 15: the clock counts on with the GPS silenced (`!N`, nothing to unplug). Round display: yes, David watched it 2026-12-26.
-  Still to do: the Pi and the Feather display.
+  The Pi's server: yes, 75 s without GPS time (0x66), the minute sent to its page went on. Still to do: the Feather display.
 - [ ] 36: read the CAN `timeouts` and `skipped` counts after a long run.
 - [ ] 48: round display: NOT SAVED with a write made to fail, and that the next try works (test build).
 - [ ] 51: frame rate on the Pi with the engine page showing.
