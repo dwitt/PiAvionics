@@ -647,6 +647,7 @@ tools and the calibration scripts' screens were only skimmed.
   - Sure: Possible. The hold-off time is not measured.
   - Fix idea: try a build without the call and watch the slip count and the picture.
   - **Other display (compared 2026-12-25):** nothing comparable on the Pi.
+  - **Decided 2026-12-26 (David, not started):** try it without the call in `swapBuffers()`: `fillBounceBuffer()` reads the picture through the same cache, so the write-back looks unneeded. Compare the slip count, the frame rate and the picture (bench camera) before and after; back in if it does not help. The three at start can stay.
 
 - [ ] **70. Flash saves from the drawing loop can hold up the picture feed**
   - Where: `ESP32-S3_EFIS/BackupEFIS/BackupEFIS.ino:2336`, `EngineData.ino:206`
@@ -654,6 +655,7 @@ tools and the calibration scripts' screens were only skimmed.
   - Sure: Possible.
   - Fix idea: measure a page erase first.
   - **Other display (compared 2026-12-25):** the Pi does every file write in a thread, so neither the page nor the CAN loop waits for it. A failed write is logged and not tried again.
+  - **Decided 2026-12-26 (David, not started):** measure a page erase on the board first (picture and lost CAN frames). Under about 0.1 s: leave it. Longer: back to David with options.
 
 - [ ] **71. Logger: a full or failing card gets a new empty file every 3 s**
   - Where: `ESP32-S3_EFIS/BackupEFIS/CanLogger.ino:239` and `:123`
@@ -677,6 +679,7 @@ tools and the calibration scripts' screens were only skimmed.
   - Sure: Reported (as a weakness).
   - Fix idea: a task watchdog on the loop.
   - **Other display (compared 2026-12-25):** the Pi has the same weakness (item 45), and its server does not notice a stopped page: heartbeat bit 3 only says the page is connected. The round display sends no heartbeat at all, so nothing on the bus can tell that it has stopped. To match: one rule for both, a stopped loop ends in a restart or a flag within a few seconds.
+  - **Decided 2026-12-26 (David, not started):** a loop hung for more than 5 s restarts the display. Round display: the ESP32's task watchdog on the loop task (`enableLoopWDT()`; the core's libraries have it at 5 s with a restart), switched on after `setup()`; check the slowest things in the loop first (the display turned over, waits on the logger). Pi: the page tells the server once a second that it is still drawing (counted in the drawing loop, not a plain timer); a page on the Pi itself that was drawing and is silent for 5 s has its browser restarted by the server, at most once a minute; a page on another computer never counts. Test both by hanging them on purpose, and time how long the picture takes to come back. Works with item 45 (errors in the page's loop).
 
 ---
 
