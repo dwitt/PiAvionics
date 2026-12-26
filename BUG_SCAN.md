@@ -240,6 +240,7 @@ tools and the calibration scripts' screens were only skimmed.
   - Sure: Checked (code read; the reviewer also ran it).
   - Fix idea: re-anchor the knob to the new brightness when the value is set from outside.
   - **Other display (compared 2026-12-25):** the round display (`UserInput.ino:116` and `:271`) does not have the fault: it keeps the brightness value and adds each turn to it. The Pi works the value out from the knob position. To match: follow the round display (re-anchor the knob when the value is set from outside). Both are 2 % a click.
+  - **Decided 2026-12-26 (not started):** when anything but a turn of the knob sets the brightness, the Pi takes a new starting point from the knob's position. The hold goes to 100 % and stays there with no turn needed; a later turn down goes on from 100 %. Test: dim to 0, hold, reads 100; one click down, reads 98.
 
 - [ ] **23. Pi: a knob press is timed on the page's clock**
   - Where: `EFIS/support/knobReader.mjs:76`
