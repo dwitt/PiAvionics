@@ -421,6 +421,8 @@ tools and the calibration scripts' screens were only skimmed.
   - What: sensors start as "valid", so the first pass sends static pressure 0.0 and airspeed 0 as good, and the altitude settles from about 9,500 ft over the first few samples. Mostly hidden by the 2 s wait for a QNH.
   - Sure: Reported.
   - Fix idea: start as "not valid" until the first good sample.
+  - Checked 2026-12-26: confirmed in the code. The loop sends before it reads, so the first 0x28 and 0x29 go out unmeasured. The 9,500 ft is `staticPressureSmoothDeadband` starting from 0, settled in about 0.1 s.
+  - **Decided 2026-12-26 (not started):** the pitot, static and AOA channels start as not valid, as the OAT already does (`markInvalid()` in `setup()`), in the AIR sketch, not in the SensorHealth library. Valid after 5 good samples; the existing "just come back" code then starts the filters from a real reading. The heartbeat says STARTING until then, so no false failure message at power-up.
 
 ---
 
