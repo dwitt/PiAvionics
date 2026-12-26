@@ -573,6 +573,8 @@ tools and the calibration scripts' screens were only skimmed.
   - What: they will differ from the other displays when the shared settings are changed.
   - Sure: Reported. Known: the Feather's engine settings were dropped earlier.
   - Fix idea: to talk over.
+  - Correction 2026-12-26: David had not dropped this. On 2026-12-24 David said the Feather is display only, a listener except for the QNH; that was wrongly noted here as its engine settings being dropped.
+  - **Decided 2026-12-26 (David, not started):** the Feather follows the others: it takes the engine limits and the RPM pulses per revolution from the bus, as it does the speeds; nothing is set on it. New work, not a fix: after this review (SETTINGS.md section 9, the Feather's line). Another sender or probe type still needs a change in its code.
 
 - [ ] **62. A failed RPM pickup switches off the low oil pressure alarm**
   - Where: both displays' "running" rule
