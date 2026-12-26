@@ -187,6 +187,7 @@ tools and the calibration scripts' screens were only skimmed.
   - Sure: Checked.
   - Fix idea: start the trend again (rate 0, last = now) whenever the airspeed becomes valid.
   - **Other display (compared 2026-12-25):** the Pi (`EFIS/support/airspeedRibbon.mjs:236`) does not have the fault. Its trend starts again (rate 0) on the first frame, while the airspeed is not valid, and after more than 0.5 s between frames. To match: the round display does the same. Other differences in the trend are in item 83.
+  - **Decided 2026-12-26 (not started):** the round display uses the Pi's whole trend method (restart rules, speed then rate smoothed 1 s each, nothing drawn under 2 kt, the yellow digits follow the drawn trend). Covers item 83 too. The round display keeps its own magenta, which its altitude trend line shares.
 
 - [ ] **17. IMU: indicated airspeed is used as true airspeed in the turn correction**
   - Where: `Sensors/IMU_AHRS/IMU_AHRS.ino:455`, `:1098`
@@ -657,6 +658,7 @@ way each should go so the two match. How sure: Reported, unless it says Checked.
 - [ ] **83. Airspeed trend line: details differ**
   - Where: `EFIS/support/airspeedRibbon.mjs:236`, `ESP32-S3_EFIS/BackupEFIS/BackupEFIS.ino` (`updateTrends()`)
   - What: the Pi smooths the speed and then the rate (1 s each), the round display the rate only (1 s). The shortest line drawn is 2 kt on the Pi and 1 kt on the round display. The yellow digits come from the drawn trend on the Pi and from the unlimited rate on the round display. The magenta is `0xFF6AFF` on the Pi and `0xFF00FF` on the round display. See also item 16.
+  - **Decided 2026-12-26 (not started):** the Pi's method, with item 16. The colours stay as they are.
 
 - [ ] **84. Heading bug off the end of the tape**
   - Where: `EFIS/support/headingIndicator.mjs:472`, `ESP32-S3_EFIS/BackupEFIS/BackupEFIS.ino:3083`
