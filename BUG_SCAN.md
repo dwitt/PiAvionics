@@ -748,6 +748,7 @@ way each should go so the two match. How sure: Reported, unless it says Checked.
   - Where: `EFIS/support/airspeedRibbon.mjs:224` (`>=`), `ESP32-S3_EFIS/BackupEFIS/BackupEFIS.ino:2514` (`>`)
   - What: at exactly Vne the Pi's digits are red and the round display's are not. The yellow "trend reaches Vne" differs the same way.
   - Sure: Checked.
+  - **Decided 2026-12-26 (David, not started):** the round display follows the Pi: red at Vne, and yellow when the trend reaches Vne (`>=` in both tests). The AXIS pilot's guide says the same (red on reaching Vne).
 
 - [ ] **83. Airspeed trend line: details differ**
   - Where: `EFIS/support/airspeedRibbon.mjs:236`, `ESP32-S3_EFIS/BackupEFIS/BackupEFIS.ino` (`updateTrends()`)
@@ -757,29 +758,36 @@ way each should go so the two match. How sure: Reported, unless it says Checked.
 - [ ] **84. Heading bug off the end of the tape**
   - Where: `EFIS/support/headingIndicator.mjs:472`, `ESP32-S3_EFIS/BackupEFIS/BackupEFIS.ino:3083`
   - What: the Pi lets the bug slide out of view; the round display parks it at the edge of the tape.
+  - **Decided 2026-12-26 (David, not started):** the Pi parks the bug at the edge of the tape, on the shorter way round, as the round display. Picture for David first.
 
 - [ ] **85. Vertical speed: a pointer on the Pi, a number on the round display**
   - What: the Pi has the pointer and no number; the round display has the number (0 within 10 ft/min) and no pointer. See items 12 and 20.
+  - **Decided 2026-12-26 (David):** left as it is, with items 12 and 20.
 
 - [ ] **86. Heading tape labels**
   - Where: `EFIS/support/headingIndicator.mjs`, `ESP32-S3_EFIS/BackupEFIS/BackupEFIS.ino:3047`
   - What: the round display labels N, 3, 6, E and so on every 30 degrees; the Pi labels 000, 010 and so on every 10 degrees. North as 360 or 000 is in item 63.
+  - **Decided 2026-12-26 (David):** left as it is; each suits its width.
 
 - [ ] **87. EGT and CHT limit steps**
   - Where: `ESP32-S3_EFIS/BackupEFIS/EngineSettings.ino:218`, `EFIS/support/engineCylinderPages.mjs:24`
   - What: the round display steps the EGT limits by 10 F (5 C) and the CHT limits by 5 F (2 C). The Pi takes any whole degree, so a limit typed on the Pi can be one the round display cannot set.
+  - **Decided 2026-12-26 (David):** left as it is: typed on the Pi, turned on the round display, which shows and uses any value set on the Pi.
 
 - [ ] **88. The highest EGT and CHT marks are cleared differently**
   - Where: `ESP32-S3_EFIS/BackupEFIS/EngineDisplay.ino:1215`, `EFIS/engine_data.py:273`
   - What: the round display's THIS FLIGHT reset clears them, on that display only. The Pi clears them only when its server starts or a probe changes. The white marks can differ between the two.
+  - **Decided 2026-12-26 (David):** left as it is; both start again at power-up.
 
 - [ ] **89. Custom sender resistance steps**
   - Where: `ESP32-S3_EFIS/BackupEFIS/EngineSettings.ino:1043`, `EFIS/support/engineOilPages.mjs:60`
   - What: the round display steps by 0.1 ohm up to 100 ohm and by 1 ohm above (up from 99.9 gives 100.9). The Pi steps by 0.1 ohm over the whole range.
+  - **Decided 2026-12-26 (David):** left as it is, as item 87.
 
 - [ ] **90. OAT missing, with a fuel sender fitted**
   - Where: `EFIS/support/engineDisplay.mjs:300`, `ESP32-S3_EFIS/BackupEFIS/EngineDisplay.ino:783`
   - What: the Pi shows "OAT ---°C"; the round display leaves the OAT out.
+  - **Decided 2026-12-26 (David, not started):** the round display shows "OAT ---" as the Pi, with and without a fuel sender fitted (`EngineDisplay.ino:783` and `:852`).
 
 - [ ] **91. Two round displays with the same number also ignore each other's bugs, pitch offset and engine hours**
   - Where: `ESP32-S3_EFIS/BackupEFIS/CanInput.ino:236` and `:239`; the Pi drops its own ID for the bugs and pitch offset at `EFIS/aio_server.py:1446`
