@@ -232,6 +232,7 @@ tools and the calibration scripts' screens were only skimmed.
   - Sure: Checked.
   - Fix idea: search from the start of the list.
   - **Other display (compared 2026-12-25):** the Pi (`EFIS/support/userInput.mjs:140`) does not have the fault: it searches from the start of the list and checks the answer. To match: follow the Pi. Both hold for 6 s, go to 100 % and leave brightness being edited. Differences: the Pi does it from either knob on any page, the round display selects brightness only on the EFIS screen; the round display shows RELEASE TO CHANGE SCREENS from 3 s to 6 s, the Pi shows nothing at 3 s.
+  - **Decided 2026-12-26 (not started):** as the Pi: search for brightness from the start of the list and check that it was found. Nothing else about the hold changes.
 
 - [ ] **22. Pi: the full-brightness hold does nothing if the lower knob is already editing brightness**
   - Where: `EFIS/support/brightness.mjs:336`, `EFIS/support/efis-display.js:694`
