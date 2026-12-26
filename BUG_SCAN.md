@@ -952,7 +952,9 @@ flight) and the clock needs GPS 1.0.13.
 - [ ] 69: round display with and without the cache write-back in `swapBuffers()`: slip count, frame rate, picture.
 - [ ] 70: round display: time of a flash page erase, the picture and lost CAN frames.
 - [ ] 71: round display: a full card, if one is easily made.
-- [ ] 73: hang the round display and the Pi's page on purpose. Do they come back, and how long does it take?
+- [x] 73, 2026-12-26: both hung on purpose, both come back by themselves. Round display (3 times): first picture 6.9 s after the hang
+  (5 s frozen, about 2 s dark). Pi (2 times, page process stopped): browser restarted after 5 to 6 s, page back after about 11.5 s.
+  The Pi's sharing, clock and settings go on meanwhile, as only the browser is restarted.
 - [ ] 57, 62: a real engine run: the lowest values leave out the start and stop, and the warnings before and after it.
 
 **Changes for the Word manuals** (David's files, `Manuals/`; not touched)
