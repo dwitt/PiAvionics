@@ -483,6 +483,8 @@ tools and the calibration scripts' screens were only skimmed.
   - Sure: Possible.
   - Fix idea: compare what is shown (rounded values).
   - **Other display (compared 2026-12-25):** the round display draws the whole page on every pass, so there is nothing to match. One addition for the Pi: the manifold pressure in inches is also unrounded in the check, besides the RPM and OAT.
+  - Correction 2026-12-26: about 5 times a second, not 10 (RPM and MAP arrive every 200 ms).
+  - **Decided 2026-12-26 (not started):** RPM (to 10), MAP (as shown) and OAT (whole degrees) are rounded before the check. Then look at the frame rate on the Pi with the engine page showing; more only if that is not good.
 
 ---
 
