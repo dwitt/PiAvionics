@@ -377,6 +377,8 @@ tools and the calibration scripts' screens were only skimmed.
   - Sure: Possible. Rare.
   - Fix idea: count only updates the filter really used.
   - Note 2026-12-25: after a sensor dropout this is now covered (IMU 1.0.26 waits for the filter to say it has started and settled). At power-up and after a compass change it still counts calls.
+  - Also found 2026-12-26 (code reading): after a restart in a turn the first attitude, taken from the accelerometer, can look level while banked, and is sent as good until the filter has corrected it.
+  - **Decided 2026-12-26 (not started):** the test of item 6 (started and settled, `filterSettling`) at every start of the filter, also at power-up and after a compass change. The attitude then comes about 2 s later than now. Try both cases in ahrs_sim before and after.
 
 - [ ] **39. Character display: one-letter test commands are always live on USB**
   - Where: `Sensors/Backup_Display/Backup_Display.ino:500`
