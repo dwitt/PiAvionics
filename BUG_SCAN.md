@@ -297,6 +297,8 @@ tools and the calibration scripts' screens were only skimmed.
   - Sure: Reported.
   - Fix idea: show the typed value in the meter's own form until it is saved.
   - **Other display (compared 2026-12-25):** the round display (`EngineSettings.ino:1217`, `:1459`) does not have the fault. Its row always shows the corrected reading in volts or amps, the correction is on a separate line ("MEASURED 12.4  CORRECTION +0.2"), and the question is "CALL THIS 12.6 VOLTS?". To match: follow the round display.
+  - Confirmed 2026-12-26 by running the page's own format.
+  - **Decided 2026-12-26 (not started):** once the line is left, the number stays as it was typed (12.6 or 5.2), the form the live reading has there. The confirm page stays as it is (it shows the correction). With item 24.
 
 - [ ] **30. Pi: negative Celsius temperatures cannot be typed**
   - Where: `EFIS/support/units.mjs:58`, `EFIS/support/airspeedLimitsPanel.mjs:289`
