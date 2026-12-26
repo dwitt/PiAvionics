@@ -166,12 +166,11 @@ tools and the calibration scripts' screens were only skimmed.
   - **Decided 2026-12-26 (not started), replaces the earlier decision of the same day:** the Pi, the round display and the Feather character display all use one method:
     - Slip = sideways acceleration divided by vertical acceleration, as an angle (arctangent), for the ball and for the marker under the bank pointer. The Feather uses the sideways acceleration alone today.
     - Smoothed over 0.4 s, starting from the new reading after a data gap. The round display has no smoothing today, the Feather about 0.5 s.
-    - Ball: 6 pixels per degree with a 20 pixel ball (the Pi's today), so one ball width out is about 3.3 degrees on both. The round display moves about 2 pixels per degree today (120 per g). Its shorter tube ends at about 7.7 degrees, the Pi's at 10.
-    - Marker: 2.5 pixels per degree, stopping at 10 degrees (the Pi's today).
+    - Ball: 3 pixels per degree with a 20 pixel ball, to match a real tube: one ball width out is about 6.7 degrees and the end of the tube 15 degrees, on both. Today the Pi moves 6 pixels per degree and stops at 10 degrees; the round display about 2 (120 per g) and stops at about 21. The Pi's tube is shortened to suit: before and after pictures to David first.
+    - Marker: moves one marker width for one ball width.
     - The Feather's ball moves in coarse steps, so its movement can only be near this.
     - No special handling near zero or negative g (David, 2026-12-26: a real ball floats there too). Only make sure 0 divided by 0 cannot give an invalid number.
     - Real tube, for comparison (2026-12-26): measured from the Winter bank indicator drawing David supplied (Art. 1110, 1120, 1115; scaled from the drawing, the curve is not dimensioned): window about 41 x 9 mm, centre line radius about 65 mm. With a ball of about 8 mm (assumed, not on the drawing) one ball width out is about 7 degrees and the end of the tube about 15 degrees.
-    - Proposed, not yet decided: 3 pixels per degree instead of 6 for the ball (one ball width about 6.7 degrees, the end at 15 degrees), to match the real tube. The Pi's tube would be shortened to suit. The marker moves one marker width for one ball width.
 
 - [ ] **15. Pi: the clock freezes without warning if GPS time stops**
   - Where: `EFIS/support/efis-display.js:1235`, `EFIS/support/tempTimeDisplay.mjs:76`, `EFIS/aio_server.py:1386`, `EFIS/module_status.py:65`
