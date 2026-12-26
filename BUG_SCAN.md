@@ -248,6 +248,7 @@ tools and the calibration scripts' screens were only skimmed.
   - Sure: Possible. The code allows it; a gap at the same moment as a push has not been reproduced.
   - Fix idea: time the press on the server and send the events, or ignore the time while messages are old.
   - **Other display (compared 2026-12-25):** the round display (`UserInput.ino:168` and `:299`) does not have the fault: the button is read and timed in the same loop on one clock, and a "pressed" that is not confirmed for 0.5 s means the knob is gone; that release does nothing (item 5). The Pi page has no age check, and the Pi server keeps the last "pressed" through failed reads and gives up only after 3 of them (`aio_server.py:153`), which can take longer than the 1 s long press. To match: follow the round display, so on the Pi a "pressed" older than 0.5 s means no push, no sync and no hold. The 1 s, 3 s and 6 s times are the same on both.
+  - **Decided 2026-12-26 (not started):** the round display's 0.5 s rule, in both places. The server stops reporting "pressed" when it has had no good reading of the button for 0.5 s; the page forgets a push when no message has arrived for 0.5 s. A forgotten push does nothing (no push, no sync, no full brightness). Test with gaps of 1 s and 6 s during a push, on both knobs.
 
 - [ ] **24. Pi: a meter calibration is recalculated when another line is typed**
   - Where: `EFIS/support/airspeedLimitsPanel.mjs:334` and `:226`
