@@ -361,6 +361,7 @@ tools and the calibration scripts' screens were only skimmed.
   - Sure: Possible. Unlikely at about 10 % bus load.
   - Fix idea: mark "down" only for real bus errors; start the chip again after a long silence.
   - Not waiting with 33 to 35: this one is in our own patch to that library, not in Adafruit's code.
+  - **LEFT FOR NOW (David, 2026-12-26), to come back to:** the patch stays as it is. On the bench, read the `timeouts` and `skipped` counts in the `?` report of the AIR, GPS and IMU modules with everything connected: if they stay 0, close this item.
 
 - [ ] **37. IMU: the in-flight sensor re-start can spin for ever**
   - Where: `Sensors/Libraries/Adafruit_LSM6DS/Adafruit_LSM6DS.cpp:206`, called from `Sensors/IMU_AHRS/IMU_AHRS.ino:1015`
