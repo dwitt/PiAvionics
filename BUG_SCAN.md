@@ -951,7 +951,7 @@ flight) and the clock needs GPS 1.0.13.
   The Pi's server: yes, 75 s without GPS time (0x66), the minute sent to its page went on. Still to do: the Feather display.
 - [ ] 36: read the CAN `timeouts` and `skipped` counts after a long run.
 - [ ] 48: round display: NOT SAVED with a write made to fail, and that the next try works (test build).
-- [ ] 51: frame rate on the Pi with the engine page showing.
+- [x] 51, 2026-12-26: Pi with the engine page: 30 fps (the cap), 0 slow frames in 10 s, antialias on for the PFD (read by David).
 - [ ] 69: round display with and without the cache write-back in `swapBuffers()`: slip count, frame rate, picture.
 - [ ] 70: round display: time of a flash page erase, the picture and lost CAN frames.
 - [ ] 71: round display: a full card, if one is easily made.
