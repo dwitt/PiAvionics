@@ -220,6 +220,7 @@ tools and the calibration scripts' screens were only skimmed.
   - Sure: Reported.
   - Fix idea: stop the pointer at the end of the scale.
   - **Other display (compared 2026-12-25):** the round display has no VSI pointer. It has a number, which shows the true value at any size, and the altitude trend line, which stops at the end of the tape. To match: stop the Pi's pointer at the 2,000 mark. No other pointer, bar or tape on either display was found running past its end.
+  - **Decided 2026-12-26 (not started):** the pointer stops just past the 2,000 mark, at about 2,200 ft/min, so more than 2,000 can be told from exactly 2,000. With item 12. A picture of the pointer at its stop to David before the Pi.
 
 ---
 
