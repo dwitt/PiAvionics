@@ -496,6 +496,8 @@ tools and the calibration scripts' screens were only skimmed.
   - Sure: Possible. It needs at least four devices split two and two.
   - Fix idea: to talk over; the version rule needs a closer look.
   - **Other display (compared 2026-12-25):** the Pi (`EFIS/settings_share.py:206`) has the same rule line for line, so the same fault. The fix goes into both files.
+  - Confirmed 2026-12-26 by simulation with the Pi's class. In the aircraft all displays are on one bus, so not expected. Two single displays changed while apart always ask (200 of 200).
+  - **Decided 2026-12-26 (not started):** the rule stays (a full fix needs more history than the message has room for). Only correct the comment "never overwritten" in both files and in SETTINGS.md.
 
 - [ ] **53. False DO NOT MATCH after two quick saves**
   - Where: `ESP32-S3_EFIS/BackupEFIS/SettingsShare.h:244` to `:246`
@@ -503,6 +505,8 @@ tools and the calibration scripts' screens were only skimmed.
   - Sure: Possible.
   - Fix idea: to talk over with item 52.
   - **Other display (compared 2026-12-25):** the Pi (`EFIS/settings_share.py:206`) has the same rule line for line, so the same fault. The fix goes into both files, with item 52.
+  - Confirmed 2026-12-26 by simulation: a second save about 0.03 s after the first was asked for. With 5 % of the frames lost and 6 saves on one display: 5 false mismatches and 2 not agreed in 150 runs.
+  - **Decided 2026-12-26 (not started):** a display that sends its group's data, and does not show DO NOT MATCH for it, counts it as agreed (base = version, saved), in both files. Simulated: 0 false mismatches and 0 not agreed in 150, real conflicts still all shown (200 of 200). Add these cases to `tests/test_settings_share.py`.
 
 - [ ] **54. Pitch offset change numbers exactly 128 apart never agree**
   - Where: `ESP32-S3_EFIS/BackupEFIS/LiveValues.h:92`
