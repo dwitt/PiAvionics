@@ -328,6 +328,8 @@ tools and the calibration scripts' screens were only skimmed.
   - Sure: Checked (the file). What is on the Pi now was not looked at.
   - Fix idea: copy the Pi's working file and config line into the repo and the guide.
   - **Other display (compared 2026-12-25):** the round display (`CanInput.ino:305`) checks the CAN state on every loop and recovers from bus-off by itself. Nothing to change there.
+  - Checked on the Pi 2026-12-26 (read only): it is right, `restart-ms 100` and `oscillator=16000000`. Only the project's files are wrong.
+  - **Decided 2026-12-26 (not started):** `restart-ms 100` in `EFIS/linux/can0.service`, and 16000000 in `EFIS/PiEFIS_Setup_Guide.md:44` and `EFIS/docs/Setup-Guide-PiOS-32bit-2024.md:24`, keeping the note to check the board. Nothing to change on the Pi.
 
 - [ ] **33. Feathers: CAN receive is one frame deep**
   - Where: `Sensors/Libraries/Adafruit_MCP2515/src/Adafruit_MCP2515.cpp:148` and `:351`
