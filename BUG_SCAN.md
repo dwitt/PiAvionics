@@ -288,6 +288,8 @@ tools and the calibration scripts' screens were only skimmed.
   - Sure: Reported.
   - Fix idea: after a change here, ignore other frames for a short hold time, as the live values already do.
   - **Other display (compared 2026-12-25):** the Pi server (`EFIS/qnh_state.py:71`) has the same rule (the last frame heard wins) and no hold, so it is partly there too. The page hides it for 1.5 s, then shows the old value. To match: the same hold in both `qnh_state.py` and `Qnh.ino`. A plain hold also ignores another person's real change during that time. The other QNH rules are the same on both (28.00 to 31.00, 0.01 a click, sent at once, repeated every second).
+  - Confirmed 2026-12-26 by reading the code, and the Feather (`Sensors/Backup_Display/Backup_Display.ino:707`) has it too. It lasts about 1 s, until a display repeats its value: then either the click comes back or it is lost on all.
+  - **Decided 2026-12-26 (not started), instead of a plain hold, the same on the Pi, the round display and the Feather:** for 0.5 s after a change here, a frame with the value from before the change is not taken and our value is sent again. Any other value is taken as usual, so another person's change still counts. Update `EFIS/docs/QNH_PLAN.md`.
 
 - [ ] **29. Pi: a typed meter value is shown in the wrong form once the line is left**
   - Where: `EFIS/support/airspeedLimitsPanel.mjs:211`, `EFIS/support/engineElectricalPages.mjs:50` and `:75`
