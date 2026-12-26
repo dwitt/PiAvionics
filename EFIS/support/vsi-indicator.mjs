@@ -1,6 +1,8 @@
 'use strict';
 
-export const VERSION = '1.0.1';
+export const VERSION = '1.0.2';
+
+const VSI_STOP_THOUSANDS = 2.2;
 import { Application, Graphics, Container, TextStyle, Text } from './pixi.mjs';
 
 /**
@@ -367,7 +369,8 @@ export class VsiIndicator {
         // calculate bar height with direction
         
         // determine how many thousands
-        let vsiThousands = Math.abs(newValue / 1000);
+        // (it stops just past the 2000 mark, with the end of the bar inside the box)
+        let vsiThousands = Math.min(Math.abs(newValue / 1000), VSI_STOP_THOUSANDS);
 
         // calculate the VSI bar height
         let vsiSign = Math.sign(newValue);

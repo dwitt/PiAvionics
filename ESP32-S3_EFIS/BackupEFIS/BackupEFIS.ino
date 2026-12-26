@@ -89,7 +89,7 @@
 #include "LiveValues.h"				// and the pitch offset and the bugs (Speeds.ino)
 #include "EngineTypes.h"			// types for the engine pages (EngineData.ino, EngineDisplay.ino)		// the rotary encoder (Adafruit seesaw encoder on the STEMMA QT port)
 
-#define VERSION "1.0.157"
+#define VERSION "1.0.158"
 
 /*****************************************************************************
  * The board: the Waveshare ESP32-S3-LCD-2.8C with this on, the Qualia
@@ -822,7 +822,6 @@ static bool headingBugSet = false;
 #define ENCODER_SIGN			-1		// a clockwise turn gives a negative count on this encoder
 #define I2C_SPEED				400000	// the seesaw's top speed; the display start up uses 1 MHz
 #define I2C_TIMEOUT_MS			25		// a missing or stuck encoder cannot hold up the display for longer
-#define ENCODER_FAST_CLICKS		3		// this many clicks between two reads is a quick turn
 
 // The seesaw library drops whether a read worked: a failed read gives back
 // whatever was in its buffer, which can look like a turn or a press. These
@@ -1098,6 +1097,11 @@ void setup() {
 #endif
 
 	frameTimeStamp = millis();
+
+	// From here on a loop that hangs for 5 s restarts the display, so that it
+	// cannot go on showing an old picture (the core resets this watchdog after
+	// every loop(); the time is in its settings, CONFIG_ESP_TASK_WDT_TIMEOUT_S)
+	enableLoopWDT();
 }
 
 /*****************************************************************************
@@ -2694,7 +2698,7 @@ void drawAltitudeTape() {
 		int left = right - (major ? ALT_MAJOR_TICK : ALT_MINOR_TICK);
 		drawEdgeTick(y, left, false);
 
-		if (feet % ALT_LABEL_EVERY == 0 && feet >= 0) {
+		if (feet % ALT_LABEL_EVERY == 0) {
 			drawAltitudeLabel(feet, circleRight(y) - ALT_MAJOR_TICK - ALT_LABEL_GAP, y);
 		}
 	}
@@ -2743,7 +2747,8 @@ void drawAltitudeTape() {
  *    - the hundreds wheel turns only while the last two go from 80 to 00,
  *      and each wheel to its left only while all the wheels to its right are
  *      also going from 9 to 0
- * Altitudes below zero are shown as zero for now.
+ * Below zero there is a minus sign at the left of the box, and the digits are
+ * those of the same height above zero (as the Pi EFIS).
  *
  * Everything is drawn into altBoxCanvas (coordinates relative to its top
  * left corner), then copied onto the frame (as the airspeed pointer box).
@@ -2784,7 +2789,7 @@ void drawAltitudePointerBox() {
 		box->print(text);
 	};
 
-	float feet = max(altitude, 0.0f);
+	float feet = fabsf(altitude);
 
 	//------------------------------------------------------------------------
 	// The last two digits, in 20 foot steps, in the taller window
@@ -2852,6 +2857,11 @@ void drawAltitudePointerBox() {
 			drawCentred(text, centreX, bigCentreY + wheelCarry * ALT_BIG_PITCH - ALT_BIG_PITCH);
 		}
 		lowerAllNine = lowerAllNine && (digit == 9);
+	}
+
+	// Below zero: the minus sign, in the first column
+	if (altitude < 0) {
+		box->fillRect(thousandsRight - 2 * ALT_BIG_WIDTH + 5, midY - 1, ALT_BIG_WIDTH - 9, 3, white);
 	}
 
 	// The hundreds and thousands may only show inside the box: clear what
@@ -3363,7 +3373,7 @@ void drawAltitudeLabel(int feet, int right, int y) {
 	char text[6];
 
 	// The hundreds digit, small, at the right
-	snprintf(text, sizeof(text), "%d", (feet / 100) % 10);
+	snprintf(text, sizeof(text), "%d", abs(feet) / 100 % 10);
 	canvas->setFont(&FreeSans12pt7b);
 	canvas->getTextBounds(text, 0, 0, &boxX, &boxY, &boxW, &boxH);
 	int smallLeft = right - boxW;
@@ -3371,12 +3381,19 @@ void drawAltitudeLabel(int feet, int right, int y) {
 	canvas->print(text);
 
 	// The thousands, large, to the left of it
-	if (feet >= 1000) {
-		snprintf(text, sizeof(text), "%d", feet / 1000);
+	int left = smallLeft;
+	if (abs(feet) >= 1000) {
+		snprintf(text, sizeof(text), "%d", abs(feet) / 1000);
 		canvas->setFont(&FreeSans18pt7b);
 		canvas->getTextBounds(text, 0, 0, &boxX, &boxY, &boxW, &boxH);
-		canvas->setCursor(smallLeft - 1 - boxW - boxX, baseline);
+		left = smallLeft - 1 - boxW;
+		canvas->setCursor(left - boxX, baseline);
 		canvas->print(text);
+	}
+
+	// Below zero: a minus sign before them
+	if (feet < 0) {
+		canvas->fillRect(left - 9, y + 3, 7, 2, rgb565(TAPE_TEXT_COLOUR));
 	}
 }
 

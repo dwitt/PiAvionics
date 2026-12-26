@@ -37,6 +37,7 @@ const char VSPEED_LETTERS[VSPEED_COUNT] = { 'R', 'X', 'Y', 'G' };
 
 static uint32_t noticeAt = 0;					// new speeds came from another display then (0: never)
 static uint8_t noticeGroup = 0, noticeFrom = 0;
+static uint32_t groupFailedAt[sizeof(SHARED_GROUPS)] = {};		// its last write to the flash failed then (0: it did not)
 
 /*****************************************************************************
  * The checks (as aircraft_settings.py)
@@ -162,13 +163,26 @@ bool anySpeedsDiffer() {
 	return speedsDiffer(GROUP_LIMITS) || speedsDiffer(GROUP_VSPEEDS) || speedsDiffer(GROUP_CLOCK) || engineSettingsDiffer();
 }
 
+// Write to the flash. Returns false, and keeps the time, if that failed: the
+// caller tries again once saveDue() (NOT SAVED on the page until then)
+bool saveBytes(const char *key, const uint8_t *b, size_t length, uint32_t &failedAt) {
+	const bool good = preferences.putBytes(key, b, length) == length;
+	failedAt = stampFor(!good);
+	if (!good) Serial.printf("%.1f s: %s NOT SAVED\n", millis() / 1000.0, key);
+	return good;
+}
+bool saveDue(uint32_t failedAt) {
+	return failedAt == 0 || millis() - failedAt >= SAVE_AGAIN_MS;
+}
+
 /*****************************************************************************
  * Once a frame: send what is due, save what changed, and put new speeds from
  * another display in use
  *****************************************************************************/
 void speedsService() {
 	settingsShare.service(millis());
-	for (uint8_t group : SHARED_GROUPS) {
+	for (size_t i = 0; i < sizeof(SHARED_GROUPS); i++) {
+		const uint8_t group = SHARED_GROUPS[i];
 		ShareGroup *g = settingsShare.find(group);
 		if (g->takenFrom) {
 			uint8_t before[SHARE_MAX_LENGTH];
@@ -183,13 +197,13 @@ void speedsService() {
 			useSpeeds(group, g->data);
 			g->takenFrom = 0;
 		}
-		if (g->save) {
-			g->save = false;
+		if (g->save && saveDue(groupFailedAt[i])) {
 			uint8_t b[4 + SHARE_MAX_LENGTH] = { (uint8_t)(g->version & 0xFF), (uint8_t)(g->version >> 8),
 				(uint8_t)(g->base & 0xFF), (uint8_t)(g->base >> 8) };
 			memcpy(b + 4, g->data, g->length);
-			preferences.putBytes(speedsKey(group), b, 4 + g->length);
+			g->save = !saveBytes(speedsKey(group), b, 4 + g->length, groupFailedAt[i]);
 #ifdef DEBUG
+			if (g->save) continue;
 			Serial.printf("%.1f s: %s saved, version %u, base %u:", millis() / 1000.0, speedsName(group), g->version, g->base);
 			for (int i = 0; i < g->length; i++) Serial.printf(" %u", g->data[i]);
 			Serial.println();

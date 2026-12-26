@@ -39,6 +39,7 @@ enum ButtonEvent {
 enum SpeedsStep { SPEEDS_CHOOSING, SPEEDS_CHANGING, SPEEDS_ASKING };
 #define SPEEDS_EDIT_MS		10000	// left alone this long: the old value is put back
 #define SPEEDS_SAVED_MS		2000	// SAVED is shown this long
+#define SAVE_AGAIN_MS		10000	// a write to the flash that failed is tried again after this long
 
 // A coloured band on a gauge, in the units shown
 struct GaugeBand {

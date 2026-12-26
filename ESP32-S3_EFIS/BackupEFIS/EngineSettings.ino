@@ -1041,12 +1041,13 @@ void stepEngineValue(const SettingPage &p, int step) {
 		step *= stepOf(f);
 	}
 	while (true) {
-		// (a resistance: 0.1 ohm up to 100 ohm, then 1. The flow sender: 10 pulses up to 10000, then 100)
-		value += (f.kind == KIND_OHMS || f.kind == KIND_PULSES_GALLON) && value + step >= 1000 ? 10 * step : step;
+		// (a resistance: 0.1 ohm up to 100 ohm, then 1)
+		value += f.kind == KIND_OHMS && value + step >= 1000 ? 10 * step : step;
 		if (stepOf(f) > 1 && value > highestOf(f) && f.off == OFF_ABOVE) {
 			if (step < 0) continue;
 			value = offValue(f);
 		}
+		if (stepOf(f) > 1 && value < lowestOf(f) && f.off == OFF_BELOW) value = offValue(f);
 		if ((value < lowestOf(f) || value > highestOf(f)) && !fieldOff(f, value)) return;
 		if (engineValueFits(p, value)) {
 			engineValues[engineColumn] = value;
@@ -1057,7 +1058,7 @@ void stepEngineValue(const SettingPage &p, int step) {
 
 // The steps a click makes in a quick turn
 int quickSteps(const SettingField &f) {
-	return f.kind == KIND_PULSES_GALLON ? 10 : stepOf(f) > 1 ? 2 : f.kind == KIND_PULSES || f.kind == KIND_OHMS ? 10 : f.kind == KIND_TEMP || f.kind == KIND_PSI ||
+	return f.kind == KIND_PULSES_GALLON ? 100 : stepOf(f) > 1 ? 2 : f.kind == KIND_PULSES || f.kind == KIND_OHMS ? 10 : f.kind == KIND_TEMP || f.kind == KIND_PSI ||
 		f.kind == KIND_VOLTS || f.kind == KIND_AMPS || f.kind == KIND_GALLONS || f.kind == KIND_HALF_INHG || f.kind == KIND_AMPS_SCALE || f.kind == KIND_MAP_TRIM ? 5 : 1;
 }
 
@@ -1523,6 +1524,8 @@ void drawSettingPage() {
 		if (p.reading != READ_RPM) {
 			textMidAt(&FreeSans7pt7b, CENTRE_X, pushY, p.points && engineColumn == 0 ? "PUSH FOR ITS READING" : "PUSH WHEN DONE", grey);
 		}
+	} else if (settingsShare.find(p.group)->save || (p.reading == READ_TIMES && engineTimes.save)) {
+		textMidAt(&FreeSansBold12pt7b, CENTRE_X, noticeY, "NOT SAVED", rgb565(CAUTION_COLOUR));		// (tried again every SAVE_AGAIN_MS)
 	} else if (engineSavedAt != 0 && millis() - engineSavedAt < SPEEDS_SAVED_MS) {
 		textMidAt(&FreeSansBold12pt7b, CENTRE_X, noticeY, "SAVED", rgb565(STANDARD_RATE_COLOUR));
 	} else if (pointsUnusable(p.group)) {

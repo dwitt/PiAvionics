@@ -234,18 +234,20 @@ tools and the calibration scripts' screens were only skimmed.
   - Fix idea: stop the pointer at the end of the scale.
   - **Other display (compared 2026-12-25):** the round display has no VSI pointer. It has a number, which shows the true value at any size, and the altitude trend line, which stops at the end of the tape. To match: stop the Pi's pointer at the 2,000 mark. No other pointer, bar or tape on either display was found running past its end.
   - **Decided 2026-12-26 (not started):** the pointer stops just past the 2,000 mark, at about 2,200 ft/min, so more than 2,000 can be told from exactly 2,000. With item 12. A picture of the pointer at its stop to David before the Pi.
+  - **Built 2026-12-26 (not loaded), waiting for David's look at the pictures:** vsi-indicator 1.0.2.
 
 ---
 
 ## C. Knobs and settings
 
-- [ ] **21. Round display: the full-brightness hold reads past the end of the knob list**
+- [x] **21. Round display: the full-brightness hold reads past the end of the knob list**
   - Where: `ESP32-S3_EFIS/BackupEFIS/UserInput.ino:269`
   - What: the code looks for the brightness item starting from the selected one. With pitch offset selected (the last item, one click anticlockwise from home) it runs off the end of the list. Most likely it lands on a 4 by accident; it could also crash and restart the display.
   - Sure: Checked.
   - Fix idea: search from the start of the list.
   - **Other display (compared 2026-12-25):** the Pi (`EFIS/support/userInput.mjs:140`) does not have the fault: it searches from the start of the list and checks the answer. To match: follow the Pi. Both hold for 6 s, go to 100 % and leave brightness being edited. Differences: the Pi does it from either knob on any page, the round display selects brightness only on the EFIS screen; the round display shows RELEASE TO CHANGE SCREENS from 3 s to 6 s, the Pi shows nothing at 3 s.
   - **Decided 2026-12-26 (not started):** as the Pi: search for brightness from the start of the list and check that it was found. Nothing else about the hold changes.
+  - **Fixed 2026-12-26 (not loaded):** round display 1.0.158.
 
 - [x] **22. Pi: the full-brightness hold does nothing if the lower knob is already editing brightness**
   - Where: `EFIS/support/brightness.mjs:336`, `EFIS/support/efis-display.js:694`
@@ -264,6 +266,7 @@ tools and the calibration scripts' screens were only skimmed.
   - **Other display (compared 2026-12-25):** the round display (`UserInput.ino:168` and `:299`) does not have the fault: the button is read and timed in the same loop on one clock, and a "pressed" that is not confirmed for 0.5 s means the knob is gone; that release does nothing (item 5). The Pi page has no age check, and the Pi server keeps the last "pressed" through failed reads and gives up only after 3 of them (`aio_server.py:153`), which can take longer than the 1 s long press. To match: follow the round display, so on the Pi a "pressed" older than 0.5 s means no push, no sync and no hold. The 1 s, 3 s and 6 s times are the same on both.
   - **Decided 2026-12-26 (not started):** the round display's 0.5 s rule, in both places. The server stops reporting "pressed" when it has had no good reading of the button for 0.5 s; the page forgets a push when no message has arrived for 0.5 s. A forgotten push does nothing (no push, no sync, no full brightness). Test with gaps of 1 s and 6 s during a push, on both knobs.
   - **Fixed 2026-12-26 (not loaded):** server 1.7.37, page 0.8.76, both knobs, tested with gaps of 1 s and 6.5 s. If the knob is still held when it is heard of again, that push stays forgotten until it is let go (the round display takes it as a new push: to be matched there with its own items).
+  - Round display matched 2026-12-26 (1.0.158, not loaded): a push that was forgotten stays forgotten until the knob is let go.
 
 - [x] **24. Pi: a meter calibration is recalculated when another line is typed**
   - Where: `EFIS/support/airspeedLimitsPanel.mjs:334` and `:226`
@@ -274,13 +277,14 @@ tools and the calibration scripts' screens were only skimmed.
   - **Decided 2026-12-26 (not started):** as the fix idea: the Pi takes the reading only when a digit is typed on the "Meter says" line. Only the Volts page can go wrong today (nothing else is typed on the Amps Sensor page). Test: type the meter value, let the reading move, type on another line, the correction stays.
   - **Fixed 2026-12-26 (not loaded):** airspeedLimitsPanel 1.1.8.
 
-- [ ] **25. Round display: the fuel flow sender cannot be turned OFF, and its steps are coarse**
+- [x] **25. Round display: the fuel flow sender cannot be turned OFF, and its steps are coarse**
   - Where: `ESP32-S3_EFIS/BackupEFIS/EngineSettings.ino:1037`, field at `:299`
   - What: each click moves 100 pulses per gallon. The comment says 10 up to 10,000 and the Pi allows steps of 10, so a number such as 68,250 cannot be set here. Stepping down from the lowest value gives 900, which is neither valid nor OFF (999), so the knob stops and OFF cannot be reached.
   - Sure: Checked.
   - Fix idea: handle OFF below as well as OFF above, and make the steps what the comment says.
   - **Other display (compared 2026-12-25):** the Pi (`EFIS/support/engineFuelPage.mjs:29`, `EFIS/aircraft_settings.py:472`) does not have the fault: 1,000 to 100,000 in steps of 10, with an Off key. Correction to the text above: the round display's steps are coarser than written, 100 below 10,000 and 1,000 from 10,000 up (up from 9,900 gives 10,900, then 11,900). To match: follow the Pi, steps of 10 over the whole range with OFF one click below 1,000 (how the knob covers that range quickly is to be talked over).
   - **Decided 2026-12-26 (not started):** as the Pi: 1,000 to 100,000 in steps of 10, OFF one click below 1,000. A slow click moves 10, a click of a quick turn 1,000. Put the comment right too.
+  - **Fixed 2026-12-26 (not loaded):** round display 1.0.158, the stepping tested on the Mac with the display's own code: 1,000 to 100,000, OFF at the bottom, 68,250 can be set.
 
 - [x] **26. Both displays: a limit at the very top of its Fahrenheit range goes wrong in Celsius**
   - Where: Pi `EFIS/support/engineOilPages.mjs:28`, `EFIS/support/engineCylinderPages.mjs:21`, `EFIS/support/units.mjs:37`; round display `ESP32-S3_EFIS/BackupEFIS/EngineSettings.ino:438`
@@ -490,6 +494,7 @@ tools and the calibration scripts' screens were only skimmed.
   - **Other display (compared 2026-12-25):** the round display saves to its flash in the main loop, in the same pass as the change, so it has no thread and no race. But it does not check the result of the write, and it shows SAVED before the write (`Speeds.ino:191`, `SpeedsPage.ino:76`). To match, the round display would check the result.
   - **Decided 2026-12-26 (not started):** Pi: saved only if nothing changed during the write, else it saves again (the speeds and engine settings are saved another way and are right). Round display: the result of `putBytes()` is checked; SAVED only if it worked, else NOT SAVED in amber and another try every 10 s, the new value staying in use. Tests: a change during a slowed save on the Pi; a write made to fail on the round display, with a picture for David.
   - **Pi half done 2026-12-26 (not loaded):** display_settings 1.0.1, tested with a change during the write. The round display's half is still to do.
+  - **Built 2026-12-26 (not loaded), waiting for David's look at the pictures:** round display 1.0.158 (NOT SAVED), also for the engine hours. Still to test on the bench with a write made to fail.
 
 - [x] **49. Pi: settings saves have a moment with no settings file**
   - Where: `EFIS/aircraft_settings.py:633`, `EFIS/display_settings.py:102`
@@ -524,7 +529,7 @@ tools and the calibration scripts' screens were only skimmed.
 
 ## F. Settings sharing, corner cases
 
-- [ ] **52. A group agreed by two displays can be overwritten silently**
+- [x] **52. A group agreed by two displays can be overwritten silently**
   - Where: `ESP32-S3_EFIS/BackupEFIS/SettingsShare.h:244`
   - What: with four devices that were powered two and two, and saved different values a different number of times, the pair with the lower count takes the other pair's copy with no DO NOT MATCH. The header says such a group "is never overwritten".
   - Sure: Possible. It needs at least four devices split two and two.
@@ -532,6 +537,7 @@ tools and the calibration scripts' screens were only skimmed.
   - **Other display (compared 2026-12-25):** the Pi (`EFIS/settings_share.py:206`) has the same rule line for line, so the same fault. The fix goes into both files.
   - Confirmed 2026-12-26 by simulation with the Pi's class. In the aircraft all displays are on one bus, so not expected. Two single displays changed while apart always ask (200 of 200).
   - **Decided 2026-12-26 (not started):** the rule stays (a full fix needs more history than the message has room for). Only correct the comment "never overwritten" in both files and in SETTINGS.md.
+  - **Fixed 2026-12-26 (not loaded):** comments only, in both files and SETTINGS.md.
 
 - [x] **53. False DO NOT MATCH after two quick saves**
   - Where: `ESP32-S3_EFIS/BackupEFIS/SettingsShare.h:244` to `:246`
@@ -585,13 +591,14 @@ tools and the calibration scripts' screens were only skimmed.
   - **Decided 2026-12-26 (not started):** MIN OIL P stays. Both minimums start 30 s after "running", and a new low counts only if the engine is still running 5 s later. The alarms are not changed. Check the 30 and 5 s against the first real engine run.
   - **Fixed 2026-12-26 (not loaded):** Round 1.0.155. Tried on the Mac with a made up run: the start and the stop do not count, a dip in between does.
 
-- [ ] **58. Engine hours read up to 0.05 h apart on two pages**
+- [x] **58. Engine hours read up to 0.05 h apart on two pages**
   - Where: `ESP32-S3_EFIS/BackupEFIS/EngineDisplay.ino:1018` against `EngineSettings.ino:1329` and `:1654`
   - What: the timers page rounds, the settings pages round down (86.46 h reads 86.5 and 86.4).
   - Sure: Reported.
   - Fix idea: round down on both.
   - **Other display (compared 2026-12-25):** the Pi (`EFIS/support/engineTimesPages.mjs:17`) rounds down everywhere it shows the hours. To match: follow the Pi, round down on the round display's timers page.
   - **Decided 2026-12-26 (not started):** the timers page rounds down, as the Pi and the settings pages (they differ half the time now).
+  - **Fixed 2026-12-26 (not loaded):** round display 1.0.158.
 
 - [x] **59. Lean mode: a cylinder with no EGT at the start never peaks**
   - Where: `ESP32-S3_EFIS/BackupEFIS/EngineData.ino:815` and `:829`
@@ -659,6 +666,7 @@ tools and the calibration scripts' screens were only skimmed.
   - **Other display (compared 2026-12-25):** the round display (`BackupEFIS.ino:2679`) draws no labels below zero at all, only the ticks. The Pi labels the hundreds below zero. To match: follow the Pi (labels below zero on the round display too), with item 66.
   - **Decided 2026-12-26 (David, not started):** the Pi draws the lowest label in time; the round display gets labels below zero, as the Pi.
   - **Pi half done 2026-12-26 (not loaded):** ribbon 1.0.8. The round display's half is still to do.
+  - **Built 2026-12-26 (not loaded), waiting for David's look at the pictures:** round display 1.0.158.
 
 - [ ] **66. Round display: the altitude box shows 0 below sea level**
   - Where: `ESP32-S3_EFIS/BackupEFIS/BackupEFIS.ino:2770`
@@ -666,6 +674,7 @@ tools and the calibration scripts' screens were only skimmed.
   - Sure: Checked.
   - **Other display (compared 2026-12-25):** the Pi (`EFIS/support/numericWheelDisplay.mjs:199`) shows a minus sign and the digits. To match: follow the Pi, a minus sign in the round display's box.
   - **Decided 2026-12-26 (David, not started):** a minus sign and the digits in the box, as the Pi. Picture for David first.
+  - **Built 2026-12-26 (not loaded), waiting for David's look at the pictures:** round display 1.0.158.
 
 - [ ] **67. Character display: two rows too long**
   - Where: `Sensors/Backup_Display/Backup_Display.ino:1022` and `:1117`
@@ -693,6 +702,7 @@ tools and the calibration scripts' screens were only skimmed.
   - Fix idea: try a build without the call and watch the slip count and the picture.
   - **Other display (compared 2026-12-25):** nothing comparable on the Pi.
   - **Decided 2026-12-26 (David, not started):** try it without the call in `swapBuffers()`: `fillBounceBuffer()` reads the picture through the same cache, so the write-back looks unneeded. Compare the slip count, the frame rate and the picture (bench camera) before and after; back in if it does not help. The three at start can stay.
+  - 2026-12-26: nothing changed in the code yet, it needs the display on the bench first.
 
 - [ ] **70. Flash saves from the drawing loop can hold up the picture feed**
   - Where: `ESP32-S3_EFIS/BackupEFIS/BackupEFIS.ino:2336`, `EngineData.ino:206`
@@ -701,24 +711,27 @@ tools and the calibration scripts' screens were only skimmed.
   - Fix idea: measure a page erase first.
   - **Other display (compared 2026-12-25):** the Pi does every file write in a thread, so neither the page nor the CAN loop waits for it. A failed write is logged and not tried again.
   - **Decided 2026-12-26 (David, not started):** measure a page erase on the board first (picture and lost CAN frames). Under about 0.1 s: leave it. Longer: back to David with options.
+  - 2026-12-26: nothing changed in the code yet, it needs the display on the bench first.
 
-- [ ] **71. Logger: a full or failing card gets a new empty file every 3 s**
+- [x] **71. Logger: a full or failing card gets a new empty file every 3 s**
   - Where: `ESP32-S3_EFIS/BackupEFIS/CanLogger.ino:239` and `:123`
   - What: about 1,200 empty files an hour, the mark flipping between REC and REC FAIL. The display itself is not affected.
   - Sure: Checked (the code).
   - Fix idea: after a failed write, wait much longer, and stop after a few tries.
   - **Other display (compared 2026-12-25):** the Pi has no CAN recorder. Nothing to match.
   - **Decided 2026-12-26 (David, not started):** after a failed write, 30 s before the next try; after 5 failures in a row it stops with REC FAIL until RECORD is switched off and on (or a restart). A missing card is still tried every 3 s (it makes no files).
+  - **Fixed 2026-12-26 (not loaded):** round display 1.0.158. Still to check on the bench with a full card, if one is easily made.
 
-- [ ] **72. Logger: if it cannot get memory at start, the display gets no CAN data**
+- [x] **72. Logger: if it cannot get memory at start, the display gets no CAN data**
   - Where: `ESP32-S3_EFIS/BackupEFIS/CanLogger.ino:252`
   - What: the receive task is never made, so every instrument fails with NO DATA. Unlikely, and only in builds with the logger.
   - Sure: Reported.
   - Fix idea: carry on without the logger.
   - **Other display (compared 2026-12-25):** the Pi has no CAN recorder; its CAN reading does not depend on one. Nothing to match.
   - **Decided 2026-12-26 (David, not started):** without the logger's memory the display reads the CAN controller itself, as in a build without the logger, and shows REC FAIL.
+  - **Fixed 2026-12-26 (not loaded):** round display 1.0.158 (also if one of its two tasks cannot be started).
 
-- [ ] **73. No watchdog covers the round display's main loop**
+- [x] **73. No watchdog covers the round display's main loop**
   - Where: `ESP32-S3_EFIS/BackupEFIS/BackupEFIS.ino` (no watchdog calls)
   - What: if the loop ever stopped, the driver would go on showing the last picture: a frozen horizon. No way to stop the loop was found.
   - Sure: Reported (as a weakness).
@@ -726,6 +739,7 @@ tools and the calibration scripts' screens were only skimmed.
   - **Other display (compared 2026-12-25):** the Pi has the same weakness (item 45), and its server does not notice a stopped page: heartbeat bit 3 only says the page is connected. The round display sends no heartbeat at all, so nothing on the bus can tell that it has stopped. To match: one rule for both, a stopped loop ends in a restart or a flag within a few seconds.
   - **Decided 2026-12-26 (David, not started):** a loop hung for more than 5 s restarts the display. Round display: the ESP32's task watchdog on the loop task (`enableLoopWDT()`; the core's libraries have it at 5 s with a restart), switched on after `setup()`; check the slowest things in the loop first (the display turned over, waits on the logger). Pi: the page tells the server once a second that it is still drawing (counted in the drawing loop, not a plain timer); a page on the Pi itself that was drawing and is silent for 5 s has its browser restarted by the server, at most once a minute; a page on another computer never counts. Test both by hanging them on purpose, and time how long the picture takes to come back. Works with item 45 (errors in the page's loop).
   - **Pi half built 2026-12-26 (not loaded):** server 1.7.37, page 0.8.76. The page also says when it is about to load itself again (20 s allowed then). The browser is stopped by its command line and systemd starts it again, so nothing changes in the Pi's own set-up. Still to test on the Pi with a page hung on purpose. The round display's half is still to do.
+  - **Fixed 2026-12-26 (not loaded):** both halves. Round display 1.0.158: `enableLoopWDT()` at the end of `setup()`, 5 s; the longest wait in the loop is 3 s (the display turned over while the card is being closed). Pi: server 1.7.37, page 0.8.76. Still to do on the bench: hang both on purpose and time how long the picture takes to come back.
 
 ---
 
@@ -840,10 +854,11 @@ way each should go so the two match. How sure: Reported, unless it says Checked.
   - What: the round display steps by 0.1 ohm up to 100 ohm and by 1 ohm above (up from 99.9 gives 100.9). The Pi steps by 0.1 ohm over the whole range.
   - **Decided 2026-12-26 (David):** left as it is, as item 87.
 
-- [ ] **90. OAT missing, with a fuel sender fitted**
+- [x] **90. OAT missing, with a fuel sender fitted**
   - Where: `EFIS/support/engineDisplay.mjs:300`, `ESP32-S3_EFIS/BackupEFIS/EngineDisplay.ino:783`
   - What: the Pi shows "OAT ---°C"; the round display leaves the OAT out.
   - **Decided 2026-12-26 (David, not started):** the round display shows "OAT ---" as the Pi, with and without a fuel sender fitted (`EngineDisplay.ino:783` and `:852`).
+  - **Fixed 2026-12-26 (not loaded):** round display 1.0.158.
 
 - [x] **91. Two round displays with the same number also ignore each other's bugs, pitch offset and engine hours**
   - Where: `ESP32-S3_EFIS/BackupEFIS/CanInput.ino:236` and `:239`; the Pi drops its own ID for the bugs and pitch offset at `EFIS/aio_server.py:1446`
@@ -867,10 +882,11 @@ way each should go so the two match. How sure: Reported, unless it says Checked.
   - What: the round display always starts at 100 %. A reloaded Pi page takes the brightness its server remembers; whether that lasts through a power cycle was not checked.
   - **Decided 2026-12-26 (David):** left as it is. Checked: both start at 100 % at power-up.
 
-- [ ] **95. Heartbeats**
+- [x] **95. Heartbeats**
   - Where: `EFIS/module_status.py:108`, `ESP32-S3_EFIS/BackupEFIS/InstrumentStatus.ino:98`
   - What: the round display sends no heartbeat (see item 73). The Pi rejects a heartbeat whose first byte is not the module's number; the round display does not look at that byte.
   - **Decided 2026-12-26 (David, not started):** the round display checks the first byte too, as the Pi. It sends no heartbeat of its own (item 73 restarts a stopped display).
+  - **Fixed 2026-12-26 (not loaded):** round display 1.0.158.
 
 - [ ] **96. Settings sharing: differences outside the rule**
   - Where: `EFIS/speeds_can.py:264`, `ESP32-S3_EFIS/BackupEFIS/Speeds.ino:114`; `EFIS/settings_share.py:183`, `ESP32-S3_EFIS/BackupEFIS/SettingsShare.h:208`; `EFIS/aio_server.py:350`
@@ -889,10 +905,11 @@ way each should go so the two match. How sure: Reported, unless it says Checked.
   - Sure: Checked (the engine hours).
   - **Decided 2026-12-26 (David):** left as it is; the higher count wins.
 
-- [ ] **99. An unused constant on the round display**
+- [x] **99. An unused constant on the round display**
   - Where: `ESP32-S3_EFIS/BackupEFIS/BackupEFIS.ino:817`
   - What: `ENCODER_FAST_CLICKS 3` is not used anywhere. The quick turn is 6 clicks on both displays.
   - **Decided 2026-12-26 (David, not started):** remove it.
+  - **Fixed 2026-12-26 (not loaded):** round display 1.0.158.
 
 ---
 

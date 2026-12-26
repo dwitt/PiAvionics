@@ -196,6 +196,8 @@ void drawSpeedsPage() {
 		snprintf(text, sizeof(text), "WAS %d    CAN BE %d TO %d", values[speedsRow], low, high);
 		textMidAt(&FreeSans7pt7b, CENTRE_X, 378, text, grey);
 		textMidAt(&FreeSans7pt7b, CENTRE_X, 402, "PUSH WHEN DONE", grey);
+	} else if (settingsShare.find(group)->save) {
+		textMidAt(&FreeSansBold12pt7b, CENTRE_X, 390, "NOT SAVED", rgb565(CAUTION_COLOUR));			// (tried again every SAVE_AGAIN_MS)
 	} else if (speedsSavedAt != 0 && millis() - speedsSavedAt < SPEEDS_SAVED_MS) {
 		textMidAt(&FreeSansBold12pt7b, CENTRE_X, 390, "SAVED", rgb565(STANDARD_RATE_COLOUR));
 	} else if (!settingsShare.find(group)->has) {

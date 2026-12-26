@@ -26,8 +26,9 @@
  * To flip the picture the display needs its set up wires back (wsSendToPanel(),
  * WaveshareBoard.ino): the file is closed, the frames wait in the queue, and
  * they go into a new file after it.
- * Without a card, or when writing fails, it tries again every few seconds
- * with a new file. The card is never formatted.
+ * Without a card it looks again every few seconds. When writing fails it tries
+ * again after 30 s with a new file, and stops after 5 failures in a row, until
+ * RECORD is switched off and on. The card is never formatted.
  *
  * The box at the top of the screen shows REC and the time recorded, amber if
  * any frame was lost, or in red NO CARD or REC FAIL (drawBenchMark()).
@@ -50,7 +51,9 @@
 #define LOG_LINE_MAX			48		// the longest line: 44 characters
 #define LOG_TEXT_SIZE			4096	// written to the card when this full
 #define LOG_SAVE_MS				1000
-#define LOG_RETRY_MS			3000
+#define LOG_RETRY_MS			3000	// no card: look again after this long
+#define LOG_FAILED_RETRY_MS		30000	// a write failed: a new file after this long
+#define LOG_MOST_FAILURES		5		// this many in a row: stop, until RECORD is switched off and on
 #define LOG_PAUSE_MS			3000	// the longest wait for the card to be closed
 
 struct LoggedFrame {
@@ -179,10 +182,12 @@ void logRest(uint32_t ms) {
  *****************************************************************************/
 void logWriteTask(void *) {
 	static char text[LOG_TEXT_SIZE + LOG_LINE_MAX];
+	int failures = 0;				// writes that failed, one after the other
 	while (true) {
 		logRest(0);
 		if (recordMode == RECORD_OFF) {
 			logState = LOG_OFF;
+			failures = 0;
 			vTaskDelay(pdMS_TO_TICKS(20));
 			continue;
 		}
@@ -224,6 +229,7 @@ void logWriteTask(void *) {
 					logFile.flush();
 					good = !logFile.getWriteError();
 					savedMs = millis();
+					if (good) failures = 0;
 				}
 				logLongestMs = max((uint32_t)logLongestMs, (uint32_t)(millis() - start));
 				if (good) logFrames += framesInText; else logLost += framesInText;
@@ -236,11 +242,15 @@ void logWriteTask(void *) {
 			SD_MMC.end();
 			continue;
 		}
-		// The card was taken out, is full, or failed: try again with a new file
+		// The card was taken out, is full, or failed: try again later with a
+		// new file, but not for ever (each try leaves a file on a full card)
 		logState = LOG_FAILED;
 		logFile.close();
 		SD_MMC.end();
-		logRest(LOG_RETRY_MS);
+		failures++;
+		do {
+			logRest(LOG_FAILED_RETRY_MS);
+		} while (failures >= LOG_MOST_FAILURES && recordMode != RECORD_OFF);
 	}
 }
 
@@ -252,18 +262,33 @@ void logSetup() {
 	displayQueue = xQueueCreate(DISPLAY_QUEUE_FRAMES, sizeof(LoggedFrame));
 	logQueue = xQueueCreateWithCaps(LOG_QUEUE_FRAMES, sizeof(LoggedFrame), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
 	if (!displayQueue || !logQueue) {
-		Serial.println("Logger: no memory");
-		logState = LOG_FAILED;
+		logNoMemory();
 		return;
 	}
-	xTaskCreatePinnedToCore(logReceiveTask, "logReceive", 4096, NULL, 10, NULL, 0);
-	xTaskCreatePinnedToCore(logWriteTask, "logWrite", 8192, NULL, 2, NULL, 0);
+	TaskHandle_t receiving = NULL;
+	if (xTaskCreatePinnedToCore(logReceiveTask, "logReceive", 4096, NULL, 10, &receiving, 0) != pdPASS) {
+		logNoMemory();
+	} else if (xTaskCreatePinnedToCore(logWriteTask, "logWrite", 8192, NULL, 2, NULL, 0) != pdPASS) {
+		vTaskDelete(receiving);
+		logNoMemory();
+	}
+}
+
+// Without the logger the display takes the frames from the controller itself
+// (logNextFrame()), and the box says REC FAIL
+void logNoMemory() {
+	Serial.println("Logger: no memory");
+	logState = LOG_FAILED;
+	logQueue = NULL;
 }
 
 // The next frame for the display. False when there are no more.
 bool logNextFrame(twai_message_t &message) {
+	if (!logRunning()) {
+		return twai_receive(&message, 0) == ESP_OK;
+	}
 	LoggedFrame frame;
-	if (!displayQueue || xQueueReceive(displayQueue, &frame, 0) != pdTRUE) {
+	if ( xQueueReceive(displayQueue, &frame, 0) != pdTRUE) {
 		return false;
 	}
 	message = {};

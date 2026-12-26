@@ -781,6 +781,7 @@ void drawFuelLine() {
 	char text[48];
 	int length = 0;
 	if (valid.oat) length = snprintf(text, sizeof(text), "OAT %d C    ", (int)lroundf(oat));
+	else length = snprintf(text, sizeof(text), "OAT --- C    ");
 	if (fuel.input > 0) {
 		if (engine.hasFuel) length += snprintf(text + length, sizeof(text) - length, "FUEL %.1f GAL    ", engine.fuel);
 		else length += snprintf(text + length, sizeof(text) - length, "FUEL --- GAL    ");
@@ -849,10 +850,11 @@ void drawEngineMain() {
 	drawEngineBottomRow();
 	if (drawEngineAnnunciations() == 0 && (fuel.input > 0 || fuel.pulsesPerGallon > 0)) {
 		drawFuelLine();
-	} else if (annunciationCount() == 0 && valid.oat) {
+	} else if (annunciationCount() == 0) {
 		// the OAT (degrees C, as the EFIS), with a degree sign before the C
 		uint16_t grey = rgb565(TAPE_TEXT_COLOUR);
-		snprintf(text, sizeof(text), "OAT %d", (int)lroundf(oat));
+		if (valid.oat) snprintf(text, sizeof(text), "OAT %d", (int)lroundf(oat));
+		else snprintf(text, sizeof(text), "OAT ---");
 		int width = textAdvance(&FreeSans7pt7b, text) + 7 + textAdvance(&FreeSans7pt7b, "C");
 		int left = CENTRE_X - width / 2;
 		textAt(&FreeSans7pt7b, left, ENGINE_PILL_Y + 4, text, grey);
@@ -1015,7 +1017,7 @@ void drawEngineTimers() {
 			}
 			case 1:
 				name = "ENGINE";
-				snprintf(text, sizeof(text), "%.1f", engineTimes.hours());
+				snprintf(text, sizeof(text), "%.1f", floorf(engineTimes.hours() * 10) / 10);		// (rounded down, as on the settings pages)
 				break;
 			case 2: {
 				// hours to the next oil change (a setting the pilot resets: cyan;

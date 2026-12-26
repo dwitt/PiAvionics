@@ -270,9 +270,14 @@ void fullBrightness() {
 	setBrightness(100);
 #ifdef BOARD_WAVESHARE_2_8C
 	if (displayMode == MODE_EFIS) {
-		while (KNOB_RING[ringIndex] != ITEM_BRIGHTNESS) ringIndex++;
-		knobItem = ITEM_BRIGHTNESS;
-		knobEditing = true;
+		for (int i = 0; i < KNOB_RING_SIZE; i++) {
+			if (KNOB_RING[i] == ITEM_BRIGHTNESS) {
+				ringIndex = i;
+				knobItem = ITEM_BRIGHTNESS;
+				knobEditing = true;
+				break;
+			}
+		}
 	}
 #endif
 #ifdef DEBUG
@@ -294,6 +299,7 @@ void readKnob() {
 	int clicks = debugClicks;
 	debugClicks = 0;
 	bool knobGone = false;
+	static bool knobForgotten = false;		// its press was forgotten: not pressed again until it has been let go
 	if (encoderFound) {
 		// A read that failed counts as no turn, and the button stays as it
 		// was at the last good read: a bad bus can never make a press, a
@@ -306,13 +312,14 @@ void readKnob() {
 			knobBadReads++;
 		}
 		if (encoder.readPressed(SEESAW_SWITCH_PIN, down)) {
-			knobDown = down;
+			if (!down) knobForgotten = false;
+			knobDown = down && !knobForgotten;
 			knobButtonRead = now;
 		} else {
 			knobBadReads++;
 			if (knobDown && now - knobButtonRead >= BAD_BUTTON_MS) {
 				knobDown = false;			// the knob stopped answering while it was pressed
-				knobGone = true;
+				knobGone = knobForgotten = true;
 			}
 		}
 	}

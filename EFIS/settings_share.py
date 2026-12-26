@@ -7,8 +7,9 @@ against each other).
 Any display can change any group. Each keeps its own copy, with a version (one more at every change) and a base (the
 version it last agreed with another display on), so a version above its base means it was changed here since then. Every
 display sends a short summary of its groups in turn; one that finds it is behind asks for the group and takes it; the
-one it asks counts that as agreed, so a second change right after is not a disagreement. A group changed on two displays while they were apart is never overwritten: both show that they differ, and the pilot
-chooses. A display with only its built-in values says so and never sends them.
+one it asks counts that as agreed, so a second change right after is not a disagreement. A group changed on two displays while they were apart is not overwritten: both show that they differ, and the pilot
+chooses. (The exception: four or more displays that were powered two and two, each pair with its own change. The pair with
+the lower version can then take the other's without asking.) A display with only its built-in values says so and never sends them.
 
     summary  0x480 + device: group, version (2), base (2), checksum (2), flags. Just after a choice, flagged CHOICE:
              the checksum of the copy that was not chosen in place of the base (which is the version), so that only
@@ -21,7 +22,7 @@ Numbers are little endian. Times are in milliseconds. Standard library only.
 """
 import struct
 
-VERSION = "1.0.3"
+VERSION = "1.0.4"
 
 SUMMARY_ID = 0x480
 DATA_ID = 0x488

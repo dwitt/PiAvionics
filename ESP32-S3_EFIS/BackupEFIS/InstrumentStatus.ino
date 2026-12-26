@@ -96,7 +96,7 @@ static uint32_t annunciationSince[ANN_COUNT] = {};	// when it came on, for the f
  * A heartbeat has arrived (called by handleCanFrame)
  *****************************************************************************/
 void heartbeatHeard(int number, const uint8_t *b) {
-	if (number < 0 || number >= MODULE_COUNT) {
+	if (number < 0 || number >= MODULE_COUNT || b[0] != number) {
 		return;
 	}
 	Module &m = modules[number];

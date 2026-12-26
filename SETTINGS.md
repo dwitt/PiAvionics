@@ -78,7 +78,7 @@ Two kinds of shared setting (2026-12-20):
 - [x] How a device treats a group it receives. **Decided 2026-12-20 (David):**
   - edited from the version it has: take it quietly (a normal change, or one made on the bench and plugged back in);
   - it is behind (older version) or has nothing: take the newer copy quietly;
-  - both copies were edited from the same version while apart: a mismatch. Both screens show it, and the pilot chooses which copy to keep on either screen. Nothing is overwritten silently;
+  - both copies were edited from the same version while apart: a mismatch. Both screens show it, and the pilot chooses which copy to keep on either screen. Nothing is overwritten silently, with one exception that is not expected in the aircraft, where all displays are on one bus: four or more displays that were powered two and two, each pair with its own change (the pair with the lower version can take the other's without asking);
   - fails its checksum or has a value out of range: ignored, keeps its own copy.
 - [x] A notice on the other screen when a setup group arrives from another device, e.g. "ENGINE SETTINGS UPDATED FROM ROUND DISPLAY" for a few seconds. **Decided 2026-12-20 (David): show it; clutter is fine on the ground while settings are being changed.**
 - [x] Who may edit which setup group. **Decided 2026-12-20 (David): any device, any group** (each device must be configurable alone; the version rules handle edits from either side). The Pi's touchscreen suits long entries such as sender tables; the knob suits single values.
@@ -103,7 +103,7 @@ Agreed 2026-12-20 (David).
 
 ## 7. On the bus
 
-**Built 2026-12-24 for the speeds** (summary, group data and request; `EFIS/settings_share.py` and the round display's `SettingsShare.h`). The live values and timers (7.6, 7.7) are built too. What changed from the draft in building it: a request names the one device asked, so only that one answers, at once; a change sends the summary and the others ask, rather than the group going out unasked; and just after a choice the summary names the copy it replaces, so any other change is never overwritten (random tests showed that it could be).
+**Built 2026-12-24 for the speeds** (summary, group data and request; `EFIS/settings_share.py` and the round display's `SettingsShare.h`). The live values and timers (7.6, 7.7) are built too. What changed from the draft in building it: a request names the one device asked, so only that one answers, at once; a change sends the summary and the others ask, rather than the group going out unasked; and just after a choice the summary names the copy it replaces, so any other change is not overwritten (random tests showed that it could be).
 
 Draft 2026-12-22. Sending as decided in section 5 (David confirmed 2026-12-22: summary always, whole groups only on a change or a request; nothing stops when the engine runs).
 

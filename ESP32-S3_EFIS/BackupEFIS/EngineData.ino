@@ -203,12 +203,15 @@ void loadEngineTimers() {
 // so a simulation never changes the real engine hours or oil change (and
 // does not wear the flash): after a restart they are the saved ones again.
 void saveEngineHours() {
+#ifdef SIMULATE
 	engineTimes.save = false;
-#ifndef SIMULATE
+#else
+	static uint32_t failedAt = 0;
+	if (!saveDue(failedAt)) return;
 	const uint32_t s = engineTimes.seconds;
 	const uint8_t b[7] = { (uint8_t)(s & 0xFF), (uint8_t)(s >> 8 & 0xFF), (uint8_t)(s >> 16 & 0xFF), (uint8_t)(s >> 24),
 		(uint8_t)(engineTimes.oilChangedAt & 0xFF), (uint8_t)(engineTimes.oilChangedAt >> 8), engineTimes.setNumber };
-	preferences.putBytes("engTimes", b, sizeof(b));
+	engineTimes.save = !saveBytes("engTimes", b, sizeof(b), failedAt);
 #endif
 }
 
