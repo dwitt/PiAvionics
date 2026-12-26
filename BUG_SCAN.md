@@ -531,6 +531,7 @@ tools and the calibration scripts' screens were only skimmed.
   - Sure: Reported.
   - Fix idea: to talk over (a way to clear a display's times before it goes in the aircraft).
   - **Other display (compared 2026-12-25):** the Pi (`EFIS/engine_times.py:106`) has the same rule: a bench Pi's `engine_times.json` would overwrite the aircraft's hours in the same way. A way to clear the times before fitting is needed on both. Also on both: set numbers exactly 128 apart mean neither takes the other's (as item 54).
+  - **Decided 2026-12-26 (not started):** no new screen. A display is cleared before it goes in the aircraft, and takes the hours from the others: the round display is loaded with the flash erased (`EraseFlash=all`; its display number is then set again), on the Pi `engine_times.json` and its `.bak` are deleted. Written in a short checklist "before fitting a display". At the first installation all are cleared and the real hours typed in once. In both files: set number 0 means never set, so it never wins over another number (and the count skips 0 when it goes round), and at exactly 128 apart the higher number wins (as item 54).
 
 ---
 
