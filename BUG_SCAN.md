@@ -450,6 +450,7 @@ tools and the calibration scripts' screens were only skimmed.
   - Sure: Possible. Whether the write can fail on this Pi is not known.
   - Fix idea: catch `OSError` there too.
   - **Other display (compared 2026-12-25):** the round display does not check its backlight writes; a failed one is ignored and nothing else is affected. The fix makes the Pi behave the same.
+  - **Decided 2026-12-26 (not started):** catch `OSError` and `RuntimeError` (both can come from the rpi_backlight library) at the write, logged at most once a minute; the page's once-a-second brightness message keeps trying. Test with a pretend backlight that always fails.
 
 - [ ] **48. Pi: a display setting can be reported saved but not written**
   - Where: `EFIS/display_settings.py:135`
