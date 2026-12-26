@@ -1,33 +1,36 @@
 'use strict';
 
-export const VERSION = '1.0.0';
+export const VERSION = '1.0.1';
 
 import { Container, Graphics } from './pixi.mjs';
+
+// The same on the round display. The ball moves as in a real tube: one ball width out is 6.7 degrees and the end of the
+// tube 15 (measured from the drawing of a Winter bank indicator, BUG_SCAN.md item 14)
+const PIXELS_PER_DEGREE = 3;
+export const SLIP_MAX_DEGREES = 15;             // the end of the tube
+export const SLIP_BALL_WIDTH_DEGREES = 20 / PIXELS_PER_DEGREE;      // one ball width (20 px)
+
+/**
+ * The slip as an angle in degrees: where a ball in a tube would settle, from the sideways and the vertical acceleration.
+ * Not smoothed: the IMU does that before it sends them.
+ */
+export function slipAngle(accY, accZ) {
+    const angle = Math.atan(accY / accZ) * 180 / Math.PI;
+    return isNaN(angle) ? 0 : angle;            // (0 / 0)
+}
 
 /**     
  * Class representing a Slip Ball Indicator.
  */
 export class SlipBallIndicator {
     constructor(app) {
-        this._acc100Z = 0;
-        this._accZ = 0;
-        this._acc100Y = 0;
-        this._accY = 0;
-
-        // parameters for smoothing
-        this._smoothedZ = 0;
-        this._smoothedY = 0;
-        this._smoothing = 400;
-        this._lastUpdateZ = new Date;
-        this._lastUpdateY = new Date;
-
         // all co-ordinates about the center of this indicator
         let displayHeight = app.screen.height;
         let displayWidth = app.screen.width;
 
         let positionFromBottom = 50; // pixels
         this.ballDiameter = 20; // pixels
-        this.indicatorSize = 3; // multiplier
+        const travel = SLIP_MAX_DEGREES * PIXELS_PER_DEGREE;    // pixels the ball can move each way
 
         let slipBallContainer = new Container();
         this.container = slipBallContainer;     // so the page can hide the ball when it cannot be trusted
@@ -40,9 +43,9 @@ export class SlipBallIndicator {
         let bgAlpha = 0.25 // 25%
 
         // Tube dimensions
-        let tubeLeft = -this.indicatorSize * this.ballDiameter - this.ballDiameter/2 - 2;
+        let tubeLeft = -travel - this.ballDiameter/2 - 2;
         let tubeTop = -this.ballDiameter/2 - 2;
-        let tubeWidth = 2 * this.indicatorSize * this.ballDiameter + this.ballDiameter + 4;
+        let tubeWidth = 2 * travel + this.ballDiameter + 4;
         let tubeHeight = this.ballDiameter + 4;
         let tubeRadius = this.ballDiameter/2 + 2;
 
@@ -130,54 +133,10 @@ export class SlipBallIndicator {
     }
 
     /**
-     * Set the acceleration felt by the slip ball
+     * Move the ball
+     * @param {number} angle the slip in degrees (slipAngle())
      */
-
-
-    update() {
-
-
-        // caluclate effective angle of slip or skid
-
-        // let angle = Math.asin(this._acc/9.81) * 180 / Math.PI;
-        let angle = Math.atan(this._accY / this._accZ) * 180 / Math.PI;
-        let sign = Math.sign(angle);
-
-        let horizontalPosition = Math.min(Math.abs(angle),10) * sign * this.indicatorSize * this.ballDiameter / 10;
-        this.slipBallGraphics.x = horizontalPosition;
-
-
-    }
-
-    set accZ(newValue) {
-        if (isNaN(newValue)){ // check for NaN
-            newValue = 0;
-        }
-        //this._acc100Z = newValue;
-        this._accZ = this.smoothedValueZ(newValue/100)
-    }
-
-    set accY(newValue) {
-        if (isNaN(newValue)){ // check for NaN
-            newValue = 0;
-        }
-        //this._acc100Y = newValue;
-        this._accY = this.smoothedValueY(newValue/100)
-    }
-
-    smoothedValueZ(newValue){
-        let now = new Date;
-        let elapsedTime = now - this._lastUpdateZ;
-        this._smoothedZ = this._smoothedZ + elapsedTime * (newValue - this._smoothedZ) / this._smoothing;
-        this._lastUpdateZ = now;
-        return this._smoothedZ;
-    }
-
-    smoothedValueY(newValue){
-        let now = new Date;
-        let elapsedTime = now - this._lastUpdateY;
-        this._smoothedY = this._smoothedY + elapsedTime * (newValue - this._smoothedY) / this._smoothing;
-        this._lastUpdateY = now;
-        return this._smoothedY;
+    set angle(angle) {
+        this.slipBallGraphics.x = Math.max(-SLIP_MAX_DEGREES, Math.min(SLIP_MAX_DEGREES, angle)) * PIXELS_PER_DEGREE;
     }
 }

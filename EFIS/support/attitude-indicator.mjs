@@ -1,8 +1,9 @@
 'use strict';
 
-export const VERSION = '1.0.5';
+export const VERSION = '1.0.6';
 
 import { Container, FillGradient, Graphics, TextStyle, Text } from './pixi.mjs';
+import { SLIP_MAX_DEGREES, SLIP_BALL_WIDTH_DEGREES } from './slipBall.mjs';
 
 /*****************************************************************************
  * Class representing a Attitude indicator.
@@ -24,6 +25,8 @@ const KNOTS_TO_MS = 0.514444;
 const STANDARD_RATE_MIN_TAS = 30;           // kt: below this (on the ground) the marks would sit on the zero mark
 const STANDARD_RATE_COLOUR = 0x00FF00;      // green, as the G5
 
+const SLIP_MARKER_WIDTH = 1.3;               // the slip marker's width at its foot, in roll pointer heights
+
 export class AttitudeIndicator {
     constructor(app) {
 
@@ -33,20 +36,6 @@ export class AttitudeIndicator {
         this._pitch = 0;
         this._roll = 0;
         this._turnRate = 0;
-
-        // initial values for slip/skid acceleration and smoothing
-        //this._acc100Z = 0;
-        this._accZ = 0;
-        //this._acc100Y = 0;
-        this._accY = 0;
-        this.slipSkidDegrees = 10;
-
-        // parameters for smoothing
-        this._smoothedZ = 0;
-        this._smoothedY = 0;
-        this._smoothing = 400;
-        this._lastUpdateZ = new Date;
-        this._lastUpdateY = new Date;
 
         // save the undefined states
         this._pitchUndefined = false;
@@ -218,32 +207,6 @@ export class AttitudeIndicator {
             this._roll = newValue;
         }
     }
-
-    /**
-     * ************************************************************************
-     * Setter for the acceleration in the Z direction
-     * @param {number} newValue
-     */
-    set accZ(newValue) {
-        if (isNaN(newValue)){ // check for NaN
-            newValue = 0;
-        }
-        //this._acc100Z = newValue;
-        this._accZ = this.smoothedValueZ(newValue/100)
-    }
-
-    /**
-     * ************************************************************************
-     * Setter for the acceleration in the Y direction
-     * @param {number} newValue
-     */
-    // set accY(newValue) {
-    //     if (isNaN(newValue)){ // check for NaN
-    //         newValue = 0;
-    //     }
-    //     //this._acc100Y = newValue;
-    //     this._accY = this.smoothedValueY(newValue/100)
-    // }
 
     /*************************************************************************
      * Create a container that holds the background for the attitude         *
@@ -505,59 +468,12 @@ export class AttitudeIndicator {
 
 
     /**
-     * set a new value for acceleration in the y direction (slip / skid)
-     * @param {number} newValue
+     * Move the slip / skid marker: one marker width for one ball width of the slip ball, to the same end
+     * @param {number} angle the slip in degrees (slipAngle() in slipBall.mjs)
      */
-    set accY(newValue) {
-        // check for NaN in order to protect the smoothing calculation
-        if (isNaN(newValue)){ // check for NaN
-            newValue = 0;
-        }
-        this._acc100 = newValue;
-        this._smooth = this.smoothedValueY(newValue/100);
-
-        if (this._smooth == this._acc) {
-            return;
-        }
-        this._acc = this._smooth;
-
-        // caluclate effective angle of slip or skid
-        let angle = Math.asin(this._acc/9.81) * 180 / Math.PI;
-        let sign = Math.sign(angle);
-
-        let horizontalPosition = Math.min(Math.abs(angle),this.slipSkidDegrees) * sign * this.triangleHeight / this.slipSkidDegrees;
-        this.slipSkidGraphics.x = horizontalPosition + this.displayWidth / 2;
-
-
-    }
-
-    updateSlipSkid() {
-        // caluclate effective angle of slip or skid
-
-        // let angle = Math.asin(this._acc/9.81) * 180 / Math.PI;
-        let angle = Math.atan(this._accY / this._accZ) * 180 / Math.PI;
-        let sign = Math.sign(angle);
-
-        let horizontalPosition = Math.min(Math.abs(angle),this.slipSkidDegrees) * sign * this.triangleHeight / this.slipSkidDegrees;
-        this.slipSkidGraphics.x = horizontalPosition + this.displayWidth / 2;
-
-
-    }
-
-    smoothedValueZ(newValue){
-        let now = new Date;
-        let elapsedTime = now - this._lastUpdateZ;
-        this._smoothedZ = this._smoothedZ + elapsedTime * (newValue - this._smoothedZ) / this._smoothing;
-        this._lastUpdateZ = now;
-        return this._smoothedZ;
-    }
-
-    smoothedValueY(newValue){
-        let now = new Date;
-        let elapsedTime = now - this._lastUpdateY;
-        this._smoothedY = this._smoothedY + elapsedTime * (newValue - this._smoothedY) / this._smoothing;
-        this._lastUpdateY = now;
-        return this._smoothedY;
+    set slip(angle) {
+        const widths = Math.max(-SLIP_MAX_DEGREES, Math.min(SLIP_MAX_DEGREES, angle)) / SLIP_BALL_WIDTH_DEGREES;
+        this.slipSkidGraphics.x = widths * SLIP_MARKER_WIDTH * this.triangleHeight + this.displayWidth / 2;
     }
 
     /**
@@ -729,7 +645,7 @@ export class AttitudeIndicator {
         let slipSkidGraphics = new Graphics(); // Container for indicator
         
         let topPercent = 1.05;
-        let bottomPercent = 1.3;
+        let bottomPercent = SLIP_MARKER_WIDTH;
 
         let lineColour = 0x000000;
         let lineWidth = 2;

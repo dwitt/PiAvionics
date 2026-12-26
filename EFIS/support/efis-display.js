@@ -22,7 +22,7 @@ import { Ribbon } from './ribbon.mjs';  // Altitude Ribbon
 import { AirspeedRibbon } from './airspeedRibbon.mjs';
 import { VsiIndicator } from './vsi-indicator.mjs';
 import { AttitudeIndicator } from './attitude-indicator.mjs';
-import { SlipBallIndicator } from './slipBall.mjs';
+import { SlipBallIndicator, slipAngle } from './slipBall.mjs';
 import { HeadingIndicator } from './headingIndicator.mjs';
 import { QNHDisplay } from './qnhdisplay.mjs'; //
 import { SpeedDisplay, TAS } from './speedDisplay.mjs';
@@ -67,7 +67,7 @@ import { DisplaySettings, fetchSaved } from './displaySettings.mjs';
 
 // ----------------------------------------------------------------------------
 
-const VERSION = "0.8.74";
+const VERSION = "0.8.75";
 
 // The engine settings the displays share (aircraft_settings.py)
 const ENGINE_GROUPS = ['engine_speed', 'oil_pressure', 'oil_temperature', 'oil_pressure_points', 'oil_temperature_points', 'cylinders', 'electrical', 'times', 'units', 'fuel'];
@@ -1062,10 +1062,8 @@ function DisplayUpdateLoop(delta) {
         attitudeIndicator.roll = dataObject.roll;
     }
     if (valid.acceleration) {
-        attitudeIndicator.accY = dataObject.accy;
-        attitudeIndicator.accZ = dataObject.accz;
+        attitudeIndicator.slip = slipBallIndicator.angle = slipAngle(dataObject.accy, dataObject.accz);
     }
-    // attitudeIndicator.updateSlipSkid();
     if (valid.altitude) {
         altitudeWheel.value = dataObject.altitude;
         // //qnhDisplay.value = globalThis.qnh; // dataObject.qnh; // Don't update from json
@@ -1098,12 +1096,6 @@ function DisplayUpdateLoop(delta) {
     }
     // Temporary test - uncomment to test VSI indicator
     // vsiIndicator.value = 500; // Test with 500 fpm climb
-
-    if (valid.acceleration) {
-        slipBallIndicator.accZ = dataObject.accz;
-        slipBallIndicator.accY = dataObject.accy;
-        slipBallIndicator.update();
-    }
 
     // without them the first click of a bug that is not set does nothing
     headingIndicator.headingValid = valid.heading;
@@ -1464,7 +1456,7 @@ function updateFailureDisplay(status) {
     const valid = status.valid;
 
     attitudeIndicator.failed = !valid.attitude;
-    attitudeIndicator.slipSkidGraphics.visible = valid.attitude && slipCue !== 'ball';
+    attitudeIndicator.slipSkidGraphics.visible = valid.attitude && valid.acceleration && slipCue !== 'ball';
     attFlag.shown = !valid.attitude && !status.aligning;
     alignFlag.shown = status.aligning;      // the IMU is starting: not a failure (G5 1.3)
 

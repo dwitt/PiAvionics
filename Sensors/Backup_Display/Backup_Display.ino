@@ -93,7 +93,7 @@
 #include <EEPROM.h>
 #include "src/Adafruit_MCP2515/src/Adafruit_MCP2515.h"   // patched copy, see Sensors/Libraries/README.md
 
-#define VERSION "1.7.49"
+#define VERSION "1.7.50"
 
 const uint8_t LCD_COLS = 20;
 const uint8_t LCD_ROWS = 4;
@@ -179,10 +179,9 @@ const char MARKER_CHAR = 0x7E;                       // the built-in right arrow
 const uint8_t BAR_LEFT_SLOT = 6, BAR_RIGHT_SLOT = 7; // custom characters: the lines on each side of the horizon (columns 7 and 11, rows 0 to 2)
 const uint8_t SLIP_COL = 8, SLIP_ROW = 2;            // the slip track: 3 cells under the horizon
 const int SLIP_SIGN = 1;                             // -1 if the ball moves the wrong way (depends on how the IMU is mounted)
-const float SLIP_G_PER_STEP = 0.035f;                // lateral acceleration for one pixel step; 6 steps either side of centre
+const float SLIP_DEGREES_PER_STEP = 20 / 3.0f / 5;    // one ball width (5 steps) out is 6.7 degrees, as on the other displays; 6 steps either side of centre
 const int SLIP_BALL_PX = 5;                          // the ball is 5 x 5 pixels
 const int SLIP_POSITIONS = 13;                       // its left pixel can be at 0 to 12 of the 17 pixels of the track (gaps included)
-const float SLIP_FILTER = 0.2f;                      // low pass at each 100 ms redraw (about 0.5 s)
 const int QNH_MIN = 2800;                            // inHg x 100
 const int QNH_MAX = 3100;
 const int PAGE_COUNT = 6;
@@ -268,9 +267,9 @@ volatile bool qnhMismatch = false;
 // What the page shows: a value and whether it may be shown
 struct View {
   bool hasAirspeed = false, hasAltitude = false, hasVerticalSpeed = false, hasHeading = false;
-  bool hasAttitude = false, hasOat = false, hasG = false, hasAccelY = false;
+  bool hasAttitude = false, hasOat = false, hasG = false, hasSlip = false;
   int airspeed = 0, altitude = 0, verticalSpeed = 0, heading = 0, oat = 0;
-  float pitch = 0, roll = 0, g = 1, accelYg = 0;
+  float pitch = 0, roll = 0, g = 1, slip = 0;           // degrees; g; degrees
   bool hasPosition = false, hasGpsSpeed = false, hasGpsTrack = false, hasGpsAlt = false, hasTime = false, hasFixStatus = false;
   double lat = 0, lon = 0;
   int gpsSpeed = 0, gpsTrack = 0, gpsAlt = 0, hour = 0, minute = 0, fixType = 1, sats = 0, hdop100 = 0;
@@ -365,8 +364,10 @@ void viewFromCan(View &v, uint32_t now) {
   v.oat = lroundf(sigOat.value / 10.0f);
   v.hasG = fresh(sigAccelZ, MAX_AGE_ACCEL_MS, now);
   v.g = sigAccelZ.value / 100.0f / STANDARD_GRAVITY;
-  v.hasAccelY = fresh(sigAccelY, MAX_AGE_ACCEL_MS, now);
-  v.accelYg = sigAccelY.value / 100.0f / STANDARD_GRAVITY;
+  // The slip: the angle of the sideways acceleration to the vertical one, as on the other displays (the IMU has smoothed them)
+  const float y = sigAccelY.value, z = sigAccelZ.value;
+  v.hasSlip = fresh(sigAccelY, MAX_AGE_ACCEL_MS, now) && v.hasG;
+  v.slip = (y == 0 && z == 0) ? 0 : atanf(y / z) * 180.0f / (float)M_PI;
 
   v.hasPosition = fresh(sigGpsLat, MAX_AGE_GPS_MS, now) && fresh(sigGpsLon, MAX_AGE_GPS_MS, now);
   v.lat = sigGpsLat.value / 1e6;
@@ -432,8 +433,8 @@ void viewFromSimulation(View &v, uint32_t now) {
     v.cht[i] = 170 + 4 * i + (int)(3 * sin(t * 0.3f + i));
   }
   v.g = 1.0f + 0.1f * sin(t * 0.7f);
-  v.hasAccelY = true;
-  v.accelYg = 0.12f * sin(t * 0.6f);
+  v.hasSlip = true;
+  v.slip = 7.0f * sin(t * 0.6f);
   v.pitch = holdPitch ? heldPitch : 8.0f * sin(t * 0.4f);
   v.roll = holdRoll ? heldRoll : 35.0f * sin(t * 0.25f);
   if (sweepHz > 0) {
@@ -1095,13 +1096,10 @@ void drawFlightText(const View &v, uint32_t now) {
   snprintf(buf, sizeof(buf), "%c   G%s", (char)BAR_RIGHT_SLOT, b);
   printAt(11, 2, buf, 9);
 
-  // Slip ball: lateral acceleration, low passed, 0.05 g to a pixel step
-  static float slip = 0;
-  if (v.hasAccelY) {
-    slip += (v.accelYg - slip) * SLIP_FILTER;
-    slipDraw(constrain(SLIP_POSITIONS / 2 + lroundf(SLIP_SIGN * slip / SLIP_G_PER_STEP), 0, SLIP_POSITIONS - 1));
+  // Slip ball
+  if (v.hasSlip) {
+    slipDraw(constrain(SLIP_POSITIONS / 2 + lroundf(constrain(SLIP_SIGN * v.slip / SLIP_DEGREES_PER_STEP, -6, 6)), 0, SLIP_POSITIONS - 1));
   } else {
-    slip = 0;
     printAt(SLIP_COL, SLIP_ROW, "---", 3);
     slipForget();                              // draw the ball again when the data returns
   }

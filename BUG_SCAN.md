@@ -175,6 +175,7 @@ tools and the calibration scripts' screens were only skimmed.
     - The Feather's ball moves in coarse steps, so its movement can only be near this.
     - No special handling near zero or negative g (David, 2026-12-26: a real ball floats there too). Only make sure 0 divided by 0 cannot give an invalid number.
     - Real tube, for comparison (2026-12-26): measured from the Winter bank indicator drawing David supplied (Art. 1110, 1120, 1115; scaled from the drawing, the curve is not dimensioned): window about 41 x 9 mm, centre line radius about 65 mm. With a ball of about 8 mm (assumed, not on the drawing) one ball width out is about 7 degrees and the end of the tube about 15 degrees.
+  - **Built 2026-12-26 (not loaded), waiting for David's look at the before and after pictures:** page 0.8.75, round 1.0.157, Feather 1.7.50. The marker goes to the same 15 degree end as the ball. The Feather's ball moves one ball width for 6.7 degrees too, so with only 6 steps each way it stops at 8 degrees. The Pi's marker is also hidden when the acceleration is lost (it stayed where it was; the round display's was hidden already).
 
 - [x] **15. Pi: the clock freezes without warning if GPS time stops**
   - Where: `EFIS/support/efis-display.js:1235`, `EFIS/support/tempTimeDisplay.mjs:76`, `EFIS/aio_server.py:1386`, `EFIS/module_status.py:65`

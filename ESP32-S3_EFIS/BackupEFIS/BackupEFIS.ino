@@ -89,7 +89,7 @@
 #include "LiveValues.h"				// and the pitch offset and the bugs (Speeds.ino)
 #include "EngineTypes.h"			// types for the engine pages (EngineData.ino, EngineDisplay.ino)		// the rotary encoder (Adafruit seesaw encoder on the STEMMA QT port)
 
-#define VERSION "1.0.156"
+#define VERSION "1.0.157"
 
 /*****************************************************************************
  * The board: the Waveshare ESP32-S3-LCD-2.8C with this on, the Qualia
@@ -378,9 +378,12 @@ static volatile bool displayTurnedOver = true;		// (turnDisplayOver())
 #define GRADIENT_DEGREES	40.0
 #endif
 
-// Slip/skid trapezoid, under the roll pointer
-#define SLIP_PIXELS_PER_G	120		// sideways movement of the trapezoid per g
-#define SLIP_MAX_PIXELS		40		// limit of the sideways movement
+// The slip, the same on the Pi EFIS. The ball moves as in a real tube: one ball
+// width out is 6.7 degrees and the end of the tube 15 (measured from the drawing
+// of a Winter bank indicator, BUG_SCAN.md item 14). The trapezoid under the roll
+// pointer moves one trapezoid width for one ball width, to the same end.
+#define SLIP_PIXELS_PER_DEGREE	3		// of the ball
+#define SLIP_MAX_DEGREES		15.0	// the end of the tube
 
 // The aircraft symbol (as the Pi EFIS, and the GI 275's other symbol): two
 // yellow L shapes, each a wing with a short leg down at its inner end, and a
@@ -541,7 +544,7 @@ const int VSPEED_COUNT = sizeof(vspeeds) / sizeof(vspeeds[0]);
 // of the circle
 #define BALL_CENTRE_Y		((HDG_BOX_TOP + HDG_BOX_HEIGHT + SCREEN_SIZE) / 2)	// 457
 #define BALL_DIAMETER		20
-#define BALL_TUBE_HALF		58		// half the tube length (the circle is narrow down here)
+#define BALL_TUBE_HALF		57		// half the tube length: the ball reaches its end at SLIP_MAX_DEGREES
 #define BALL_TUBE_HALF_HEIGHT	(BALL_DIAMETER / 2 + 2)		// the tube is 24 pixels high
 
 // The places either side of it: the GPS fix on the right, and the sun (the
@@ -711,7 +714,7 @@ static AircraftSettings settings = {
 //    pitch: degrees, positive is nose up
 //    roll:  degrees, a positive value turns the picture clockwise on the
 //           screen, the same way the Pi EFIS does with the same CAN value
-//    slip:  sideways acceleration in g, moves the trapezoid
+//    slip:  degrees, where a ball in a tube would settle (from the accelerations), moves the ball and the trapezoid
 //----------------------------------------------------------------------------
 static float pitch = 0.0;
 static float roll = 0.0;
@@ -1690,7 +1693,7 @@ void simulateMotion() {
 
 	roll = 25.0 * sinf(2 * PI * seconds / 14.0);	// +/- 25 degrees, every 14 s
 	pitch = 6.0 * sinf(2 * PI * seconds / 9.0);		// +/- 6 degrees, every 9 s
-	slip = 0.15 * sinf(2 * PI * seconds / 5.0);		// +/- 0.15 g, every 5 s
+	slip = 9.0 * sinf(2 * PI * seconds / 5.0);		// +/- 9 degrees, every 5 s
 	// 25 to 175 knots every 2 minutes: passes through all the colours and above
 	// Vne, accelerating at up to about 4 knots a second
 	airspeed = 100.0 + 75.0 * sinf(2 * PI * seconds / 120.0);
@@ -2198,12 +2201,10 @@ void drawRollPointer() {
 /*****************************************************************************
  * Draw the slip/skid trapezoid
  * A yellow trapezoid with a black border just under the roll pointer (as the
- * Pi EFIS). Its sides carry on the lines of the pointer's sides. It moves sideways with the slip (sideways acceleration).
+ * Pi EFIS). Its sides carry on the lines of the pointer's sides. It moves
+ * sideways with the slip.
  *****************************************************************************/
 void drawSlipSkid() {
-	int16_t offset = (int16_t)lroundf(slip * SLIP_PIXELS_PER_G);
-	offset = constrain(offset, -SLIP_MAX_PIXELS, SLIP_MAX_PIXELS);
-
 	// The trapezoid has a 2 pixel black border (as the aircraft symbol). Its
 	// border starts 1 pixel below the roll pointer's black border (which
 	// ends 1 pixel below the pointer) and ends 11 pixels below the pointer.
@@ -2213,7 +2214,6 @@ void drawSlipSkid() {
 	const int outerBottom = pointerBottom + 11;
 	int top = outerTop + border;					// the yellow part
 	int bottom = outerBottom - border;
-	int x = CENTRE_X + offset;
 
 	// The trapezoid continues the roll pointer's sides: the pointer widens
 	// by half its base for every row down from its tip, so the trapezoid's
@@ -2221,6 +2221,8 @@ void drawSlipSkid() {
 	const int tipY = CENTRE_Y - BANK_ARC_RADIUS;
 	const float widening = (ROLL_POINTER_SIZE / 2.0) / ROLL_POINTER_SIZE;		// pixels each side per row
 	auto halfWidthAt = [&](int y) -> float { return (y - tipY) * widening; };
+	const float degreesPerWidth = (float)BALL_DIAMETER / SLIP_PIXELS_PER_DEGREE;
+	int x = CENTRE_X + (int)lroundf(constrain(slip, -SLIP_MAX_DEGREES, SLIP_MAX_DEGREES) / degreesPerWidth * 2 * halfWidthAt(bottom));
 	// A border "grow" pixels wide measured across a sloping side is a little
 	// more than that measured straight across
 	const float slopeFactor = sqrtf(1 + widening * widening);
@@ -3237,7 +3239,7 @@ void drawSlipBall() {
 	// The ball, moved sideways by the slip and kept inside the tube
 	//------------------------------------------------------------------------
 	int travel = BALL_TUBE_HALF - BALL_DIAMETER / 2 - 2;
-	int offset = constrain((int)lroundf(slip * SLIP_PIXELS_PER_G), -travel, travel);
+	int offset = constrain((int)lroundf(slip * SLIP_PIXELS_PER_DEGREE), -travel, travel);
 	drawShadedBall(CENTRE_X + offset, BALL_CENTRE_Y, BALL_DIAMETER / 2);
 
 	//------------------------------------------------------------------------

@@ -230,12 +230,12 @@ void handleCanFrame(uint16_t id, const uint8_t *b) {
 		timeHeading = stampFor(h != NO_VALUE);
 
 	} else if (id == ID_AHRS_ACCEL) {
-		// The slip: sideways acceleration over the vertical one (in g, as the
-		// Pi EFIS's slip ball works it out). The vertical is about +981 when
-		// sitting level.
+		// The slip: the angle of the sideways acceleration to the vertical one,
+		// as the Pi EFIS (slipAngle() in slipBall.mjs). The vertical is about
+		// +981 when sitting level. The IMU has already smoothed them.
 		int16_t y = int16At(b, 2), z = int16At(b, 4);
-		bool good = (y != NO_VALUE && z != NO_VALUE && z != 0);
-		if (good) slip = (float)y / z;
+		bool good = (y != NO_VALUE && z != NO_VALUE);
+		if (good) slip = (y == 0 && z == 0) ? 0 : atanf((float)y / z) * RAD_TO_DEG;
 		timeSlip = stampFor(good);
 
 	} else if (id == ID_GPS_SPEED_TRACK) {
