@@ -627,6 +627,7 @@ tools and the calibration scripts' screens were only skimmed.
   - Where: `Sensors/Backup_Display/Backup_Display.ino:1022` and `:1117`
   - What: at -10 C or colder the bar beside the slip ball is cut off; HDOP of 10 or more with 10 or more satellites loses its last digit. The values shown are right.
   - Sure: Reported.
+  - **Decided 2026-12-26 (David, not started):** no space in "OAT-10C" when the number needs three characters; HDOP without the decimal from 10 up.
 
 - [ ] **68. Short or extended frames are not checked on two displays**
   - Where: `Sensors/Backup_Display/Backup_Display.ino:895`, `ESP32-S3_EFIS/BackupEFIS/CanInput.ino:300`
@@ -634,6 +635,7 @@ tools and the calibration scripts' screens were only skimmed.
   - Sure: Reported.
   - Fix idea: check the length before reading, as the IMU does.
   - **Other display (compared 2026-12-25):** each display has half. The Pi (`EFIS/aio_server.py:1008`) rejects a short frame, so the value times out (one exception: `settings_share.py:138` pads with zeros), but it does not check the frame type. The round display (`CanInput.ino:298`) already rejects extended and remote frames, so that part of the text above does not apply to it; it pads short frames with zeros. To match: both checks on both.
+  - **Decided 2026-12-26 (David, not started):** the round display and the Feather ignore a frame shorter than the message list says, as the Pi (and `settings_share.py:138` too, if the list has no short ones there); the Pi and the Feather ignore extended and remote frames, as the round display (the Feather already drops remote ones). Check every length against `Protocol/can_messages.yaml`, the RDAC's too, before refusing any.
 
 ---
 
@@ -659,6 +661,7 @@ tools and the calibration scripts' screens were only skimmed.
   - Sure: Checked (the code).
   - Fix idea: after a failed write, wait much longer, and stop after a few tries.
   - **Other display (compared 2026-12-25):** the Pi has no CAN recorder. Nothing to match.
+  - **Decided 2026-12-26 (David, not started):** after a failed write, 30 s before the next try; after 5 failures in a row it stops with REC FAIL until RECORD is switched off and on (or a restart). A missing card is still tried every 3 s (it makes no files).
 
 - [ ] **72. Logger: if it cannot get memory at start, the display gets no CAN data**
   - Where: `ESP32-S3_EFIS/BackupEFIS/CanLogger.ino:252`
@@ -666,6 +669,7 @@ tools and the calibration scripts' screens were only skimmed.
   - Sure: Reported.
   - Fix idea: carry on without the logger.
   - **Other display (compared 2026-12-25):** the Pi has no CAN recorder; its CAN reading does not depend on one. Nothing to match.
+  - **Decided 2026-12-26 (David, not started):** without the logger's memory the display reads the CAN controller itself, as in a build without the logger, and shows REC FAIL.
 
 - [ ] **73. No watchdog covers the round display's main loop**
   - Where: `ESP32-S3_EFIS/BackupEFIS/BackupEFIS.ino` (no watchdog calls)
