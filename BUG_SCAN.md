@@ -466,6 +466,7 @@ tools and the calibration scripts' screens were only skimmed.
   - Sure: Reported.
   - Fix idea: copy to `.bak` instead of renaming, or read `.bak` when the file is missing (as the engine times already do).
   - **Other display (compared 2026-12-25):** the round display has no file swap; its flash store replaces one key at a time and keeps the old value until the new one is written (from the store's design, not tested here). One exception: the pitch offset is two keys, which a power cut can split. To match: the Pi reads `.bak` when the file is missing, as its engine times already do, so both give "old or new, never nothing".
+  - **Decided 2026-12-26 (not started):** both Pi files (aircraft and display settings): the old file is copied to `.bak`, not renamed, so there is always a settings file; and `.bak` is read, with a line in the log, when the main file is missing or damaged. To go back to the defaults by hand, both files must then be deleted. The round display's pitch offset in two keys is left as it is. Tests: a save stopped at each step, a missing file, a damaged file.
 
 - [ ] **50. Pi: the settings panel leaks a little memory on every key tap**
   - Where: `EFIS/support/airspeedLimitsPanel.mjs:446`, `EFIS/support/orientationPanel.mjs:127`
