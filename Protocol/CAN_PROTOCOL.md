@@ -2,7 +2,7 @@
 
 > **Generated file. Do not edit.** Edit `Protocol/can_messages.yaml` and run `Protocol/.venv/bin/python Protocol/generate_can_docs.py`.
 
-Version 0.5.2 · reviewed 2026-12-26
+Version 0.5.3 · reviewed 2026-12-26
 
 Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares the QNH with the AIR module and the other displays, and sends its own heartbeat (0x700). The only command to a module is the 0x24 from a round EFIS to the IMU: compass calibrations, and asking for its extra data; there is no general way to address a module yet (see ISSUES.md issue 9).
 
@@ -13,7 +13,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 | Bit rate | 250 kbit/s |
 | Identifiers | Standard 11-bit |
 | Byte order | Little-endian |
-| Data length | 8 bytes for every message unless stated (mag messages use 4) |
+| Data length | 8 bytes for every message unless stated (mag messages use 4). A receiver ignores a shorter frame, and any with a 29-bit identifier or without data (remote) |
 | Termination | 120 ohm at each end of the bus |
 | Hardware | MCP2515 controller, 250 kbit/s (Pi uses can0 via SocketCAN) |
 
@@ -259,7 +259,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 
 **Notes**
 
-- True airspeed (AIR_Module 1.0.42 onward, 2026-12-26) is invalid when the pitot, the static pressure or the outside temperature is lost. The IMU (IMU_AHRS 1.0.27) uses it to take the turning force out of the accelerometer; without it, for 700 ms or as 0 or invalid, it uses the indicated airspeed (0x28), then the GPS ground speed (0x64).
+- True airspeed (AIR_Module 1.0.42 onward, 2026-12-26) is invalid when the pitot, the static pressure or the outside temperature is lost. The IMU (IMU_AHRS 1.0.27) uses it to take the turning force out of the accelerometer; without it, for 700 ms or as 0 or invalid, it uses the indicated airspeed (0x28), then the GPS ground speed (0x64). The EFIS and the round display show it in their TAS boxes and use it for the standard rate turn marks (2026-12-26; before, each worked out its own).
 - When the RTD (MAX31865) is lost (open or shorted probe, MAX31865 board missing, or a temperature outside -60 to 80 C) the AIR module keeps sending this message with the invalid marker 0x7FFF in the temperature (AIR_Module 1.0.35 onward, decided 2026-10-17), so the EFIS can tell a failed sensor from a silent module. Before 1.0.35 it stopped sending. Heartbeat 0x702 bit 3 says the same.
 
 **Code**
@@ -816,7 +816,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 
 **Notes**
 
-- Sent once for each date and time read from the GPS with a fix (its RMC sentence), so about once a second. Without a fix nothing is sent (GPS_Module 1.0.13; before, the last time went on being sent and every clock stopped at it).
+- Sent once for each date and time read from the GPS with a fix (its RMC sentence), so about once a second. Without a fix nothing is sent (GPS_Module 1.0.13; before, the last time went on being sent and every clock stopped at it). Each display counts on from the last one with its own timer, so its clock keeps running without the GPS; it shows dashes only until the first one after power-up (2026-12-26).
 - The EFIS decodes the bytes as signed (fine for the values here).
 - Moved from 0x19 on 2026-10-23, because 0x19 is MGL's "General Command" message from host 1, the only message the MGL RDAC XF acts on. Bench test with a real RDAC XF: a request-calibration command sent on 0x19 made it reply on 0x209, but the same command on 0x29, 0x49 and 0x66 got no reply.
 

@@ -1,6 +1,6 @@
 'use strict';
 
-export const VERSION = '1.0.6';
+export const VERSION = '1.0.7';
 
 import { Graphics } from './pixi.mjs';
 import { DisplayRectangle } from './displayRectangle.mjs';
@@ -24,7 +24,7 @@ const ALERT_FLASH_PERIOD = 0.5;     // seconds per on/off cycle of the flash
  * Selected altitude (the altitude bug), always on screen in a square box just below the GPS / PRE / DEN box at
  * the top of the altitude tape, drawn over the top of the tape. A small bug symbol right of "ft" says it is the
  * bug setting (the G5 shows one beside its selected altitude). Shows dashes until a target is set; the first turn
- * starts from the current altitude rounded to 100 ft. It is the knob item for the bug: the tape only draws it.
+ * starts from the current altitude rounded to 100 ft (without a good altitude it stays at dashes). It is the knob item for the bug: the tape only draws it.
  *
  * While the box is selected or being edited, the tape also shows its cyan line up the side.
  *
@@ -57,6 +57,7 @@ export class SelectedAltitudeDisplay extends DisplayRectangle {
         this.ribbon = ribbon;
         this.boxAbove = boxAbove;
         this.target = null;             // feet, null until set
+        this.validity = { altitude: false };    // set by the page: false when the altitude cannot be trusted
         this.lastEncoderValue = 0;
         this.alertStage = null;         // null: work it out from the altitude; 'far', 'near', 'captured', 'deviated'
         this.alertFlashUntil = 0;       // seconds
@@ -164,12 +165,13 @@ export class SelectedAltitudeDisplay extends DisplayRectangle {
     }
 
     /**
-     * Long press on the knob while editing (userInput): target to the current altitude rounded to 100 ft.
+     * Long press on the knob while editing (userInput), and the first click of a target that is not set: target to
+     * the current altitude rounded to 100 ft, held to the range it can be set to.
      * Returns false when the altitude is not known.
      */
     sync() {
         const altitude = this.ribbon.currentValue;
-        if (altitude === undefined || altitude === null) return false;
+        if (!this.validity.altitude || altitude === undefined || altitude === null) return false;
         this.target = Math.max(MIN_VALUE, Math.min(MAX_VALUE, Math.round(altitude / 100) * 100));
         this.showTarget();
         return true;
@@ -198,9 +200,7 @@ export class SelectedAltitudeDisplay extends DisplayRectangle {
             if (delta === 0) return;
             if (this.target === null) {
                 // first click: the target appears at the current altitude rounded to 100 ft
-                const altitude = this.ribbon.currentValue;
-                this.target = (altitude === undefined || altitude === null) ? 0 : Math.round(altitude / 100) * 100;
-                this.showTarget();
+                this.sync();
                 return;
             }
             const increment = (Math.abs(delta) >= FAST_DELTA_THRESHOLD) ? FAST_INCREMENT : INCREMENT;

@@ -89,7 +89,7 @@
 #include "LiveValues.h"				// and the pitch offset and the bugs (Speeds.ino)
 #include "EngineTypes.h"			// types for the engine pages (EngineData.ino, EngineDisplay.ino)		// the rotary encoder (Adafruit seesaw encoder on the STEMMA QT port)
 
-#define VERSION "1.0.155"
+#define VERSION "1.0.156"
 
 /*****************************************************************************
  * The board: the Waveshare ESP32-S3-LCD-2.8C with this on, the Qualia
@@ -655,8 +655,9 @@ const int VSPEED_COUNT = sizeof(vspeeds) / sizeof(vspeeds[0]);
 //----------------------------------------------------------------------------
 #define TREND_SECONDS			6.0
 #define TREND_WIDTH				3		// pixels
-#define AIRSPEED_RATE_SMOOTHING	1.0		// seconds: the airspeed rate is smoothed over about this long
-#define AIRSPEED_TREND_MIN		1.0		// knots: shorter trends are not drawn
+#define AIRSPEED_SMOOTHING		1.0		// seconds: the airspeed is smoothed over about this long, and its rate again
+#define AIRSPEED_TREND_MIN		2.0		// knots: shorter trends are not drawn
+#define AIRSPEED_TREND_GAP		0.5		// seconds: a longer gap between frames starts the trend again
 #define ALTITUDE_TREND_MIN		20.0	// feet: shorter trends are not drawn
 #define ALT_TREND_INSET			4		// the altitude trend line ends this far in from the edge of the circle
 // Failures (as the Pi EFIS's failureLook.mjs): a red X over a failed
@@ -725,13 +726,16 @@ static float verticalSpeed = 0.0;
 static float qnh = 29.92;
 //    oat: outside air temperature, degrees C (from the AIR module)
 static float oat = 12.0;
+//    trueAirspeed: knots (worked out by the AIR module, 0x2A)
+static float trueAirspeed = 0.0;
 //    staticPressure: hPa (from the AIR module), for the true airspeed
 static float staticPressure = 1013.25;
 //    groundSpeed: GPS ground speed, knots; gpsAltitude: GPS altitude above
 //    sea level (GSL), feet (both from the GPS module)
 static float groundSpeed = 0.0;
 static float gpsAltitude = 0.0;
-//    utcHour, utcMinute: the time, UTC (from the GPS module's time message)
+//    utcHour, utcMinute: the time, UTC (from the GPS module's time message,
+//    counted on from the last one: countClock() in CanInput.ino)
 static int utcHour = 0;
 static int utcMinute = 0;
 //    heading: degrees magnetic, 0 to 359.9
@@ -752,9 +756,10 @@ struct Validity {
 	bool altitude;			// 0x28
 	bool verticalSpeed;		// 0x28
 	bool oat;				// 0x2A
+	bool trueAirspeed;		// 0x2A, and the airspeed (0x28)
 	bool staticPressure;	// 0x2B
 	bool gps;				// ground speed, GPS altitude, track (0x64)
-	bool utc;				// the time (0x66)
+	bool utc;				// the time (0x66): one has arrived since power-up
 	bool qnh;				// a QNH has arrived (0x2C to 0x33)
 };
 static Validity valid = {};
@@ -912,8 +917,7 @@ static volatile uint8_t recordMode = RECORD_OFF;
 //----------------------------------------------------------------------------
 // Rates worked out on the display (see updateTrends())
 //----------------------------------------------------------------------------
-static float airspeedRate = 0.0;			// knots per second, smoothed
-static float lastAirspeed = 0.0;			// airspeed at the last frame
+static float airspeedTrend = 0.0;			// knots: the change in TREND_SECONDS at the present rate, 0 while it is too small to draw
 static uint32_t lastTrendMicros = 0;		// time of the last frame
 
 //----------------------------------------------------------------------------
@@ -1517,25 +1521,35 @@ void swapBuffers() {
  * Work out the rates the trend vectors need, once a frame
  *
  * The airspeed rate (acceleration) is not sent on the CAN bus, so it is
- * worked out here from how much the airspeed changed since the last frame,
- * smoothed over about AIRSPEED_RATE_SMOOTHING seconds (the airspeed only
- * changes 10 times a second, so frame to frame it jumps). The altitude trend
- * uses the vertical speed directly.
+ * worked out here, the Pi EFIS's way (airspeedRibbon.mjs updateTrend()): the
+ * airspeed is smoothed and then its rate is smoothed again, each over about
+ * AIRSPEED_SMOOTHING seconds, so pitot noise does not make it jump. It starts
+ * again from no trend without a good airspeed, on the first frame and after a
+ * long gap. The altitude trend uses the vertical speed directly.
  *****************************************************************************/
 void updateTrends() {
+	static bool started = false;
+	static float smoothAirspeed = 0, airspeedRate = 0;		// knots, knots per second
 	uint32_t now = micros();
-	if (lastTrendMicros != 0) {
-		float seconds = (now - lastTrendMicros) / 1000000.0;
-		if (seconds > 0) {
-			float rate = (airspeed - lastAirspeed) / seconds;
-			// a low pass filter: each frame moves the smoothed rate part of
-			// the way towards the latest rate
-			float weight = min(1.0f, seconds / (float)AIRSPEED_RATE_SMOOTHING);
-			airspeedRate += (rate - airspeedRate) * weight;
-		}
-	}
-	lastAirspeed = airspeed;
+	float seconds = (now - lastTrendMicros) / 1000000.0f;
 	lastTrendMicros = now;
+	if (!valid.airspeed || !started || seconds <= 0 || seconds > AIRSPEED_TREND_GAP) {
+		started = valid.airspeed;
+		smoothAirspeed = airspeed;
+		airspeedRate = 0;
+		airspeedTrend = 0;
+		return;
+	}
+	// two low pass filters: each frame moves the smoothed value part of the
+	// way towards the latest one
+	float weight = seconds / ((float)AIRSPEED_SMOOTHING + seconds);
+	float before = smoothAirspeed;
+	smoothAirspeed += (airspeed - smoothAirspeed) * weight;
+	airspeedRate += ((smoothAirspeed - before) / seconds - airspeedRate) * weight;
+	airspeedTrend = airspeedRate * TREND_SECONDS;
+	if (fabsf(airspeedTrend) < AIRSPEED_TREND_MIN) {
+		airspeedTrend = 0;
+	}
 }
 
 // (The knob is read by readKnob(), see UserInput.ino)
@@ -1663,6 +1677,7 @@ void simulateMotion() {
 	groundSpeed = 90.0;
 	gpsAltitude = 3500.0;
 	staticPressure = standardPressure(altitude);
+	trueAirspeed = simulatedTrueAirspeed();
 	simulateGpsStatus();
 	utcHour = 14;
 	utcMinute = 32;
@@ -1691,6 +1706,7 @@ void simulateMotion() {
 	groundSpeed = airspeed + 6.0;							// a little tailwind
 	gpsAltitude = altitude + 60.0;							// GPS altitude a little above the altimeter
 	staticPressure = standardPressure(altitude);			// as the AIR module would measure it
+	trueAirspeed = simulatedTrueAirspeed();
 	simulateGpsStatus();
 #ifdef GSL_5_DIGIT_TEST
 	gpsAltitude = 12500.0;
@@ -2130,8 +2146,8 @@ void drawBankArc() {
 	}
 
 	// The standard rate turn marks (see STANDARD_RATE_HEIGHT)
-	float tas = trueAirspeed();
-	if (rateMarksShown && trueAirspeedValid() && tas >= STANDARD_RATE_MIN_TAS) {
+	float tas = trueAirspeed;
+	if (rateMarksShown && valid.trueAirspeed && tas >= STANDARD_RATE_MIN_TAS) {
 		const float knotsToMetresPerSecond = 0.514444;
 		const float gravity = 9.80665;
 		float bank = atanf(tas * knotsToMetresPerSecond * 3.0 * DEG_TO_RAD / gravity);	// radians
@@ -2464,9 +2480,8 @@ void drawAirspeedTape() {
 	// The trend vector, just inside the colour strip, from the pointer to the
 	// airspeed TREND_SECONDS ahead, cut off at the ends of the tape window
 	//------------------------------------------------------------------------
-	float trendKnots = airspeedRate * TREND_SECONDS;
-	if (fabsf(trendKnots) >= AIRSPEED_TREND_MIN && airspeed >= SPEED_TAPE_MIN) {
-		int endY = (int)lroundf(speedToY(airspeed + trendKnots));
+	if (airspeedTrend != 0 && airspeed >= SPEED_TAPE_MIN) {
+		int endY = (int)lroundf(speedToY(airspeed + airspeedTrend));
 		int fromY = constrain(min(endY, (int)CENTRE_Y), SPEED_TAPE_TOP, SPEED_TAPE_BOTTOM);
 		int toY = constrain(max(endY, (int)CENTRE_Y), SPEED_TAPE_TOP, SPEED_TAPE_BOTTOM);
 		uint16_t magenta = rgb565(TREND_COLOUR);
@@ -2508,11 +2523,11 @@ void drawSpeedPointerBox() {
 	Arduino_Canvas *box = speedBoxCanvas;
 	uint16_t white = rgb565(LINE_COLOUR);
 
-	// Never exceed speed warnings (as the GI 275): above Vne the inside of the
-	// box is red (the digits stay white); if the trend vector reaches Vne the
-	// digits are yellow
-	bool vneExceeded = (airspeed > settings.vne);
-	bool vneAhead = !vneExceeded && (airspeed + airspeedRate * TREND_SECONDS > settings.vne);
+	// Never exceed speed warnings (as the GI 275 and the Pi EFIS): at Vne and
+	// above the inside of the box is red (the digits stay white); if the trend
+	// vector reaches Vne the digits are yellow
+	bool vneExceeded = (airspeed >= settings.vne);
+	bool vneAhead = !vneExceeded && (airspeed + airspeedTrend >= settings.vne);
 	uint16_t black = rgb565(vneExceeded ? VNE_EXCEEDED_COLOUR : POINTER_BOX_COLOUR);	// the inside of the box
 	uint16_t digitColour = rgb565(vneAhead ? VNE_CAUTION_COLOUR : LINE_COLOUR);
 
@@ -3821,11 +3836,10 @@ void drawBugBoxes() {
 		uint16_t white = rgb565(LINE_COLOUR);
 		const int digitHeight = 17;
 		const int baseline = BUG_BOX2_TOP + (BUG_BOX_HEIGHT + digitHeight) / 2;
-		float tas = trueAirspeed();
-		if (!trueAirspeedValid() || tas < 0) {
+		if (!valid.trueAirspeed || airspeed < SPEED_TAPE_MIN) {
 			snprintf(text, sizeof(text), "---");
 		} else {
-			snprintf(text, sizeof(text), "%d", (int)lroundf(tas));
+			snprintf(text, sizeof(text), "%d", (int)lroundf(trueAirspeed));
 		}
 		canvas->setFont(&FreeSans12pt7b);
 		canvas->setTextColor(white);
@@ -4218,17 +4232,13 @@ void drawGpsBoxes() {
 }
 
 /*****************************************************************************
- * True airspeed, knots, worked out from the indicated airspeed, the static
- * pressure and the outside air temperature (as the Pi EFIS):
+ * True airspeed, knots, for the simulation (the real one comes from the AIR
+ * module), from the indicated airspeed, the static pressure and the outside
+ * air temperature:
  *    TAS = IAS / sqrt(density / sea level density)
  * where the air density is in proportion to pressure / absolute temperature.
- * The IAS is taken as the calibrated airspeed (no airspeed correction table
- * yet). Returns -1 when the airspeed is below the bottom of the tape.
  *****************************************************************************/
-float trueAirspeed() {
-	if (airspeed < SPEED_TAPE_MIN) {
-		return -1;
-	}
+float simulatedTrueAirspeed() {
 	const float seaLevelPressure = 1013.25;		// hPa, standard atmosphere
 	const float seaLevelTemperature = 288.15;	// K, standard atmosphere (15 C)
 	float densityRatio = (staticPressure / seaLevelPressure) * (seaLevelTemperature / (oat + 273.15));
@@ -4299,14 +4309,6 @@ void drawShadedBall(int cx, int cy, int radius) {
 			}
 		}
 	}
-}
-
-/*****************************************************************************
- * The true airspeed can be trusted only if all three things it is worked out
- * from can (as the Pi EFIS)
- *****************************************************************************/
-bool trueAirspeedValid() {
-	return valid.airspeed && valid.staticPressure && valid.oat;
 }
 
 /*****************************************************************************

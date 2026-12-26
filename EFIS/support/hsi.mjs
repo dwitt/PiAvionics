@@ -1,8 +1,9 @@
 'use strict';
 
-export const VERSION = '1.0.22';
+export const VERSION = '1.0.23';
 
 import { Container, Graphics, TextStyle, Text } from './pixi.mjs';
+import { directionText } from './units.mjs';
 
 /*****************************************************************************
  * HSI — Horizontal Situation Indicator
@@ -813,7 +814,7 @@ export class HSI {
     set desiredTrack(value) {
         this._desiredTrack = (value === undefined) ? null : value;
         if (this._desiredTrack !== null) {
-            this.dtkText.text = String(Math.round(this._desiredTrack) % 360).padStart(3, '0') + '°';
+            this.dtkText.text = directionText(this._desiredTrack) + '°';
         }
         this._updateCoursePointerRotation();
         this._applyBugCourseVisibility();
@@ -1017,9 +1018,7 @@ export class HSI {
         this._windArrow.visible = speed !== null && speed >= 1;
         if (this._windArrow.visible) {
             this._windArrow.rotation = (w.from + 180 - this._heading) * Math.PI / 180;
-            let dir = Math.round(w.from) % 360;
-            if (dir === 0) dir = 360;
-            this._windDirText.text = String(dir).padStart(3, '0') + '°';
+            this._windDirText.text = directionText(w.from) + '°';
         } else {
             this._windDirText.text = '---°';
         }
@@ -1455,7 +1454,7 @@ export class HSI {
         // Update digital readout (zero-padded 3 digits). Not while the heading is blanked (setHeadingDisplay):
         // the page still passes the gyro-only heading every frame, and the readout stays '---'
         if (this._headingShown) {
-            this.headingText.text = String(Math.round(value)).padStart(3, '0') + '°';   // 256°, as on the G5's HSI
+            this.headingText.text = directionText(value) + '°';   // 256°, as on the G5's HSI; north is 360°
         }
 
         // Reposition ground track indicator relative to new heading

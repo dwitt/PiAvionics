@@ -1,6 +1,6 @@
 """Tests for engine_data.py (standard library only; the table check needs PyYAML and is skipped without it):
     python3 -m unittest discover -s tests          (from the EFIS directory)"""
-VERSION = "1.0.10"
+VERSION = "1.0.11"
 
 import os
 import struct
@@ -264,11 +264,18 @@ class TestBenchFrames(unittest.TestCase):
     def test_running_by_oil_pressure_counts_time(self):
         # with no RPM (dashes), running comes from the oil pressure
         feed = Feed()
-        feed.frames[0x208] = b""
+        feed.engine.speed = dict(SPEED, pulses_1=None, pulses_2=None)
         f = feed.run(5)
         self.assertIsNone(f["rpm"])
         self.assertTrue(f["running"])                                  # 0.54 bar >= 0.35
         self.assertAlmostEqual(f["running_s"], 4.9, delta=0.11)
+
+
+    def test_a_short_frame_is_not_read(self):
+        feed = Feed()
+        feed.frames[0x208] = BENCH[0x208][:6]
+        self.assertFalse(feed.run(2)["rdac"])
+        self.assertIsNotNone(Feed().run(2)["volts"])                   # (the supply frame has 4 bytes)
 
 
 class TestLevels(unittest.TestCase):

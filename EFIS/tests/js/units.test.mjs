@@ -5,7 +5,7 @@
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
-import { useUnits, tempFrom, tempTo, riseFrom, riseTo, oilPFrom, oilPTo, oilPText, mapFrom, mapTo, mapText } from '../../support/units.mjs';
+import { useUnits, tempFrom, tempTo, riseFrom, riseTo, oilPFrom, oilPTo, oilPText, mapFrom, mapTo, mapText, directionText } from '../../support/units.mjs';
 import { oilPScale, oilTScale, OIL_PRESSURE, OIL_P_SENDER, OIL_TEMPERATURE, OIL_T_POINTS } from '../../support/engineOilPages.mjs';
 import { cylinderScales, CYLINDER_LIMITS, LEAN_MODE } from '../../support/engineCylinderPages.mjs';
 import { mapScale, MANIFOLD } from '../../support/engineElectricalPages.mjs';
@@ -13,7 +13,7 @@ import { engineView } from '../../support/engineView.mjs';
 import { TIMES, ENGINE_HOURS, hoursSetting, UNITS, CLOCK, localTime, hasLocalTime } from '../../support/engineTimesPages.mjs';
 import { FUEL, fuelText } from '../../support/engineFuelPage.mjs';
 
-export const VERSION = '1.0.0';
+export const VERSION = '1.0.1';
 
 const OTHER = { temperature: 'C', oil_pressure: 'bar', manifold_pressure: 'hPa' };
 beforeEach(() => useUnits(OTHER));
@@ -104,6 +104,26 @@ test('the pages of limits: titles, ranges and what is kept', () => {
     assert.deepEqual(lines(q).slice(1), ['5.5', '0.0']);
     assert.ok(lines(open(LEAN_MODE, C)).every((l) => / C$/.test(l)));
     assert.ok(OIL_T_POINTS.fields.some((f) => f.suffix === ' C'));
+});
+
+test('a kept limit just over the highest whole C is shown as the highest, and stays as it is kept', () => {
+    const topF = (f) => Math.round((f - 32) / 0.9) / 2;
+    const cases = [[OIL_TEMPERATURE, T, 'high_alarm', topF(350), '176'], [CYLINDER_LIMITS, C, 'cht_high_alarm', topF(600), '315'],
+                   [LEAN_MODE, C, 'lean_drop', Math.round(30 / 0.9) / 2, '16 C']];
+    for (const [page, settings, name, kept, shown] of cases) {
+        const s = { ...settings, [name]: kept }, p = open(page, s);
+        assert.equal(p.lineText(p.fields.find((f) => f.name === name)), shown);
+        assert.equal(p.problem(), null);
+        assert.equal(p.numbers()[name], kept);
+        useUnits({ ...OTHER, temperature: 'F' });
+        assert.match(open(page, s).lineText(p.fields.find((f) => f.name === name)), /^(350|600|30 F)$/);
+        useUnits(OTHER);
+    }
+});
+
+test('north is 360', () => {
+    assert.deepEqual([0, 0.4, 0.5, 359.4, 359.5, 359.9, 360, 90, -10].map(directionText),
+        ['360', '360', '001', '359', '360', '360', '360', '090', '350']);
 });
 
 test('the manifold pressure page in hPa', () => {

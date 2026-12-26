@@ -21,7 +21,7 @@ Numbers are little endian. Times are in milliseconds. Standard library only.
 """
 import struct
 
-VERSION = "1.0.2"
+VERSION = "1.0.3"
 
 SUMMARY_ID = 0x480
 DATA_ID = 0x488
@@ -138,7 +138,9 @@ class SettingsShare:
 
     def heard(self, can_id, b, now):
         """A frame from 0x480 to 0x497."""
-        b = bytes(b).ljust(8, b"\0")
+        if len(b) < 8:                  # every one has 8: the missing bytes would count as 0
+            return
+        b = bytes(b)
         source, kind = can_id & DEVICE_MASK, can_id & ~DEVICE_MASK
         if source in (self.device, 0):
             return

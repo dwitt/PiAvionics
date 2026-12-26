@@ -360,7 +360,7 @@ def main():
         SCENARIOS[state["scenario"]](facts)
         data = {
             "altitude": 2400, "airspeed": state["airspeed"], "vsi": 150, "pitch": 3.0, "roll": 8.0,
-            "yaw": 90, "accy": 0.02, "accz": 1.0, "turn_rate": 1.5, "oat": 22, "static_pressure": 9420,
+            "yaw": 90, "accy": 0.02, "accz": 1.0, "turn_rate": 1.5, "oat": 22, "true_airspeed": 118.0, "static_pressure": 9420,
             "differential_pressure": 620, "gps_speed": 112, "gps_altitude": 2410, "true_track": 92, "mag_track": 102,
             "gps_fix_quality": 2, "gps_fix_3d": 3, "gps_declination": -10, "gps_satellites": 11, "gps_hdop": 0.9, "gps_vdop": 1.2,
             # navigation to a waypoint (computed by the real server from the flight plan and GPS position)

@@ -1,7 +1,7 @@
 """Runs the real aio_server handlers and receive loop with a fake CAN reader.
 Needs the server's own libraries (aiohttp, python-can, ...), so it is skipped where they are not
 installed (for example on the Mac) and is run on the Pi:  python3 -m unittest discover -s tests -v"""
-VERSION = "1.7.11"
+VERSION = "1.7.12"
 
 import asyncio
 import contextlib
@@ -26,8 +26,9 @@ else:
 
 
 class FakeMsg:
-    def __init__(self, can_id, data):
+    def __init__(self, can_id, data, extended=False, remote=False):
         self.arbitration_id = can_id
+        self.is_extended_id, self.is_remote_frame = extended, remote
         self.data = bytes(data)
 
 
@@ -54,8 +55,12 @@ def ahrs_frame(yaw=900, pitch=20, roll=-30, turn=0):
     return FakeMsg(0x48, struct.pack("<hhhh", yaw, pitch, roll, turn))
 
 
-def oat_frame(oat=228):
-    return FakeMsg(0x2A, struct.pack("<hBBBBBB", oat, 0, 0, 0, 0, 0, 0))
+def oat_frame(oat=228, tas=1180):
+    return FakeMsg(0x2A, struct.pack("<hBhBBB", oat, 0, tas, 0, 0, 0))
+
+
+def time_frame(hour=14, minute=32, second=10, day=26, month=12, year=26):
+    return FakeMsg(0x66, bytes([year, month, day, hour, minute, second, 0, 0]))
 
 
 def pressure_frame(static=9420, temperature=22, differential=620):
@@ -414,6 +419,34 @@ class ServerGlueTests(unittest.TestCase):
         self.send(oat_frame(oat=228))
         self.assertEqual(self.data.oat, 22.8)
         self.assertTrue(self.data.valid["oat"])
+
+    def test_true_airspeed(self):
+        self.healthy()
+        self.assertEqual(self.data.true_airspeed, 118.0)
+        self.send(oat_frame(tas=MARKER16))
+        self.assertIsNone(self.data.true_airspeed)
+        self.send(oat_frame(tas=0))                               # an AIR module from before 1.0.42: it is flying
+        self.assertIsNone(self.data.true_airspeed)
+        self.send(air_frame(airspeed=0), oat_frame(tas=0))        # standing still
+        self.assertEqual(self.data.true_airspeed, 0)
+
+    def test_the_clock_counts_on_from_the_last_gps_time(self):
+        self.healthy()
+        self.assertIsNone(self.data.tm_hour)                      # none yet
+        self.send(time_frame(23, 59, 50))
+        self.assertEqual((self.data.tm_hour, self.data.tm_min), (23, 59))
+        srv.update_status(self.data, self.times, time.monotonic() + 20)
+        self.assertEqual((self.data.tm_mday, self.data.tm_hour, self.data.tm_min), (27, 0, 0))
+        srv.update_status(self.data, self.times, time.monotonic() + 3610)
+        self.assertEqual((self.data.tm_hour, self.data.tm_min), (1, 0))
+        self.send(time_frame(10, 5, 0), time_frame(10, 6, 0, month=0))      # not a time: not used
+        self.assertEqual((self.data.tm_hour, self.data.tm_min), (10, 5))
+
+    def test_only_the_buss_own_frames(self):
+        self.healthy()
+        frame = air_frame(airspeed=50)
+        self.send(FakeMsg(0x28, frame.data, extended=True), FakeMsg(0x28, frame.data, remote=True), FakeMsg(0x28, frame.data[:6]))
+        self.assertEqual(self.data.airspeed, 112)
 
     def test_pressure_markers(self):
         self.healthy()

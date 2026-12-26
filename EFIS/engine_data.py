@@ -50,7 +50,7 @@ import aircraft_settings
 import engine_times
 import settings_share
 
-VERSION = "1.0.9"
+VERSION = "1.0.10"
 
 # -----------------------------------------------------------------------------
 # The RDAC frames (address 32: ID = 0x200 + type, Protocol/mgl_can_messages.yaml)
@@ -283,7 +283,7 @@ class EngineData:
 
     def on_frame(self, can_id, data, now):
         """An RDAC frame. Returns True if it is one this module uses."""
-        if can_id not in RDAC_IDS:
+        if can_id not in RDAC_IDS or len(data) < (4 if can_id == ID_SUPPLY else 8):     # (a short one is not read)
             return False
         self._frames[can_id] = (bytes(data), now)
         if can_id == ID_RPM_MAP:

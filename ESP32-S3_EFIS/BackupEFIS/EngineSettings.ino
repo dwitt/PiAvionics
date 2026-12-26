@@ -460,6 +460,8 @@ bool fieldOff(const SettingField &f, int value) {
 	return f.off != NEVER_OFF && value == offValue(f);
 }
 
+// (350 F, 600 F and a rise of 30 F are just over the page's highest whole C: they are shown as the highest, and stay
+// as they are kept unless they are changed)
 int fieldAt(const uint8_t *b, const SettingField &f) {
 	int i = f.byte;
 	int two = int16At(b, i);
@@ -467,8 +469,8 @@ int fieldAt(const uint8_t *b, const SettingField &f) {
 		case KIND_PULSES: return (uint16_t)two;						// (0, one less than the lowest, is off)
 		case KIND_OHMS: return (uint16_t)two;
 		case KIND_PSI: return two == SETTING_OFF ? offValue(f) : psiFrom(two);
-		case KIND_TEMP: return two == SETTING_OFF ? offValue(f) : degreesFrom(two);
-		case KIND_DEGREES: return units.fahrenheit ? lroundf(b[i] * 0.9f) : lroundf(b[i] / 2.0f);
+		case KIND_TEMP: return two == SETTING_OFF ? offValue(f) : min(degreesFrom(two), highestOf(f));
+		case KIND_DEGREES: return min((int)(units.fahrenheit ? lroundf(b[i] * 0.9f) : lroundf(b[i] / 2.0f)), highestOf(f));
 		case KIND_PULSES_GALLON: return two == 0 ? offValue(f) : two;
 		case KIND_GALLONS: case KIND_FUEL_NUMBER: return (uint16_t)two;
 		case KIND_HALF_HOURS: return (int8_t)b[i];

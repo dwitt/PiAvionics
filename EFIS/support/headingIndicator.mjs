@@ -1,9 +1,10 @@
 'use strict';
 
-export const VERSION = '1.0.13';
+export const VERSION = '1.0.14';
 
 import { Container, Graphics, TextStyle, Text, CanvasTextMetrics } from './pixi.mjs';
 import { EDITING_FILL } from './displayRectangle.mjs';
+import { directionText } from './units.mjs';
 
 /*****************************************************************************     
  * Class representing a Heading Indicator.
@@ -30,6 +31,7 @@ export class HeadingIndicator {
         // Internal parameters for the heading value
         this._value = 0;
         this._previous_value = 0;
+        this.headingValid = false;      // set by the page: false when the heading cannot be trusted
         this._bugValue = null;              // degrees, null until the pilot sets it
         this._bugIncrement = 1;
         this._bugFastIncrement = 2;
@@ -100,14 +102,9 @@ export class HeadingIndicator {
             return;
         }
         this._previous_value = new_value;
-        new_value = new_value % 360;
+        this._value = ((new_value % 360) + 360) % 360;
 
-        if (new_value < -0.5) {     // prevents 360 from being displayed
-            new_value = 360 + new_value;
-        }
-        this._value = new_value;
-
-        this.headingText.text = String(Math.round(this._value)).padStart(3, '0');   // 090, as on the HSI
+        this.headingText.text = directionText(this._value);     // 090, as on the HSI; north is 360
 
         this.headingRibbon.x = - this._value * this.pixelsPerDegree;
         
@@ -631,7 +628,7 @@ export class HeadingIndicator {
      *************************************************************************/
     showBug() {
         this.bugText.text = (this._bugValue === null)
-            ? "---°" : String(this._bugValue).padStart(3, '0') + '°';   // 025°, as the G5's selected heading
+            ? "---°" : directionText(this._bugValue) + '°';   // 025°, as the G5's selected heading; north is 360°
         this.positionHeadingBugOnRibbon();
     }
 
@@ -669,9 +666,11 @@ export class HeadingIndicator {
      * @param {*} value The value of the encoder when changeable is true
      *************************************************************************/
     /**
-     * Long press on the knob while editing (userInput): move the heading bug to the current heading.
+     * Long press on the knob while editing (userInput), and the first click of a bug that is not set: move the
+     * heading bug to the current heading. Returns false without a heading.
      */
     sync() {
+        if (!this.headingValid) return false;       // no heading to put it at
         this._bugValue = Math.round(this._value) % 360;
         this.showBug();
         return true;
@@ -775,9 +774,8 @@ export class HeadingIndicator {
                 return;
             }
             if (this._bugValue === null) {
-                // first click: the bug appears at the current heading
-                this._bugValue = Math.round(this._value) % 360;
-                this.showBug();
+                // first click: the bug appears at the current heading (it stays unset without one)
+                this.sync();
                 return;
             }
             let increment = (this._bugSpeedSensitive && Math.abs(delta) >= this._bugFastDeltaThreshold)

@@ -1,6 +1,6 @@
 'use strict';
 
-export const VERSION = '1.5.0';
+export const VERSION = '1.5.1';
 
 /*****************************************************************************
  * The server tracks the facts (module heartbeats, which values can be trusted,
@@ -105,9 +105,10 @@ export class InstrumentStatus {
         this.valid.acceleration = v.acceleration === true && has('accx', 'accy', 'accz');
         this.valid.gps = v.gps_position === true;
         this.valid.staticPressure = v.static_pressure === true && has('static_pressure');
-        // values the display works out from several sources
+        // values that come from several sources (the AIR module works out the true airspeed)
         this.valid.trueAirspeed = this.valid.airspeed && this.valid.staticPressure &&
-                                  v.differential_pressure === true && has('differential_pressure') && this.valid.oat;
+                                  v.differential_pressure === true && has('differential_pressure') && this.valid.oat &&
+                                  has('true_airspeed');
         this.valid.densityAltitude = this.valid.staticPressure && this.valid.oat;
 
         // ---- heading: with the magnetometer lost the number is dimmed under the X, then blanked

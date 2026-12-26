@@ -93,7 +93,7 @@
 #include <EEPROM.h>
 #include "src/Adafruit_MCP2515/src/Adafruit_MCP2515.h"   // patched copy, see Sensors/Libraries/README.md
 
-#define VERSION "1.7.48"
+#define VERSION "1.7.49"
 
 const uint8_t LCD_COLS = 20;
 const uint8_t LCD_ROWS = 4;
@@ -246,7 +246,7 @@ Signal sigOat;                                       // deg C x 10
 Signal sigAccelY, sigAccelZ;                         // m/s2 x 100
 Signal sigGpsLat, sigGpsLon;                         // deg x 1e6
 Signal sigGpsSpeed, sigGpsAlt, sigGpsTrack;          // kt, ft, deg (magnetic)
-Signal sigGpsHour, sigGpsMinute;                     // UTC
+Signal sigGpsTime;                                   // UTC, seconds since midnight
 Signal sigGpsFixType, sigGpsSats, sigGpsHdop;        // fix type 1 none / 2 2D / 3 3D, satellites, HDOP x 100
 Signal sigTc[8];                                     // RDAC thermocouples 1 to 8, deg C before the cold junction is added (1 to 4 EGT, 5 to 8 CHT)
 Signal sigRdacColdJunction, sigRdacSupply;           // deg C; volts x 57.3758 (raw)
@@ -289,6 +289,9 @@ bool ageWithin(uint32_t time, uint32_t maxAgeMs, uint32_t now) {
 bool fresh(const Signal &sig, uint32_t maxAgeMs, uint32_t now) {
   return sig.valid && ageWithin(sig.time, maxAgeMs, now);
 }
+
+// Headings and tracks are shown as 001 to 360, as on the other displays
+int northIs360(int degrees) { return degrees == 0 ? 360 : degrees; }
 
 // --- RDAC XF conversions: keep in step with Protocol/engine_conversions.yaml (reference: Protocol/engine_convert.py) ---------
 const float RDAC_ADC_FULL_SCALE = 3908;              // an open input reads this
@@ -374,9 +377,13 @@ void viewFromCan(View &v, uint32_t now) {
   v.gpsTrack = sigGpsTrack.value;
   v.hasGpsAlt = fresh(sigGpsAlt, MAX_AGE_GPS_MS, now);
   v.gpsAlt = sigGpsAlt.value;
-  v.hasTime = fresh(sigGpsHour, MAX_AGE_GPS_MS, now) && fresh(sigGpsMinute, MAX_AGE_GPS_MS, now);
-  v.hour = sigGpsHour.value;
-  v.minute = sigGpsMinute.value;
+  // The clock counts on from the last GPS time with this display's own timer, so it keeps running without the GPS (as the
+  // other displays). There is none until the first one after power-up
+  const uint32_t timeHeard = sigGpsTime.time;
+  v.hasTime = timeHeard != 0;
+  const uint32_t minutes = (sigGpsTime.value + (int32_t)(now - timeHeard) / 1000) / 60 % 1440;
+  v.hour = minutes / 60;
+  v.minute = minutes % 60;
   v.hasFixStatus = fresh(sigGpsFixType, MAX_AGE_GPS_MS, now);
   v.fixType = sigGpsFixType.value;
   v.sats = sigGpsSats.value;
@@ -914,8 +921,8 @@ void canHandleFrame(uint16_t id, const uint8_t *b, uint32_t now) {
     storeSignal(sigGpsSats, b[2], true, now);
     storeSignal(sigGpsHdop, int16At(b, 4), true, now);
   } else if (id == ID_TIME_SYNC) {
-    storeSignal(sigGpsHour, b[3], true, now);
-    storeSignal(sigGpsMinute, b[4], true, now);
+    // Bytes: year, month, day, hour, minute, second. The clock counts on from here (viewFromCan)
+    if (b[3] < 24 && b[4] < 60) storeSignal(sigGpsTime, b[3] * 3600L + b[4] * 60 + b[5], true, now);
   } else if (id == ID_STATIC_PRESSURE) {
     qnhAirReport(b, now);
   } else if (id >= ID_QNH_FIRST && id <= ID_QNH_LAST) {
@@ -947,9 +954,13 @@ void canHandleFrame(uint16_t id, const uint8_t *b, uint32_t now) {
 void canPoll() {
   while (can.parsePacket()) {
     uint8_t b[8] = {};
-    for (int i = 0; i < 8 && can.available(); i++) b[i] = can.read();
+    int length = 0;
+    while (length < 8 && can.available()) b[length++] = can.read();
     while (can.available()) can.read();
-    if (can.packetRtr()) continue;
+    // Only the bus's own frames: 11 bit IDs with all their data (Protocol/can_messages.yaml: 8 bytes, the RDAC's supply
+    // frame 4). The missing bytes of a short one would count as 0, a good 0 knots or 0 feet.
+    if (can.packetRtr() || can.packetExtended()) continue;
+    if (length < (can.packetId() == ID_RDAC_SUPPLY ? 4 : 8)) continue;
     canHandleFrame((uint16_t)can.packetId(), b, millis());
     canFrames = canFrames + 1;
   }
@@ -1071,7 +1082,7 @@ void drawFlightText(const View &v, uint32_t now) {
   printAt(11, 0, buf, 9);
 
   if (v.hasVerticalSpeed) snprintf(a, sizeof(a), "%+5d", v.verticalSpeed); else snprintf(a, sizeof(a), "-----");
-  if (v.hasHeading) snprintf(b, sizeof(b), "%03d", v.heading); else snprintf(b, sizeof(b), "---");
+  if (v.hasHeading) snprintf(b, sizeof(b), "%03d", northIs360(v.heading)); else snprintf(b, sizeof(b), "---");
   snprintf(buf, sizeof(buf), "VS%s%c", a, (char)BAR_LEFT_SLOT);
   printAt(0, 1, buf, 8);
   snprintf(buf, sizeof(buf), "%cHDG  %s", (char)BAR_RIGHT_SLOT, b);
@@ -1154,7 +1165,7 @@ void drawGpsText(const View &v, uint32_t now) {
   printAt(11, 0, buf, 9);
 
   if (v.hasTime) snprintf(a, sizeof(a), "%02d:%02dZ", v.hour, v.minute); else snprintf(a, sizeof(a), "--:--Z");
-  if (v.hasGpsTrack) snprintf(b, sizeof(b), "%03d", v.gpsTrack); else snprintf(b, sizeof(b), "---");
+  if (v.hasGpsTrack) snprintf(b, sizeof(b), "%03d", northIs360(v.gpsTrack)); else snprintf(b, sizeof(b), "---");
   snprintf(buf, sizeof(buf), "%-6s", a);
   printAt(0, 1, buf, 7);
   drawGpsIcon();

@@ -3,7 +3,7 @@
 import { Container, Graphics, TextStyle, Text } from './pixi.mjs';
 import { unitsText } from './units.mjs';
 
-export const VERSION = '1.1.6';
+export const VERSION = '1.1.7';
 
 /*****************************************************************************
  * Speed pages in the Menu: Airspeed Limits (the speeds that colour the speed tape) and V-Speeds (its tags), in
@@ -211,9 +211,10 @@ export class AirspeedLimitsPanel {
         return value === LIVE ? f.live(this.saved[f.name], this.engine, this.values) : this.shown(f, value);
     }
 
-    /** A kept value in the units it is shown in */
+    /** A kept value in the units it is shown in. 350 F, 600 F and a rise of 30 F are just over the highest whole C of
+     *  their fields: they are shown as the highest, and stay as they are kept unless they are changed (numbers()) */
     toShown(f, value) {
-        return f.from && value !== null ? f.from(value) : value;
+        return f.from && value !== null ? Math.min(f.from(value), f.highest) : value;
     }
 
     /** The page's speeds as the numbers to keep (null for one that is off), or null if one is empty. One that was not

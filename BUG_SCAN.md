@@ -176,7 +176,7 @@ tools and the calibration scripts' screens were only skimmed.
     - No special handling near zero or negative g (David, 2026-12-26: a real ball floats there too). Only make sure 0 divided by 0 cannot give an invalid number.
     - Real tube, for comparison (2026-12-26): measured from the Winter bank indicator drawing David supplied (Art. 1110, 1120, 1115; scaled from the drawing, the curve is not dimensioned): window about 41 x 9 mm, centre line radius about 65 mm. With a ball of about 8 mm (assumed, not on the drawing) one ball width out is about 7 degrees and the end of the tube about 15 degrees.
 
-- [ ] **15. Pi: the clock freezes without warning if GPS time stops**
+- [x] **15. Pi: the clock freezes without warning if GPS time stops**
   - Where: `EFIS/support/efis-display.js:1235`, `EFIS/support/tempTimeDisplay.mjs:76`, `EFIS/aio_server.py:1386`, `EFIS/module_status.py:65`
   - What: the server never clears the hour and minute, there is no time-out for the 0x66 time message, and the time box has no validity flag. If the GPS module dies at 14:32 the box shows 14:32 for the rest of the flight.
   - Sure: Checked.
@@ -185,16 +185,18 @@ tools and the calibration scripts' screens were only skimmed.
   - **Correction (2026-12-26):** the round display has the fault too when the GPS loses its fix but the module keeps running. `GPS_Module.ino:570` updates the time only with a fix, but `:677` goes on sending the last one every second, so the time-out never comes and every display freezes at the time the fix was lost. Checked in the code, not on the bench.
   - **Decided 2026-12-26 (not started):** the module sends 0x66 only with a freshly read time. Each display remembers the last GPS time and counts on from it with its own timer, so the clock keeps running without the GPS. `--:--` only when there has been no GPS time since power-up. No battery-backed clocks (David: not required), so the clock chip on the Waveshare board stays unused.
   - **Module half done 2026-12-26 (not loaded):** GPS 1.0.13 sends 0x66 only with a freshly read time. The clocks on the displays that count on are still to do; until then they show dashes or stop as before.
+  - **Fixed 2026-12-26 (not loaded):** the Pi's server (`aio_server.py` `count_clock()`), the round display (`CanInput.ino` `countClock()`) and the Feather count on from the last GPS time, over midnight too. The Pi also shows dashes when the page has lost the server, and in the LCL box as in the UTC box. Needs GPS 1.0.13: an older GPS module goes on sending the time it stopped at.
 
-- [ ] **16. Round display: false airspeed trend after a restart or a dropout**
+- [x] **16. Round display: false airspeed trend after a restart or a dropout**
   - Where: `ESP32-S3_EFIS/BackupEFIS/BackupEFIS.ino:1525` (`updateTrends()`)
   - What: the trend is worked out from the change since the last frame, whether or not the airspeed was valid, and starts from 0. After a restart in flight at 110 kt, or when air data returns, the trend line pegs for about 6 s and the digits go yellow ("trend reaches Vne") for about 2 s.
   - Sure: Checked.
   - Fix idea: start the trend again (rate 0, last = now) whenever the airspeed becomes valid.
   - **Other display (compared 2026-12-25):** the Pi (`EFIS/support/airspeedRibbon.mjs:236`) does not have the fault. Its trend starts again (rate 0) on the first frame, while the airspeed is not valid, and after more than 0.5 s between frames. To match: the round display does the same. Other differences in the trend are in item 83.
   - **Decided 2026-12-26 (not started):** the round display uses the Pi's whole trend method (restart rules, speed then rate smoothed 1 s each, nothing drawn under 2 kt, the yellow digits follow the drawn trend). Covers item 83 too. The round display keeps its own magenta, which its altitude trend line shares.
+  - **Fixed 2026-12-26 (not loaded):** with 83. A Mac check of the display's own code: no trend after a dropout, and a steady 2 kt a second gives 12 kt.
 
-- [ ] **17. IMU: indicated airspeed is used as true airspeed in the turn correction**
+- [x] **17. IMU: indicated airspeed is used as true airspeed in the turn correction**
   - Where: `Sensors/IMU_AHRS/IMU_AHRS.ino:455`, `:1098`
   - What: at 8,000 ft density altitude true airspeed is about 1.13 times indicated, so the correction is about 11 % short. A steady 30 degree bank settles about 4 degrees low (45 degrees: about 6.5 low), then shows a few degrees the other way after roll-out.
   - Sure: Checked (the code). The sizes are calculated.
@@ -204,6 +206,7 @@ tools and the calibration scripts' screens were only skimmed.
     - The Pi and the round display use it for the TAS box and the standard rate marks, in place of their own calculations. Without the outside temperature they show what they do now.
     - Try the IMU part in `Sensors/TestTools/ahrs_sim` first. Update `Protocol/can_messages.yaml` and the generated documents. The IMU's CAN receive filter must let 0x2A through.
   - **Module half done 2026-12-26 (not loaded):** AIR 1.0.42 sends the true airspeed in bytes 3-4 of 0x2A (0.1 knot), and IMU 1.0.27 uses it. Simulator, 8,000 ft, two minutes of turning: horizon error at 30 degrees of bank 2.9 with the indicated airspeed, 0.5 with the true one; at 45 degrees 3.3 (5.9 after the turn) and 0.6. The Pi and the round display are still to do.
+  - **Fixed 2026-12-26 (not loaded):** display half: the Pi (server and TAS box, standard rate marks, wind) and the round display use the AIR module's true airspeed. Standing still the Pi shows 0 as before; the round display shows dashes below 20 kt as before. Needs AIR 1.0.42: with an older one the TAS box shows dashes in flight.
 
 - [x] **18. Round display: fuel level ramps up from zero after power-up**
   - Where: `ESP32-S3_EFIS/BackupEFIS/EngineData.ino:119`, `:251`, `:272`
@@ -274,13 +277,14 @@ tools and the calibration scripts' screens were only skimmed.
   - **Other display (compared 2026-12-25):** the Pi (`EFIS/support/engineFuelPage.mjs:29`, `EFIS/aircraft_settings.py:472`) does not have the fault: 1,000 to 100,000 in steps of 10, with an Off key. Correction to the text above: the round display's steps are coarser than written, 100 below 10,000 and 1,000 from 10,000 up (up from 9,900 gives 10,900, then 11,900). To match: follow the Pi, steps of 10 over the whole range with OFF one click below 1,000 (how the knob covers that range quickly is to be talked over).
   - **Decided 2026-12-26 (not started):** as the Pi: 1,000 to 100,000 in steps of 10, OFF one click below 1,000. A slow click moves 10, a click of a quick turn 1,000. Put the comment right too.
 
-- [ ] **26. Both displays: a limit at the very top of its Fahrenheit range goes wrong in Celsius**
+- [x] **26. Both displays: a limit at the very top of its Fahrenheit range goes wrong in Celsius**
   - Where: Pi `EFIS/support/engineOilPages.mjs:28`, `EFIS/support/engineCylinderPages.mjs:21`, `EFIS/support/units.mjs:37`; round display `ESP32-S3_EFIS/BackupEFIS/EngineSettings.ino:438`
   - What: oil temperature 350 F, CHT 600 F and lean 30 F round to one more than the page's own top value in C. On the Pi the page then refuses to save anything until it is retyped. On the round display the limit reads "OFF" while it is still in use.
   - Sure: Reported (two reviewers found it separately, one on each display).
   - Fix idea: work out the top of the range in C so it includes the F top value.
   - Confirmed 2026-12-26 by working out every value: only 350 F (shown 177, top 176), 600 F (316, top 315) and lean 30 F (17, top 16). EGT is fine.
   - **Decided 2026-12-26 (not started), instead of the fix idea:** on both displays a number that rounds past the page's top value is shown as the top value. The kept limit does not change unless it is changed. (Raising the C top to 177 would not do: it is 351 F, past what may be kept.) Test all three on both displays, to C and back.
+  - **Fixed 2026-12-26 (not loaded):** a number that rounds past the page's top is shown as the top, and the kept limit stays (`airspeedLimitsPanel.mjs` `toShown()`, `EngineSettings.ino` `fieldAt()`). All three tested on the Pi's pages in C and F.
 
 - [x] **27. Round displays: two with the same display number ignore each other's QNH**
   - Where: `ESP32-S3_EFIS/BackupEFIS/Qnh.ino:74`
@@ -319,7 +323,7 @@ tools and the calibration scripts' screens were only skimmed.
   - Confirmed 2026-12-26 by reading the code (a USB keyboard's minus is refused too).
   - **Decided 2026-12-26 (not started):** the "+/-" key on three pages, Cold Oil, Oil Temperature Sender and the custom sender's points, for their temperatures and only in C. Not on the high limits (oil temperature, EGT, CHT). Before and after pictures to David first.
 
-- [ ] **31. Round display: the first click of the altitude bug is not limited**
+- [x] **31. Round display: the first click of the altitude bug is not limited**
   - Where: `ESP32-S3_EFIS/BackupEFIS/UserInput.ino:98` (the sync at `:143` is limited)
   - What: above about 12,550 ft the bug appears above the allowed range, is never shared, and another display's bug replaces it within a second.
   - Sure: Reported.
@@ -327,6 +331,7 @@ tools and the calibration scripts' screens were only skimmed.
   - **Other display (compared 2026-12-25):** the Pi (`EFIS/support/selectedAltitudeDisplay.mjs:199`) has the same fault: the first click is not limited, the sync is. The server then refuses the value without a word. To match: fix both. Range and steps are the same on both (-1,000 to 12,500 ft, 25 ft a click, 100 ft when turned fast). One more difference: with no altitude the Pi starts the bug at 0, the round display uses its last altitude without checking that it is valid.
   - Confirmed 2026-12-26 by reading the code on both. The heading bug's first click does not check for a valid heading either (`EFIS/support/headingIndicator.mjs:777`, `UserInput.ino:91`).
   - **Decided 2026-12-26 (not started), the same on both displays:** the first click of the altitude bug is held to -1,000 to 12,500 ft. Without a valid altitude (altitude bug) or heading (heading bug) the first click does nothing and the dashes stay; a bug already set can still be moved.
+  - **Fixed 2026-12-26 (not loaded):** on both, the first click now does what a long press does: the altitude is held to -1,000 to 12,500 ft, and without a good altitude or heading nothing happens. The Pi's long press checks for a good value too, as the round display's did.
 
 ---
 
@@ -614,13 +619,14 @@ tools and the calibration scripts' screens were only skimmed.
 
 ## H. Display details
 
-- [ ] **63. Pi: heading reads "360" just below north**
+- [x] **63. Pi: heading reads "360" just below north**
   - Where: `EFIS/support/headingIndicator.mjs:103`, `EFIS/support/hsi.mjs:1454`
   - What: 359.5 to 359.9 shows 360 while the tape is labelled 000. The comment says this is prevented.
   - Sure: Reported.
   - Fix idea: wrap after rounding.
   - **Other display (compared 2026-12-25):** the round display (`BackupEFIS.ino:3142`) rounds and then wraps, so it does not have the fault. But the two displays differ on purpose in how they show north: the round display shows 360 (heading, bug and track run 001 to 360), the Pi shows 000 (heading, bug and DTK). The fix above leaves that difference. **David to choose 000 or 360.**
   - **Decided 2026-12-26 (David, not started): north is 360 on both displays,** 001 to 360 everywhere. On the Pi: heading (tape and HSI), heading bug, DTK (`hsi.mjs:816`), rounded first and then 0 made 360, as its wind direction already does. The compass card's letters and numbers stay. Look for other places that show a direction (menus, Direct To).
+  - **Fixed 2026-12-26 (not loaded):** one function (`units.mjs` `directionText()`) for the heading, both HSI readouts, the bug and the wind. The Feather's heading and track show 360 too. The menus and Direct To show no directions.
 
 - [ ] **64. Pi: route list with no plan, or a new plan of the same length**
   - Where: `EFIS/support/routeOverlay.mjs:116` and `:70`
@@ -650,13 +656,14 @@ tools and the calibration scripts' screens were only skimmed.
   - Sure: Reported.
   - **Decided 2026-12-26 (David, not started):** no space in "OAT-10C" when the number needs three characters; HDOP without the decimal from 10 up.
 
-- [ ] **68. Short or extended frames are not checked on two displays**
+- [x] **68. Short or extended frames are not checked on two displays**
   - Where: `Sensors/Backup_Display/Backup_Display.ino:895`, `ESP32-S3_EFIS/BackupEFIS/CanInput.ino:300`
   - What: a frame shorter than expected is read as if the missing bytes were 0, so a short 0x28 would show 0 kt and 0 ft as good. No device sends such frames today.
   - Sure: Reported.
   - Fix idea: check the length before reading, as the IMU does.
   - **Other display (compared 2026-12-25):** each display has half. The Pi (`EFIS/aio_server.py:1008`) rejects a short frame, so the value times out (one exception: `settings_share.py:138` pads with zeros), but it does not check the frame type. The round display (`CanInput.ino:298`) already rejects extended and remote frames, so that part of the text above does not apply to it; it pads short frames with zeros. To match: both checks on both.
   - **Decided 2026-12-26 (David, not started):** the round display and the Feather ignore a frame shorter than the message list says, as the Pi (and `settings_share.py:138` too, if the list has no short ones there); the Pi and the Feather ignore extended and remote frames, as the round display (the Feather already drops remote ones). Check every length against `Protocol/can_messages.yaml`, the RDAC's too, before refusing any.
+  - **Fixed 2026-12-26 (not loaded):** 8 bytes, 4 for the RDAC's supply frame 0x207 (as recorded on the bench). The Pi and the Feather also ignore extended frames, and the Pi remote ones.
 
 ---
 
@@ -772,16 +779,18 @@ tools and the calibration scripts' screens were only skimmed.
 Not faults by themselves. Found while comparing the two displays for the items above, to decide which
 way each should go so the two match. How sure: Reported, unless it says Checked.
 
-- [ ] **82. Vne: red at Vne on the Pi, only above Vne on the round display**
+- [x] **82. Vne: red at Vne on the Pi, only above Vne on the round display**
   - Where: `EFIS/support/airspeedRibbon.mjs:224` (`>=`), `ESP32-S3_EFIS/BackupEFIS/BackupEFIS.ino:2514` (`>`)
   - What: at exactly Vne the Pi's digits are red and the round display's are not. The yellow "trend reaches Vne" differs the same way.
   - Sure: Checked.
   - **Decided 2026-12-26 (David, not started):** the round display follows the Pi: red at Vne, and yellow when the trend reaches Vne (`>=` in both tests). The AXIS pilot's guide says the same (red on reaching Vne).
+  - **Fixed 2026-12-26 (not loaded):** at Vne and above red, and yellow when the drawn trend reaches Vne.
 
-- [ ] **83. Airspeed trend line: details differ**
+- [x] **83. Airspeed trend line: details differ**
   - Where: `EFIS/support/airspeedRibbon.mjs:236`, `ESP32-S3_EFIS/BackupEFIS/BackupEFIS.ino` (`updateTrends()`)
   - What: the Pi smooths the speed and then the rate (1 s each), the round display the rate only (1 s). The shortest line drawn is 2 kt on the Pi and 1 kt on the round display. The yellow digits come from the drawn trend on the Pi and from the unlimited rate on the round display. The magenta is `0xFF6AFF` on the Pi and `0xFF00FF` on the round display. See also item 16.
   - **Decided 2026-12-26 (not started):** the Pi's method, with item 16. The colours stay as they are.
+  - **Fixed 2026-12-26 (not loaded):** with 16 (`updateTrends()`): the Pi's method.
 
 - [ ] **84. Heading bug off the end of the tape**
   - Where: `EFIS/support/headingIndicator.mjs:472`, `ESP32-S3_EFIS/BackupEFIS/BackupEFIS.ino:3083`

@@ -1,6 +1,6 @@
 'use strict';
 
-export const VERSION = '1.0.0';
+export const VERSION = '1.0.1';
 
 /*****************************************************************************
  * The units the engine page and the pages of its settings show: degrees C or F, psi or bar, inches of mercury or hPa
@@ -47,6 +47,9 @@ export const mapTo = (p, step) => units.hpa ? places(Math.round(p / HPA_PER_INHG
 export const mapText = (inches) => units.hpa ? String(mapFrom(inches)) : inches.toFixed(1);
 /** With more decimals, for matching it to the outside air */
 export const mapFineText = (inches) => units.hpa ? (inches * HPA_PER_INHG).toFixed(1) : inches.toFixed(2);
+
+/** A direction as it is shown, 001 to 360: north is 360 (as the round display and the runway numbers) */
+export const directionText = (degrees) => String((((Math.round(degrees) % 360) + 360) % 360) || 360).padStart(3, '0');
 
 /** A field of a settings page with some parts that depend on the units: parts has a function for each */
 export function unitField(field, parts) {

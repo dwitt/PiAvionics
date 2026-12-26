@@ -1,7 +1,7 @@
 // 1-June-2025 Update for PixiJS v8
 'use strict';
 
-export const VERSION = '1.0.3';
+export const VERSION = '1.0.4';
 
 import { DisplayRectangle } from './displayRectangle.mjs';
 
@@ -40,7 +40,7 @@ export class TempTimeDisplay extends DisplayRectangle {
         this.screen_width = app.screen.width;
 
         this._temperature = 0;
-        this._timeHour = null;          // null until the GPS gives a time
+        this._timeHour = null;          // null until the GPS has given a time
         this._timeMinute = null;
 
         this._displayItem = displayItem;
@@ -74,9 +74,8 @@ export class TempTimeDisplay extends DisplayRectangle {
             }
         }
         else if (this._displayItem == TIME) {
-            if (this._timeHour !== null && this._timeMinute !== null) {
-                text = String(this._timeHour).padStart(2, '0') + ":" + String(this._timeMinute).padStart(2, '0');
-            }
+            text = (this._timeHour !== null && this._timeMinute !== null)
+                ? String(this._timeHour).padStart(2, '0') + ":" + String(this._timeMinute).padStart(2, '0') : "--:--";
         }
         if (text !== undefined && text !== this.valueText.text) {      // a text change redraws it: only when it changes
             this.valueText.text = text;

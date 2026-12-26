@@ -67,7 +67,7 @@ import { DisplaySettings, fetchSaved } from './displaySettings.mjs';
 
 // ----------------------------------------------------------------------------
 
-const VERSION = "0.8.73";
+const VERSION = "0.8.74";
 
 // The engine settings the displays share (aircraft_settings.py)
 const ENGINE_GROUPS = ['engine_speed', 'oil_pressure', 'oil_temperature', 'oil_pressure_points', 'oil_temperature_points', 'cylinders', 'electrical', 'times', 'units', 'fuel'];
@@ -1105,6 +1105,9 @@ function DisplayUpdateLoop(delta) {
         slipBallIndicator.update();
     }
 
+    // without them the first click of a bug that is not set does nothing
+    headingIndicator.headingValid = valid.heading;
+    selectedAltitudeDisplay.validity.altitude = valid.altitude;
     if (valid.heading) {
         headingIndicator.value = dataObject.yaw;
         hsi.heading = dataObject.yaw;
@@ -1215,12 +1218,8 @@ function DisplayUpdateLoop(delta) {
     if (dataObject.gps_speed != null) {
         speedDisplay.groundSpeed = dataObject.gps_speed;
     }
-    if (dataObject.static_pressure != null &&
-        dataObject.differential_pressure != null &&
-        dataObject.oat != null) {
-        tasDisplay.staticPressure = dataObject.static_pressure;
-        tasDisplay.differentialPressure = dataObject.differential_pressure;
-        tasDisplay.indicatedTemperature = dataObject.oat;
+    if (dataObject.true_airspeed != null) {
+        tasDisplay.trueAirSpeed = dataObject.true_airspeed;
     }
     speedDisplay.validity.gs = valid.gps;
     speedDisplay.update();
@@ -1232,20 +1231,20 @@ function DisplayUpdateLoop(delta) {
     if (dataObject.oat != null) {
         oatDisplay.temperature = dataObject.oat;
     }
-    if (dataObject.tm_hour != null && dataObject.tm_min != null) {
-        utcDisplay.timeHour = dataObject.tm_hour;
-        utcDisplay.timeMinute = dataObject.tm_min;
-    }
+    // The server counts the clock on from the last GPS time; dashes before the first one, and with no server
+    const clockKnown = instrumentStatus.linkOk && dataObject.tm_hour != null && dataObject.tm_min != null;
+    const utc = { hour: clockKnown ? dataObject.tm_hour : null, minute: clockKnown ? dataObject.tm_min : null };
+    utcDisplay.timeHour = utc.hour;
+    utcDisplay.timeMinute = utc.minute;
     oatDisplay.validity.temperature = valid.oat;
     oatDisplay.update();
     utcDisplay.update();
-    const utc = { hour: dataObject.tm_hour, minute: dataObject.tm_min };
     const clock = dataObject.aircraft && dataObject.aircraft.clock;
-    const local = hasLocalTime(clock) ? localTime(utc, clock) : null;
-    localDisplay.container.visible = local !== null;
-    if (local) {
-        localDisplay.timeHour = local.hour;
-        localDisplay.timeMinute = local.minute;
+    localDisplay.container.visible = hasLocalTime(clock);
+    if (localDisplay.container.visible) {
+        const local = localTime(utc, clock);
+        localDisplay.timeHour = local ? local.hour : null;
+        localDisplay.timeMinute = local ? local.minute : null;
         localDisplay.update();
     }
 

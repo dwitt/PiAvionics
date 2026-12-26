@@ -1,7 +1,7 @@
 """ Asynchronous I/O based webserver to handle page and websocket"""
 # pyright: reportMissingImports=false
 
-VERSION = "1.7.35"
+VERSION = "1.7.36"
 
 import asyncio
 import ipaddress
@@ -181,6 +181,7 @@ DECLINATION_UNKNOWN = 0x7F  # GPS status byte 3 until the GPS module has calcula
 # when it cannot give a reading. No real value ever reaches it.
 MARKER_INT16 = 0x7FFF
 MARKER_INT32 = 0x7FFFFFFF
+TAS_ZERO_BELOW = 20         # kt: a true airspeed of 0 is only believed below this airspeed
 
 # Which instrument's validity a field with a marker makes false
 MARKER_INSTRUMENT = {
@@ -267,6 +268,7 @@ class AvionicsData:
         self.temperature = None
         self.differential_pressure = None
         self.oat = None             # Outside Air Temperature (°C, from MAX31865 RTD)
+        self.true_airspeed = None    # knots, from the AIR module (0x2A); None without a good one
         self.can_qnh = None
         self.can_qnh_hpa = None
         self.qnh_set = False        # False while the QNH is 29.92 "not set" (nobody has set it and none was heard)
@@ -294,7 +296,8 @@ class AvionicsData:
         self.magx = None
         self.magy = None
         self.magz = None
-        self.tm_year = None
+        self._gps_time = None       # the last time from the GPS, and when it came in (time.monotonic())
+        self.tm_year = None         # the clock, UTC: counted on from the last GPS time (count_clock())
         self.tm_mon = None
         self.tm_mday = None
         self.tm_hour = None
@@ -1088,8 +1091,14 @@ async def process_oat_message(msg, data, last_received_times):
     if not validate_message_length(msg, 8, "OAT"):
         return False
     try:
-        (oat_raw, humidity, _, _, _, _, _) = struct.unpack("<hBBBBBB", msg.data)
+        (oat_raw, humidity, tas_raw, _, _, _) = struct.unpack("<hBhBBB", msg.data)
         data.oat = decode_field(data, "oat", oat_raw, divisor=10.0)  # Convert from °C × 10 to °C
+        # True airspeed, knots x 10, worked out by the AIR module: the marker without pitot, static or temperature.
+        # 0 is standing still, but an AIR module from before 1.0.42 always sends 0: then there is none
+        if tas_raw == MARKER_INT16 or (tas_raw <= 0 and (data.airspeed is None or data.airspeed >= TAS_ZERO_BELOW)):
+            data.true_airspeed = None
+        else:
+            data.true_airspeed = max(tas_raw, 0) / 10.0
         return True
     except struct.error as e:
         if DEBUG_CAN:
@@ -1367,6 +1376,16 @@ async def process_magz_message(msg, data, last_received_times):
             print(f"Error unpacking MAGZ message: {e}")
         return False
 
+def count_clock(data, now):
+    """The clock counts on from the last GPS time with this computer's own timer, so it keeps running without the GPS
+    (as the round display). There is no time until the first one from the GPS."""
+    if data._gps_time is None:
+        return
+    gps_datetime, heard = data._gps_time
+    t = gps_datetime + datetime.timedelta(seconds=max(0, now - heard))
+    data.tm_year, data.tm_mon, data.tm_mday = t.year, t.month, t.day
+    data.tm_hour, data.tm_min, data.tm_sec = t.hour, t.minute, t.second
+
 async def process_time_sync_message(msg, data, last_received_times):
     """Process time sync message
     
@@ -1382,21 +1401,11 @@ async def process_time_sync_message(msg, data, last_received_times):
         return False
     
     try:
-        (data.tm_year, data.tm_mon, data.tm_mday,
-         data.tm_hour, data.tm_min, data.tm_sec, _, _) = (
-            struct.unpack("<bbbbbbbb", msg.data)
-        )
-        data.tm_year = 2000 + data.tm_year
-        
-        gps_datetime = datetime.datetime(
-            data.tm_year,
-            data.tm_mon,
-            data.tm_mday,
-            data.tm_hour,
-            data.tm_min,
-            data.tm_sec,
-            tzinfo=None
-        )
+        (year, month, day, hour, minute, second, _, _) = struct.unpack("<bbbbbbbb", msg.data)
+        gps_datetime = datetime.datetime(2000 + year, month, day, hour, minute, min(second, 59), tzinfo=None)
+        now = time.monotonic()
+        data._gps_time = (gps_datetime, now)
+        count_clock(data, now)
         if DEBUG_GPS_TIME:
             print(f"{gps_datetime}")
         return True
@@ -1509,8 +1518,9 @@ async def process_can_messages(reader, data, last_received_times):
         if DEBUG_CAN:
             print("got msg")
         
-        # Look up handler for this message type
-        handler = CAN_MESSAGE_HANDLERS.get(msg.arbitration_id)
+        # Look up handler for this message type. Only the bus's own frames: 11 bit IDs with data (as the round display)
+        own = not (msg.is_extended_id or msg.is_remote_frame)
+        handler = CAN_MESSAGE_HANDLERS.get(msg.arbitration_id) if own else None
         
         if handler:
             try:
@@ -1553,6 +1563,7 @@ def update_status(data, last_received_times, now):
     cleared (None) when invalid, as the old timeout monitor did. Other values are cleared only
     when NULL_INVALID_VALUES is True.
     """
+    count_clock(data, now)
     snapshot = data._status.evaluate(now, last_received_times)
     valid = snapshot["valid"]
 

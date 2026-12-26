@@ -67,12 +67,12 @@ static float turnRate = 0.0;
 #define AIR_DATA_TIMEOUT_MS		500		// 0x28
 #define OAT_TIMEOUT_MS			1500	// 0x2A
 #define STATIC_TIMEOUT_MS		1500	// 0x2B
-#define GPS_TIMEOUT_MS			3500	// 0x64 (the GPS stops sending it without a fix), 0x66
+#define GPS_TIMEOUT_MS			3500	// 0x64 (the GPS stops sending it without a fix)
 
 // When each value last arrived good (millis()), 0 for never or a marker
 static uint32_t timeAttitude = 0, timeHeading = 0, timeSlip = 0;
 static uint32_t timeAirspeed = 0, timeAltitude = 0, timeVerticalSpeed = 0;
-static uint32_t timeOat = 0, timeStaticPressure = 0, timeGps = 0, timeUtc = 0;
+static uint32_t timeOat = 0, timeTrueAirspeed = 0, timeStaticPressure = 0, timeGps = 0, timeUtc = 0;
 // When a frame of each kind last arrived at all (with or without markers),
 // for the annunciations (InstrumentStatus.ino), and any frame at all
 static uint32_t frameTimeAirData = 0, frameTimeAttitude = 0, frameTimeOat = 0;
@@ -95,12 +95,50 @@ bool gpsStatusFresh() {
 }
 
 /*****************************************************************************
+ * The clock counts on from the last GPS time (0x66) with this display's own
+ * timer, so it keeps running without the GPS (as the Pi EFIS). There is no
+ * time until the first one after power-up. Called once a frame.
+ *****************************************************************************/
+static time_t utcAtLastFrame = 0;			// the time in the last 0x66, seconds since 1970 (it came in at timeUtc)
+
+void clockHeard(const uint8_t *b) {
+	// Bytes: year - 2000, month, day, hour, minute, second
+	if (b[1] < 1 || b[1] > 12 || b[2] < 1 || b[2] > 31 || b[3] > 23 || b[4] > 59 || b[5] > 60) {
+		return;								// not a time
+	}
+	struct tm t = {};
+	t.tm_year = 100 + b[0];
+	t.tm_mon = b[1] - 1;
+	t.tm_mday = b[2];
+	t.tm_hour = b[3];
+	t.tm_min = b[4];
+	t.tm_sec = b[5];
+	utcAtLastFrame = mktime(&t);			// (no time zone is set on this board: UTC)
+	timeUtc = stampFor(true);
+}
+
+void countClock() {
+	if (timeUtc == 0) {
+		return;
+	}
+	time_t now = utcAtLastFrame + (millis() - timeUtc) / 1000;
+	struct tm t;
+	gmtime_r(&now, &t);
+	utcDateBytes[0] = t.tm_year - 100;
+	utcDateBytes[1] = t.tm_mon + 1;
+	utcDateBytes[2] = t.tm_mday;
+	utcDateBytes[3] = t.tm_hour;
+	utcHour = t.tm_hour;
+	utcMinute = t.tm_min;
+}
+
+/*****************************************************************************
  * Work out which values can be trusted (fills in "valid"). Called once a
  * frame, before drawing. Simulated data is always valid.
  *****************************************************************************/
 void updateValidity() {
 #ifdef SIMULATE
-	valid = { true, true, true, true, true, true, true, true, true, true, true };
+	valid = { true, true, true, true, true, true, true, true, true, true, true, true };
 #else
 	valid.attitude = fresh(timeAttitude, AHRS_TIMEOUT_MS);
 	valid.heading = fresh(timeHeading, AHRS_TIMEOUT_MS);
@@ -109,9 +147,11 @@ void updateValidity() {
 	valid.altitude = fresh(timeAltitude, AIR_DATA_TIMEOUT_MS);
 	valid.verticalSpeed = fresh(timeVerticalSpeed, AIR_DATA_TIMEOUT_MS);
 	valid.oat = fresh(timeOat, OAT_TIMEOUT_MS);
+	valid.trueAirspeed = valid.airspeed && fresh(timeTrueAirspeed, OAT_TIMEOUT_MS);
 	valid.staticPressure = fresh(timeStaticPressure, STATIC_TIMEOUT_MS);
 	valid.gps = fresh(timeGps, GPS_TIMEOUT_MS);
-	valid.utc = fresh(timeUtc, GPS_TIMEOUT_MS);
+	countClock();
+	valid.utc = timeUtc != 0;
 	valid.qnh = qnhIsSet;
 #endif
 }
@@ -162,6 +202,12 @@ void handleCanFrame(uint16_t id, const uint8_t *b) {
 		frameTimeOat = stampFor(true);
 		if (tenths != NO_VALUE) oat = tenths / 10.0;
 		timeOat = stampFor(tenths != NO_VALUE);
+		// The true airspeed, x 10. 0 is standing still, or an AIR module from
+		// before 1.0.42, which does not send it
+		int16_t tas = int16At(b, 3);
+		bool good = (tas != NO_VALUE && tas > 0);
+		if (good) trueAirspeed = tas / 10.0;
+		timeTrueAirspeed = stampFor(good);
 
 	} else if (id == ID_STATIC_PRESSURE) {
 		int16_t tenths = int16At(b, 0);
@@ -212,11 +258,7 @@ void handleCanFrame(uint16_t id, const uint8_t *b) {
 		timeGpsStatus = stampFor(true);
 
 	} else if (id == ID_TIME_SYNC) {
-		// Bytes: year, month, day, hour, minute, second
-		memcpy(utcDateBytes, b, 4);
-		utcHour = b[3];
-		utcMinute = b[4];
-		timeUtc = stampFor(true);
+		clockHeard(b);
 
 	} else if (id == ID_RAW_GYRO) {
 		compassGyro(b);							// the turn test on the compass page (CompassCal.ino)
@@ -252,6 +294,12 @@ void handleCanFrame(uint16_t id, const uint8_t *b) {
 	} else if (id >= 0x201 && id <= 0x209) {
 		handleRdacFrame(id, b);					// the engine (MGL RDAC XF), see EngineData.ino
 	}
+}
+
+// The data bytes a frame has (Protocol/can_messages.yaml and mgl_can_messages.yaml): 8, but the RDAC's supply frame has
+// 4. A shorter one is not read at all: its missing bytes would count as 0, a good 0 knots or 0 feet.
+int frameLength(uint16_t id) {
+	return id == 0x207 ? 4 : 8;
 }
 
 #ifndef SERIAL_CAN_BRIDGE
@@ -304,11 +352,11 @@ void readCanFrames() {
 #else
 	while (twai_receive(&message, 0) == ESP_OK) {
 #endif
-		// Only the bus's own frames: 11 bit IDs with data
-		if (message.extd || message.rtr) {
+		// Only the bus's own frames: 11 bit IDs with all their data
+		if (message.extd || message.rtr || message.data_length_code < frameLength(message.identifier)) {
 			continue;
 		}
-		uint8_t data[8] = {};			// short frames are padded with 0
+		uint8_t data[8] = {};
 		memcpy(data, message.data, min((int)message.data_length_code, 8));
 		handleCanFrame(message.identifier, data);
 	}
@@ -402,7 +450,7 @@ void readSerialLines() {
 		}
 		i++;
 
-		// The data bytes, two hex digits each (short frames are padded with 0)
+		// The data bytes, two hex digits each
 		uint8_t data[8] = {};
 		int count = 0;
 		bool good = true;
@@ -415,7 +463,7 @@ void readSerialLines() {
 			data[count++] = (high << 4) | low;
 			i += 2;
 		}
-		if (good) {
+		if (good && count >= frameLength(id)) {
 			handleCanFrame(id, data);
 		}
 #endif

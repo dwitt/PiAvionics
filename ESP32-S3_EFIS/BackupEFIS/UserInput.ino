@@ -90,9 +90,9 @@ void adjustItem(KnobItem item, int clicks, bool fast) {
 			break;
 		case ITEM_HEADING_BUG:
 			if (!headingBugSet) {
-				// the first click: the bug appears at the current heading
-				headingBug = (int)lroundf(heading) % 360;
-				headingBugSet = true;
+				// the first click: the bug appears at the current heading (it
+				// stays unset without one)
+				if (canSync(item)) syncItem(item);
 				return;
 			}
 			headingBug = fmodf(headingBug + clicks * (fast ? 2 : 1) + 3600.0f, 360.0f);
@@ -100,10 +100,8 @@ void adjustItem(KnobItem item, int clicks, bool fast) {
 		case ITEM_ALTITUDE_BUG:
 			if (!altitudeBugSet) {
 				// the first click: the bug appears at the current altitude,
-				// rounded to 100 feet
-				altitudeBug = lroundf(altitude / 100) * 100;
-				altitudeBugSet = true;
-				resetAltitudeAlert();
+				// rounded to 100 feet (it stays unset without one)
+				if (canSync(item)) syncItem(item);
 				return;
 			}
 			altitudeBug = constrain(altitudeBug + clicks * (fast ? 100 : 25), -1000.0f, 12500.0f);
