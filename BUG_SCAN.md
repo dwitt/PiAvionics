@@ -458,6 +458,7 @@ tools and the calibration scripts' screens were only skimmed.
   - Sure: Reported. It depends on timing.
   - Fix idea: count changes, and mark saved only if nothing changed during the write.
   - **Other display (compared 2026-12-25):** the round display saves to its flash in the main loop, in the same pass as the change, so it has no thread and no race. But it does not check the result of the write, and it shows SAVED before the write (`Speeds.ino:191`, `SpeedsPage.ino:76`). To match, the round display would check the result.
+  - **Decided 2026-12-26 (not started):** Pi: saved only if nothing changed during the write, else it saves again (the speeds and engine settings are saved another way and are right). Round display: the result of `putBytes()` is checked; SAVED only if it worked, else NOT SAVED in amber and another try every 10 s, the new value staying in use. Tests: a change during a slowed save on the Pi; a write made to fail on the round display, with a picture for David.
 
 - [ ] **49. Pi: settings saves have a moment with no settings file**
   - Where: `EFIS/aircraft_settings.py:633`, `EFIS/display_settings.py:102`
