@@ -941,7 +941,7 @@ flight) and the clock needs GPS 1.0.13.
 
 **Bench checks**
 
-- [x] 17, 2026-12-26: David blew on the pitot, up to 27 kt: the IMU had the bus's true airspeed (26.3 kt) and used it, and went to the GPS
+- [x] 17, 2026-12-26: David blew on the pitot, up to 31 kt: the IMU had the true airspeed from the bus (31.5 kt) and used it, and went to the GPS
   speed below about 20 kt, as designed.
 - 19: dropped 2026-12-26, not tested on the hardware. It meant shorting the AIR clock wire to ground, which could do damage.
 - 37: dropped 2026-12-26, not tested on the hardware. It meant disconnecting the IMU's sensor, which could do damage.
