@@ -162,7 +162,7 @@ tools and the calibration scripts' screens were only skimmed.
   - **Decided 2026-12-25 (not started):** fix as in the fix idea. Checked again: the sensors are read every 11 to 12 ms, so the samples are 106 to 110 ms apart.
   - **Fixed 2026-12-26 (not loaded):** each altitude sample is stored with its time and the change is divided by the real time between them (AIR 1.0.42). Worked through on the Mac: a true 500 ft/min gave 550 before smoothing, now 500.
 
-- [ ] **14. Pi: the slip ball jumps after a data gap**
+- [x] **14. Pi: the slip ball jumps after a data gap**
   - Where: `EFIS/support/attitude-indicator.mjs:555`, `EFIS/support/slipBall.mjs:168`
   - What: the smoothing uses the time since the last update with no limit. After an 8 s gap (aligning, an IMU dropout) the step is 20 times too big, so the ball can peg to one side for about 2 s. `Math.asin` at `attitude-indicator.mjs:525` gives NaN if the overshoot passes 1 g.
   - Sure: Checked.
@@ -177,6 +177,7 @@ tools and the calibration scripts' screens were only skimmed.
     - No special handling near zero or negative g (David, 2026-12-26: a real ball floats there too). Only make sure 0 divided by 0 cannot give an invalid number.
     - Real tube, for comparison (2026-12-26): measured from the Winter bank indicator drawing David supplied (Art. 1110, 1120, 1115; scaled from the drawing, the curve is not dimensioned): window about 41 x 9 mm, centre line radius about 65 mm. With a ball of about 8 mm (assumed, not on the drawing) one ball width out is about 7 degrees and the end of the tube about 15 degrees.
   - **Built 2026-12-26 (not loaded), waiting for David's look at the before and after pictures:** page 0.8.75, round 1.0.157, Feather 1.7.50. The marker goes to the same 15 degree end as the ball. The Feather's ball moves one ball width for 6.7 degrees too, so with only 6 steps each way it stops at 8 degrees. The Pi's marker is also hidden when the acceleration is lost (it stayed where it was; the round display's was hidden already).
+  - **Accepted by David 2026-12-26** from the pictures. Not loaded.
 
 - [x] **15. Pi: the clock freezes without warning if GPS time stops**
   - Where: `EFIS/support/efis-display.js:1235`, `EFIS/support/tempTimeDisplay.mjs:76`, `EFIS/aio_server.py:1386`, `EFIS/module_status.py:65`
@@ -227,7 +228,7 @@ tools and the calibration scripts' screens were only skimmed.
   - **Decided 2026-12-26 (not started):** a sensor is failed after 20 bad readings or about 0.2 s of nothing but bad ones, whichever comes first (in `Sensors/Libraries/SensorHealth`, so the IMU gets it too), and a failed sensor is tried once a second until it answers. The filters stay as they are: the slowdown is then short, and item 13 corrects the vertical speed. Bench test: hold a clock wire to ground, each bus in turn.
   - **Fixed 2026-12-26 (not loaded):** failed after 20 bad readings or 0.2 s of only bad ones (SensorHealth 1.0.1; AIR 1.0.42, IMU 1.0.27). With 0.1 s passes that is 0.3 s, was 2 s. The AIR module reads a failed pressure sensor once a second until it answers. The IMU re-starts a failed sensor once a second (was 2 s) but still reads it on every pass: a dropout under a second is bridged by the filter, and waiting would lose that. Bench test (clock wire to ground) still to do.
 
-- [ ] **20. Pi VSI: not limited at full scale**
+- [x] **20. Pi VSI: not limited at full scale**
   - Where: `EFIS/support/vsi-indicator.mjs:377`
   - What: above about 2,300 ft/min either way the pointer leaves the VSI box and goes under the heading tape or the Menu button, instead of stopping at the end.
   - Sure: Reported.
@@ -235,6 +236,7 @@ tools and the calibration scripts' screens were only skimmed.
   - **Other display (compared 2026-12-25):** the round display has no VSI pointer. It has a number, which shows the true value at any size, and the altitude trend line, which stops at the end of the tape. To match: stop the Pi's pointer at the 2,000 mark. No other pointer, bar or tape on either display was found running past its end.
   - **Decided 2026-12-26 (not started):** the pointer stops just past the 2,000 mark, at about 2,200 ft/min, so more than 2,000 can be told from exactly 2,000. With item 12. A picture of the pointer at its stop to David before the Pi.
   - **Built 2026-12-26 (not loaded), waiting for David's look at the pictures:** vsi-indicator 1.0.2.
+  - **Accepted by David 2026-12-26** from the pictures. Not loaded.
 
 ---
 
@@ -324,7 +326,7 @@ tools and the calibration scripts' screens were only skimmed.
   - **Decided 2026-12-26 (not started):** once the line is left, the number stays as it was typed (12.6 or 5.2), the form the live reading has there. The confirm page stays as it is (it shows the correction). With item 24.
   - **Fixed 2026-12-26 (not loaded):** airspeedLimitsPanel 1.1.8: the line shows the number as it was typed.
 
-- [ ] **30. Pi: negative Celsius temperatures cannot be typed**
+- [x] **30. Pi: negative Celsius temperatures cannot be typed**
   - Where: `EFIS/support/units.mjs:58`, `EFIS/support/airspeedLimitsPanel.mjs:289`
   - What: the page says "-18 to 176" but the oil temperature pages have no "+/-" key. A value set from the round display shows, but cannot be retyped.
   - Sure: Reported.
@@ -333,6 +335,7 @@ tools and the calibration scripts' screens were only skimmed.
   - Confirmed 2026-12-26 by reading the code (a USB keyboard's minus is refused too).
   - **Decided 2026-12-26 (not started):** the "+/-" key on three pages, Cold Oil, Oil Temperature Sender and the custom sender's points, for their temperatures and only in C. Not on the high limits (oil temperature, EGT, CHT). Before and after pictures to David first.
   - **Built 2026-12-26 (not loaded), waiting for David's look at the pictures:** engineOilPages 1.0.2.
+  - **Accepted by David 2026-12-26** from the pictures. Not loaded.
 
 - [x] **31. Round display: the first click of the altitude bug is not limited**
   - Where: `ESP32-S3_EFIS/BackupEFIS/UserInput.ino:98` (the sync at `:143` is limited)
@@ -460,7 +463,7 @@ tools and the calibration scripts' screens were only skimmed.
 
 ## E. Pi server and page, robustness
 
-- [ ] **45. Pi: an error in the page's frame loop freezes both screens with no flag**
+- [x] **45. Pi: an error in the page's frame loop freezes both screens with no flag**
   - Where: `EFIS/support/efis-display.js:271` and `:1035`
   - What: the loop has no catch. One error skips the drawing, and NO DATA is drawn by the same loop, so it never appears: the last picture stays. No trigger was found with today's data.
   - Sure: Possible.
@@ -468,6 +471,7 @@ tools and the calibration scripts' screens were only skimmed.
   - **Other display (compared 2026-12-25):** the round display has the same weakness in another form (item 73): a crash restarts the chip (the ESP32's usual behaviour, not checked here), but a hung loop leaves the last picture on the screen. To match: one rule for both, a stopped loop ends in a restart or a flag within a few seconds.
   - **Decided 2026-12-26 (not started):** catch errors in the loop and log them to the Pi (the page's `log` message). Lasting 0.5 s: both screens covered with a red X and DISPLAY FAILED, drawn apart from the normal drawing code. Lasting 3 s: the page reloads; if the error comes back, the X returns and it reloads again only every 30 s. A loop that is stuck, not in error, is not covered: with item 73, for both displays. Picture for David first; test with an error made on purpose on the Mac.
   - **Built 2026-12-26 (not loaded), waiting for David's look at the pictures:** new file displayGuard.mjs, page 0.8.76. It covers the page's own update and the drawing of both screens. Tested on the Mac with an error made on purpose: covered after 0.5 s, loaded again after 3 s, then every 30 s.
+  - **Accepted by David 2026-12-26** from the pictures. Not loaded.
 
 - [x] **46. Pi: a server task that stops with an error stops silently**
   - Where: `EFIS/aio_server.py:2224`
@@ -487,7 +491,7 @@ tools and the calibration scripts' screens were only skimmed.
   - **Decided 2026-12-26 (not started):** catch `OSError` and `RuntimeError` (both can come from the rpi_backlight library) at the write, logged at most once a minute; the page's once-a-second brightness message keeps trying. Test with a pretend backlight that always fails.
   - **Fixed 2026-12-26 (not loaded):** server 1.7.37, tested with a pretend backlight that always fails.
 
-- [ ] **48. Pi: a display setting can be reported saved but not written**
+- [x] **48. Pi: a display setting can be reported saved but not written**
   - Where: `EFIS/display_settings.py:135`
   - What: the save runs in a thread. If a second setting changes while the first is being written (about 3 s after the first change), the thread marks everything saved, and the second change is lost at the next restart.
   - Sure: Reported. It depends on timing.
@@ -496,6 +500,7 @@ tools and the calibration scripts' screens were only skimmed.
   - **Decided 2026-12-26 (not started):** Pi: saved only if nothing changed during the write, else it saves again (the speeds and engine settings are saved another way and are right). Round display: the result of `putBytes()` is checked; SAVED only if it worked, else NOT SAVED in amber and another try every 10 s, the new value staying in use. Tests: a change during a slowed save on the Pi; a write made to fail on the round display, with a picture for David.
   - **Pi half done 2026-12-26 (not loaded):** display_settings 1.0.1, tested with a change during the write. The round display's half is still to do.
   - **Built 2026-12-26 (not loaded), waiting for David's look at the pictures:** round display 1.0.158 (NOT SAVED), also for the engine hours. Still to test on the bench with a write made to fail.
+  - **Accepted by David 2026-12-26** from the pictures. Not loaded.
 
 - [x] **49. Pi: settings saves have a moment with no settings file**
   - Where: `EFIS/aircraft_settings.py:633`, `EFIS/display_settings.py:102`
@@ -651,7 +656,7 @@ tools and the calibration scripts' screens were only skimmed.
   - **Decided 2026-12-26 (David, not started): north is 360 on both displays,** 001 to 360 everywhere. On the Pi: heading (tape and HSI), heading bug, DTK (`hsi.mjs:816`), rounded first and then 0 made 360, as its wind direction already does. The compass card's letters and numbers stay. Look for other places that show a direction (menus, Direct To).
   - **Fixed 2026-12-26 (not loaded):** one function (`units.mjs` `directionText()`) for the heading, both HSI readouts, the bug and the wind. The Feather's heading and track show 360 too. The menus and Direct To show no directions.
 
-- [ ] **64. Pi: route list with no plan, or a new plan of the same length**
+- [x] **64. Pi: route list with no plan, or a new plan of the same length**
   - Where: `EFIS/support/routeOverlay.mjs:116` and `:70`
   - What: Route with no plan gives a dark panel with nothing on it. A different plan with the same number of waypoints, loaded while the list is open, leaves the old names, and Leg or Direct To then acts on the new plan.
   - Sure: Possible.
@@ -659,8 +664,9 @@ tools and the calibration scripts' screens were only skimmed.
   - **Other display (compared 2026-12-25):** the round display has no flight plan and no route list. Nothing to match.
   - **Decided 2026-12-26 (David, not started):** "NO FLIGHT PLAN" with a Close button; the list is drawn again when any waypoint differs (not only the number of them), and a picked waypoint is then cleared. Picture for David first.
   - **Built 2026-12-26 (not loaded), waiting for David's look at the pictures:** routeOverlay 1.0.1.
+  - **Accepted by David 2026-12-26** from the pictures. Not loaded.
 
-- [ ] **65. Pi: altitude tape label pops in below sea level**
+- [x] **65. Pi: altitude tape label pops in below sea level**
   - Where: `EFIS/support/ribbon.mjs:753`
   - What: between about -76 and -99 ft of each hundred the lowest label is not drawn. Appearance only.
   - Sure: Reported.
@@ -668,14 +674,16 @@ tools and the calibration scripts' screens were only skimmed.
   - **Decided 2026-12-26 (David, not started):** the Pi draws the lowest label in time; the round display gets labels below zero, as the Pi.
   - **Pi half done 2026-12-26 (not loaded):** ribbon 1.0.8. The round display's half is still to do.
   - **Built 2026-12-26 (not loaded), waiting for David's look at the pictures:** round display 1.0.158.
+  - **Accepted by David 2026-12-26** from the pictures. Not loaded.
 
-- [ ] **66. Round display: the altitude box shows 0 below sea level**
+- [x] **66. Round display: the altitude box shows 0 below sea level**
   - Where: `ESP32-S3_EFIS/BackupEFIS/BackupEFIS.ino:2770`
   - What: the pointer box shows 0 for any altitude below zero while the tape is right. The comment says "for now".
   - Sure: Checked.
   - **Other display (compared 2026-12-25):** the Pi (`EFIS/support/numericWheelDisplay.mjs:199`) shows a minus sign and the digits. To match: follow the Pi, a minus sign in the round display's box.
   - **Decided 2026-12-26 (David, not started):** a minus sign and the digits in the box, as the Pi. Picture for David first.
   - **Built 2026-12-26 (not loaded), waiting for David's look at the pictures:** round display 1.0.158.
+  - **Accepted by David 2026-12-26** from the pictures. Not loaded.
 
 - [x] **67. Character display: two rows too long**
   - Where: `Sensors/Backup_Display/Backup_Display.ino:1022` and `:1117`
@@ -826,11 +834,12 @@ way each should go so the two match. How sure: Reported, unless it says Checked.
   - **Decided 2026-12-26 (not started):** the Pi's method, with item 16. The colours stay as they are.
   - **Fixed 2026-12-26 (not loaded):** with 16 (`updateTrends()`): the Pi's method.
 
-- [ ] **84. Heading bug off the end of the tape**
+- [x] **84. Heading bug off the end of the tape**
   - Where: `EFIS/support/headingIndicator.mjs:472`, `ESP32-S3_EFIS/BackupEFIS/BackupEFIS.ino:3083`
   - What: the Pi lets the bug slide out of view; the round display parks it at the edge of the tape.
   - **Decided 2026-12-26 (David, not started):** the Pi parks the bug at the edge of the tape, on the shorter way round, as the round display. Picture for David first.
   - **Built 2026-12-26 (not loaded), waiting for David's look at the pictures:** headingIndicator 1.0.15.
+  - **Accepted by David 2026-12-26** from the pictures. Not loaded.
 
 - [ ] **85. Vertical speed: a pointer on the Pi, a number on the round display**
   - What: the Pi has the pointer and no number; the round display has the number (0 within 10 ft/min) and no pointer. See items 12 and 20.
