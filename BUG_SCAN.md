@@ -194,6 +194,10 @@ tools and the calibration scripts' screens were only skimmed.
   - What: at 8,000 ft density altitude true airspeed is about 1.13 times indicated, so the correction is about 11 % short. A steady 30 degree bank settles about 4 degrees low (45 degrees: about 6.5 low), then shows a few degrees the other way after roll-out.
   - Sure: Checked (the code). The sizes are calculated.
   - Fix idea: have the AIR module's true airspeed on the bus (or work it out in the IMU from pressure altitude and OAT) and use that.
+  - **Decided 2026-12-26 (not started):** the AIR module works out true airspeed (pitot and static pressure, outside temperature) and sends it in spare bytes of the outside temperature message 0x2A, with an invalid marker. No new message.
+    - The IMU uses it for the turn correction. Without a valid one it uses indicated airspeed as today, then GPS speed. An older AIR module sends 0 in those bytes: treat that as no true airspeed.
+    - The Pi and the round display use it for the TAS box and the standard rate marks, in place of their own calculations. Without the outside temperature they show what they do now.
+    - Try the IMU part in `Sensors/TestTools/ahrs_sim` first. Update `Protocol/can_messages.yaml` and the generated documents. The IMU's CAN receive filter must let 0x2A through.
 
 - [ ] **18. Round display: fuel level ramps up from zero after power-up**
   - Where: `ESP32-S3_EFIS/BackupEFIS/EngineData.ino:119`, `:251`, `:272`
