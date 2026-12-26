@@ -552,6 +552,7 @@ tools and the calibration scripts' screens were only skimmed.
   - Sure: Reported.
   - Fix idea: round down on both.
   - **Other display (compared 2026-12-25):** the Pi (`EFIS/support/engineTimesPages.mjs:17`) rounds down everywhere it shows the hours. To match: follow the Pi, round down on the round display's timers page.
+  - **Decided 2026-12-26 (not started):** the timers page rounds down, as the Pi and the settings pages (they differ half the time now).
 
 - [ ] **59. Lean mode: a cylinder with no EGT at the start never peaks**
   - Where: `ESP32-S3_EFIS/BackupEFIS/EngineData.ino:815` and `:829`
@@ -559,6 +560,7 @@ tools and the calibration scripts' screens were only skimmed.
   - Sure: Reported. Rare.
   - Fix idea: take the start and peak from the first good reading.
   - **Other display (compared 2026-12-25):** the Pi has no lean page (only the Lean Mode settings), so there is nothing to match. The rule chosen here is the one a Pi lean page would copy.
+  - **Decided 2026-12-26 (not started):** the start and peak are taken from that cylinder's first good reading. A cylinder that comes back after its peak is not marked. Test in the simulation with a probe that has no reading at the start.
 
 - [ ] **60. Low and high limits set very close together latch a caution**
   - Where: `ESP32-S3_EFIS/BackupEFIS/EngineData.ino:665`, `EFIS/engine_data.py:221`
