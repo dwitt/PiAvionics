@@ -20,6 +20,9 @@ display only, how the other one does the same job, and which way the fix should 
 match. Four readers compared the code; I checked the main findings against the code myself, not every line.
 Differences that are not faults are in group K (items 82 to 99).
 
+**[WAITING]** in a title: the fault is in someone else's library, and we are holding off (items 33, 34 and 35, and the
+library's half of 37). Find them with a search for `[WAITING]`.
+
 Not covered: MotionCal's third-party C code, `Legacy/`, the fonts, the PixiJS library. A few bench
 tools and the calibration scripts' screens were only skimmed.
 
@@ -331,35 +334,40 @@ tools and the calibration scripts' screens were only skimmed.
   - Checked on the Pi 2026-12-26 (read only): it is right, `restart-ms 100` and `oscillator=16000000`. Only the project's files are wrong.
   - **Decided 2026-12-26 (not started):** `restart-ms 100` in `EFIS/linux/can0.service`, and 16000000 in `EFIS/PiEFIS_Setup_Guide.md:44` and `EFIS/docs/Setup-Guide-PiOS-32bit-2024.md:24`, keeping the note to check the board. Nothing to change on the Pi.
 
-- [ ] **33. Feathers: CAN receive is one frame deep**
+- [ ] **33. [WAITING] Feathers: CAN receive is one frame deep**
   - Where: `Sensors/Libraries/Adafruit_MCP2515/src/Adafruit_MCP2515.cpp:148` and `:351`
   - What: the chip's "roll over to the second buffer" bit is never set, so every wanted frame goes to the first buffer. A second one arriving before the sketch has read the first is dropped. The AIR module reads one frame per pass and accepts all of 0x20 to 0x3F. The character display has no filter at all, so the whole bus goes through one buffer.
   - Sure: Checked (the code). The chip's behaviour is from the datasheet as remembered, and the loss rate is not measured.
   - Fix idea: set the roll-over bit, and read until empty on each pass.
+  - **WAITING (David, 2026-12-26): a fault in the Adafruit library itself.** Not fixed here for now and skipped in the review; to be sent back to the library's makers (an issue or a pull request) if we take it up. Reported in 2020 against the library Adafruit's was made from, with a way to switch the roll-over on, never merged (github.com/sandeepmistry/arduino-CAN/pull/47). Not reported to Adafruit. The datasheet confirms the bit.
 
-- [ ] **34. Feathers: `filter()` writes the wrong registers**
+- [ ] **34. [WAITING] Feathers: `filter()` writes the wrong registers**
   - Where: `Sensors/Libraries/Adafruit_MCP2515/src/Adafruit_MCP2515.cpp:31` and `:360`
   - What: a fault in the Adafruit library. Filters 3 to 5 are at 0x10, 0x14 and 0x18, but the code writes 0x0C to 0x17. That sets a pin control register, leaves set-up mode half way through, and never writes filter 5. Harmless today, but the second buffer's filters are not what the code thinks.
   - Sure: Checked.
   - Fix idea: correct the register addresses in our copy.
+  - **WAITING (David, 2026-12-26): a fault in the Adafruit library itself.** Not fixed here for now and skipped in the review; to be sent back to the library's makers (an issue or a pull request) if we take it up. The same pull request 47 corrects the addresses, never merged. Not reported to Adafruit. The datasheet confirms the gap in the addresses.
 
-- [ ] **35. Feathers: a frame with a length code of 9 to 15 overruns the receive buffer**
+- [ ] **35. [WAITING] Feathers: a frame with a length code of 9 to 15 overruns the receive buffer**
   - Where: `Sensors/Libraries/Adafruit_MCP2515/src/Adafruit_MCP2515.cpp:302`
   - What: the length code is used as the byte count without limiting it to 8, so such a frame writes past the 8-byte buffer and crashes the module. None of our devices sends one.
   - Sure: Checked.
   - Fix idea: limit the count to 8.
+  - **WAITING (David, 2026-12-26): a fault in the Adafruit library itself.** Not fixed here for now and skipped in the review; to be sent back to the library's makers (an issue or a pull request) if we take it up. No report found for either library.
 
 - [ ] **36. Feathers: one 10 ms transmit stall silences a module for 500 ms**
   - Where: `Sensors/Libraries/Adafruit_MCP2515/src/Adafruit_MCP2515.cpp:216` (our patch)
   - What: a heartbeat that cannot get on the bus for 10 ms marks the transmitter "down", and attitude and air data are then skipped too for 500 ms. Nothing starts the chip again if it resets by itself. A frame that lost arbitration once is counted as failed.
   - Sure: Possible. Unlikely at about 10 % bus load.
   - Fix idea: mark "down" only for real bus errors; start the chip again after a long silence.
+  - Not waiting with 33 to 35: this one is in our own patch to that library, not in Adafruit's code.
 
 - [ ] **37. IMU: the in-flight sensor re-start can spin for ever**
   - Where: `Sensors/Libraries/Adafruit_LSM6DS/Adafruit_LSM6DS.cpp:206`, called from `Sensors/IMU_AHRS/IMU_AHRS.ino:1015`
   - What: the reset waits for a bit to clear with no time limit, and a failed read looks like "not clear". The watchdog restarts the board after 2 s. If the chip is still silent, start-up halts for good, so a brief connector fault costs the attitude until a power cycle.
   - Sure: Possible. The chip must stop answering between being found and being reset.
   - Fix idea: a time limit on the wait; do not halt at start-up, keep retrying.
+  - **[WAITING] for the library's half (David, 2026-12-26):** the endless wait is in Adafruit's own code and already reported to them (github.com/adafruit/Adafruit_LSM6DS/issues/54). Our half, the halt at start-up in `IMU_AHRS.ino`, stays in the review.
 
 - [ ] **38. IMU: "filter ready" counts calls, not a started filter**
   - Where: `Sensors/IMU_AHRS/IMU_AHRS.ino:1100`, `Sensors/Libraries/AttitudeFilter/AttitudeFilter.cpp:49`
