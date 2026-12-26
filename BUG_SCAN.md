@@ -946,7 +946,8 @@ flight) and the clock needs GPS 1.0.13.
 - 37: dropped 2026-12-26, not tested on the hardware. It meant disconnecting the IMU's sensor, which could do damage.
 - [ ] 42, 43: partly done 2026-12-26. GPS `!N` for 20 s: GPS NO DATA on the round display after about 5.5 s, off about 2.5 s after `!n`, and the
   fix was back. Still to do: see on the bus that the fix message (0x65) goes on meanwhile, and the order the chip sends its sentences in.
-- [ ] 15: the clock counts on with the GPS silenced (`!N`, nothing to unplug), on all displays.
+- [ ] 15: the clock counts on with the GPS silenced (`!N`, nothing to unplug). Round display: yes, David watched it 2026-12-26.
+  Still to do: the Pi and the Feather display.
 - [ ] 36: read the CAN `timeouts` and `skipped` counts after a long run.
 - [ ] 48: round display: NOT SAVED with a write made to fail, and that the next try works (test build).
 - [ ] 51: frame rate on the Pi with the engine page showing.
