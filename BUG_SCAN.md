@@ -926,16 +926,18 @@ way each should go so the two match. How sure: Reported, unless it says Checked.
 
 ## After the fixes: loading, bench checks, manuals (2026-12-26)
 
-Nothing below has been done yet. No fix has been on a board or on the Pi.
+**Loaded 2026-12-26** on all five boards and the Pi, in one session. ("Not loaded" in the notes above was written before that.) The bench
+checks and manual changes below have not been done yet.
 
 **Loading**
 
 Versions: AIR 1.0.42, IMU 1.0.27, GPS 1.0.13, round display 1.0.158, Feather display 1.7.51, server 1.7.37, page 0.8.76.
-Load them all in one session: the displays need the true airspeed from AIR 1.0.42 (with an older one the TAS shows dashes in
+They go together: the displays need the true airspeed from AIR 1.0.42 (with an older one the TAS shows dashes in
 flight) and the clock needs GPS 1.0.13.
 
-- [ ] AIR: the first start counts as a first power-up. On the ground, still air, nothing on the pitot.
-- [ ] Feather display: `FAULT_INJECT` to 0 for the flight build.
+- [x] AIR: the first start counted as a first power-up: new zeros taken and saved (pitot 151, AOA 96 counts).
+- [ ] GPS: loaded and has a fix, but it is not wired to the CAN bus on the bench (nor was it before).
+- [ ] Feather display: `FAULT_INJECT` to 0 for the flight build (the bench build, with 1, is on it now).
 
 **Bench checks**
 
