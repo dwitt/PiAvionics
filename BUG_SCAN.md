@@ -434,6 +434,7 @@ tools and the calibration scripts' screens were only skimmed.
   - Sure: Possible.
   - Fix idea: catch errors in the loop, log them to the Pi, and show a flag.
   - **Other display (compared 2026-12-25):** the round display has the same weakness in another form (item 73): a crash restarts the chip (the ESP32's usual behaviour, not checked here), but a hung loop leaves the last picture on the screen. To match: one rule for both, a stopped loop ends in a restart or a flag within a few seconds.
+  - **Decided 2026-12-26 (not started):** catch errors in the loop and log them to the Pi (the page's `log` message). Lasting 0.5 s: both screens covered with a red X and DISPLAY FAILED, drawn apart from the normal drawing code. Lasting 3 s: the page reloads; if the error comes back, the X returns and it reloads again only every 30 s. A loop that is stuck, not in error, is not covered: with item 73, for both displays. Picture for David first; test with an error made on purpose on the Mac.
 
 - [ ] **46. Pi: a server task that stops with an error stops silently**
   - Where: `EFIS/aio_server.py:2224`
