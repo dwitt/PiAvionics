@@ -280,6 +280,7 @@ tools and the calibration scripts' screens were only skimmed.
   - Sure: Checked.
   - Fix idea: take a QNH frame with our own ID like any other (except through the serial bridge, which does echo).
   - **Other display (compared 2026-12-25):** the Pi (`EFIS/qnh_state.py:71`) does not have the fault: it takes a QNH from any ID in the block and has no own-ID test. To match: follow the Pi. See also item 91: the same own-ID drop affects the bugs, the pitch offset and the engine hours.
+  - **Decided 2026-12-26 (not started):** as the Pi: a QNH from any ID is taken, also one with this display's own number, except when built for the serial bridge (it does send our own frames back). With item 91. SAME DISPLAY NO. stays.
 
 - [ ] **28. Round display: a QNH frame already waiting can undo a click**
   - Where: `ESP32-S3_EFIS/BackupEFIS/Qnh.ino:73`
@@ -705,6 +706,7 @@ way each should go so the two match. How sure: Reported, unless it says Checked.
   - Where: `ESP32-S3_EFIS/BackupEFIS/CanInput.ino:236` and `:239`; the Pi drops its own ID for the bugs and pitch offset at `EFIS/aio_server.py:1446`
   - What: as item 27, for the other shared values. On the real bus a display never hears itself, so the test only drops the other display's frames.
   - Sure: Checked (the round display's two lines).
+  - **Decided 2026-12-26 (not started):** the round display's two tests go, with item 27 and in the same way. The Pi's own-ID test can stay: there is only one Pi.
 
 - [ ] **92. When a knob counts as lost**
   - Where: `ESP32-S3_EFIS/BackupEFIS/UserInput.ino:56`, `EFIS/aio_server.py:153` and `:1930`
