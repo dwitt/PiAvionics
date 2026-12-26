@@ -163,7 +163,13 @@ tools and the calibration scripts' screens were only skimmed.
   - Sure: Checked.
   - Fix idea: limit the step to 1 (take the new value) and clamp before `asin`.
   - **Other display (compared 2026-12-25):** the round display (`CanInput.ino:181`, `BackupEFIS.ino:2188` and `:3225`) does not smooth the slip, so it cannot overshoot. Its ball and its trapezoid both use sideways acceleration over vertical acceleration. The Pi's ball uses the same sum, smoothed over 0.4 s. The Pi's triangle uses an arcsine of the sideways acceleration alone, so under g it moves further than the Pi's own ball (about twice as far at 2 g). To match: stop the overshoot, and change the Pi's triangle to the ball's sum (the arcsine then goes). The Pi would keep its 0.4 s smoothing.
-  - **Decided 2026-12-26 (not started):** stop the overshoot, and change the Pi's triangle to the ball's sum, as in the note above. The 0.4 s smoothing stays.
+  - **Decided 2026-12-26 (not started), replaces the earlier decision of the same day:** the Pi, the round display and the Feather character display all use one method:
+    - Slip = sideways acceleration divided by vertical acceleration, as an angle (arctangent), for the ball and for the marker under the bank pointer. The Feather uses the sideways acceleration alone today.
+    - Smoothed over 0.4 s, starting from the new reading after a data gap. The round display has no smoothing today, the Feather about 0.5 s.
+    - Ball: 6 pixels per degree with a 20 pixel ball (the Pi's today), so one ball width out is about 3.3 degrees on both. The round display moves about 2 pixels per degree today (120 per g). Its shorter tube ends at about 7.7 degrees, the Pi's at 10.
+    - Marker: 2.5 pixels per degree, stopping at 10 degrees (the Pi's today).
+    - The Feather's ball moves in coarse steps, so its movement can only be near this.
+    - Proposed, not yet decided: near zero or negative g the division blows up or changes side, so the ball should go to the side the sideways force pushes it.
 
 - [ ] **15. Pi: the clock freezes without warning if GPS time stops**
   - Where: `EFIS/support/efis-display.js:1235`, `EFIS/support/tempTimeDisplay.mjs:76`, `EFIS/aio_server.py:1386`, `EFIS/module_status.py:65`
