@@ -543,6 +543,8 @@ tools and the calibration scripts' screens were only skimmed.
   - Sure: Possible. It depends on how fast oil pressure builds on the real engine.
   - Fix idea: start the minimums some seconds after "running", and stop them when RPM falls.
   - **Other display (compared 2026-12-25):** the Pi keeps no minimums (only the highest EGT and CHT), so there is nothing to match. The "running" rule is the same on both.
+  - Manuals checked 2026-12-26 (David asked): the Blaze EMS-2 (page 7) has a MIN / MAX page; its picture shows a minimum only for the battery, and nothing is said about the start or stop. The Garmin AXIS guides show no such page (it records once a second); the installation manual's run-up check expects oil pressure within 30 s of the start.
+  - **Decided 2026-12-26 (not started):** MIN OIL P stays. Both minimums start 30 s after "running", and a new low counts only if the engine is still running 5 s later. The alarms are not changed. Check the 30 and 5 s against the first real engine run.
 
 - [ ] **58. Engine hours read up to 0.05 h apart on two pages**
   - Where: `ESP32-S3_EFIS/BackupEFIS/EngineDisplay.ino:1018` against `EngineSettings.ino:1329` and `:1654`
