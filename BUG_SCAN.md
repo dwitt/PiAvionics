@@ -179,7 +179,7 @@ tools and the calibration scripts' screens were only skimmed.
   - Fix idea: a time-out for 0x66 like the other GPS messages, and dashes in the box when it is old.
   - **Other display (compared 2026-12-25):** the round display (`CanInput.ino:114`, `BackupEFIS.ino:4135`) does not have the fault. It shows `--:--` 3.5 s after the last 0x66, on the EFIS page and in the engine page's LOCAL and UTC rows. To match: the Pi uses the same 3.5 s and `--:--` in both its UTC and LCL boxes.
   - **Correction (2026-12-26):** the round display has the fault too when the GPS loses its fix but the module keeps running. `GPS_Module.ino:570` updates the time only with a fix, but `:677` goes on sending the last one every second, so the time-out never comes and every display freezes at the time the fix was lost. Checked in the code, not on the bench.
-  - **Proposed (2026-12-26), not yet decided:** the module sends 0x66 only with a freshly read time. Each display remembers the last GPS time and counts on from it with its own timer, so the clock keeps running without the GPS. `--:--` only when there has been no GPS time since power-up.
+  - **Decided 2026-12-26 (not started):** the module sends 0x66 only with a freshly read time. Each display remembers the last GPS time and counts on from it with its own timer, so the clock keeps running without the GPS. `--:--` only when there has been no GPS time since power-up. No battery-backed clocks (David: not required), so the clock chip on the Waveshare board stays unused.
 
 - [ ] **16. Round display: false airspeed trend after a restart or a dropout**
   - Where: `ESP32-S3_EFIS/BackupEFIS/BackupEFIS.ino:1525` (`updateTrends()`)
