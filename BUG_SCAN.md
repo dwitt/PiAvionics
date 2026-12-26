@@ -599,6 +599,7 @@ tools and the calibration scripts' screens were only skimmed.
   - Sure: Reported.
   - Fix idea: wrap after rounding.
   - **Other display (compared 2026-12-25):** the round display (`BackupEFIS.ino:3142`) rounds and then wraps, so it does not have the fault. But the two displays differ on purpose in how they show north: the round display shows 360 (heading, bug and track run 001 to 360), the Pi shows 000 (heading, bug and DTK). The fix above leaves that difference. **David to choose 000 or 360.**
+  - **Decided 2026-12-26 (David, not started): north is 360 on both displays,** 001 to 360 everywhere. On the Pi: heading (tape and HSI), heading bug, DTK (`hsi.mjs:816`), rounded first and then 0 made 360, as its wind direction already does. The compass card's letters and numbers stay. Look for other places that show a direction (menus, Direct To).
 
 - [ ] **64. Pi: route list with no plan, or a new plan of the same length**
   - Where: `EFIS/support/routeOverlay.mjs:116` and `:70`
@@ -606,18 +607,21 @@ tools and the calibration scripts' screens were only skimmed.
   - Sure: Possible.
   - Fix idea: show "NO FLIGHT PLAN"; compare the names as well.
   - **Other display (compared 2026-12-25):** the round display has no flight plan and no route list. Nothing to match.
+  - **Decided 2026-12-26 (David, not started):** "NO FLIGHT PLAN" with a Close button; the list is drawn again when any waypoint differs (not only the number of them), and a picked waypoint is then cleared. Picture for David first.
 
 - [ ] **65. Pi: altitude tape label pops in below sea level**
   - Where: `EFIS/support/ribbon.mjs:753`
   - What: between about -76 and -99 ft of each hundred the lowest label is not drawn. Appearance only.
   - Sure: Reported.
   - **Other display (compared 2026-12-25):** the round display (`BackupEFIS.ino:2679`) draws no labels below zero at all, only the ticks. The Pi labels the hundreds below zero. To match: follow the Pi (labels below zero on the round display too), with item 66.
+  - **Decided 2026-12-26 (David, not started):** the Pi draws the lowest label in time; the round display gets labels below zero, as the Pi.
 
 - [ ] **66. Round display: the altitude box shows 0 below sea level**
   - Where: `ESP32-S3_EFIS/BackupEFIS/BackupEFIS.ino:2770`
   - What: the pointer box shows 0 for any altitude below zero while the tape is right. The comment says "for now".
   - Sure: Checked.
   - **Other display (compared 2026-12-25):** the Pi (`EFIS/support/numericWheelDisplay.mjs:199`) shows a minus sign and the digits. To match: follow the Pi, a minus sign in the round display's box.
+  - **Decided 2026-12-26 (David, not started):** a minus sign and the digits in the box, as the Pi. Picture for David first.
 
 - [ ] **67. Character display: two rows too long**
   - Where: `Sensors/Backup_Display/Backup_Display.ino:1022` and `:1117`
