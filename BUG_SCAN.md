@@ -399,6 +399,7 @@ tools and the calibration scripts' screens were only skimmed.
   - What: at 115200 baud any stall of the loop over about 2.7 ms while the GPS is sending loses a character. The sentence is then rejected and that data is 1 s old. All four send timers start together, and the once-a-minute magnetic variation sum can stall it too.
   - Sure: Possible. Not measured.
   - Fix idea: `Serial1.setFIFOSize(512)` before `begin`.
+  - **Decided 2026-12-26 (not started):** as the fix idea, 512 characters (a second's burst is about 200 to 250). A setting of the board's own software, no library is changed.
 
 - [ ] **42. GPS: gaps in the fix message while the GPS chip is silent**
   - Where: `Sensors/GPS_Module/GPS_Module.ino:534` and `:715`
