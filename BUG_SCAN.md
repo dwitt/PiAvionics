@@ -256,6 +256,7 @@ tools and the calibration scripts' screens were only skimmed.
   - Sure: Checked.
   - Fix idea: store the reading only when a digit is typed on the "Meter says" line.
   - **Other display (compared 2026-12-25):** the round display (`EngineSettings.ino:1004`, `:1217`, `:1459`) does not have the fault. Volts: the knob turns the correction itself, 0.1 V a click, up to 1.0 V either way, and nothing is captured. Amps: the scale is worked out from the live reading at each click only. To match: the Pi takes the reading only when a digit is typed on the "Meter says" line.
+  - **Decided 2026-12-26 (not started):** as the fix idea: the Pi takes the reading only when a digit is typed on the "Meter says" line. Only the Volts page can go wrong today (nothing else is typed on the Amps Sensor page). Test: type the meter value, let the reading move, type on another line, the correction stays.
 
 - [ ] **25. Round display: the fuel flow sender cannot be turned OFF, and its steps are coarse**
   - Where: `ESP32-S3_EFIS/BackupEFIS/EngineSettings.ino:1037`, field at `:299`
