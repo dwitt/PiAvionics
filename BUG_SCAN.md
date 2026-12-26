@@ -514,6 +514,8 @@ tools and the calibration scripts' screens were only skimmed.
   - Sure: Reported (the logic). The state is unlikely.
   - Fix idea: at exactly 128 apart, the higher value wins.
   - **Other display (compared 2026-12-25):** the Pi (`EFIS/live_values.py:100`) has the same rule, so the same fault. The fix goes into both files. "The higher value wins" does not settle equal offsets with numbers 128 apart, so the number needs a rule too.
+  - Confirmed 2026-12-26 by simulation with the Pi's class: 100 frames a second between two displays, for ever, also with equal offsets.
+  - **Decided 2026-12-26 (not started):** at exactly 128 apart the higher change number wins (not the higher value, which does not settle equal offsets), one line in both files. Simulated: every pair and 1,500 random groups of 3 to 5 displays agree. Add these cases to `tests/test_live_values.py`.
 
 - [ ] **55. The "chosen" flag is normally sent only once**
   - Where: `ESP32-S3_EFIS/BackupEFIS/SettingsShare.h:55`, 13 groups in `Speeds.ino:31`
