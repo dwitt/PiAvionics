@@ -413,6 +413,8 @@ tools and the calibration scripts' screens were only skimmed.
   - What: the fix flag is set by the first sentence, before the one that carries speed and track. For one message after a fix is regained, old speed and track go out beside a new position. At midnight UTC one frame can carry yesterday's date.
   - Sure: Possible. It assumes the order the chip sends its sentences in.
   - Fix idea: send speed and track only after a new RMC sentence.
+  - Checked 2026-12-26 in the library code: GGA alone sets the fix, only RMC carries speed, track and date. The order our chip sends them in is not confirmed yet (look at its output on the bench).
+  - **Decided 2026-12-26 (not started):** after the fix comes back, 0x64 (speed, track) and 0x66 (date, time) wait for a new RMC sentence. Date and time are sent only as a matching pair (with item 15).
 
 - [ ] **44. AIR: the first frames after a start carry values not yet measured**
   - Where: `Sensors/Libraries/SensorHealth/SensorHealth.h:83`, `Sensors/AIR_Module/AIR_Module.ino:966` and `:999`
