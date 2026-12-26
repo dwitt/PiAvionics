@@ -306,6 +306,8 @@ tools and the calibration scripts' screens were only skimmed.
   - Sure: Reported.
   - Fix idea: add the "+/-" key to the temperature fields.
   - **Other display (compared 2026-12-25):** the round display does not have the fault: its knob reaches -18 C. The ranges are the same on both (oil 0 to 350 F or -18 to 176 C; EGT 0 to 1800 F or -18 to 982 C; CHT 0 to 600 F or -18 to 315 C). Only the Pi's "+/-" key is missing.
+  - Confirmed 2026-12-26 by reading the code (a USB keyboard's minus is refused too).
+  - **Decided 2026-12-26 (not started):** the "+/-" key on three pages, Cold Oil, Oil Temperature Sender and the custom sender's points, for their temperatures and only in C. Not on the high limits (oil temperature, EGT, CHT). Before and after pictures to David first.
 
 - [ ] **31. Round display: the first click of the altitude bug is not limited**
   - Where: `ESP32-S3_EFIS/BackupEFIS/UserInput.ino:98` (the sync at `:143` is limited)
