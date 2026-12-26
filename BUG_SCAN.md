@@ -406,12 +406,13 @@ tools and the calibration scripts' screens were only skimmed.
   - **Decided 2026-12-26 (not started):** the test of item 6 (started and settled, `filterSettling`) at every start of the filter, also at power-up and after a compass change. The attitude then comes about 2 s later than now. Try both cases in ahrs_sim before and after.
   - **Fixed 2026-12-26 (not loaded):** at every start of the filter the attitude waits until it has settled (IMU 1.0.27). Simulator (ahrs_sim 1.0.5), first horizon sent: 12 degrees wrong in a standard turn, 29 in a steep turn and 5.5 after 0.3 s at 0.2 g; now 1.5, 3.8 and 1.3 at most over 24 noise patterns, and the attitude comes about 2 s after the start. In a turn with no speed at all none is sent until the turn ends.
 
-- [ ] **39. Character display: one-letter test commands are always live on USB**
+- [x] **39. Character display: one-letter test commands are always live on USB**
   - Where: `Sensors/Backup_Display/Backup_Display.ino:500`
   - What: a stray `h` hangs it until the watchdog restarts it, `b` turns the backlight off, `m1` starts the simulation, `c` with no number sets the I2C clock to 0. Each also stalls for 1 s. The IMU guards its test commands with `!`.
   - Sure: Checked. It needs something on USB sending bytes (the Pi, when used for remote flashing).
   - Fix idea: the same `!` guard, and a build switch that is off for flight.
   - **Decided 2026-12-26 (not started):** as the fix idea, as the other modules: a `!` before any test command, and the same switch (`FAULT_INJECT`) that takes them all out for flight, on for now. Then part of item 40.
+  - **Fixed 2026-12-26 (not loaded):** Feather display 1.7.51. A test command is now `!` and the letter (`!M1`), and `!C` without a number does nothing. `FAULT_INJECT` is 1 for now: set it to 0 for the flight build. Both builds compile.
 
 - [x] **40. `FAULT_INJECT 1` is still set in the AIR, GPS and IMU sketches**
   - Where: `Sensors/AIR_Module/AIR_Module.ino:72`, `Sensors/GPS_Module/GPS_Module.ino:202`, `Sensors/IMU_AHRS/IMU_AHRS.ino:162`
@@ -676,11 +677,12 @@ tools and the calibration scripts' screens were only skimmed.
   - **Decided 2026-12-26 (David, not started):** a minus sign and the digits in the box, as the Pi. Picture for David first.
   - **Built 2026-12-26 (not loaded), waiting for David's look at the pictures:** round display 1.0.158.
 
-- [ ] **67. Character display: two rows too long**
+- [x] **67. Character display: two rows too long**
   - Where: `Sensors/Backup_Display/Backup_Display.ino:1022` and `:1117`
   - What: at -10 C or colder the bar beside the slip ball is cut off; HDOP of 10 or more with 10 or more satellites loses its last digit. The values shown are right.
   - Sure: Reported.
   - **Decided 2026-12-26 (David, not started):** no space in "OAT-10C" when the number needs three characters; HDOP without the decimal from 10 up.
+  - **Fixed 2026-12-26 (not loaded):** Feather display 1.7.51.
 
 - [x] **68. Short or extended frames are not checked on two displays**
   - Where: `Sensors/Backup_Display/Backup_Display.ino:895`, `ESP32-S3_EFIS/BackupEFIS/CanInput.ino:300`

@@ -184,8 +184,9 @@ of each other). This is harmless.
 
 ## Serial commands (115200)
 
-`P <deg>` and `R <deg>` hold the pitch and roll, `S <hz>` sweeps them, `U <ms>` is the horizon update period, `C <khz>` sets the
-I2C clock, `M <0|1>` selects real or simulated data, `B <0|1>` sets the backlight, `A` returns to the moving simulation, and `H`
+Test commands start with a `!`, as on the other modules, and are only in a build with `FAULT_INJECT 1` (0 for flight).
+`!P <deg>` and `!R <deg>` hold the pitch and roll, `!S <hz>` sweeps them, `!U <ms>` is the horizon update period, `!C <khz>` sets the
+I2C clock, `!M <0|1>` selects real or simulated data, `!B <0|1>` sets the backlight, `!A` returns to the moving simulation, and `!H`
 hangs core 1 to test the watchdog. Each turn of the knob prints a line with the mode, field, QNH and page. Once a second the sketch
 prints the horizon update rate, the CAN frame rate and the QNH state. The Arduino IDE serial monitor keeps the port open, which
 stops remote flashing.

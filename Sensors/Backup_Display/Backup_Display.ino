@@ -6,7 +6,7 @@
   Core:     Earle Philhower "Raspberry Pi Pico/RP2040" (board: Adafruit Feather RP2040)
   Library:  Adafruit LiquidCrystal
 
-  The flight page, fed from the CAN bus (or simulated, but only by the M 1 command below):
+  The flight page, fed from the CAN bus (or simulated, but only by the !M 1 command below):
       IAS 105|HHH|ALT 4520
       VS +500|HHH|HDG  270
       OAT 12C|_o_|   G 1.0       (the o is the slip ball, the _ a line under it)
@@ -68,15 +68,16 @@
   dash: quickly for the first 5 s as the warning, then slowly for as long as the fault lasts. The letter still says which
   module.
 
-  USB serial commands (115200), the P R S A U commands act on the simulation:
-      B <0|1>  backlight off / on
-      M <0|1>  0 = real CAN data (the default, always), 1 = simulated data
-      P <deg>  hold the pitch (positive = nose up)      R <deg>  hold the roll (positive turns the horizon clockwise, as on the EFIS)
-      C <khz>  I2C clock in kHz (default 400)
-      A        back to the moving simulation
-      H        hang core 1 on purpose, to test the watchdog
-      U <ms>   horizon update period in ms (default 100, 0 = as fast as the display allows)
-      S <hz>   sweep the roll +/-45 degrees and the pitch +/-10 degrees at this many cycles per second (0 = off)
+  USB serial test commands (115200), only in a build with FAULT_INJECT 1: a ! and then the letter, for example !M1.
+  The P R S A U commands act on the simulation:
+      !B <0|1>  backlight off / on
+      !M <0|1>  0 = real CAN data (the default, always), 1 = simulated data
+      !P <deg>  hold the pitch (positive = nose up)      !R <deg>  hold the roll (positive turns the horizon clockwise, as on the EFIS)
+      !C <khz>  I2C clock in kHz (default 400)
+      !A        back to the moving simulation
+      !H        hang core 1 on purpose, to test the watchdog
+      !U <ms>   horizon update period in ms (default 100, 0 = as fast as the display allows)
+      !S <hz>   sweep the roll +/-45 degrees and the pitch +/-10 degrees at this many cycles per second (0 = off)
   Each turn or push of the encoder prints the mode, selected field, QNH and page. Once a second the serial port shows how many
   horizon updates were made and the mean time of one, the CAN frames per second, the QNH state and the encoder reads that failed.
 
@@ -93,7 +94,9 @@
 #include <EEPROM.h>
 #include "src/Adafruit_MCP2515/src/Adafruit_MCP2515.h"   // patched copy, see Sensors/Libraries/README.md
 
-#define VERSION "1.7.50"
+#define VERSION "1.7.51"
+
+#define FAULT_INJECT 1    // test commands on USB serial (above). Set it to 0 for flight: then nothing on USB can start the simulation
 
 const uint8_t LCD_COLS = 20;
 const uint8_t LCD_ROWS = 4;
@@ -392,8 +395,8 @@ void viewFromCan(View &v, uint32_t now) {
   engineViewFromCan(v, now);
 }
 
-// --- Simulation (M 1) -------------------------------------------------------------------------------------------------
-bool simulate = false;               // only ever set by the M 1 command
+// --- Simulation (!M 1) ------------------------------------------------------------------------------------------------
+bool simulate = false;               // only ever set by the !M 1 command
 
 // The CAN chip did not answer at the start: nothing can be shown, and each page says NO CAN
 bool noCan() { return canTried && !canUp && !simulate; }
@@ -544,20 +547,29 @@ void horizonUpdate(float pitchDeg, float rollDeg) {
   }
 }
 
+// Test commands from USB: a ! and then a letter, so that stray characters do nothing (as on the other modules)
+#if FAULT_INJECT
 void serialCommands() {
+  static bool bangSeen = false;
   while (Serial.available()) {
     char cmd = toupper(Serial.read());
+    if (cmd == '!') { bangSeen = true; continue; }
+    if (!bangSeen) continue;
+    bangSeen = false;
     if (cmd == 'P') { heldPitch = Serial.parseFloat(); holdPitch = true; }
     else if (cmd == 'R') { heldRoll = Serial.parseFloat(); holdRoll = true; }
     else if (cmd == 'U') { horizonPeriodMs = max(0L, Serial.parseInt()); }
     else if (cmd == 'S') { sweepHz = max(0.0f, Serial.parseFloat()); holdPitch = holdRoll = false; }
-    else if (cmd == 'C') { Wire.setClock(1000L * Serial.parseInt()); }
+    else if (cmd == 'C') { const long khz = Serial.parseInt(); if (khz > 0) Wire.setClock(1000L * khz); }
     else if (cmd == 'B') { backlightOn = Serial.parseInt() != 0; lcd.setBacklight(backlightOn ? HIGH : LOW); }
     else if (cmd == 'M') { simulate = Serial.parseInt() != 0; }
     else if (cmd == 'A') { holdPitch = holdRoll = false; sweepHz = 0; horizonPeriodMs = 100; }
     else if (cmd == 'H') { Serial.println("Hanging core 1"); while (1) {} }
   }
 }
+#else
+void serialCommands() {}
+#endif
 
 // --- The slip ball ---------------------------------------------------------------------------------------------------------
 // The track is the 3 cells under the horizon, 17 pixels wide with the gaps between the cells counted (the gaps are never
@@ -1089,9 +1101,9 @@ void drawFlightText(const View &v, uint32_t now) {
   snprintf(buf, sizeof(buf), "%cHDG  %s", (char)BAR_RIGHT_SLOT, b);
   printAt(11, 1, buf, 9);
 
-  if (v.hasOat) snprintf(a, sizeof(a), "%2d", v.oat); else snprintf(a, sizeof(a), "--");
+  if (v.hasOat) snprintf(a, sizeof(a), "%3d", v.oat); else snprintf(a, sizeof(a), " --");   // (OAT-10C: no space)
   if (v.hasG) snprintf(b, sizeof(b), "%4.1f", v.g); else snprintf(b, sizeof(b), " ---");
-  snprintf(buf, sizeof(buf), "OAT %sC%c", a, (char)BAR_LEFT_SLOT);
+  snprintf(buf, sizeof(buf), "OAT%sC%c", a, (char)BAR_LEFT_SLOT);
   printAt(0, 2, buf, 8);
   snprintf(buf, sizeof(buf), "%c   G%s", (char)BAR_RIGHT_SLOT, b);
   printAt(11, 2, buf, 9);
@@ -1186,6 +1198,8 @@ void drawGpsText(const View &v, uint32_t now) {
     snprintf(buf, sizeof(buf), "PG %d  NOFIX", page);
   } else if (v.fixType < 2) {
     snprintf(buf, sizeof(buf), "PG %d  NOFIX %dsat", page, v.sats);
+  } else if (v.hdop100 >= 1000) {                                  // no decimal, or the row is too long
+    snprintf(buf, sizeof(buf), "PG %d  %dD %dsat HD%d", page, v.fixType, v.sats, v.hdop100 / 100);
   } else {
     snprintf(buf, sizeof(buf), "PG %d  %dD %dsat HD%d.%d", page, v.fixType, v.sats, v.hdop100 / 100, (v.hdop100 % 100) / 10);
   }
