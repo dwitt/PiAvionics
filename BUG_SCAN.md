@@ -936,16 +936,17 @@ They go together: the displays need the true airspeed from AIR 1.0.42 (with an o
 flight) and the clock needs GPS 1.0.13.
 
 - [x] AIR: the first start counted as a first power-up: new zeros taken and saved (pitot 151, AOA 96 counts).
-- [ ] GPS: loaded and has a fix, but it is not wired to the CAN bus on the bench (nor was it before).
+- [x] GPS: loaded, has a fix, and is on the CAN bus since later the same day (the Pi was taken off the bus for it: too few connectors).
 - [ ] Feather display: `FAULT_INJECT` to 0 for the flight build (the bench build, with 1, is on it now).
 
 **Bench checks**
 
 - [ ] 17: the IMU receives the true airspeed (0x2A).
-- [ ] 19: AIR clock wire to ground: airspeed, altitude and AOA fail in about 0.3 s, and come back.
-- [ ] 37: IMU sensor disconnected and connected again, running and at start-up.
-- [ ] 42, 43: GPS `!N`: the fix message goes on. Look at the order the chip sends its sentences in.
-- [ ] 15: the clock counts on with the GPS module unplugged, on all displays.
+- 19: dropped 2026-12-26, not tested on the hardware. It meant shorting the AIR clock wire to ground, which could do damage.
+- 37: dropped 2026-12-26, not tested on the hardware. It meant disconnecting the IMU's sensor, which could do damage.
+- [ ] 42, 43: partly done 2026-12-26. GPS `!N` for 20 s: GPS NO DATA on the round display after about 5.5 s, off about 2.5 s after `!n`, and the
+  fix was back. Still to do: see on the bus that the fix message (0x65) goes on meanwhile, and the order the chip sends its sentences in.
+- [ ] 15: the clock counts on with the GPS silenced (`!N`, nothing to unplug), on all displays.
 - [ ] 36: read the CAN `timeouts` and `skipped` counts after a long run.
 - [ ] 48: round display: NOT SAVED with a write made to fail, and that the next try works (test build).
 - [ ] 51: frame rate on the Pi with the engine page showing.
