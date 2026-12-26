@@ -915,6 +915,82 @@ way each should go so the two match. How sure: Reported, unless it says Checked.
 
 ---
 
+## After the fixes: loading, bench checks, manuals (2026-12-26)
+
+Nothing below has been done yet. No fix has been on a board or on the Pi.
+
+**Loading**
+
+Versions: AIR 1.0.42, IMU 1.0.27, GPS 1.0.13, round display 1.0.158, Feather display 1.7.51, server 1.7.37, page 0.8.76.
+Load them all in one session: the displays need the true airspeed from AIR 1.0.42 (with an older one the TAS shows dashes in
+flight) and the clock needs GPS 1.0.13.
+
+- [ ] AIR: the first start counts as a first power-up. On the ground, still air, nothing on the pitot.
+- [ ] Feather display: `FAULT_INJECT` to 0 for the flight build.
+
+**Bench checks**
+
+- [ ] 17: the IMU receives the true airspeed (0x2A).
+- [ ] 19: AIR clock wire to ground: airspeed, altitude and AOA fail in about 0.3 s, and come back.
+- [ ] 37: IMU sensor disconnected and connected again, running and at start-up.
+- [ ] 42, 43: GPS `!N`: the fix message goes on. Look at the order the chip sends its sentences in.
+- [ ] 15: the clock counts on with the GPS module unplugged, on all displays.
+- [ ] 36: read the CAN `timeouts` and `skipped` counts after a long run.
+- [ ] 48: round display: NOT SAVED with a write made to fail, and that the next try works (test build).
+- [ ] 51: frame rate on the Pi with the engine page showing.
+- [ ] 69: round display with and without the cache write-back in `swapBuffers()`: slip count, frame rate, picture.
+- [ ] 70: round display: time of a flash page erase, the picture and lost CAN frames.
+- [ ] 71: round display: a full card, if one is easily made.
+- [ ] 73: hang the round display and the Pi's page on purpose. Do they come back, and how long does it take?
+- [ ] 57, 62: a real engine run: the lowest values leave out the start and stop, and the warnings before and after it.
+
+**Changes for the Word manuals** (David's files, `Manuals/`; not touched)
+
+Both user manuals:
+
+- Engine warnings work as warning lights: they are on before the engine starts and after it stops. One that was there at power-up
+  is steady, a new one flashes. The note after the alert table ("The low oil pressure alarm comes only when the engine is
+  running...") is no longer right, nor is "Only with the engine running" for the low limits (round manual, engine speed table).
+- The airspeed box turns red at Vne, not above it. It is yellow when the trend line reaches Vne (new on the Pi).
+- North is shown as 360, never 000.
+- UTC and local time count on when the GPS is lost.
+- The slip ball moves as a real tube does: a tilt of 6.7 degrees moves it one ball width, and it stops at 15 degrees. The
+  trapezoid moves with it. (On the Feather display it stops at 8 degrees.)
+- Two round displays set to the same number now take each other's QNH and bugs. SAME DISPLAY NO. still means: change one.
+
+EFIS User Manual:
+
+- DISPLAY FAILED with a red X: the page cannot draw. It loads itself again after 3 seconds. Add it to the troubleshooting table.
+- Route with no plan loaded says NO FLIGHT PLAN.
+- The heading bug waits at the edge of the heading tape when it is off it, on the shorter way round.
+- The +/- key on Cold Oil, Oil Temperature Sender and Temperature Points, in Celsius only.
+- The vertical speed pointer stops just past 2,000 ft/min.
+
+Round Display User Manual:
+
+- Below sea level: a minus sign in the altitude box, and labels on the tape.
+- NOT SAVED in amber: the setting is in use but could not be kept; the display tries again every 10 seconds.
+- FLOW, PULSES/GAL: steps of 10, a quick turn steps of 1,000, OFF below 1,000.
+- REC FAIL: a new try after 30 seconds. After 5 failures it stops until RECORD is switched off and on.
+- OAT --- shows when there is no outside temperature.
+- If the display hangs, it restarts by itself after 5 seconds.
+
+Technical Manual:
+
+- The versions above, and the same items as for the user manuals.
+- True airspeed is worked out once, in the AIR module, and sent in 0x2A, bytes 3 and 4 (the "Humidity not used" line, both displays'
+  own formulas, and the statement that each display calculates it).
+- The slip formula, now one for all three displays (the Pi's two formulas and its line in the open items are out of date).
+- `FAULT_INJECT` stays 1 in the AIR, IMU and GPS modules for flight (decided 2026-10-17). In the Feather display it is 0 for flight, and
+  its test commands start with a `!` (`!M 1`, was `M 1`).
+- Pi set-up: `can0.service` in the repository has `restart-ms 100` and the setup guide says 16 MHz, so those two open items are done.
+- Going back to the default settings by hand: delete the settings file and its `.bak` copy, with the server stopped. With only
+  the first deleted, the copy is used.
+- A failed sensor is found after 20 bad readings or 0.2 s of only bad ones. The IMU sends no attitude until its filter has settled (about 2 s).
+- The server restarts a task that stops with an error, and restarts the browser when the page has not drawn for 5 s.
+
+---
+
 ## What came out clean
 
 - CAN messages: every sender and reader checked agrees with `Protocol/can_messages.yaml`; nothing uses the retired IDs 0x468 to 0x47B.
