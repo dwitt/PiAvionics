@@ -406,6 +406,7 @@ tools and the calibration scripts' screens were only skimmed.
   - What: the re-start of the GPS chip blocks the loop for up to 3 s, so the 0x65 message can be about 4 s apart against a 3.5 s time-out. The EFIS then flips between "no fix" and "status lost".
   - Sure: Reported (by arithmetic).
   - Fix idea: send 0x65 before the re-start, or do the re-start in steps.
+  - **Decided 2026-12-26 (not started):** the 0x65 message (no fix) keeps going out while the chip is being re-started, from the same place as the heartbeat (`gpsService()`). Bench test with `!N`: the message times before and after.
 
 - [ ] **43. GPS: speed and track from before an outage go out with a new position**
   - Where: `Sensors/GPS_Module/GPS_Module.ino:551`, `:598`, `:618`
