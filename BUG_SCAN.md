@@ -212,6 +212,7 @@ tools and the calibration scripts' screens were only skimmed.
   - What: fail counts and filter constants are per sample. Each of the six reads per pass can take the 25 ms time-out. With the pitot/static bus hung, "0.2 s" to mark a sensor failed becomes 2 s or more, with the last airspeed and altitude sent as good meanwhile. With only the AOA bus hung, the pass slows to about 16 Hz: altitude lags (about 1 s becomes about 6 s) and vertical speed over-reads about 24 %.
   - Sure: Possible. It needs a fault that times out (clock line held low), not a plain no-answer.
   - Fix idea: make the fail time and the filters depend on time, not on the number of samples; do not read a sensor that is marked failed on every pass.
+  - **Decided 2026-12-26 (not started):** a sensor is failed after 20 bad readings or about 0.2 s of nothing but bad ones, whichever comes first (in `Sensors/Libraries/SensorHealth`, so the IMU gets it too), and a failed sensor is tried once a second until it answers. The filters stay as they are: the slowdown is then short, and item 13 corrects the vertical speed. Bench test: hold a clock wire to ground, each bus in turn.
 
 - [ ] **20. Pi VSI: not limited at full scale**
   - Where: `EFIS/support/vsi-indicator.mjs:377`
