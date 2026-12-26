@@ -264,6 +264,7 @@ tools and the calibration scripts' screens were only skimmed.
   - Sure: Checked.
   - Fix idea: handle OFF below as well as OFF above, and make the steps what the comment says.
   - **Other display (compared 2026-12-25):** the Pi (`EFIS/support/engineFuelPage.mjs:29`, `EFIS/aircraft_settings.py:472`) does not have the fault: 1,000 to 100,000 in steps of 10, with an Off key. Correction to the text above: the round display's steps are coarser than written, 100 below 10,000 and 1,000 from 10,000 up (up from 9,900 gives 10,900, then 11,900). To match: follow the Pi, steps of 10 over the whole range with OFF one click below 1,000 (how the knob covers that range quickly is to be talked over).
+  - **Decided 2026-12-26 (not started):** as the Pi: 1,000 to 100,000 in steps of 10, OFF one click below 1,000. A slow click moves 10, a click of a quick turn 1,000. Put the comment right too.
 
 - [ ] **26. Both displays: a limit at the very top of its Fahrenheit range goes wrong in Celsius**
   - Where: Pi `EFIS/support/engineOilPages.mjs:28`, `EFIS/support/engineCylinderPages.mjs:21`, `EFIS/support/units.mjs:37`; round display `ESP32-S3_EFIS/BackupEFIS/EngineSettings.ino:438`
