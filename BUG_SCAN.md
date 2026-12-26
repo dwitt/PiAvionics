@@ -474,6 +474,8 @@ tools and the calibration scripts' screens were only skimmed.
   - Sure: Reported (checked against the PixiJS source by the reviewer).
   - Fix idea: `destroy({ children: true, context: true })`.
   - **Other display (compared 2026-12-25):** nothing comparable on the round display (its settings pages make no objects; the text goes in fixed arrays).
+  - Also found 2026-12-26: `orientationPanel.mjs:127,134` and `routeOverlay.mjs:118` have no clean-up at all, and `airspeedRibbon.mjs:106,146` (the speed marks) leaves the contexts too.
+  - **Decided 2026-12-26 (not started):** `destroy({ children: true, context: true })` in all four places, after the tap has finished, as the settings pages do. Test on the Mac: a few hundred redraws of each, counting the contexts left before and after.
 
 - [ ] **51. Pi: the engine page is rebuilt about 10 times a second while the engine runs**
   - Where: `EFIS/support/engineDisplay.mjs:238`
