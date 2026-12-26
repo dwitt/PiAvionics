@@ -2,13 +2,19 @@
 
 These tools are used to calibrate the ISM330DHCX + LIS3MDL IMU on the Adafruit Feather RP2040 using [MotionCal](https://www.pjrc.com/store/prop_shield.html) (PJRC). Calibration data is stored on a 24LC32 I2C EEPROM (0x50) and loaded at startup by the production IMU_AHRS module.
 
+## Which calibration the IMU uses
+
+**The compass is calibrated from the round display** (Settings, Compass calibration, with the IMU running IMU_AHRS). Each calibration saved there goes into one of two places in the EEPROM, and the display chooses which one is used (`Sensors/Libraries/CompassStore/`).
+
+The compass numbers from MotionCal (the workflow below) only count while nothing has been saved from the round display: IMU_AHRS copies them into the first place when it starts and finds no good calibration there. After that **a new MotionCal calibration no longer changes the compass**, although IMU_Calibration_read shows it. The accelerometer and gyro offsets in the same packet are still used.
+
 ## Workflow
 
 1. Flash **IMU_Calibration** to the Feather RP2040
 2. Open MotionCal on a computer, connect to the board's serial port
 3. Wave the sensor through all orientations until MotionCal computes good calibration values
 4. MotionCal sends a 68-byte calibration packet over serial, which the sketch saves to EEPROM
-5. Flash **IMU_Calibration_read** to verify the stored values look correct
+5. Flash **IMU_Calibration_read** to verify the stored values look correct (the MotionCal packet, which may not be the compass calibration in use, see above)
 
 ## Directories
 

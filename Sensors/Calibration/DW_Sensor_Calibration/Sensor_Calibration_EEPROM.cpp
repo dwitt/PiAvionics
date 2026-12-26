@@ -62,6 +62,10 @@ bool Sensor_Calibration_EEPROM::saveCalibration(void) {
     EEPROM.write(a + ee_addr, buf[a]);
   }
 
+  // Saved only if it reads back the same (no EEPROM answering reads back something else)
+  for (uint16_t a = 0; a < EEPROM_CAL_SIZE; a++) {
+    if (EEPROM.read(a + ee_addr) != buf[a]) return false;
+  }
   return true;
 }
 

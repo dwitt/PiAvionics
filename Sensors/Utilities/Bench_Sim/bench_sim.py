@@ -14,7 +14,7 @@ Usage (on the Pi):  ~/EFIS/venv/bin/python bench_sim.py [--lat 43.25 --lon -80.3
 While it runs, type a command and Enter:  ias 90 | alt 4500 | wind 300/25 | hdg 45 | hdg imu | vs 500 | q
 """
 
-VERSION = "1.0.1"
+VERSION = "1.0.2"
 
 import argparse
 import math
@@ -36,6 +36,7 @@ GPS_MASK = 0x03                  # NMEA and fix
 ID_AIR, ID_AOA, ID_OAT, ID_RAW = 0x28, 0x29, 0x2A, 0x2B
 ID_QNH_FIRST, ID_QNH_LAST = 0x2C, 0x33
 ID_AHRS = 0x48
+QNH_NOT_SET = 0x01               # 0x2B byte 7: no QNH heard yet, 29.92 is used
 ID_GPS1, ID_GPS2, ID_GPS3, ID_TIME = 0x63, 0x64, 0x65, 0x66
 
 # ISA and the page's TAS formula (speedDisplay.mjs), so the EFIS's TAS matches the one used here
@@ -148,9 +149,10 @@ def listener(bus, sim, stop):
                     sim.imu_heading = (yaw / 10.0) % 360
                     sim.imu_heard = now
             elif ID_QNH_FIRST <= aid <= ID_QNH_LAST:
-                qnh_x4 = struct.unpack_from("<h", msg.data, 2)[0]
-                if 2700 * 4 <= qnh_x4 <= 3200 * 4:
-                    sim.qnh_inhg100 = round(qnh_x4 / 4)
+                hpa, qnh_x4 = struct.unpack_from("<hh", msg.data)
+                # the AIR module's rule: 28.00 to 31.00, and the hPa in the frame must agree
+                if 2800 * 4 <= qnh_x4 <= 3100 * 4 and abs(qnh_x4 * 0.25 * 0.33863886 - hpa) <= 1:
+                    sim.qnh_inhg100 = qnh_x4 // 4
                     sim.qnh_heard = True
             elif aid in (HEARTBEAT_BASE + MODULE_AIR, HEARTBEAT_BASE + MODULE_GPS):
                 if tuple(msg.data[1:4]) != SIM_VERSION:
@@ -245,7 +247,7 @@ def main():
                     ID_AOA: struct.pack("<hhhh", 4, 0, 0, 0),
                     ID_OAT: struct.pack("<hBBBBBB", round(oat * 10), 0, 0, 0, 0, 0, 0),
                     ID_RAW: struct.pack("<hbhhB", round(static_pa / 10), round(oat), round(diff_pa),
-                                        sim.qnh_inhg100, 0),
+                                        sim.qnh_inhg100, 0 if sim.qnh_heard else QNH_NOT_SET),
                     HEARTBEAT_BASE + MODULE_AIR: heartbeat(MODULE_AIR, now - sim.start),
                     HEARTBEAT_BASE + MODULE_GPS: heartbeat(MODULE_GPS, now - sim.start),
                     ID_GPS1: struct.pack("<ll", round(sim.lat * 1e6), round(sim.lon * 1e6)),

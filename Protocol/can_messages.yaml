@@ -428,7 +428,7 @@ messages:
     fields:
       - {bytes: "0-1", name: heading,   type: int16, unit: deg,   scale: 0.1, invalid: 0x7FFF, desc: "Fused yaw, clockwise positive (NED), 0 to 360"}
       - {bytes: "2-3", name: pitch,     type: int16, unit: deg,   scale: 0.1, invalid: 0x7FFF, desc: "Aircraft (NED) convention"}
-      - {bytes: "4-5", name: roll,      type: int16, unit: deg,   scale: 0.1, invalid: 0x7FFF, desc: "Aircraft (NED) convention"}
+      - {bytes: "4-5", name: roll,      type: int16, unit: deg,   scale: 0.1, invalid: 0x7FFF, desc: "Left wing down positive (the opposite sign to NED)"}
       - {bytes: "6-7", name: turn_rate, type: int16, unit: deg/s, scale: 0.1, invalid: 0x7FFF, desc: "About the vertical, right positive; 0.5 deg/s deadband. From the gyro (IMU_AHRS 1.0.22), before that derived from yaw"}
     timeout_ms: 500
     notes:
@@ -441,7 +441,7 @@ messages:
         the EFIS learns of it from heartbeat 0x701 (sensors bit 1 clear) and shows it under a red X for
         5 minutes (decision 1 in EFIS/docs/MODULE_STATUS_PLAN.md).
       - >
-        The IMU converts its native frame (NWU) to aircraft NED before sending.
+        The IMU converts its native frame (NWU) to aircraft NED before sending, except the sign of the roll (left wing down positive).
         The EFIS only divides by 10.
       - >
         From IMU_AHRS 1.0.22 (2026-12-23) the attitude comes from our AttitudeFilter, which uses the airspeed (0x28, from
@@ -727,7 +727,7 @@ messages:
       - {bytes: "4-5", name: mag_z, type: int16, unit: uT, scale: 0.01, desc: "Sensor Z (up), not calibrated"}
       - {bytes: "6-7", name: sample_number, type: uint16, desc: "The 0x85 sample it belongs to"}
     notes:
-      - "The same reading as 0x86 (sent just before it), as the sensor gave it. The round EFIS's compass page makes a new calibration from these, so it is never made on top of an old one."
+      - "The same reading as 0x86, as the sensor gave it. 0x86 goes first, this one straight after it. The round EFIS's compass page makes a new calibration from these, so it is never made on top of an old one."
 
   - id: 0x88
     name: COMPASS_ANSWER

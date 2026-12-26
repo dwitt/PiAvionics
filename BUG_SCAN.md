@@ -685,51 +685,58 @@ tools and the calibration scripts' screens were only skimmed.
 
 ## J. Documents, scripts and tools
 
-- [ ] **74. `copytopiefis.sh` prints "Done" even when some copies failed**
+- [x] **74. `copytopiefis.sh` prints "Done" even when some copies failed**
   - Where: `EFIS/copytopiefis.sh:24` to `:56`, `:102`
   - What: about 70 separate copies with no check. One failure leaves a mix of old and new files on the Pi.
   - Sure: Reported.
   - Fix idea: stop at the first failure and say which file.
   - **Decided 2026-12-26 (David, not started):** stop at the first failure, name the file, say the copy is not complete, and end with an error. To be done before the next copy to the Pi.
+  - **Fixed 2026-12-26 (not loaded):** `copytopiefis.sh` 1.0.6. Tested with a stand-in for rsync: 69 copies in a good run; a failed one stops it, named, with an error.
 
-- [ ] **75. `flash_remote.sh` does not check the sketch against the board**
+- [x] **75. `flash_remote.sh` does not check the sketch against the board**
   - Where: `Sensors/flash_remote.sh:21` and `:66`
   - What: `flash_remote.sh AIR_Module <IMU serial>` would put AIR firmware on the IMU. A part serial number that matches two boards puts the first into boot mode, then fails and leaves it there.
   - Sure: Reported.
   - Fix idea: a table of serial number to sketch, and refuse a part number that matches more than one board.
   - **Decided 2026-12-26 (David, not started):** a table of serial number to sketch in the script (IMU `DF625857C7793E2F`, GPS `38503039350B242B`, AIR `38503039350B102C`; the Feather display's to be read); a mismatch or a board not in it is refused, and so is a part number that matches more than one board. To be done before the next load through the Pi.
+  - **Fixed 2026-12-26 (not loaded):** `flash_remote.sh` 1.0.1, the Feather display's serial number (`38503039350B9941`) included. Tested: a wrong sketch, a part number that fits two boards and an unknown one are all refused.
 
-- [ ] **76. Message list wording**
+- [x] **76. Message list wording**
   - Where: `Protocol/can_messages.yaml`; `EFIS/efis_heartbeat.py`
   - What: 0x48 roll is described as the NED convention, but the IMU sends left wing down positive (both displays expect that). The note on 0x86 and 0x87 gives the send order the wrong way round. The EFIS heartbeat's uptime wraps after 18.2 h where the list says it stops at 65535 (nothing reads it).
   - Sure: Reported. No effect on any display.
   - Fix idea: correct the wording; stop the uptime at 65535.
   - **Decided 2026-12-26 (David, not started):** correct the wording (the sign of the roll checked in the IMU's code first) and stop the uptime at 65535, with the comment in `efis_heartbeat.py`.
+  - **Fixed 2026-12-26 (not loaded):** the message list and the documents made from it, `efis_heartbeat.py` 1.0.1. The order given for 0x86 and 0x87 was right after all, only easy to misread: worded again.
 
-- [ ] **77. Bench simulator handles the QNH differently from the real AIR module**
+- [x] **77. Bench simulator handles the QNH differently from the real AIR module**
   - Where: `Sensors/Utilities/Bench_Sim/bench_sim.py`
   - What: it accepts 27.00 to 32.00 with no hPa cross-check (the real one: 28.00 to 31.00, checked), and never says "QNH not set". Bench only.
   - Sure: Reported.
   - **Decided 2026-12-26 (David, not started):** the real AIR module's rules: 28.00 to 31.00, the hPa check, and "QNH not set" until one is heard.
+  - **Fixed 2026-12-26 (not loaded):** `bench_sim.py` 1.0.2. Not run on the bench.
 
-- [ ] **78. Calibration scripts start their fit from a matrix with Y and Z swapped**
+- [x] **78. Calibration scripts start their fit from a matrix with Y and Z swapped**
   - Where: `Sensors/Calibration/MotionCal.py:416`, `Sensors/Calibration/magnetometer-calibration.py:137`
   - What: the starting values unpack as a Y/Z swap, and a mirrored answer scores as well as the true one, so the fit can say "Excellent" with axes swapped. These scripts do not write to the IMU.
   - Sure: Reported (the start value). The result was not run.
   - **Decided 2026-12-26 (David, not started):** start from the identity, `[1, 0, 0, 1, 0, 1]`, in both scripts. For a perfect sensor the present start already scores perfect with Y and Z swapped (worked out, not run: scipy is not installed). The scripts are for reference, never used with our IMU.
+  - **Fixed 2026-12-26 (not loaded):** both scripts start from the identity. Found: `magnetometer-calibration.py` cannot run at all (part of it is pasted in twice, line 348, as it came); left, it is only for reference.
 
-- [ ] **79. The README's MotionCal steps no longer change the compass**
+- [x] **79. The README's MotionCal steps no longer change the compass**
   - Where: `Sensors/Libraries/CompassStore/CompassStore.h:98`, `Sensors/Calibration/README.md`
   - What: once a calibration has been saved from the round display, a new MotionCal one written the old way is never used, though the read-back tool shows it.
   - Sure: Reported.
   - Fix idea: correct the README.
   - **Decided 2026-12-26 (David, not started):** the README points to the round display's compass page and says when a MotionCal calibration still counts (only copied when nothing has been saved from the round display).
+  - **Fixed 2026-12-26 (not loaded):** the README has a section on which calibration the IMU uses.
 
-- [ ] **80. Calibration tool ignores a failed write**
+- [x] **80. Calibration tool ignores a failed write**
   - Where: `DW_Sensor_Calibration/Sensor_Calibration_EEPROM.cpp:19` and `:61`
   - What: `IMU_Calibration` prints "Wrote calibration" even with no storage chip answering.
   - Sure: Reported.
   - **Decided 2026-12-26 (David, not started):** read the values back after the write and print "Wrote calibration" only if they match.
+  - **Fixed 2026-12-26 (not loaded):** `Sensor_Calibration_EEPROM.cpp` reads back what it wrote (library 0.1.1). Both calibration sketches build; not run on a board.
 
 - [ ] **81. GPS position has about 1 m resolution on the bus**
   - Where: `Sensors/GPS_Module/GPS_Module.ino:626`

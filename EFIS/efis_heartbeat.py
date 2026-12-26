@@ -6,7 +6,7 @@ Standard library only, so it can be tested anywhere. Same layout as the module h
     bytes 1-3  the EFIS software version (major, minor, patch)
     byte 4     state: 1 all well, 2 a module is degraded, failed or missing, 3 no display
     byte 5     sensors mask: bit 0 AIR, bit 1 IMU, bit 2 GPS seen healthy, bit 3 a display page is connected
-    bytes 6-7  uptime in seconds since the server started (wraps at 65535, like the modules)
+    bytes 6-7  uptime in seconds since the server started (stops at 65535, like the modules)
 
 How it is used (aio_server.py):
     heartbeat = EfisHeartbeat(VERSION, time.monotonic())
@@ -14,7 +14,7 @@ How it is used (aio_server.py):
 `facts` is the same information as a dict for the JSON the pages receive (the Modules page's EFIS row).
 """
 
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 
 EFIS_HEARTBEAT_ID = 0x700
 EFIS_MODULE_NUMBER = 0
@@ -42,7 +42,7 @@ def parse_version(text):
 
 def pack(version, state, mask, uptime):
     """The 8 data bytes of the heartbeat."""
-    uptime = int(uptime) & 0xFFFF
+    uptime = min(int(uptime), 0xFFFF)
     return bytes([EFIS_MODULE_NUMBER, version[0], version[1], version[2], state, mask & 0xFF,
                   uptime & 0xFF, uptime >> 8])
 
@@ -74,7 +74,7 @@ class EfisHeartbeat:
     def frame(self, modules_ok_mask, controller_clients, now):
         """(CAN id, 8 data bytes, facts dict for the JSON)."""
         state, mask = self.decide(modules_ok_mask, controller_clients, now)
-        uptime = int(now - self.start) & 0xFFFF
+        uptime = min(int(now - self.start), 0xFFFF)
         facts = {
             "version": self.version_text,
             "state": state,

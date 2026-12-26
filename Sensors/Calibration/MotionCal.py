@@ -412,7 +412,7 @@ class MagnetometerCalibrator:
             
             # Initial guess
             initial_offset = np.mean(data, axis=0)
-            initial_W = np.eye(3).flatten()[0:6]  # Only need 6 parameters for symmetric matrix
+            initial_W = np.array([1.0, 0.0, 0.0, 1.0, 0.0, 1.0])  # no correction: the 6 parameters of the symmetric matrix (xx, xy, xz, yy, yz, zz)
             initial_params = np.concatenate([initial_offset, initial_W])
             
             # Optimize

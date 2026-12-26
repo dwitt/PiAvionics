@@ -7,13 +7,15 @@
 #
 # The board is picked by its USB serial number (the "SerialNumber" shown by
 # ioreg / lsusb, and part of /dev/serial/by-id/...), not by ttyACM number.
+# A sketch only goes on its own board (sketch_of below): a new or replaced board
+# must be added there first. A part of the serial number will do if it fits one board.
 # Needs on the Pi: picotool (sudo apt install picotool). Ssh must work without a password.
 #
 # A board whose firmware is running is rebooted into BOOTSEL by the 1200-baud
 # touch. A board with broken firmware must be put in BOOTSEL by hand (hold the
 # BOOTSEL button while plugging it in); the script then loads it directly.
 
-VERSION="1.0.0"
+VERSION="1.0.1"
 
 set -euo pipefail
 
@@ -21,6 +23,28 @@ FQBN="rp2040:rp2040:adafruit_feather"
 SKETCH="${1:?usage: flash_remote.sh <SketchFolder> <usb-serial-number> [user@host]}"
 SERIAL="${2:?usage: flash_remote.sh <SketchFolder> <usb-serial-number> [user@host]}"
 HOST="${3:-david@pi-efis.local}"
+
+# Which sketch each board runs
+BOARDS="DF625857C7793E2F 38503039350B242B 38503039350B102C 38503039350B9941"
+sketch_of() {
+	case "$1" in
+		DF625857C7793E2F) echo "IMU_AHRS" ;;
+		38503039350B242B) echo "GPS_Module" ;;
+		38503039350B102C) echo "AIR_Module" ;;
+		38503039350B9941) echo "Backup_Display" ;;
+	esac
+}
+FOUND=""
+for BOARD in $BOARDS; do
+	case "$BOARD" in *"$SERIAL"*)
+		[ -z "$FOUND" ] || { echo "$SERIAL fits more than one board ($FOUND, $BOARD): give the whole serial number" >&2; exit 1; }
+		FOUND="$BOARD" ;;
+	esac
+done
+[ -n "$FOUND" ] || { echo "$SERIAL is not in the list of boards in this script (BOARDS): add it first" >&2; exit 1; }
+SERIAL="$FOUND"
+SKETCH="$(basename "$SKETCH")"
+[ "$(sketch_of "$SERIAL")" = "$SKETCH" ] || { echo "Board $SERIAL is the $(sketch_of "$SERIAL"), not the $SKETCH: nothing loaded" >&2; exit 1; }
 
 SENSORS_DIR="$(cd "$(dirname "$0")" && pwd)"
 SKETCH_DIR="$SENSORS_DIR/$SKETCH"

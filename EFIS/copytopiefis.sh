@@ -1,5 +1,5 @@
 #!/bin/bash
-# VERSION 1.0.5
+# VERSION 1.0.6
 # rsync -t keeps the file times, so only files that changed are written on the Pi (David, 2026-12-05:
 # without it every deploy rewrote about 13 MB on the Pi's SD card, Pixi and the fonts included)
 
@@ -17,26 +17,34 @@ user=david
 # Note: The original list of files is below for reference but this is not used
 supportfilelist="supportfilelist.txt"
 
+# Copy one file. A copy that fails stops the script: the Pi then has old and new files mixed
+copy() {
+    if ! rsync -t "$1" "$2"; then
+        echo "NOT COMPLETE: could not copy $1. The Pi has a mix of old and new files: run this again before restarting piefis" >&2
+        exit 1
+    fi
+}
+
 echo 'Copying main files to the Pi Efis'
 
 echo "$destination_server"
 
-rsync -t index.html "$user"@"$destination_server":"$piefis_main_dir"index.html
-rsync -t aio_server.py "$user"@"$destination_server":"$piefis_main_dir"aio_server.py
-rsync -t flightplan.py "$user"@"$destination_server":"$piefis_main_dir"flightplan.py
-rsync -t module_status.py "$user"@"$destination_server":"$piefis_main_dir"module_status.py
-rsync -t display_orientation.py "$user"@"$destination_server":"$piefis_main_dir"display_orientation.py
-rsync -t qnh_state.py "$user"@"$destination_server":"$piefis_main_dir"qnh_state.py
-rsync -t engine_data.py "$user"@"$destination_server":"$piefis_main_dir"engine_data.py
-rsync -t engine_times.py "$user"@"$destination_server":"$piefis_main_dir"engine_times.py
-rsync -t live_values.py "$user"@"$destination_server":"$piefis_main_dir"live_values.py
-rsync -t speeds_can.py "$user"@"$destination_server":"$piefis_main_dir"speeds_can.py
-rsync -t settings_share.py "$user"@"$destination_server":"$piefis_main_dir"settings_share.py
-rsync -t efis_heartbeat.py "$user"@"$destination_server":"$piefis_main_dir"efis_heartbeat.py
-rsync -t aircraft_settings.py "$user"@"$destination_server":"$piefis_main_dir"aircraft_settings.py
+copy index.html "$user"@"$destination_server":"$piefis_main_dir"index.html
+copy aio_server.py "$user"@"$destination_server":"$piefis_main_dir"aio_server.py
+copy flightplan.py "$user"@"$destination_server":"$piefis_main_dir"flightplan.py
+copy module_status.py "$user"@"$destination_server":"$piefis_main_dir"module_status.py
+copy display_orientation.py "$user"@"$destination_server":"$piefis_main_dir"display_orientation.py
+copy qnh_state.py "$user"@"$destination_server":"$piefis_main_dir"qnh_state.py
+copy engine_data.py "$user"@"$destination_server":"$piefis_main_dir"engine_data.py
+copy engine_times.py "$user"@"$destination_server":"$piefis_main_dir"engine_times.py
+copy live_values.py "$user"@"$destination_server":"$piefis_main_dir"live_values.py
+copy speeds_can.py "$user"@"$destination_server":"$piefis_main_dir"speeds_can.py
+copy settings_share.py "$user"@"$destination_server":"$piefis_main_dir"settings_share.py
+copy efis_heartbeat.py "$user"@"$destination_server":"$piefis_main_dir"efis_heartbeat.py
+copy aircraft_settings.py "$user"@"$destination_server":"$piefis_main_dir"aircraft_settings.py
 # engine_times.json (the engine hours) is never copied either
 # aircraft_settings.json (the airspeed limits) is never copied: it is kept on the Pi
-rsync -t display_settings.py "$user"@"$destination_server":"$piefis_main_dir"display_settings.py
+copy display_settings.py "$user"@"$destination_server":"$piefis_main_dir"display_settings.py
 # display_settings.json (the Menu settings) is never copied either
 
 # Read the support files line by line
@@ -51,7 +59,7 @@ while IFS= read -r line || [[ -n "$line" ]]; do
 
     echo "copying $line"
 
-    rsync -t support/"$line" "$user"@"$destination_server":"$piefis_support_dir/$line"
+    copy support/"$line" "$user"@"$destination_server":"$piefis_support_dir/$line"
 
 done < "./$supportfilelist"
 
@@ -83,13 +91,13 @@ done < "./$supportfilelist"
 #rsync support/pixi-v8.1.5.js "$user"@"$destination_server":"$piefis_support_dir"pixi.js
 #rsync support/pixi-v8.1.5.js.map "$user"@"$destination_server":"$piefis_support_dir"pixi.js.map
 
-rsync -t support/pixi-v8.6.6.mjs "$user@$destination_server:$piefis_support_dir/pixi.mjs"
-rsync -t support/pixi-v8.6.6.min.mjs "$user@$destination_server:$piefis_support_dir/pixi.min.mjs"
-rsync -t support/pixi-v8.6.6.mjs.map "$user@$destination_server:$piefis_support_dir/pixi.mjs.map"
-rsync -t support/pixi-v8.6.6.min.mjs.map "$user@$destination_server:$piefis_support_dir/pixi.min.mjs.map"
+copy support/pixi-v8.6.6.mjs "$user@$destination_server:$piefis_support_dir/pixi.mjs"
+copy support/pixi-v8.6.6.min.mjs "$user@$destination_server:$piefis_support_dir/pixi.min.mjs"
+copy support/pixi-v8.6.6.mjs.map "$user@$destination_server:$piefis_support_dir/pixi.mjs.map"
+copy support/pixi-v8.6.6.min.mjs.map "$user@$destination_server:$piefis_support_dir/pixi.min.mjs.map"
 
-rsync -t "support/Tahoma Bold.ttf" "$user@$destination_server:$piefis_support_dir/Tahoma\ Bold.ttf"
-rsync -t support/Tahoma.ttf "$user@$destination_server:$piefis_support_dir/Tahoma.ttf"
+copy "support/Tahoma Bold.ttf" "$user@$destination_server:$piefis_support_dir/Tahoma\ Bold.ttf"
+copy support/Tahoma.ttf "$user@$destination_server:$piefis_support_dir/Tahoma.ttf"
 # rsync support/efis-test.js "$user"@"$destination_server":"$piefis_support_dir"efis-test.js
 
 

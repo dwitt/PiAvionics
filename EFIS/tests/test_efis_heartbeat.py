@@ -24,8 +24,8 @@ class TestVersionAndPacking(unittest.TestCase):
         self.assertEqual(data, bytes([0, 1, 6, 0, 1, 0x0F, 0x34, 0x12]))
         self.assertEqual(len(data), 8)
 
-    def test_uptime_wraps_like_the_modules(self):
-        self.assertEqual(hb.pack((1, 0, 0), 1, 0, 65536 + 5)[6:], bytes([5, 0]))
+    def test_uptime_stops_at_65535_like_the_modules(self):
+        self.assertEqual(hb.pack((1, 0, 0), 1, 0, 65536 + 5)[6:], bytes([255, 255]))
         self.assertEqual(hb.pack((1, 0, 0), 1, 0, 65535)[6:], bytes([255, 255]))
 
 

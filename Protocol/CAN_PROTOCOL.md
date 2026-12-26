@@ -532,7 +532,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 |:-----:|-------|------|------|-------------|-------------|
 | 0-1 | `heading` | int16 | deg (raw × 0.1) | Fused yaw, clockwise positive (NED), 0 to 360 | `0x7FFF` |
 | 2-3 | `pitch` | int16 | deg (raw × 0.1) | Aircraft (NED) convention | `0x7FFF` |
-| 4-5 | `roll` | int16 | deg (raw × 0.1) | Aircraft (NED) convention | `0x7FFF` |
+| 4-5 | `roll` | int16 | deg (raw × 0.1) | Left wing down positive (the opposite sign to NED) | `0x7FFF` |
 | 6-7 | `turn_rate` | int16 | deg/s (raw × 0.1) | About the vertical, right positive; 0.5 deg/s deadband. From the gyro (IMU_AHRS 1.0.22), before that derived from yaw | `0x7FFF` |
 
 **Byte layout**
@@ -544,7 +544,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 **Notes**
 
 - Invalid markers (IMU_AHRS 1.0.16 onward, 2026-10-18): all four fields (heading, pitch, roll, turn rate) are 0x7FFF when the accelerometer/gyro (ISM330DHCX) is lost. Before 1.0.16 the last attitude was held and kept being sent. When only the magnetometer is lost the IMU keeps running as a 6-axis AHRS: pitch and roll stay correct and the heading continues from the gyro alone, drifting about 0.1 deg/s. That heading is NOT marked invalid; the EFIS learns of it from heartbeat 0x701 (sensors bit 1 clear) and shows it under a red X for 5 minutes (decision 1 in EFIS/docs/MODULE_STATUS_PLAN.md).
-- The IMU converts its native frame (NWU) to aircraft NED before sending. The EFIS only divides by 10.
+- The IMU converts its native frame (NWU) to aircraft NED before sending, except the sign of the roll (left wing down positive). The EFIS only divides by 10.
 - From IMU_AHRS 1.0.22 (2026-12-23) the attitude comes from our AttitudeFilter, which uses the airspeed (0x28, from 20 kt up) or else the GPS ground speed (0x64) to take the turning force out of the accelerometer. The Adafruit NXP filter before it showed a false bank in turns (up to 23 deg in a flat circle in the car).
 
 **Code**
@@ -1014,7 +1014,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 
 **Notes**
 
-- The same reading as 0x86 (sent just before it), as the sensor gave it. The round EFIS's compass page makes a new calibration from these, so it is never made on top of an old one.
+- The same reading as 0x86, as the sensor gave it. 0x86 goes first, this one straight after it. The round EFIS's compass page makes a new calibration from these, so it is never made on top of an old one.
 
 ### 0x088 COMPASS_ANSWER
 
