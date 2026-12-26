@@ -169,7 +169,9 @@ tools and the calibration scripts' screens were only skimmed.
     - Ball: 6 pixels per degree with a 20 pixel ball (the Pi's today), so one ball width out is about 3.3 degrees on both. The round display moves about 2 pixels per degree today (120 per g). Its shorter tube ends at about 7.7 degrees, the Pi's at 10.
     - Marker: 2.5 pixels per degree, stopping at 10 degrees (the Pi's today).
     - The Feather's ball moves in coarse steps, so its movement can only be near this.
-    - Proposed, not yet decided: near zero or negative g the division blows up or changes side, so the ball should go to the side the sideways force pushes it.
+    - No special handling near zero or negative g (David, 2026-12-26: a real ball floats there too). Only make sure 0 divided by 0 cannot give an invalid number.
+    - Real tube, for comparison (2026-12-26): measured from the Winter bank indicator drawing David supplied (Art. 1110, 1120, 1115; scaled from the drawing, the curve is not dimensioned): window about 41 x 9 mm, centre line radius about 65 mm. With a ball of about 8 mm (assumed, not on the drawing) one ball width out is about 7 degrees and the end of the tube about 15 degrees.
+    - Proposed, not yet decided: 3 pixels per degree instead of 6 for the ball (one ball width about 6.7 degrees, the end at 15 degrees), to match the real tube. The Pi's tube would be shortened to suit. The marker moves one marker width for one ball width.
 
 - [ ] **15. Pi: the clock freezes without warning if GPS time stops**
   - Where: `EFIS/support/efis-display.js:1235`, `EFIS/support/tempTimeDisplay.mjs:76`, `EFIS/aio_server.py:1386`, `EFIS/module_status.py:65`
