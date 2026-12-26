@@ -442,6 +442,7 @@ tools and the calibration scripts' screens were only skimmed.
   - Sure: Reported (as a weakness, not a bug).
   - Fix idea: wrap each task so an error is logged and the task starts again.
   - **Other display (compared 2026-12-25):** the round display has only the logger's two tasks besides the main loop. The result of making them is not checked (item 72). Nothing else to match.
+  - **Decided 2026-12-26 (not started):** each task is wrapped: an error is logged with its place (a repeating one at most once a minute) and the task starts again after 1 s, the others undisturbed. If `monitor_status` is the one that failed, all flight and engine data is flagged as lost until it works again (without it a module that dies keeps its last values, flagged good). Shutdown as now. Test each task with an error made on purpose.
 
 - [ ] **47. Pi: a failed backlight write drops the page's connection**
   - Where: `EFIS/aio_server.py:610`
