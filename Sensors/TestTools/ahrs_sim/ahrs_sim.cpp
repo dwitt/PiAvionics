@@ -6,7 +6,8 @@
 // ./run.sh        every test, OLD, NEW and FOS
 // ./run.sh 24     NEW and FOS, 24 different noise patterns, worst values
 // ./run.sh before the sensor dropout tests as the module and the filter handled them up to IMU_AHRS 1.0.25 (a gap in
-//                 the readings counted as 0.1 s, no heading set when the compass returns), to see what the handling is worth
+//                 the readings counted as 0.1 s, no heading set when the compass returns), and the starts in flight as up
+//                 to 1.0.26 (the attitude sent after 10 readings), to see what the handling is worth
 // Exit code 1 if NEW misses a limit.
 
 #include "Arduino.h"
@@ -20,7 +21,7 @@
 #include <string>
 #include <vector>
 
-#define VERSION "1.0.4"
+#define VERSION "1.0.5"
 
 static const double D2R = M_PI / 180, G = 9.80665, KT = 0.514444;
 static const double FIELD = 53.0, DIP = 69.5 * D2R;     // assumed: about southern Ontario, not measured
@@ -34,6 +35,7 @@ struct Sensors {                                        // errors given to the s
     double vibration = 0.5;                             // m/s^2 rms
     double parkedVibration = 0.02;                      // m/s^2 rms below 5 m/s (engine off)
     double speedError = 1.05;                           // airspeed 5 % high
+    double tasRatio = 1;                                // true airspeed / indicated airspeed (1.13 at 8,000 ft density altitude)
     double noseUp = 0;                                  // deg, nose above the flight path (angle of attack)
     double slip = 0;                                    // deg, steady sideslip while banked
     double boardTilt = 0;                               // deg, board mounted rolled and pitched by this much
@@ -42,7 +44,8 @@ struct Sensors {                                        // errors given to the s
     double push = 0;                                    // m/s^2 rms, a wandering push that never averages out. Harsher than
                                                         // real air: the aircraft would drift sideways without limit
 };
-enum SpeedMode { AIRSPEED, GPS_WIND, NONE, PITOT_BLOCKED };
+// AIRSPEED is the indicated airspeed (0x28), TRUE_AIRSPEED the one the AIR module works out (0x2A)
+enum SpeedMode { AIRSPEED, TRUE_AIRSPEED, GPS_WIND, NONE, PITOT_BLOCKED };
 struct Test {
     std::string name;
     double v;                                           // m/s at the start
@@ -61,12 +64,15 @@ struct Test {
                                                         // heading are not judged from the dropout until the filter says it
                                                         // has settled: the module sends "not valid" until then
     double magDropAt = 0, magDropFor = 0;               // no magnetometer for this long
+    double startAt = -1;                                // the module starts this long into the manoeuvre. Judged from when it
+                                                        // sends an attitude: once the filter says it has settled
+    double lowGFor = 0;                                 // 0.8 g less from the start of the module for this long
     double maxHdgAfter = 999;                           // limit for NEW: largest heading error in the 90 s after the manoeuvre
 };
 
 // As in IMU_AHRS.ino
 static const double SENSOR_FAIL = 0.2, SENSOR_GOOD = 0.05, LONG_OUTAGE = 1.0;    // s
-static const int MAG_SEED_SAMPLES = 5;
+static const int MAG_SEED_SAMPLES = 5, READY_UPDATES = 10;
 static bool recover = true;                             // false: as the module was before 1.0.26 (./run.sh before)
 
 // FlyONSPEED's processAHRS(), with its settings. It runs at 208 Hz; here at the module's rate, so its two smoothing
@@ -135,7 +141,7 @@ static void run(const Test &t, Result &o, Result &n, Result &f3, int seed, bool 
     std::normal_distribution<double> N(0, 1);
 
     const double h = 0.001, T0 = 180, T1 = T0 + t.length, end = T1 + 90;
-    const double power = t.restart ? T0 - 90 : 0;       // when the module is switched on
+    const double power = t.startAt >= 0 ? T0 + t.startAt : t.restart ? T0 - 90 : 0;       // when the module is switched on
     // 60 s standing still, take-off over 20 s, then cruise until the manoeuvre
     State s = {0, 0, t.s.noseUp * D2R, 0}, p = s;
     double gust[2] = {0, 0}, air[2] = {0, 0}, moved[2] = {0, 0}, push[2] = {0, 0};
@@ -146,7 +152,8 @@ static void run(const Test &t, Result &o, Result &n, Result &f3, int seed, bool 
     const double magStart = T0 + t.magDropAt, magEnd = magStart + t.magDropFor;
     bool dropped = false, magSeed = false, settling = false;
     float magRecent[MAG_SEED_SAMPLES][3];
-    int magRun = 0;
+    int magRun = 0, updates = 0;
+    bool notReady = t.startAt >= 0;
     for (double time = 0; time < end; time += h) {
         p = s;
         if (time >= 60 && time < T0) s.v = t.v * fmin(1, (time - 60) / 20);
@@ -179,9 +186,10 @@ static void run(const Test &t, Result &o, Result &n, Result &f3, int seed, bool 
         }
         speedLag += h / 0.4 * (s.v - speedLag);         // lag of the AIR module's smoothing
         if (time >= speedNext) {
-            speedNext = time + (t.speed == GPS_WIND ? 1.0 : 0.1);
+            speedNext = time + (t.speed == GPS_WIND ? 1.0 : t.speed == TRUE_AIRSPEED ? 0.2 : 0.1);
             switch (t.speed) {
-                case AIRSPEED: speedNow = speedLag < 20 * KT ? 0 : round(speedLag * t.s.speedError / KT) * KT; break;     // whole knots, 0 below 20 kt
+                case AIRSPEED: speedNow = speedLag < 20 * KT ? 0 : round(speedLag * t.s.speedError / t.s.tasRatio / KT) * KT; break;     // whole knots, 0 below 20 kt
+                case TRUE_AIRSPEED: speedNow = speedLag < 20 * KT ? 0 : round(speedLag * t.s.speedError / KT * 10) / 10 * KT; break;   // 0.1 knot
                 case PITOT_BLOCKED: speedNow = 0; break;
                 case NONE: speedNow = NAN; break;
                 case GPS_WIND: speedNow = s.v > 1 ? hypot(vw[0] - 20 * KT, vw[1]) : 0; break;     // 20 kt from the north
@@ -200,7 +208,7 @@ static void run(const Test &t, Result &o, Result &n, Result &f3, int seed, bool 
         if (dt <= 0) continue;
         if (!recover) dt = fmin(dt, 0.1);               // the filter up to 1.0.2
 
-        const double up[3] = {acc[0] - gust[0] * sin(s.hdg), acc[1] + gust[0] * cos(s.hdg), acc[2] + G + gust[1]}, field[3] = {FIELD * cos(DIP), 0, -FIELD * sin(DIP)};
+        const double up[3] = {acc[0] - gust[0] * sin(s.hdg), acc[1] + gust[0] * cos(s.hdg), acc[2] + G + gust[1] - (time < power + t.lowGFor ? 0.8 * G : 0)}, field[3] = {FIELD * cos(DIP), 0, -FIELD * sin(DIP)};
         double f[3], m[3], g[3];
         bodyFromWorld(s, up, f);
         bodyFromWorld(s, field, m);
@@ -239,8 +247,10 @@ static void run(const Test &t, Result &o, Result &n, Result &f3, int seed, bool 
         const double oh = wrap(360 - old.getYaw() - hd), nh = wrap(filter.heading() - hd);
         const double ot = tiltError(old.getRoll() * D2R, -old.getPitch() * D2R, s.roll, s.pitch);
         const double nt = tiltError(filter.roll() * D2R, filter.pitch() * D2R, s.roll, s.pitch);
+        updates++;
+        if (notReady && (recover ? updates >= READY_UPDATES && filter.settled() : updates >= READY_UPDATES)) { notReady = false; n.noAttitude = time - power; }
         if (settling && filter.settled()) { settling = false; n.noAttitude = time - dropStart; }
-        if (!settling && !(magSeed && time >= magEnd)) {     // (the module says the compass is back only once the heading is set)
+        if (!notReady && !settling && !(magSeed && time >= magEnd)) {     // (the module says the compass is back only once the heading is set)
             score(o, time, T0, T1, ot, oh);
             score(n, time, T0, T1, nt, nh);
             score(f3, time, T0, T1, tiltError(fos.roll() * D2R, fos.pitch() * D2R, s.roll, s.pitch), 0);
@@ -351,6 +361,27 @@ int main(int argc, char **argv) {
     tests.back().maxTilt = tests.back().maxTiltAfter = 5; tests.back().maxHdg = 10;
     dropout("IMU lost 0.9 s, rolling, no speed", turn(45, 29, 1.8), 33, 0.4, 0.9, NONE);
     // (nothing to correct the horizon with until the turn ends: no attitude is sent until then)
+    // The module starts in flight, in the manoeuvre (BUG_SCAN.md item 38): the accelerometer reads wings level in a turn
+    auto start = [&](const char *name, std::function<void(double, State &, double)> fly, double length, double at, double lowG,
+                     SpeedMode speed = AIRSPEED) {
+        Test t = {name, V, length, fly, speed, true, {}, 5, 10, 5};
+        t.startAt = at; t.lowGFor = lowG;
+        tests.push_back(t);
+    };
+    start("module starts in a standard turn", turn(std3, 57), 63, 20, 0);
+    start("module starts in a steep turn", turn(45, 29), 35, 10, 0);
+    start("module starts in a turn, no speed", turn(std3, 57), 63, 20, 0, NONE);
+    start("module starts in 0.3 s of 0.2 g", [](double, State &, double) {}, 30, 10, 0.3);
+    // Indicated against true airspeed at 8,000 ft density altitude (item 17), in long turns. The pitot reads true here.
+    // (The heading error of 5 to 9 deg is the 1 % gyro scale error over two minutes of turning, the same with either speed)
+    Sensors high; high.tasRatio = 1.13; high.speedError = 1;
+    tests.push_back({"8,000 ft, 30 deg bank, indicated", V, 126, turn(30, 120), AIRSPEED, true, high, 3, 10, 3, false, false, true});
+    tests.push_back({"8,000 ft, 30 deg bank, true", V, 126, turn(30, 120), TRUE_AIRSPEED, true, high, 3, 10, 3});
+    tests.push_back({"8,000 ft, 45 deg bank, indicated", V, 126, turn(45, 120), AIRSPEED, true, high, 3, 10, 3, false, false, true});
+    tests.push_back({"8,000 ft, 45 deg bank, true", V, 126, turn(45, 120), TRUE_AIRSPEED, true, high, 3, 10, 3});
+    tests.push_back({"take-off roll, true airspeed", 0, 12, [](double t, State &s, double dt) { if (t < 12) s.v += 60 * KT / 12 * dt; }, TRUE_AIRSPEED});
+    tests.push_back({"slow down, true airspeed", V, 10, [](double t, State &s, double dt) { if (t < 10) s.v -= 30 * KT / 10 * dt; }, TRUE_AIRSPEED});
+    tests.push_back({"steep turn, 45 deg, true airspeed", V, 35, turn(45, 29), TRUE_AIRSPEED});
     {
         // the compass is away for two minutes of straight flight and a turn, with a yaw zero the module never learned
         Test t = {"compass back after 2 min, zero off", V, 120, [](double t, State &s, double dt) {
@@ -409,7 +440,7 @@ int main(int argc, char **argv) {
         if (r.fosMisses) printf("FOS MISS %d of %d, ", r.fosMisses, seeds ? seeds : 1);
         if (!r.misses) printf("NEW ok");
         else printf("NEW MISS %d of %d%s", r.misses, seeds ? seeds : 1, t.knownWeak ? " (known weak)" : "");
-        if (t.dropFor > 0) printf(", no attitude sent for %.1f s", n.noAttitude);
+        if (t.dropFor > 0 || t.startAt >= 0) printf(", no attitude sent for %.1f s", n.noAttitude);
         if (t.magDropFor > 0) printf(", heading error after the compass is back %.1f", n.hdgAfter);
         printf("\n");
         if (csv) fputs(r.csv.c_str(), csv);

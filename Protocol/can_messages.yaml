@@ -22,8 +22,8 @@ schema_version: 1
 
 protocol:
   name: PiAvionics CAN
-  version: 0.5.0
-  last_reviewed: 2026-12-24
+  version: 0.5.1
+  last_reviewed: 2026-12-26
   bitrate: 250000
   identifier: Standard 11-bit
   byte_order: Little-endian
@@ -185,7 +185,8 @@ messages:
         Can Docs.md showed a 3-byte altitude and is wrong.
       - >
         Vertical speed is computed by AIR_Module from the low-passed static pressure
-        (standard atmosphere, not QNH): the altitude change over the last 3 s, divided by 3 s.
+        (standard atmosphere, not QNH): the altitude change over the last 3 s, divided by the measured time
+        (from 1.0.42; before it was divided by 3 s although the samples spanned about 3.2 s, and read 6 to 8 % high).
         From AIR_Module 1.0.38 (2026-10-21) that rate is smoothed with a time constant of about 3 s
         (it was about 1 s) and then sent as a steady value: it holds until the smoothed rate is
         30 ft/min away from it, and then moves to the nearest 10 ft/min. At rest it was
@@ -219,18 +220,24 @@ messages:
   # ---------------------------------------------------------------------------
   - id: 0x2A
     name: OAT
-    title: Outside air temperature
+    title: Outside air temperature and true airspeed
     sender: air
-    receivers: [efis, backup, round_efis]
+    receivers: [efis, backup, imu, round_efis]
     period_ms: 200
     dlc: 8
     status: active
     fields:
       - {bytes: "0-1", name: oat,      type: int16, unit: degC, scale: 0.1, invalid: 0x7FFF, desc: MAX31865 RTD temperature}
       - {bytes: "2",   name: humidity, type: uint8, unit: "%",  desc: "Not available; always 0"}
-      - {bytes: "3-7", name: unused,   type: uint8, desc: "Always 0"}
+      - {bytes: "3-4", name: true_airspeed, type: int16, unit: kt, scale: 0.1, invalid: 0x7FFF, desc: "From the pitot and static pressure and the outside temperature (AIR_Module 1.0.42). 0 from an older module: treat 0 as none"}
+      - {bytes: "5-7", name: unused,   type: uint8, desc: "Always 0"}
     timeout_ms: 1500
     notes:
+      - >
+        True airspeed (AIR_Module 1.0.42 onward, 2026-12-26) is invalid when the pitot, the static pressure or the
+        outside temperature is lost. The IMU (IMU_AHRS 1.0.27) uses it to take the turning force out of the
+        accelerometer; without it, for 700 ms or as 0 or invalid, it uses the indicated airspeed (0x28), then the GPS
+        ground speed (0x64).
       - >
         When the RTD (MAX31865) is lost (open or shorted probe, MAX31865 board missing, or a temperature
         outside -60 to 80 C) the AIR module keeps sending this message with the invalid marker 0x7FFF in
@@ -447,6 +454,11 @@ messages:
         From IMU_AHRS 1.0.22 (2026-12-23) the attitude comes from our AttitudeFilter, which uses the airspeed (0x28, from
         20 kt up) or else the GPS ground speed (0x64) to take the turning force out of the accelerometer. The Adafruit NXP
         filter before it showed a false bank in turns (up to 23 deg in a flat circle in the car).
+        From IMU_AHRS 1.0.27 it uses the true airspeed (0x2A) when there is one.
+      - >
+        After every start (power-up, a change of compass, a long sensor dropout) all four fields are 0x7FFF until the
+        filter's horizon has settled, about 2 s (IMU_AHRS 1.0.27; before, about 0.1 s). Longer while the accelerometer
+        cannot be used, as in a turn with no speed at all.
     code:
       sender: "IMU_AHRS.ino (CAN_EULER_MSG_ID)"
       receiver: "aio_server.py process_ahrs_orient_message, Backup_Display.ino"
@@ -562,7 +574,9 @@ messages:
       - {bytes: "4-5", name: true_track,   type: int16, unit: deg, desc: "Whole degrees; held at 0 below 2 kt"}
       - {bytes: "6-7", name: mag_track,    type: int16, unit: deg, desc: "True track corrected with WMM2025 declination, held at 0 below 2 kt. The EFIS uses this one for the HSI track diamond (the compass rose is magnetic)"}
     notes:
-      - Sent only while the GPS has a fix.
+      - >
+        Sent only while the GPS has a fix. After the fix comes back it waits for a new RMC sentence, the one with
+        speed and track (GPS_Module 1.0.13), so old values never go out beside a new position.
     code:
       sender: "GPS_Module.ino (CAN_GPS2_MSG_ID)"
       receiver: "aio_server.py process_gps2_message; Backup_Display.ino canHandleFrame"
@@ -584,7 +598,9 @@ messages:
       - {bytes: "4-5", name: hdop, type: int16, scale: 0.01, desc: Horizontal dilution of precision}
       - {bytes: "6-7", name: vdop, type: int16, scale: 0.01, desc: Vertical dilution of precision}
     notes:
-      - Sent every second whether or not there is a fix, so the display can show "No Fix".
+      - >
+        Sent every second whether or not there is a fix, so the display can show "No Fix", also while the module is
+        trying to reach a silent GPS chip (GPS_Module 1.0.13; before, there were gaps of about 4 s).
       - Also a good "GPS module is alive" indicator.
       - The declination (byte 3, added in GPS_Module 1.0.9; it was a reserved byte that always read 0) lets the EFIS and the backup
         display convert true courses to magnetic. The EFIS hides the flight-plan course until it is known.
@@ -609,7 +625,9 @@ messages:
       - {bytes: "5", name: second, type: uint8, unit: s}
       - {bytes: "6-7", name: reserved, type: uint8, desc: "Always 0"}
     notes:
-      - Sent only once the GPS has received a valid date.
+      - >
+        Sent once for each date and time read from the GPS with a fix (its RMC sentence), so about once a second. Without
+        a fix nothing is sent (GPS_Module 1.0.13; before, the last time went on being sent and every clock stopped at it).
       - The EFIS decodes the bytes as signed (fine for the values here).
       - >
         Moved from 0x19 on 2026-10-23, because 0x19 is MGL's "General Command" message from host 1,
@@ -785,7 +803,7 @@ messages:
         The EFIS shows it on its Modules page (EFIS/module_status.py).
         The sensors mask follows the live health of each sensor, not just what was found at
         start-up. A sensor is invalid after a short run of bad samples (IMU and AIR pressure:
-        20 samples, 0.2 s; AIR temperature: 2 s) and valid again after a few good ones.
+        20 samples or 0.2 s, whichever comes first; AIR temperature: 2 s) and valid again after a few good ones.
         The status LED shows the same: green state 1, amber state 2, red state 3 (also red when
         CAN frames are not acknowledged).
       - >
@@ -798,7 +816,7 @@ messages:
         lost (the AHRS keeps running on gyro and accelerometer only) or calibration is missing.
         State 3 (failed) when the accelerometer/gyro is lost: there is no attitude. A missing
         magnetometer at start-up is no longer fatal; a missing ISM330DHCX still halts start-up
-        with state 3.
+        with state 3, and from IMU_AHRS 1.0.27 the module asks for it once a second and restarts itself when it answers.
       - >
         The version bytes are the VERSION string of the sketch ("1.0.3" is 1, 0, 3).
         The same text is in the USB product string and the '?' report (ModuleInfo library).
@@ -822,7 +840,8 @@ messages:
       - >
         Sensors mask for the AIR module: bit 0 pitot MS4525DO, bit 1 AOA MS4525DO,
         bit 2 static pressure SSC, bit 3 outside air temperature (MAX31865 RTD).
-        All four follow the live health of the sensor. A sensor that is not found at
+        All four follow the live health of the sensor. State 0 lasts until each has given its first good readings,
+        2 s at most (AIR_Module 1.0.42). A sensor that is not found at
         start-up no longer stops the module: its bit is clear and the others keep working.
         An MS4525DO (pitot, AOA) that was missing at start-up stayed invalid until the next
         restart up to AIR_Module 1.0.40, because it was zeroed at start-up. From 1.0.41 its zero

@@ -18,7 +18,7 @@
 #include "XYZgeomag.hpp"         // WMM2025 magnetic declination (nhz2/XYZgeomag)
 #include "src/ModuleInfo/ModuleInfo.h"        // USB product name, startup log and '?' report
 
-#define VERSION "1.0.12"
+#define VERSION "1.0.13"
 
 ModuleInfo moduleInfo("GPS_Module", VERSION, __DATE__, __TIME__);
 
@@ -35,6 +35,8 @@ ModuleInfo moduleInfo("GPS_Module", VERSION, __DATE__, __TIME__);
 
 #define GPS_BAUD_INITIAL  9600
 #define GPS_BAUD_FAST     115200
+#define GPS_SERIAL_BUFFER 512     // characters; a second's sentences are about 200 to 250. With the standard 32 a loop
+                                  // that stalls for 3 ms while the GPS is sending loses a sentence
 
 Adafruit_GPS gps(&Serial1);
 
@@ -65,7 +67,6 @@ Adafruit_MCP2515 can(CAN_CS_PIN);
 #define CAN_GPS1_PERIOD       1000    // milliseconds
 #define CAN_GPS2_PERIOD       1000    // milliseconds
 #define CAN_GPS3_PERIOD       1000    // milliseconds
-#define CAN_TIME_SYNC_PERIOD  1000    // milliseconds
 
 // ----------------------------------------------------------------------------
 // Conversion Constants
@@ -82,7 +83,6 @@ Adafruit_MCP2515 can(CAN_CS_PIN);
 static SendTimer canGps1Timer(CAN_GPS1_PERIOD);   // each wait is the period +/- 20 ms, drawn once per send
 static SendTimer canGps2Timer(CAN_GPS2_PERIOD);
 static SendTimer canGps3Timer(CAN_GPS3_PERIOD);
-static SendTimer canTimeSyncTimer(CAN_TIME_SYNC_PERIOD);
 
 // Data to send via CAN
 // Declare static so they are local to this file
@@ -105,6 +105,14 @@ static uint8_t gpsMinute = 0;
 static uint8_t gpsSecond = 0;
 
 static bool gpsHasDate = false;
+
+// Only the RMC sentence has speed, track and date. The fix can come back with a GGA sentence, before it: until an RMC
+// has come in with the fix, speed and track (0x64) and the time (0x66) are not sent (BUG_SCAN.md item 43). The time is
+// taken from the RMC only, so date and time always belong together, and each one is sent once: without new sentences
+// or without a fix the displays count on by themselves.
+static bool rmcSinceFix = false;
+static bool rmcNew = false;           // an RMC has come in whose time has not been taken over yet
+static bool timeFresh = false;        // the time has not been sent yet
 
 static unsigned long lastWmmCompute = 0;
 #define WMM_COMPUTE_INTERVAL 60000  // Recompute magnetic declination every 60 seconds
@@ -199,7 +207,8 @@ static uint32_t gpsReprobes = 0;      // times the silence watchdog started the 
 // stays silent keeps being probed without a restart. The chip restarts only if nothing runs for WATCHDOG_MS.
 #define WATCHDOG_MS   2000
 
-#define FAULT_INJECT 1    // test commands on USB serial ("Fault injection" below); 0 for flight
+#define FAULT_INJECT 1    // test commands on USB serial ("Fault injection" below). They stay in the flight build
+                          // (decided 2026-10-17, Sensors/FAILURE_DETECTION_PLAN.md)
 #if FAULT_INJECT
 static bool injectSilent = false;     // everything from the GPS is thrown away
 #endif
@@ -233,6 +242,12 @@ static void noteValidNmea() {
   realNmeaSeen = true;
 }
 
+// After a valid sentence has been parsed: was it an RMC with a fix? (Its three letters follow "$" and two for the sender.)
+static void noteSentence(const char *nmea) {
+  if (!gps.fix) rmcSinceFix = false;
+  else if (strncmp(nmea + 3, "RMC", 3) == 0) rmcSinceFix = rmcNew = true;
+}
+
 static void sendHeartbeat() {
   if (!canUp || !moduleInfo.heartbeatDue()) return;
 
@@ -251,12 +266,56 @@ static void sendHeartbeat() {
   can.endPacket();
 }
 
+// GPS status (0x65): sent with or without a fix, so the displays can show "No Fix". From gpsService(), so that it does
+// not stop while a silent GPS is being probed (up to 4 s, longer than its 3.5 s time-out; BUG_SCAN.md item 42).
+static void sendGpsStatus() {
+  static uint8_t canGps3Data[8] = {};     // fixquality, fix3d, sats, declination, HDOP, VDOP
+
+  #if !defined(DEBUG_NO_CAN)
+  if (!canUp) return;
+  #endif
+  if (canGps3Timer.due()) {
+    canGps3Data[0] = gps.fixquality;      // 0=No fix, 1=GPS, 2=DGPS (WAAS)
+    canGps3Data[1] = gps.fixquality_3d;   // 1=No fix, 2=2D, 3=3D
+    canGps3Data[2] = gps.satellites;       // Number of satellites in use
+    canGps3Data[3] = declinationByte();    // Magnetic declination, whole degrees, East +; 0x7F = not calculated yet
+
+    // HDOP and VDOP as int16 × 100 (e.g. 1.2 → 120)
+    int16_t hdop = (int16_t)(gps.HDOP * 100);
+    int16_t vdop = (int16_t)(gps.VDOP * 100);
+    canGps3Data[4] = hdop & 0xFF;
+    canGps3Data[5] = (hdop >> 8) & 0xFF;
+    canGps3Data[6] = vdop & 0xFF;
+    canGps3Data[7] = (vdop >> 8) & 0xFF;
+
+    #if defined(DEBUG_NO_CAN)
+    serialPrintCANMsg(CAN_GPS3_MSG_ID, canGps3Data, 8);
+    #else
+    can.beginPacket(CAN_GPS3_MSG_ID);
+    can.write(canGps3Data, 8);
+    can.endPacket();
+    #endif
+    canGps3Timer.sent();
+
+    #if defined(DEBUG)
+    if (Serial) {
+      Serial.print("fix = "); Serial.print(gps.fixquality);
+      Serial.print(", 3d = "); Serial.print(gps.fixquality_3d);
+      Serial.print(", sat = "); Serial.print(gps.satellites);
+      Serial.print(", hdop = "); Serial.print(gps.HDOP);
+      Serial.print(", vdop = "); Serial.println(gps.VDOP);
+    }
+    #endif
+  }
+}
+
 // Report on USB connect or '?', and send the heartbeat. Also called while the GPS
-// is being probed (a few seconds), so the heartbeat does not stop during a retry.
+// is being probed (a few seconds), so the heartbeat and the GPS status do not stop during a retry.
 static void gpsService() {
   rp2040.wdt_reset();
   moduleInfo.service();
   sendHeartbeat();
+  sendGpsStatus();
 }
 
 //----------------------------------------------------------------------------
@@ -310,7 +369,7 @@ static bool gpsWaitForNMEA(uint32_t timeoutMs) {
     if (gps.newNMEAreceived()) {
       const char *nmea = gps.lastNMEA();
       bool ok = gpsNmeaValid(nmea);
-      if (ok) gps.parse((char *)nmea);
+      if (ok && gps.parse((char *)nmea)) noteSentence(nmea);
       if (ok) { noteValidNmea(); return true; }
     }
   }
@@ -319,6 +378,7 @@ static bool gpsWaitForNMEA(uint32_t timeoutMs) {
 
 static void gpsOpenSerial(uint32_t baud) {
   Serial1.end();
+  Serial1.setFIFOSize(GPS_SERIAL_BUFFER);     // (only while it is stopped)
   Serial1.begin(baud);
   gps.begin(baud);
   while (Serial1.available()) Serial1.read();   // discard leftovers
@@ -480,9 +540,6 @@ void loop() {
     uint8_t bytes[8];
   } canGps2Data = {};
 
-  // GPS3 message: GPS status (fixquality, fix3d, sats, reserved, HDOP, VDOP)
-  static uint8_t canGps3Data[8] = {};
-
   // Time Sync message: 8 x uint8_t
   static uint8_t canTimeSyncData[8] = {};
 
@@ -508,7 +565,7 @@ void loop() {
       lastValidNmea = millis();
       noteValidNmea();
     }
-    gps.parse(gps.lastNMEA());
+    if (gps.parse(gps.lastNMEA())) noteSentence(gps.lastNMEA());
     #if defined(DEBUG)
     if (printNmea && Serial) {
       Serial.print("  fix="); Serial.print(gps.fix);
@@ -538,6 +595,7 @@ void loop() {
     gps.satellites = 0;
     gps.HDOP = 0;
     gps.VDOP = 0;
+    rmcSinceFix = rmcNew = timeFresh = false;
 
     gpsReprobes++;
     gpsInit(1);
@@ -566,21 +624,25 @@ void loop() {
       gpsAltitude = (int16_t)(gps.altitude * M_TO_FT);  // metres -> feet
     }
 
-    // Update time data
-    gpsHour = gps.hour;
-    gpsMinute = gps.minute;
-    gpsSecond = gps.seconds;
+    // Update time data, date and time from the same RMC sentence (see rmcSinceFix)
+    if (rmcNew) {
+      rmcNew = false;
+      gpsHour = gps.hour;
+      gpsMinute = gps.minute;
+      gpsSecond = gps.seconds;
 
-    uint16_t fullYear = gps.year;  // Adafruit GPS library returns 2-digit year
-    if (fullYear > 255) {
-      fullYear = fullYear - 2000;
-    }
-    gpsYear = (uint8_t)fullYear;
-    gpsMonth = gps.month;
-    gpsDay = gps.day;
+      uint16_t fullYear = gps.year;  // Adafruit GPS library returns 2-digit year
+      if (fullYear > 255) {
+        fullYear = fullYear - 2000;
+      }
+      gpsYear = (uint8_t)fullYear;
+      gpsMonth = gps.month;
+      gpsDay = gps.day;
 
-    if (gpsMonth > 0 && gpsDay > 0) {
-      gpsHasDate = true;
+      if (gpsMonth > 0 && gpsDay > 0) {
+        gpsHasDate = true;
+        timeFresh = true;
+      }
     }
 
     // Compute magnetic declination from WMM2025 (throttled — declination
@@ -639,7 +701,7 @@ void loop() {
     // Send the GPS Speed, Altitude, and True Track
     // --------------------------------------------------------------------------
 
-    if (canGps2Timer.due()) {
+    if (rmcSinceFix && canGps2Timer.due()) {
       canGps2Data.integers[0] = groundSpeed;
       canGps2Data.integers[1] = gpsAltitude;
       canGps2Data.integers[2] = trueTrack;
@@ -672,77 +734,36 @@ void loop() {
     // Send the Time Sync data
     // --------------------------------------------------------------------------
 
-    if (canTimeSyncTimer.due()) {
+    if (timeFresh) {      // as soon as it has been read, once a second
 
-      if (gpsHasDate) {
-
-        #if defined(DEBUG)
-        if (Serial) {
-          Serial.print(gpsYear); Serial.print("/");
-          Serial.print(gpsMonth); Serial.print("/");
-          Serial.print(gpsDay); Serial.print(" ");
-          Serial.print(gpsHour); Serial.print(":");
-          Serial.print(gpsMinute); Serial.print(":");
-          Serial.println(gpsSecond);
-        }
-        #endif
-        canTimeSyncData[0] = gpsYear;
-        canTimeSyncData[1] = gpsMonth;
-        canTimeSyncData[2] = gpsDay;
-        canTimeSyncData[3] = gpsHour;
-        canTimeSyncData[4] = gpsMinute;
-        canTimeSyncData[5] = gpsSecond;
-        canTimeSyncData[6] = 0;
-        canTimeSyncData[7] = 0;
-
-        #if defined(DEBUG_NO_CAN)
-        serialPrintCANMsg(CAN_TIME_SYNC_MSG_ID, canTimeSyncData, 8);
-        #else
-        can.beginPacket(CAN_TIME_SYNC_MSG_ID);
-        can.write(canTimeSyncData, 8);
-        can.endPacket();
-        #endif
-        canTimeSyncTimer.sent();
+      #if defined(DEBUG)
+      if (Serial) {
+        Serial.print(gpsYear); Serial.print("/");
+        Serial.print(gpsMonth); Serial.print("/");
+        Serial.print(gpsDay); Serial.print(" ");
+        Serial.print(gpsHour); Serial.print(":");
+        Serial.print(gpsMinute); Serial.print(":");
+        Serial.println(gpsSecond);
       }
+      #endif
+      canTimeSyncData[0] = gpsYear;
+      canTimeSyncData[1] = gpsMonth;
+      canTimeSyncData[2] = gpsDay;
+      canTimeSyncData[3] = gpsHour;
+      canTimeSyncData[4] = gpsMinute;
+      canTimeSyncData[5] = gpsSecond;
+      canTimeSyncData[6] = 0;
+      canTimeSyncData[7] = 0;
+
+      #if defined(DEBUG_NO_CAN)
+      serialPrintCANMsg(CAN_TIME_SYNC_MSG_ID, canTimeSyncData, 8);
+      #else
+      can.beginPacket(CAN_TIME_SYNC_MSG_ID);
+      can.write(canTimeSyncData, 8);
+      can.endPacket();
+      #endif
+      timeFresh = false;
     }
 
   } // end if (gps.fix)
-
-  // --------------------------------------------------------------------------
-  // Send GPS Status (sent regardless of fix, so display shows "No Fix" status)
-  // --------------------------------------------------------------------------
-
-  if (canGps3Timer.due()) {
-    canGps3Data[0] = gps.fixquality;      // 0=No fix, 1=GPS, 2=DGPS (WAAS)
-    canGps3Data[1] = gps.fixquality_3d;   // 1=No fix, 2=2D, 3=3D
-    canGps3Data[2] = gps.satellites;       // Number of satellites in use
-    canGps3Data[3] = declinationByte();    // Magnetic declination, whole degrees, East +; 0x7F = not calculated yet
-
-    // HDOP and VDOP as int16 × 100 (e.g. 1.2 → 120)
-    int16_t hdop = (int16_t)(gps.HDOP * 100);
-    int16_t vdop = (int16_t)(gps.VDOP * 100);
-    canGps3Data[4] = hdop & 0xFF;
-    canGps3Data[5] = (hdop >> 8) & 0xFF;
-    canGps3Data[6] = vdop & 0xFF;
-    canGps3Data[7] = (vdop >> 8) & 0xFF;
-
-    #if defined(DEBUG_NO_CAN)
-    serialPrintCANMsg(CAN_GPS3_MSG_ID, canGps3Data, 8);
-    #else
-    can.beginPacket(CAN_GPS3_MSG_ID);
-    can.write(canGps3Data, 8);
-    can.endPacket();
-    #endif
-    canGps3Timer.sent();
-
-    #if defined(DEBUG)
-    if (Serial) {
-      Serial.print("fix = "); Serial.print(gps.fixquality);
-      Serial.print(", 3d = "); Serial.print(gps.fixquality_3d);
-      Serial.print(", sat = "); Serial.print(gps.satellites);
-      Serial.print(", hdop = "); Serial.print(gps.HDOP);
-      Serial.print(", vdop = "); Serial.println(gps.VDOP);
-    }
-    #endif
-  }
 }

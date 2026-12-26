@@ -2,7 +2,7 @@
 
 > **Generated file. Do not edit.** Edit `Protocol/can_messages.yaml` and run `Protocol/.venv/bin/python Protocol/generate_can_docs.py`.
 
-Version 0.5.0 · reviewed 2026-12-24
+Version 0.5.1 · reviewed 2026-12-26
 
 Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares the QNH with the AIR module and the other displays, and sends its own heartbeat (0x700). The only command to a module is the 0x24 from a round EFIS to the IMU: compass calibrations, and asking for its extra data; there is no general way to address a module yet (see ISSUES.md issue 9).
 
@@ -39,7 +39,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 | `0x024` | [COMPASS_COMMAND](#0x024-compass_command) | Round backup EFIS | IMU / AHRS module | — | 8 | ✅ Active |
 | `0x028` | [AIR_DATA](#0x028-air_data) | AIR module | Pi EFIS, Backup display, IMU / AHRS module, Round backup EFIS | 100 ms | 8 | ✅ Active |
 | `0x029` | [AOA](#0x029-aoa) | AIR module | — | 200 ms | 8 | 🟡 Partial |
-| `0x02A` | [OAT](#0x02a-oat) | AIR module | Pi EFIS, Backup display, Round backup EFIS | 200 ms | 8 | ✅ Active |
+| `0x02A` | [OAT](#0x02a-oat) | AIR module | Pi EFIS, Backup display, IMU / AHRS module, Round backup EFIS | 200 ms | 8 | ✅ Active |
 | `0x02B` | [STATIC_PRESSURE](#0x02b-static_pressure) | AIR module | Pi EFIS, Backup display, Round backup EFIS | 200 ms | 8 | ✅ Active |
 | `0x02C` | [QNH_SPARE_2C](#0x02c-qnh_spare_2c) | Future panel | AIR module, Pi EFIS, Backup display, Round backup EFIS | — | 8 | 🔘 Reserved |
 | `0x02D` | [QNH_BACKUP](#0x02d-qnh_backup) | Backup display | AIR module, Pi EFIS, Round backup EFIS | 1 s | 8 | ✅ Active |
@@ -191,7 +191,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 
 - Invalid markers (AIR_Module 1.0.35 onward, 2026-10-18): airspeed is 0x7FFF when the pitot sensor is lost; altitude (0x7FFFFFFF) and vertical speed (0x7FFF) when the static pressure sensor is lost. Before 1.0.35 a pitot loss sent airspeed 0, and a static loss held the last altitude (0 if the sensor was never found) and sent vertical speed 0. The AIR heartbeat (0x702) mask bits 0 and 2 say which sensor is lost.
 - Altitude is a full 4-byte integer with no padding byte. The older Can Docs.md showed a 3-byte altitude and is wrong.
-- Vertical speed is computed by AIR_Module from the low-passed static pressure (standard atmosphere, not QNH): the altitude change over the last 3 s, divided by 3 s. From AIR_Module 1.0.38 (2026-10-21) that rate is smoothed with a time constant of about 3 s (it was about 1 s) and then sent as a steady value: it holds until the smoothed rate is 30 ft/min away from it, and then moves to the nearest 10 ft/min. At rest it was +-56 ft/min with the old smoothing (4 minutes, the static pressure wanders by a few feet); with 1.0.38 it sat at 0 and -30 for 150 s. A real change of 500 ft/min reads 450 after about 8 s, like a mechanical VSI (6 to 9 s). The displays show the value as sent; they do no smoothing of their own.
+- Vertical speed is computed by AIR_Module from the low-passed static pressure (standard atmosphere, not QNH): the altitude change over the last 3 s, divided by the measured time (from 1.0.42; before it was divided by 3 s although the samples spanned about 3.2 s, and read 6 to 8 % high). From AIR_Module 1.0.38 (2026-10-21) that rate is smoothed with a time constant of about 3 s (it was about 1 s) and then sent as a steady value: it holds until the smoothed rate is 30 ft/min away from it, and then moves to the nearest 10 ft/min. At rest it was +-56 ft/min with the old smoothing (4 minutes, the static pressure wanders by a few feet); with 1.0.38 it sat at 0 and -30 for 150 s. A real change of 500 ft/min reads 450 after about 8 s, like a mechanical VSI (6 to 9 s). The displays show the value as sent; they do no smoothing of their own.
 
 **Code**
 
@@ -233,12 +233,12 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 
 ### 0x02A OAT
 
-**Outside air temperature**
+**Outside air temperature and true airspeed**
 
 | | |
 |---|---|
 | Sent by | AIR module |
-| Received by | Pi EFIS, Backup display, Round backup EFIS |
+| Received by | Pi EFIS, Backup display, IMU / AHRS module, Round backup EFIS |
 | Rate | 200 ms |
 | Data length | 8 bytes |
 | Status | ✅ Active |
@@ -248,16 +248,18 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 |:-----:|-------|------|------|-------------|-------------|
 | 0-1 | `oat` | int16 | degC (raw × 0.1) | MAX31865 RTD temperature | `0x7FFF` |
 | 2 | `humidity` | uint8 | % | Not available; always 0 | — |
-| 3-7 | `unused` | uint8 |  | Always 0 | — |
+| 3-4 | `true_airspeed` | int16 | kt (raw × 0.1) | From the pitot and static pressure and the outside temperature (AIR_Module 1.0.42). 0 from an older module: treat 0 as none | `0x7FFF` |
+| 5-7 | `unused` | uint8 |  | Always 0 | — |
 
 **Byte layout**
 
 | Byte | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
 |------|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
-| Field | `oat` (1/2) | `oat` (2/2) | `humidity` | `unused` (1/5) | `unused` (2/5) | `unused` (3/5) | `unused` (4/5) | `unused` (5/5) |
+| Field | `oat` (1/2) | `oat` (2/2) | `humidity` | `true_airspeed` (1/2) | `true_airspeed` (2/2) | `unused` (1/3) | `unused` (2/3) | `unused` (3/3) |
 
 **Notes**
 
+- True airspeed (AIR_Module 1.0.42 onward, 2026-12-26) is invalid when the pitot, the static pressure or the outside temperature is lost. The IMU (IMU_AHRS 1.0.27) uses it to take the turning force out of the accelerometer; without it, for 700 ms or as 0 or invalid, it uses the indicated airspeed (0x28), then the GPS ground speed (0x64).
 - When the RTD (MAX31865) is lost (open or shorted probe, MAX31865 board missing, or a temperature outside -60 to 80 C) the AIR module keeps sending this message with the invalid marker 0x7FFF in the temperature (AIR_Module 1.0.35 onward, decided 2026-10-17), so the EFIS can tell a failed sensor from a silent module. Before 1.0.35 it stopped sending. Heartbeat 0x702 bit 3 says the same.
 
 **Code**
@@ -545,7 +547,8 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 
 - Invalid markers (IMU_AHRS 1.0.16 onward, 2026-10-18): all four fields (heading, pitch, roll, turn rate) are 0x7FFF when the accelerometer/gyro (ISM330DHCX) is lost. Before 1.0.16 the last attitude was held and kept being sent. When only the magnetometer is lost the IMU keeps running as a 6-axis AHRS: pitch and roll stay correct and the heading continues from the gyro alone, drifting about 0.1 deg/s. That heading is NOT marked invalid; the EFIS learns of it from heartbeat 0x701 (sensors bit 1 clear) and shows it under a red X for 5 minutes (decision 1 in EFIS/docs/MODULE_STATUS_PLAN.md).
 - The IMU converts its native frame (NWU) to aircraft NED before sending, except the sign of the roll (left wing down positive). The EFIS only divides by 10.
-- From IMU_AHRS 1.0.22 (2026-12-23) the attitude comes from our AttitudeFilter, which uses the airspeed (0x28, from 20 kt up) or else the GPS ground speed (0x64) to take the turning force out of the accelerometer. The Adafruit NXP filter before it showed a false bank in turns (up to 23 deg in a flat circle in the car).
+- From IMU_AHRS 1.0.22 (2026-12-23) the attitude comes from our AttitudeFilter, which uses the airspeed (0x28, from 20 kt up) or else the GPS ground speed (0x64) to take the turning force out of the accelerometer. The Adafruit NXP filter before it showed a false bank in turns (up to 23 deg in a flat circle in the car). From IMU_AHRS 1.0.27 it uses the true airspeed (0x2A) when there is one.
+- After every start (power-up, a change of compass, a long sensor dropout) all four fields are 0x7FFF until the filter's horizon has settled, about 2 s (IMU_AHRS 1.0.27; before, about 0.1 s). Longer while the accelerometer cannot be used, as in a turn with no speed at all.
 
 **Code**
 
@@ -737,7 +740,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 
 **Notes**
 
-- Sent only while the GPS has a fix.
+- Sent only while the GPS has a fix. After the fix comes back it waits for a new RMC sentence, the one with speed and track (GPS_Module 1.0.13), so old values never go out beside a new position.
 
 **Code**
 
@@ -774,7 +777,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 
 **Notes**
 
-- Sent every second whether or not there is a fix, so the display can show "No Fix".
+- Sent every second whether or not there is a fix, so the display can show "No Fix", also while the module is trying to reach a silent GPS chip (GPS_Module 1.0.13; before, there were gaps of about 4 s).
 - Also a good "GPS module is alive" indicator.
 - The declination (byte 3, added in GPS_Module 1.0.9; it was a reserved byte that always read 0) lets the EFIS and the backup display convert true courses to magnetic. The EFIS hides the flight-plan course until it is known.
 
@@ -813,7 +816,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 
 **Notes**
 
-- Sent only once the GPS has received a valid date.
+- Sent once for each date and time read from the GPS with a fix (its RMC sentence), so about once a second. Without a fix nothing is sent (GPS_Module 1.0.13; before, the last time went on being sent and every clock stopped at it).
 - The EFIS decodes the bytes as signed (fine for the values here).
 - Moved from 0x19 on 2026-10-23, because 0x19 is MGL's "General Command" message from host 1, the only message the MGL RDAC XF acts on. Bench test with a real RDAC XF: a request-calibration command sent on 0x19 made it reply on 0x209, but the same command on 0x29, 0x49 and 0x66 got no reply.
 
@@ -2033,9 +2036,9 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 
 **Notes**
 
-- Heartbeat, same layout for every module. It is sent once as soon as the CAN bus is up (state 0 while starting, or 3 if start-up failed), then every second. Firmware: IMU_AHRS 1.0.15, AIR_Module 1.0.34, GPS_Module 1.0.8 (ModuleInfo library 1.3.0). The EFIS shows it on its Modules page (EFIS/module_status.py). The sensors mask follows the live health of each sensor, not just what was found at start-up. A sensor is invalid after a short run of bad samples (IMU and AIR pressure: 20 samples, 0.2 s; AIR temperature: 2 s) and valid again after a few good ones. The status LED shows the same: green state 1, amber state 2, red state 3 (also red when CAN frames are not acknowledged).
+- Heartbeat, same layout for every module. It is sent once as soon as the CAN bus is up (state 0 while starting, or 3 if start-up failed), then every second. Firmware: IMU_AHRS 1.0.15, AIR_Module 1.0.34, GPS_Module 1.0.8 (ModuleInfo library 1.3.0). The EFIS shows it on its Modules page (EFIS/module_status.py). The sensors mask follows the live health of each sensor, not just what was found at start-up. A sensor is invalid after a short run of bad samples (IMU and AIR pressure: 20 samples or 0.2 s, whichever comes first; AIR temperature: 2 s) and valid again after a few good ones. The status LED shows the same: green state 1, amber state 2, red state 3 (also red when CAN frames are not acknowledged).
 - The EFIS records the time each heartbeat arrived, the version, the state and the sensors mask. A module is shown as missing when no heartbeat has arrived for 3 s (three missed). Which modules the EFIS expects is EFIS configuration.
-- Sensors mask for the IMU: bit 0 ISM330DHCX (gyro and accelerometer), bit 1 LIS3MDL (magnetometer), bit 2 calibration loaded. State 2 (degraded) when the magnetometer is lost (the AHRS keeps running on gyro and accelerometer only) or calibration is missing. State 3 (failed) when the accelerometer/gyro is lost: there is no attitude. A missing magnetometer at start-up is no longer fatal; a missing ISM330DHCX still halts start-up with state 3.
+- Sensors mask for the IMU: bit 0 ISM330DHCX (gyro and accelerometer), bit 1 LIS3MDL (magnetometer), bit 2 calibration loaded. State 2 (degraded) when the magnetometer is lost (the AHRS keeps running on gyro and accelerometer only) or calibration is missing. State 3 (failed) when the accelerometer/gyro is lost: there is no attitude. A missing magnetometer at start-up is no longer fatal; a missing ISM330DHCX still halts start-up with state 3, and from IMU_AHRS 1.0.27 the module asks for it once a second and restarts itself when it answers.
 - The version bytes are the VERSION string of the sketch ("1.0.3" is 1, 0, 3). The same text is in the USB product string and the '?' report (ModuleInfo library).
 
 **Code**
@@ -2075,7 +2078,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 **Notes**
 
 - See 0x701 for the layout and the rules.
-- Sensors mask for the AIR module: bit 0 pitot MS4525DO, bit 1 AOA MS4525DO, bit 2 static pressure SSC, bit 3 outside air temperature (MAX31865 RTD). All four follow the live health of the sensor. A sensor that is not found at start-up no longer stops the module: its bit is clear and the others keep working. An MS4525DO (pitot, AOA) that was missing at start-up stayed invalid until the next restart up to AIR_Module 1.0.40, because it was zeroed at start-up. From 1.0.41 its zero is kept in the module's flash, so it comes back when it answers. State 2 when any of bits 0 to 3 is clear; state 3 only when neither the pitot nor the static pressure works (or CAN did not start).
+- Sensors mask for the AIR module: bit 0 pitot MS4525DO, bit 1 AOA MS4525DO, bit 2 static pressure SSC, bit 3 outside air temperature (MAX31865 RTD). All four follow the live health of the sensor. State 0 lasts until each has given its first good readings, 2 s at most (AIR_Module 1.0.42). A sensor that is not found at start-up no longer stops the module: its bit is clear and the others keep working. An MS4525DO (pitot, AOA) that was missing at start-up stayed invalid until the next restart up to AIR_Module 1.0.40, because it was zeroed at start-up. From 1.0.41 its zero is kept in the module's flash, so it comes back when it answers. State 2 when any of bits 0 to 3 is clear; state 3 only when neither the pitot nor the static pressure works (or CAN did not start).
 - From AIR_Module 1.0.41, bit 4 (pitot) and bit 5 (AOA) say that a new zero was taken at this start (or by the !Z command on USB). Clear means the zero saved in the flash is in use: the reading at the start was not steady or was more than 36 Pa (15 kt) from the saved zero, as after a restart in flight. They are not sensors and do not change the state. No receiver uses them yet.
 
 **Code**

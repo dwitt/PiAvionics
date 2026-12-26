@@ -65,7 +65,7 @@
 /*****************************************************************************
  * Firmware version - increment the patch number on every change
  *****************************************************************************/
-#define VERSION "1.0.26"
+#define VERSION "1.0.27"
 
 /*****************************************************************************
  * Extra data: the sensor readings the filter gets (calibrated, and the
@@ -143,13 +143,15 @@ static bool canUp = false;			// heartbeat is only sent once the CAN bus is runni
 
 //----------------------------------------------------------------------------
 // Sensor health (SensorHealth library). A sensor goes invalid after SENSOR_FAIL_COUNT
-// bad samples in a row (0.2 s at 100 Hz) and valid again after SENSOR_GOOD_COUNT good
+// bad samples in a row (0.2 s at 100 Hz), or SENSOR_FAIL_MS of only bad ones if that comes
+// first (reads that time out are slow), and valid again after SENSOR_GOOD_COUNT good
 // ones. While invalid it is re-initialised every SENSOR_RETRY_MS: a chip that lost
 // power (wing pulled and replaced) has lost its configuration and answers with zeros.
 //----------------------------------------------------------------------------
 #define SENSOR_FAIL_COUNT	20
+#define SENSOR_FAIL_MS		200
 #define SENSOR_GOOD_COUNT	5
-#define SENSOR_RETRY_MS		2000
+#define SENSOR_RETRY_MS		1000
 #define SENSOR_STUCK_COUNT	100		// identical samples in a row = chip locked up
 #define LONG_OUTAGE_MS		1000	// after this long without data the AHRS starts over
 
@@ -160,6 +162,9 @@ static bool canUp = false;			// heartbeat is only sent once the CAN bus is runni
 // says the horizon has settled: about 2 s, longer while the accelerometer cannot be used (turning with no speed).
 // Before, a dropout of up to 1 s carried on with what was left: 20 degrees of bank wrong after 0.9 s in a roll, sent
 // as good and corrected at 0.5 deg/s. (OLD_FILTER: as before.)
+// The same at every other start of the filter (1.0.27, BUG_SCAN.md item 38): at power-up and after a change of compass.
+// Its first attitude comes from the accelerometer alone, which reads wings level in a turn: a restart in a steep turn
+// sent a horizon up to 29 degrees wrong for the first seconds (ahrs_sim). The attitude comes about 2 s later for it.
 static bool filterSettling = false;
 
 // The magnetometer came back after being marked failed (1.0.26, BUG_SCAN.md item 7): the gyro has carried the heading
@@ -171,20 +176,24 @@ static bool filterSettling = false;
 static bool magSeedPending = false;
 
 // Watchdog: started at the end of setup() (a failed start-up stays halted on purpose, showing its POST code and sending
-// its heartbeat). loop() feeds it, so the chip restarts if a pass stops for WATCHDOG_MS, for example an I2C transaction
+// its heartbeat, except when the accelerometer/gyro is silent: see ismSilent). loop() feeds it, so the chip restarts if a pass stops for WATCHDOG_MS, for example an I2C transaction
 // stuck on a bad wire. I2C transactions give up after I2C_TIMEOUT_MS. A restart costs the attitude: the filter starts over.
 #define WATCHDOG_MS		2000
 #define I2C_TIMEOUT_MS	25
+// While setup() runs the watchdog is on too, with a longer time: the LSM6DS library waits for ever if the chip goes
+// silent while it is being reset. imuService() feeds it during the waits.
+#define SETUP_WATCHDOG_MS	8000
 
-#define FAULT_INJECT 1		// test commands on USB serial, see "Fault injection" below; 0 for flight
+#define FAULT_INJECT 1		// test commands on USB serial, see "Fault injection" below. They stay in the flight build
+							// (decided 2026-10-17, Sensors/FAILURE_DETECTION_PLAN.md)
 #if FAULT_INJECT
 static bool injectIsmFail = false, injectMagFail = false;
 static char strayChars[8] = "";		// the last characters received that were not a command
 static bool bangSeen = false;
 #endif
 
-static SensorHealth ismHealth(SENSOR_FAIL_COUNT, SENSOR_GOOD_COUNT, SENSOR_STUCK_COUNT);
-static SensorHealth magHealth(SENSOR_FAIL_COUNT, SENSOR_GOOD_COUNT, SENSOR_STUCK_COUNT);
+static SensorHealth ismHealth(SENSOR_FAIL_COUNT, SENSOR_GOOD_COUNT, SENSOR_STUCK_COUNT, SENSOR_FAIL_MS);
+static SensorHealth magHealth(SENSOR_FAIL_COUNT, SENSOR_GOOD_COUNT, SENSOR_STUCK_COUNT, SENSOR_FAIL_MS);
 static bool calibrationLoaded = false;
 static uint8_t moduleState = MODULE_STATE_STARTING;	// as sent in the heartbeat, also drives the LED
 static uint32_t ismOutageMs = 0;	// length of the last accel/gyro outage
@@ -272,11 +281,32 @@ static void sendHeartbeat() {
 	can.endPacket();
 }
 
+// The accelerometer/gyro did not answer at start-up (1.0.27, BUG_SCAN.md item 37). The module reports the failure and
+// blinks its code as before, but asks the chip once a second (SENSOR_RETRY_MS) whether it is there, and restarts itself
+// when it is. Before, it stayed halted until the power was switched off and on, so a bad contact during a restart in
+// flight cost the attitude for good.
+static bool ismSilent = false;
+
+// Does the ISM330DHCX answer with its own identity? (Read here: the library's start waits for ever if it goes silent.)
+static bool ismAnswers() {
+	Wire.beginTransmission(ISM330DHCX_I2C_ADDRESS);
+	Wire.write(LSM6DS_WHOAMI);
+	if (Wire.endTransmission(false) != 0) return false;
+	if (Wire.requestFrom((uint8_t)ISM330DHCX_I2C_ADDRESS, (uint8_t)1) != 1) return false;
+	return Wire.read() == ISM330DHCX_CHIP_ID;
+}
+
 // Called from loop() and, through the StatusLED callback, while the LED code waits
 // or blinks a failure code, so the heartbeat and the '?' report keep working.
 static void imuService() {
+	rp2040.wdt_reset();
 	moduleInfo.service();
 	sendHeartbeat();
+	static uint32_t lastTry = 0;
+	if (ismSilent && millis() - lastTry >= SENSOR_RETRY_MS) {
+		lastTry = millis();
+		if (ismAnswers()) rp2040.reboot();
+	}
 }
 
 //----------------------------------------------------------------------------
@@ -309,10 +339,12 @@ StatusLED led;
 
 // Received: the speed, for the filter to take the turning force out of the accelerometer
 #define CAN_AIR_MSG_ID			0x28	// airspeed, whole knots (AIR module, 10 a second)
+#define CAN_TAS_MSG_ID			0x2A	// true airspeed, 0.1 knot, bytes 3-4 (AIR module 1.0.42, 5 a second; older ones send 0)
 #define CAN_GPS_SPEED_MSG_ID	0x64	// ground speed, whole knots (GPS module, 1 a second, only with a fix)
-#define CAN_SPEED_FILTER_ID		0x20	// hardware filter that passes both (and 0x20, 0x24, 0x2C, 0x60, 0x68, 0x6C)
-#define CAN_SPEED_FILTER_MASK	0x7B3
+#define CAN_SPEED_FILTER_ID		0x20	// hardware filter that passes them and 0x24 (and the other even IDs 0x20 to 0x2E and 0x60 to 0x6E)
+#define CAN_SPEED_FILTER_MASK	0x7B1
 #define AIRSPEED_TIMEOUT_MS		500		// as in Protocol/can_messages.yaml
+#define TAS_TIMEOUT_MS			700		// three messages: the indicated airspeed is there to take over
 #define GPS_SPEED_TIMEOUT_MS	3500
 
 #define CAN_EULER_PERIOD	100		// milliseconds
@@ -382,6 +414,10 @@ AttitudeFilter filter;
 #endif
 
 static void filterStart() {
+	filterUpdates = 0;		// markers and STARTING until it has run again and the horizon has settled (see filterSettling)
+	#if !defined(OLD_FILTER)
+	filterSettling = true;
+	#endif
 	#if defined(OLD_FILTER)
 	filter.begin(FILTER_UPDATE_RATE_HZ);
 	#else
@@ -421,11 +457,15 @@ static bool resyncTurnRate = false;		// the AHRS was restarted: skip the jump in
 // Speed from the CAN bus, m/s. NAN = the sender says it has none.
 //----------------------------------------------------------------------------
 #define KNOT_MS 0.514444f
-static float airspeed = NAN, groundSpeed = NAN;
-static uint32_t airspeedMs = 0, groundSpeedMs = 0;		// when they came in
+static float airspeed = NAN, trueAirspeed = NAN, groundSpeed = NAN;
+static uint32_t airspeedMs = 0, trueAirspeedMs = 0, groundSpeedMs = 0;		// when they came in
 
-// The speed for the filter: airspeed, else GPS, else NAN (the gyro then carries a turn alone)
+// The speed for the filter: true airspeed, else indicated airspeed, else GPS, else NAN (the gyro then carries a turn
+// alone). The turning force goes with the true airspeed: at 8,000 ft the indicated one is about 12 % less, and a long
+// 30 degree turn came out about 3 degrees wrong (1.0.27, BUG_SCAN.md item 17, ahrs_sim).
 static float airspeedNow() { return millis() - airspeedMs < AIRSPEED_TIMEOUT_MS ? airspeed : NAN; }
+static float trueAirspeedNow() { return millis() - trueAirspeedMs < TAS_TIMEOUT_MS ? trueAirspeed : NAN; }
+static float filterAirspeed() { const float t = trueAirspeedNow(); return isnan(t) ? airspeedNow() : t; }
 static float groundSpeedNow() { return millis() - groundSpeedMs < GPS_SPEED_TIMEOUT_MS ? groundSpeed : NAN; }
 // Without any speed this says no: on the bench there is none
 static bool moving() { return airspeedNow() > AIRBORNE_KT * KNOT_MS || groundSpeedNow() > AIRBORNE_KT * KNOT_MS; }
@@ -455,7 +495,6 @@ static void compassCommand() {
 	const bool answer = compassStore.command(b, moving(), changed);
 	if (changed) {
 		filterStart();
-		filterUpdates = 0;
 		calibrationLoaded = compassStore.inUse() != COMPASS_OFF;
 		publishHealth();
 	}
@@ -466,6 +505,14 @@ static void receiveSpeed() {
 	while (can.parsePacket()) {
 		const long id = can.packetId();
 		if (id == CAN_COMPASS_COMMAND_ID && !can.packetExtended() && can.available() == 8) { compassCommand(); continue; }
+		if (id == CAN_TAS_MSG_ID && !can.packetExtended() && can.available() == 8) {
+			uint8_t b[8];
+			for (int i = 0; i < 8; i++) b[i] = can.read();
+			const int16_t tenths = (int16_t)(b[3] | (b[4] << 8));
+			trueAirspeed = (tenths == CAN_MARKER_INT16 || tenths <= 0) ? NAN : tenths * 0.1f * KNOT_MS;	// 0: standing still, or an older AIR module
+			trueAirspeedMs = millis();
+			continue;
+		}
 		if ((id != CAN_AIR_MSG_ID && id != CAN_GPS_SPEED_MSG_ID) || can.packetExtended() || can.available() < 2) continue;
 		const uint8_t low = can.read(), high = can.read();
 		const int16_t knots = (int16_t)(low | (high << 8));
@@ -478,19 +525,20 @@ static void receiveSpeed() {
 static void filterReport(Print &out) {
 	float bias[3];
 	filter.bias(bias);
-	const float air = airspeedNow(), gps = groundSpeedNow(), used = AttitudeFilter::chooseSpeed(air, gps);
+	const float air = airspeedNow(), tas = trueAirspeedNow(), gps = groundSpeedNow(), used = AttitudeFilter::chooseSpeed(filterAirspeed(), gps);
 	out.print("AttitudeFilter " ATTITUDE_FILTER_VERSION ": bank "); out.print(-filter.roll(), 1);
 	out.print(", pitch "); out.print(filter.pitch(), 1);
 	out.print(", heading "); out.print(filter.heading(), 1);
 	out.print(", gyro zero (deg/s)");
 	for (int i = 0; i < 3; i++) { out.print(' '); out.print(bias[i] * SENSORS_RADS_TO_DPS, 2); }
-	if (filterSettling) out.print(", settling after a dropout (no attitude sent)");
+	if (filterSettling) out.print(", settling (no attitude sent)");
 	if (magSeedPending) out.print(", heading from the gyro alone");
 	out.println();
 	out.print("Speed (kt): airspeed "); if (isnan(air)) out.print("none"); else out.print(air / KNOT_MS, 0);
+	out.print(", true "); if (isnan(tas)) out.print("none"); else out.print(tas / KNOT_MS, 1);
 	out.print(", GPS "); if (isnan(gps)) out.print("none"); else out.print(gps / KNOT_MS, 0);
 	out.print(", using ");
-	out.println(isnan(used) ? "none" : (air >= AttitudeFilter::MIN_AIRSPEED ? "airspeed" : "GPS"));
+	out.println(isnan(used) ? "none" : (filterAirspeed() >= AttitudeFilter::MIN_AIRSPEED ? (isnan(tas) ? "airspeed" : "true airspeed") : "GPS"));
 }
 #endif
 
@@ -738,8 +786,10 @@ void setup() {
 	// ISM330DHCX accel/gyro (I2C Wire, 0x6A) — POST code 1
 	// -----------------------------------------------------------------------
 
+	rp2040.wdt_begin(SETUP_WATCHDOG_MS);
 	led.initBegin();
 	bool ism330dhcx_success = ismStart();
+	ismSilent = !ism330dhcx_success;	// see ismSilent: postCode() below then ends with a restart
 	if (ism330dhcx_success) {
 		led.initOK();
 		moduleInfo.log("ISM330DHCX OK");
@@ -748,7 +798,7 @@ void setup() {
 		led.initFail();
 		moduleInfo.fatal("ISM330DHCX FAILED");
 		moduleInfo.setHealth(MODULE_STATE_FAILED, hbSensors);
-		led.postCode(POST_ISM330DHCX);  // never returns
+		led.postCode(POST_ISM330DHCX);  // never returns (the module restarts when the chip answers)
 	}
 
 	// -----------------------------------------------------------------------
@@ -824,6 +874,7 @@ void setup() {
 		snprintf(cfgMsg, sizeof(cfgMsg), "Config FAIL: %s", configWhy);
 		moduleInfo.fatal(cfgMsg);
 		moduleInfo.setHealth(MODULE_STATE_FAILED, hbSensors);
+		ismSilent = !ismAnswers();	// it went away just now: restart when it is back. If it answers, the fault is its settings
 		led.configFail(cfgFail);  // never returns
 	}
 
@@ -1037,7 +1088,6 @@ void loop() {
 		ismOutageMs = ismHealth.outageMs();
 		if (ismOutageMs > LONG_OUTAGE_MS) {
 			filterStart();							// the old attitude is not to be trusted
-			filterUpdates = 0;						// markers and STARTING until it has run again
 			#if defined(OLD_FILTER)
 			resyncTurnRate = true;
 			#endif
@@ -1138,8 +1188,8 @@ void loop() {
 	filter.update(gyro.gyro.x, gyro.gyro.y, gyro.gyro.z,
 				  accel.acceleration.x, accel.acceleration.y, accel.acceleration.z,
 				  (magHealth.valid() && haveMag && !magSeedPending) ? magField : NULL,	// without it the gyro carries the heading
-				  AttitudeFilter::chooseSpeed(airspeedNow(), groundSpeedNow()), sampleDt);
-	if (filterSettling && filter.settled()) {	// the horizon has settled after a dropout: the attitude is sent again
+				  AttitudeFilter::chooseSpeed(filterAirspeed(), groundSpeedNow()), sampleDt);
+	if (filterSettling && filter.settled()) {	// the horizon has settled: the attitude is sent (again)
 		filterSettling = false;
 		publishHealth();
 	}

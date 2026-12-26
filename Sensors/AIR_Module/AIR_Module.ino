@@ -32,7 +32,7 @@
 /*****************************************************************************
  * Firmware version - increment the patch number on every change
  *****************************************************************************/
-#define VERSION "1.0.41"
+#define VERSION "1.0.42"
 
 // Set to 0 to run without the AOA sensor (Wire1, GPIO8/9). With 0, Wire1 is not
 // touched at all and a missing AOA sensor does not stop startup.
@@ -56,6 +56,9 @@ ModuleInfo moduleInfo("AIR_Module", VERSION, __DATE__, __TIME__);
 #define HB_AOA_ZEROED   0x20    // use. They are not sensors: the state does not look at them
 
 #define PRESSURE_FAIL_COUNT   20      // bad samples in a row (0.2 s at 100 Hz) before a sensor is invalid
+#define PRESSURE_FAIL_MS      200     // or this long with nothing but bad ones, if that comes first (a hung I2C bus)
+#define PRESSURE_RETRY_MS     1000    // a sensor that is invalid is read once in this time until it answers. On a hung
+                                      // bus each read takes I2C_TIMEOUT_MS and would slow down the whole loop
 #define PRESSURE_GOOD_COUNT   5       // good samples in a row before it is valid again
 #define PRESSURE_STUCK_COUNT  300     // identical samples in a row (3 s) = locked up
 #define OAT_FAIL_COUNT        8       // bad RTD samples in a row (2 s at 4 Hz)
@@ -72,7 +75,8 @@ ModuleInfo moduleInfo("AIR_Module", VERSION, __DATE__, __TIME__);
 #define WATCHDOG_MS     2000
 #define I2C_TIMEOUT_MS  25
 
-#define FAULT_INJECT 1    // test commands on USB serial, see "Fault injection" below; 0 for flight
+#define FAULT_INJECT 1    // test commands on USB serial, see "Fault injection" below. They stay in the flight build
+                          // (decided 2026-10-17, Sensors/FAILURE_DETECTION_PLAN.md)
 #if FAULT_INJECT
 static bool injectPitotFail = false, injectAoaFail = false, injectStaticFail = false, injectOatFail = false;
 #endif
@@ -83,7 +87,12 @@ struct PressureChannel {
   const char *reason = "none";      // why the last bad sample was bad
   bool usable = true;               // false: not found at start-up
   float last[1] = {0};              // for the stuck check
-  PressureChannel(const char *n) : name(n), health(PRESSURE_FAIL_COUNT, PRESSURE_GOOD_COUNT, PRESSURE_STUCK_COUNT) {}
+  bool lastOk = true;               // the last sample was good
+  uint32_t lastRead = 0;            // millis() of the last read
+  PressureChannel(const char *n) : name(n), health(PRESSURE_FAIL_COUNT, PRESSURE_GOOD_COUNT, PRESSURE_STUCK_COUNT, PRESSURE_FAIL_MS) {}
+
+  // Read it on this pass? Always, except an invalid sensor that did not answer the last time.
+  bool readDue() const { return health.valid() || lastOk || millis() - lastRead >= PRESSURE_RETRY_MS; }
 };
 
 static PressureChannel pitotChan("Pitot"), aoaChan("AOA"), staticChan("Static");
@@ -365,8 +374,9 @@ static float staticPressureLowPassFiltered = 0;   // hPa, after the low-pass, be
 // 0.012 hPa (0.3 ft).
 //
 // Method: every VSI_SAMPLE_MS the pressure altitude of the low-passed pressure is
-// stored in a ring buffer holding VSI_WINDOW_SAMPLES samples (3 s). The rate is
-// the altitude now minus the altitude one window ago, divided by the window.
+// stored with its time in a ring buffer holding VSI_WINDOW_SAMPLES samples (3 s, in
+// practice about 3.2: a sample waits for the next pass of the sensor loop). The rate is
+// the altitude now minus the altitude one window ago, divided by the time between them.
 // That rate is then smoothed with a low-pass (VSI_ALPHA, about 3 s) and sent as a
 // steady value: it holds until the smoothed rate is VSI_STICK_FPM away from it, and
 // then moves to the nearest VSI_STEP_FPM. A real vertical speed indicator lags by
@@ -385,6 +395,7 @@ static float staticPressureLowPassFiltered = 0;   // hPa, after the low-pass, be
 #define VSI_MAX_FPM          6000    // clamp to a sane range before packing into an int16
 
 static float vsiHistory[VSI_WINDOW_SAMPLES];
+static unsigned long vsiHistoryMs[VSI_WINDOW_SAMPLES];   // millis() of each sample
 static uint8_t vsiHistoryIndex = 0;
 static uint8_t vsiHistoryCount = 0;      // samples stored so far, up to VSI_WINDOW_SAMPLES
 static unsigned long vsiLastSampleMs = 0;
@@ -658,14 +669,14 @@ static void wire1CheckAndRecover() {
  *
  * The heartbeat is sent every second: module version, state and a mask of the
  * sensors that are working: bit 0 pitot, bit 1 AOA, bit 2 static pressure, bit 3
- * outside air temperature (RTD). State: STARTING until setup() finishes, OK with
+ * outside air temperature (RTD). State: STARTING until setup() has finished and every
+ * sensor has given its first good readings (FIRST_READINGS_MS at most), OK with
  * all four bits set, DEGRADED when one is missing, FAILED when neither pitot nor
  * static pressure works (or CAN did not start).
  *
- * What the data frames do while a sensor is invalid (until the invalid-data marker
- * is added with the EFIS pass): airspeed 0 and differential pressure 0 when the
- * pitot is invalid; altitude holds its last value and vertical speed is 0 when the
- * static pressure is invalid; the OAT frame (0x2A) is not sent when the RTD is invalid.
+ * While a sensor is invalid the data frames carry the invalid marker in its fields. Every
+ * sensor starts as invalid, so nothing is sent as good before it has been measured
+ * (1.0.42; before, the first frames said airspeed 0 and static pressure 0).
  *****************************************************************************/
 
 // Classify one pressure sample. status is the driver's ReadStatus (0 = OK, 1 I2C, 2 status, 3 rail).
@@ -802,6 +813,9 @@ static void printZero(Print &out, const char *name, MS4525DO &sensor, const Zero
 static bool canUp = false;            // heartbeat is only sent once the CAN bus is running
 static bool setupDone = false;
 static bool startupFailed = false;
+static bool firstReadings = true;     // the sensors have not all given their first good readings yet: STARTING, not a fault
+static uint32_t setupEnd = 0;         // millis()
+#define FIRST_READINGS_MS 2000        // a sensor that is still invalid after this is reported (the OAT takes about 1 s)
 
 static void printChannel(Print &out, const char *name, const SensorHealth &h, const char *reason) {
   out.print(name); out.print(h.valid() ? " OK" : " FAILED");
@@ -840,7 +854,7 @@ static void canReport(Print &out) {
 static uint8_t airModuleState(uint8_t mask) {
   bool noAirData = !pitotChan.health.valid() && !staticChan.health.valid();
   return startupFailed ? MODULE_STATE_FAILED
-       : !setupDone    ? MODULE_STATE_STARTING
+       : (!setupDone || firstReadings) ? MODULE_STATE_STARTING
        : noAirData     ? MODULE_STATE_FAILED
        : ((mask & HB_ALL) == HB_ALL) ? MODULE_STATE_OK
                           : MODULE_STATE_DEGRADED;
@@ -1012,11 +1026,10 @@ void setup() {
   // because it could only be zeroed at start-up). With no saved zero, or a zero that is a
   // sensor fault, it stays off (usable false, set by zeroAtStart). Without CAN the module
   // cannot report anything, so it still stops.
-  if (!ms4525do_pitot_success || !pitotChan.usable) pitotChan.health.markInvalid();
-  #if AOA_ENABLED
-  if (!ms4525do_aoa_success || !aoaChan.usable) aoaChan.health.markInvalid();
-  #endif
-  if (!ssc_success) staticChan.health.markInvalid();      // can recover: the SSC needs no zeroing
+  // All of them start as invalid and become valid with their first good samples in loop(), like the OAT.
+  for (PressureChannel *ch : {&pitotChan, &aoaChan, &staticChan}) ch->health.markInvalid();
+  bool allFound = ms4525do_pitot_success && pitotChan.usable && ms4525do_aoa_success && aoaChan.usable && ssc_success;
+  for (SensorHealth *h : {&pitotChan.health, &aoaChan.health, &staticChan.health, &oatHealth}) h->failures = 0;  // not a loss
   if (!rtdAvailable) moduleInfo.log("**WARNING** no OAT");
 
   if (!can_success) {
@@ -1027,7 +1040,7 @@ void setup() {
 
   setupDone = true;
 
-  moduleInfo.log((hbSensorMask() & HB_ALL) == (HB_PITOT | HB_AOA | HB_STATIC) ?
+  moduleInfo.log(allFound ?
                  "All peripherals connected" : "**WARNING** running with a sensor missing");
 
   led.go();               // solid green for 2 s, then the runtime heartbeat takes over
@@ -1108,14 +1121,31 @@ void setup() {
   timestamp = millis();     // initialize the timestamp
   qnhListenEnd = millis() + QNH_LISTEN_MS;   // no altitude is sent until a QNH is heard or this passes
 
+  setupEnd = millis();
+
   rp2040.wdt_begin(WATCHDOG_MS);
 
+}
+
+// True airspeed in knots x 10 for 0x2A, or the marker without pitot, static pressure or outside temperature
+// (1.0.42, BUG_SCAN.md item 17). The same formula as the EFIS's TAS box (speedDisplay.mjs): the Mach number from the
+// two pressures, and the speed of sound from the temperature with the heating by the airflow taken off.
+static int16_t trueAirspeedTenths() {
+  if (!pitotChan.health.valid() || !staticChan.health.valid() || !oatHealth.valid() || staticPressureFiltered <= 0)
+    return (int16_t)CAN_MARKER_INT16;
+  if (pitotPressureFiltered <= 0) return 0;
+  const float gammaAir = 1.401f, gasConstant = 287.05f, recovery = 0.95f;    // J/kg-K; share of the heating the probe sees
+  float mach2 = 2 / (gammaAir - 1) *
+    (powf(pitotPressureFiltered / staticPressureFiltered + 1, (gammaAir - 1) / gammaAir) - 1);      // Mach number squared
+  float kelvin = (oatTemp / 10.0f + 273.15f) / (1 + 0.2f * recovery * mach2);
+  return (int16_t)lroundf(sqrtf(mach2 * gammaAir * gasConstant * kelvin) * (float)V_M_S_TO_KNOTS * 10);
 }
 
 void loop() {
   rp2040.wdt_reset();
   moduleInfo.service();   // report on USB connect or '?'
   sendHeartbeat();        // CAN heartbeat, once a second
+  if (firstReadings && ((hbSensorMask() & HB_ALL) == HB_ALL || millis() - setupEnd >= FIRST_READINGS_MS)) firstReadings = false;
   updateLedHealth();
   led.heartbeat();        // brief coloured flash: green OK, amber degraded, red failed
   rtdUpdate();            // advance the non-blocking OAT reader (never waits)
@@ -1220,8 +1250,9 @@ void loop() {
   if (canTempTimer.due()) {
     canData.integers[0] = oatHealth.valid() ? oatTemp : (int16_t)CAN_MARKER_INT16;    // °C × 10 (int16, bytes 0-1)
     canData.bytes[2] = 0;             // Humidity % (not available)
-    canData.bytes[3] = 0;
-    canData.bytes[4] = 0;
+    int16_t tas = trueAirspeedTenths();       // true airspeed, knots x 10 (int16, bytes 3-4)
+    canData.bytes[3] = tas & 0xFF;
+    canData.bytes[4] = (tas >> 8) & 0xFF;
     canData.bytes[5] = 0;
     canData.bytes[6] = 0;
     canData.bytes[7] = 0;
@@ -1250,34 +1281,42 @@ void loop() {
     // number. SensorHealth decides when a sensor is lost or back (see the heartbeat section).
     sensors_event_t pitot_temp_event, aoa_temp_event, ssc_temp_event;
 
-    pitot_temp->getEvent(&pitot_temp_event);
+    // A sensor that is invalid and does not answer is left out of most passes (see PRESSURE_RETRY_MS)
+    bool pitotDue = pitotChan.readDue(), aoaDue = aoaChan.readDue(), staticDue = staticChan.readDue();
+    if (pitotDue) pitotChan.lastRead = millis();
+    if (aoaDue) aoaChan.lastRead = millis();
+    if (staticDue) staticChan.lastRead = millis();
+
+    if (pitotDue) pitot_temp->getEvent(&pitot_temp_event);
     #if AOA_ENABLED
-    aoa_temp->getEvent(&aoa_temp_event);
+    if (aoaDue) aoa_temp->getEvent(&aoa_temp_event);
     #endif
-    static_temp->getEvent(&ssc_temp_event);
+    if (staticDue) static_temp->getEvent(&ssc_temp_event);
 
     float pitotHpa = 0, aoaHpa = 0, staticHpa = 0;
-    uint8_t pitotStatus = ms4525do_pitot.readPressureChecked(pitotHpa);
+    uint8_t pitotStatus = pitotDue ? ms4525do_pitot.readPressureChecked(pitotHpa) : 0;
     #if AOA_ENABLED
-    uint8_t aoaStatus = ms4525do_aoa.readPressureChecked(aoaHpa);
+    uint8_t aoaStatus = aoaDue ? ms4525do_aoa.readPressureChecked(aoaHpa) : 0;
     #else
     uint8_t aoaStatus = 0;     // not used: counts as working
     #endif
-    uint8_t staticStatus = ssc.readPressureChecked(staticHpa);
+    uint8_t staticStatus = staticDue ? ssc.readPressureChecked(staticHpa) : 0;
 
     #if FAULT_INJECT
     bool injP = injectPitotFail, injA = injectAoaFail, injS = injectStaticFail;
     #else
     bool injP = false, injA = false, injS = false;
     #endif
-    bool pitotOk = pressureSampleOk(pitotChan, pitotStatus, pitotHpa, -PITOT_MAX_HPA, PITOT_MAX_HPA, injP);
-    bool aoaOk = pressureSampleOk(aoaChan, aoaStatus, aoaHpa, -PITOT_MAX_HPA, PITOT_MAX_HPA, injA);
-    bool staticOk = pressureSampleOk(staticChan, staticStatus, staticHpa, STATIC_MIN_HPA, STATIC_MAX_HPA, injS);
-    (void)aoaOk;
+    bool pitotOk = pitotDue && pressureSampleOk(pitotChan, pitotStatus, pitotHpa, -PITOT_MAX_HPA, PITOT_MAX_HPA, injP);
+    bool aoaOk = aoaDue && pressureSampleOk(aoaChan, aoaStatus, aoaHpa, -PITOT_MAX_HPA, PITOT_MAX_HPA, injA);
+    bool staticOk = staticDue && pressureSampleOk(staticChan, staticStatus, staticHpa, STATIC_MIN_HPA, STATIC_MAX_HPA, injS);
+    if (pitotDue) pitotChan.lastOk = pitotOk;
+    if (aoaDue) aoaChan.lastOk = aoaOk;
+    if (staticDue) staticChan.lastOk = staticOk;
 
-    bool pitotChanged = pitotChan.health.update(pitotOk);
-    aoaChan.health.update(aoaOk);
-    bool staticChanged = staticChan.health.update(staticOk);
+    bool pitotChanged = pitotDue && pitotChan.health.update(pitotOk);
+    if (aoaDue) aoaChan.health.update(aoaOk);
+    bool staticChanged = staticDue && staticChan.health.update(staticOk);
 
     // A sensor that has just come back restarts its filters from the new readings
     if (pitotChanged && pitotChan.health.valid()) pitotFilterRestart = true;
@@ -1370,19 +1409,19 @@ void loop() {
         (1.0f - powf(staticPressureLowPassFiltered / 1013.25f, 0.190263f));
 
       if (vsiHistoryCount < VSI_WINDOW_SAMPLES) {
-        // Not a full window yet (first second after start-up): report 0
-        vsiHistory[vsiHistoryIndex] = pressureAltitude;
+        // Not a full window yet (the first 3 s after start-up): report 0
         vsiHistoryCount++;
       } else {
         // The slot about to be overwritten holds the altitude one window ago
-        float windowSeconds = VSI_WINDOW_SAMPLES * VSI_SAMPLE_MS / 1000.0f;
+        float windowSeconds = (vsiLastSampleMs - vsiHistoryMs[vsiHistoryIndex]) / 1000.0f;
         float rateFpm = (pressureAltitude - vsiHistory[vsiHistoryIndex]) / windowSeconds * 60.0f;
-        vsiHistory[vsiHistoryIndex] = pressureAltitude;
         vsiSmoothed += VSI_ALPHA * (rateFpm - vsiSmoothed);
         if (fabsf(vsiSmoothed - vsiHeld) >= VSI_STICK_FPM)
           vsiHeld = lroundf(vsiSmoothed / VSI_STEP_FPM) * VSI_STEP_FPM;
         verticalSpeed = (int16_t)constrain(vsiHeld, -VSI_MAX_FPM, VSI_MAX_FPM);
       }
+      vsiHistory[vsiHistoryIndex] = pressureAltitude;
+      vsiHistoryMs[vsiHistoryIndex] = vsiLastSampleMs;
       vsiHistoryIndex = (vsiHistoryIndex + 1) % VSI_WINDOW_SAMPLES;
     }
 

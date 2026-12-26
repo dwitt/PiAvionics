@@ -2,7 +2,9 @@
  * SensorHealth - decides whether a sensor is working, from a stream of
  * good / bad samples. Header only, no hardware access.
  *
- * A sensor goes invalid after failCount bad samples in a row and valid again
+ * A sensor goes invalid after failCount bad samples in a row, or after failMs of
+ * nothing but bad ones if that comes first (reads that each take a time-out make
+ * the samples slow: BUG_SCAN.md item 19), and valid again
  * after goodCount good samples in a row, so one dropped read does nothing and
  * a flapping connection does not flap the module state. A sensor that returns
  * the same value over and over (locked up) can be reported with stuck().
@@ -15,12 +17,13 @@
 
 #include <Arduino.h>
 
-#define SENSOR_HEALTH_VERSION "1.0.0"
+#define SENSOR_HEALTH_VERSION "1.0.1"
 
 class SensorHealth {
 public:
-	SensorHealth(uint16_t failCount = 20, uint16_t goodCount = 5, uint16_t stuckCount = 100)
-		: _failCount(failCount), _goodCount(goodCount), _stuckCount(stuckCount) {}
+	// failMs 0: only the count decides (for a sensor that is sampled slowly)
+	SensorHealth(uint16_t failCount = 20, uint16_t goodCount = 5, uint16_t stuckCount = 100, uint32_t failMs = 0)
+		: _failCount(failCount), _goodCount(goodCount), _stuckCount(stuckCount), _failMs(failMs) {}
 
 	// Count one sample. Returns true if this sample changed the sensor between valid and invalid.
 	bool update(bool ok) {
@@ -33,8 +36,9 @@ public:
 			}
 		} else {
 			_good = 0;
+			if (_bad == 0) _firstBad = millis();
 			if (_bad < 0xFFFF) _bad++;
-			if (_valid && _bad >= _failCount) {
+			if (_valid && (_bad >= _failCount || (_failMs && millis() - _firstBad >= _failMs))) {
 				markInvalid();
 				return true;
 			}
@@ -79,6 +83,7 @@ public:
 
 private:
 	uint16_t _failCount, _goodCount, _stuckCount;
+	uint32_t _failMs, _firstBad = 0;		// _firstBad: millis() of the first bad sample of this run
 	uint16_t _bad = 0, _good = 0, _stuck = 0;
 	bool _valid = true;
 };

@@ -2,7 +2,7 @@
 
 > **Generated file. Do not edit.** Edit `Protocol/can_messages.yaml` and run `Protocol/.venv/bin/python Protocol/generate_can_docs.py`.
 
-Version 0.5.0. 250 kbit/s, standard 11-bit IDs, numbers low byte first. The full description of each message is in `Protocol/CAN_PROTOCOL.md`, the engine unit's messages (MGL RDAC) are in `Protocol/MGL_CAN_PROTOCOL.md`, and the ID map and bus load are in `Protocol/CAN_BUS_MAP.md`.
+Version 0.5.1. 250 kbit/s, standard 11-bit IDs, numbers low byte first. The full description of each message is in `Protocol/CAN_PROTOCOL.md`, the engine unit's messages (MGL RDAC) are in `Protocol/MGL_CAN_PROTOCOL.md`, and the ID map and bus load are in `Protocol/CAN_BUS_MAP.md`.
 
 The old lists (the Numbers spreadsheets and `CAN Messages.txt`) are in the `Superseded` folder, kept as history. They are not up to date.
 
@@ -14,7 +14,7 @@ A field that cannot be trusted is sent as the largest value of its type (0x7FFF,
 |:--:|---------|------|----|-------|----------|
 | `0x028` | Airspeed, altitude and vertical speed | AIR module | Pi EFIS, Backup display, IMU / AHRS module, Round backup EFIS | 100 ms | `airspeed` bytes 0-1, int16, kt<br/>`altitude` bytes 2-5, int32, ft<br/>`vertical_speed` bytes 6-7, int16, ft/min |
 | `0x029` | Angle of attack | AIR module | — | 200 ms | `aoa` bytes 0-1, int16, deg |
-| `0x02A` | Outside air temperature | AIR module | Pi EFIS, Backup display, Round backup EFIS | 200 ms | `oat` bytes 0-1, int16, degC (raw × 0.1)<br/>`humidity` byte 2, uint8, % |
+| `0x02A` | Outside air temperature and true airspeed | AIR module | Pi EFIS, Backup display, IMU / AHRS module, Round backup EFIS | 200 ms | `oat` bytes 0-1, int16, degC (raw × 0.1)<br/>`humidity` byte 2, uint8, %<br/>`true_airspeed` bytes 3-4, int16, kt (raw × 0.1) |
 | `0x02B` | Raw static and pitot pressure | AIR module | Pi EFIS, Backup display, Round backup EFIS | 200 ms | `static_pressure` bytes 0-1, int16, hPa (raw × 0.1)<br/>`sensor_temperature` byte 2, int8, degC<br/>`differential_pressure` bytes 3-4, int16, Pa<br/>`qnh_in_use` bytes 5-6, int16, inHg (raw × 0.01)<br/>`flags` byte 7, uint8 |
 | `0x02D` | Altimeter setting from the backup display | Backup display | AIR module, Pi EFIS, Round backup EFIS | 1 s | `qnh_hpa` bytes 0-1, int16, hPa<br/>`qnh_inhg` bytes 2-3, int16, inHg (raw × 0.0025) |
 | `0x02E` | Altimeter setting from the Pi EFIS | Pi EFIS | AIR module, Backup display, Round backup EFIS | 1 s | `qnh_hpa` bytes 0-1, int16, hPa<br/>`qnh_inhg` bytes 2-3, int16, inHg (raw × 0.0025) |

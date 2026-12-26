@@ -153,12 +153,13 @@ tools and the calibration scripts' screens were only skimmed.
   - **Decided 2026-12-25 (not started):** fix as in the fix idea.
   - **Other display (compared 2026-12-25):** the round display has no pointer. It draws its vertical speed number from the latest value on every frame, so the fault is not there. After the fix both show the latest value.
 
-- [ ] **13. AIR: vertical speed over-reads by roughly 6 to 8 %**
+- [x] **13. AIR: vertical speed over-reads by roughly 6 to 8 %**
   - Where: `Sensors/AIR_Module/AIR_Module.ino:1050`, `:1173`, `:1185`
   - What: an altitude sample is taken at the first sensor pass 100 ms or more after the last, so samples are about 106 to 108 ms apart. Thirty of them span about 3.2 s but are divided by 3.0 s. 500 ft/min shows about 535. Worse whenever the loop slows (item 19).
   - Sure: Checked (the logic). The size is calculated, not measured.
   - Fix idea: store the time with each sample and divide by the real time between them.
   - **Decided 2026-12-25 (not started):** fix as in the fix idea. Checked again: the sensors are read every 11 to 12 ms, so the samples are 106 to 110 ms apart.
+  - **Fixed 2026-12-26 (not loaded):** each altitude sample is stored with its time and the change is divided by the real time between them (AIR 1.0.42). Worked through on the Mac: a true 500 ft/min gave 550 before smoothing, now 500.
 
 - [ ] **14. Pi: the slip ball jumps after a data gap**
   - Where: `EFIS/support/attitude-indicator.mjs:555`, `EFIS/support/slipBall.mjs:168`
@@ -183,6 +184,7 @@ tools and the calibration scripts' screens were only skimmed.
   - **Other display (compared 2026-12-25):** the round display (`CanInput.ino:114`, `BackupEFIS.ino:4135`) does not have the fault. It shows `--:--` 3.5 s after the last 0x66, on the EFIS page and in the engine page's LOCAL and UTC rows. To match: the Pi uses the same 3.5 s and `--:--` in both its UTC and LCL boxes.
   - **Correction (2026-12-26):** the round display has the fault too when the GPS loses its fix but the module keeps running. `GPS_Module.ino:570` updates the time only with a fix, but `:677` goes on sending the last one every second, so the time-out never comes and every display freezes at the time the fix was lost. Checked in the code, not on the bench.
   - **Decided 2026-12-26 (not started):** the module sends 0x66 only with a freshly read time. Each display remembers the last GPS time and counts on from it with its own timer, so the clock keeps running without the GPS. `--:--` only when there has been no GPS time since power-up. No battery-backed clocks (David: not required), so the clock chip on the Waveshare board stays unused.
+  - **Module half done 2026-12-26 (not loaded):** GPS 1.0.13 sends 0x66 only with a freshly read time. The clocks on the displays that count on are still to do; until then they show dashes or stop as before.
 
 - [ ] **16. Round display: false airspeed trend after a restart or a dropout**
   - Where: `ESP32-S3_EFIS/BackupEFIS/BackupEFIS.ino:1525` (`updateTrends()`)
@@ -201,6 +203,7 @@ tools and the calibration scripts' screens were only skimmed.
     - The IMU uses it for the turn correction. Without a valid one it uses indicated airspeed as today, then GPS speed. An older AIR module sends 0 in those bytes: treat that as no true airspeed.
     - The Pi and the round display use it for the TAS box and the standard rate marks, in place of their own calculations. Without the outside temperature they show what they do now.
     - Try the IMU part in `Sensors/TestTools/ahrs_sim` first. Update `Protocol/can_messages.yaml` and the generated documents. The IMU's CAN receive filter must let 0x2A through.
+  - **Module half done 2026-12-26 (not loaded):** AIR 1.0.42 sends the true airspeed in bytes 3-4 of 0x2A (0.1 knot), and IMU 1.0.27 uses it. Simulator, 8,000 ft, two minutes of turning: horizon error at 30 degrees of bank 2.9 with the indicated airspeed, 0.5 with the true one; at 45 degrees 3.3 (5.9 after the turn) and 0.6. The Pi and the round display are still to do.
 
 - [ ] **18. Round display: fuel level ramps up from zero after power-up**
   - Where: `ESP32-S3_EFIS/BackupEFIS/EngineData.ino:119`, `:251`, `:272`
@@ -210,12 +213,13 @@ tools and the calibration scripts' screens were only skimmed.
   - **Other display (compared 2026-12-25):** the Pi (`EFIS/engine_data.py:290`) takes the first reading as it is. The smoothing is otherwise the same on both (0.1 of each 500 ms reading; a change of more than 200 is taken at once). Correction to the text above: because of that 200 rule the round display ramps only when the first sender number is 200 or less. To match: follow the Pi.
   - **Decided 2026-12-26 (not started):** the round display takes the first reading as it is, as the Pi does.
 
-- [ ] **19. AIR: a hung I2C bus stretches every time-out and filter**
+- [x] **19. AIR: a hung I2C bus stretches every time-out and filter**
   - Where: `Sensors/AIR_Module/AIR_Module.ino:55`, `:70`, `:1060`
   - What: fail counts and filter constants are per sample. Each of the six reads per pass can take the 25 ms time-out. With the pitot/static bus hung, "0.2 s" to mark a sensor failed becomes 2 s or more, with the last airspeed and altitude sent as good meanwhile. With only the AOA bus hung, the pass slows to about 16 Hz: altitude lags (about 1 s becomes about 6 s) and vertical speed over-reads about 24 %.
   - Sure: Possible. It needs a fault that times out (clock line held low), not a plain no-answer.
   - Fix idea: make the fail time and the filters depend on time, not on the number of samples; do not read a sensor that is marked failed on every pass.
   - **Decided 2026-12-26 (not started):** a sensor is failed after 20 bad readings or about 0.2 s of nothing but bad ones, whichever comes first (in `Sensors/Libraries/SensorHealth`, so the IMU gets it too), and a failed sensor is tried once a second until it answers. The filters stay as they are: the slowdown is then short, and item 13 corrects the vertical speed. Bench test: hold a clock wire to ground, each bus in turn.
+  - **Fixed 2026-12-26 (not loaded):** failed after 20 bad readings or 0.2 s of only bad ones (SensorHealth 1.0.1; AIR 1.0.42, IMU 1.0.27). With 0.1 s passes that is 0.3 s, was 2 s. The AIR module reads a failed pressure sensor once a second until it answers. The IMU re-starts a failed sensor once a second (was 2 s) but still reads it on every pass: a dropout under a second is bridged by the filter, and waiting would lose that. Bench test (clock wire to ground) still to do.
 
 - [ ] **20. Pi VSI: not limited at full scale**
   - Where: `EFIS/support/vsi-indicator.mjs:377`
@@ -363,15 +367,16 @@ tools and the calibration scripts' screens were only skimmed.
   - Not waiting with 33 to 35: this one is in our own patch to that library, not in Adafruit's code.
   - **LEFT FOR NOW (David, 2026-12-26), to come back to:** the patch stays as it is. On the bench, read the `timeouts` and `skipped` counts in the `?` report of the AIR, GPS and IMU modules with everything connected: if they stay 0, close this item.
 
-- [ ] **37. IMU: the in-flight sensor re-start can spin for ever**
+- [x] **37. IMU: the in-flight sensor re-start can spin for ever**
   - Where: `Sensors/Libraries/Adafruit_LSM6DS/Adafruit_LSM6DS.cpp:206`, called from `Sensors/IMU_AHRS/IMU_AHRS.ino:1015`
   - What: the reset waits for a bit to clear with no time limit, and a failed read looks like "not clear". The watchdog restarts the board after 2 s. If the chip is still silent, start-up halts for good, so a brief connector fault costs the attitude until a power cycle.
   - Sure: Possible. The chip must stop answering between being found and being reset.
   - Fix idea: a time limit on the wait; do not halt at start-up, keep retrying.
   - **[WAITING] for the library's half (David, 2026-12-26):** the endless wait is in Adafruit's own code and already reported to them (github.com/adafruit/Adafruit_LSM6DS/issues/54). Our half, the halt at start-up in `IMU_AHRS.ino`, stays in the review.
   - **Decided 2026-12-26 (not started), our half:** when the accelerometer/gyro does not answer at start-up, the IMU keeps trying it about once a second (as item 19 on the AIR module), reporting the failure as now, and restarts itself cleanly when it answers. The endless wait in the library is then ended by the watchdog and costs no attitude for good; the library is not touched. Bench test: disconnect the sensor, let the IMU restart, reconnect it.
+  - **Fixed 2026-12-26 (not loaded):** our half (IMU 1.0.27): a silent accelerometer/gyro at start-up is asked for its identity once a second and the module restarts itself when it answers. The watchdog now also runs during start-up (8 s), because the library's endless wait can happen there too. Not covered: a chip that answers but does not take its settings still halts, as before. Bench test still to do.
 
-- [ ] **38. IMU: "filter ready" counts calls, not a started filter**
+- [x] **38. IMU: "filter ready" counts calls, not a started filter**
   - Where: `Sensors/IMU_AHRS/IMU_AHRS.ino:1100`, `Sensors/Libraries/AttitudeFilter/AttitudeFilter.cpp:49`
   - What: the filter does not start while the acceleration is under 0.5 g, but the count of updates still goes up. A restart during 0.1 s or more below 0.5 g sends level and heading 000 as good.
   - Sure: Possible. Rare.
@@ -379,6 +384,7 @@ tools and the calibration scripts' screens were only skimmed.
   - Note 2026-12-25: after a sensor dropout this is now covered (IMU 1.0.26 waits for the filter to say it has started and settled). At power-up and after a compass change it still counts calls.
   - Also found 2026-12-26 (code reading): after a restart in a turn the first attitude, taken from the accelerometer, can look level while banked, and is sent as good until the filter has corrected it.
   - **Decided 2026-12-26 (not started):** the test of item 6 (started and settled, `filterSettling`) at every start of the filter, also at power-up and after a compass change. The attitude then comes about 2 s later than now. Try both cases in ahrs_sim before and after.
+  - **Fixed 2026-12-26 (not loaded):** at every start of the filter the attitude waits until it has settled (IMU 1.0.27). Simulator (ahrs_sim 1.0.5), first horizon sent: 12 degrees wrong in a standard turn, 29 in a steep turn and 5.5 after 0.3 s at 0.2 g; now 1.5, 3.8 and 1.3 at most over 24 noise patterns, and the attitude comes about 2 s after the start. In a turn with no speed at all none is sent until the turn ends.
 
 - [ ] **39. Character display: one-letter test commands are always live on USB**
   - Where: `Sensors/Backup_Display/Backup_Display.ino:500`
@@ -387,42 +393,47 @@ tools and the calibration scripts' screens were only skimmed.
   - Fix idea: the same `!` guard, and a build switch that is off for flight.
   - **Decided 2026-12-26 (not started):** as the fix idea, as the other modules: a `!` before any test command, and the same switch (`FAULT_INJECT`) that takes them all out for flight, on for now. Then part of item 40.
 
-- [ ] **40. `FAULT_INJECT 1` is still set in the AIR, GPS and IMU sketches**
+- [x] **40. `FAULT_INJECT 1` is still set in the AIR, GPS and IMU sketches**
   - Where: `Sensors/AIR_Module/AIR_Module.ino:72`, `Sensors/GPS_Module/GPS_Module.ino:202`, `Sensors/IMU_AHRS/IMU_AHRS.ino:162`
   - What: each is marked "0 for flight". With it on, `!h` over USB hangs the loop on purpose.
   - Sure: Checked. Already on the open list.
   - Fix idea: set to 0 for the flight builds.
   - **Decided 2026-12-26 (not started):** not a fault on the AIR, GPS and IMU modules: David decided on 2026-10-17 that the test commands stay in the flight build (`Sensors/FAILURE_DETECTION_PLAN.md`, "fault injection stays in the flight build"). Only correct the "0 for flight" comments there. The Feather display is different, it can run a simulation: its switch (item 39) is set to 0 for flight, as the round display's aircraft build has no simulation (PLAN.md 27).
+  - **Fixed 2026-12-26 (not loaded):** the three comments say that the test commands stay in the flight build.
 
-- [ ] **41. GPS: the serial buffer is the default 32 bytes**
+- [x] **41. GPS: the serial buffer is the default 32 bytes**
   - Where: `Sensors/GPS_Module/GPS_Module.ino:320`
   - What: at 115200 baud any stall of the loop over about 2.7 ms while the GPS is sending loses a character. The sentence is then rejected and that data is 1 s old. All four send timers start together, and the once-a-minute magnetic variation sum can stall it too.
   - Sure: Possible. Not measured.
   - Fix idea: `Serial1.setFIFOSize(512)` before `begin`.
   - **Decided 2026-12-26 (not started):** as the fix idea, 512 characters (a second's burst is about 200 to 250). A setting of the board's own software, no library is changed.
+  - **Fixed 2026-12-26 (not loaded):** 512 characters (GPS 1.0.13).
 
-- [ ] **42. GPS: gaps in the fix message while the GPS chip is silent**
+- [x] **42. GPS: gaps in the fix message while the GPS chip is silent**
   - Where: `Sensors/GPS_Module/GPS_Module.ino:534` and `:715`
   - What: the re-start of the GPS chip blocks the loop for up to 3 s, so the 0x65 message can be about 4 s apart against a 3.5 s time-out. The EFIS then flips between "no fix" and "status lost".
   - Sure: Reported (by arithmetic).
   - Fix idea: send 0x65 before the re-start, or do the re-start in steps.
   - **Decided 2026-12-26 (not started):** the 0x65 message (no fix) keeps going out while the chip is being re-started, from the same place as the heartbeat (`gpsService()`). Bench test with `!N`: the message times before and after.
+  - **Fixed 2026-12-26 (not loaded):** 0x65 is sent from `gpsService()`, so it goes on while the GPS chip is being probed (GPS 1.0.13). Bench test with `!N` still to do.
 
-- [ ] **43. GPS: speed and track from before an outage go out with a new position**
+- [x] **43. GPS: speed and track from before an outage go out with a new position**
   - Where: `Sensors/GPS_Module/GPS_Module.ino:551`, `:598`, `:618`
   - What: the fix flag is set by the first sentence, before the one that carries speed and track. For one message after a fix is regained, old speed and track go out beside a new position. At midnight UTC one frame can carry yesterday's date.
   - Sure: Possible. It assumes the order the chip sends its sentences in.
   - Fix idea: send speed and track only after a new RMC sentence.
   - Checked 2026-12-26 in the library code: GGA alone sets the fix, only RMC carries speed, track and date. The order our chip sends them in is not confirmed yet (look at its output on the bench).
   - **Decided 2026-12-26 (not started):** after the fix comes back, 0x64 (speed, track) and 0x66 (date, time) wait for a new RMC sentence. Date and time are sent only as a matching pair (with item 15).
+  - **Fixed 2026-12-26 (not loaded):** 0x64 waits for an RMC sentence after the fix comes back. Date and time are taken only from the RMC, together, and sent once each, as soon as they are read (GPS 1.0.13). The order the chip sends its sentences in is still to be looked at on the bench; the code no longer depends on it.
 
-- [ ] **44. AIR: the first frames after a start carry values not yet measured**
+- [x] **44. AIR: the first frames after a start carry values not yet measured**
   - Where: `Sensors/Libraries/SensorHealth/SensorHealth.h:83`, `Sensors/AIR_Module/AIR_Module.ino:966` and `:999`
   - What: sensors start as "valid", so the first pass sends static pressure 0.0 and airspeed 0 as good, and the altitude settles from about 9,500 ft over the first few samples. Mostly hidden by the 2 s wait for a QNH.
   - Sure: Reported.
   - Fix idea: start as "not valid" until the first good sample.
   - Checked 2026-12-26: confirmed in the code. The loop sends before it reads, so the first 0x28 and 0x29 go out unmeasured. The 9,500 ft is `staticPressureSmoothDeadband` starting from 0, settled in about 0.1 s.
   - **Decided 2026-12-26 (not started):** the pitot, static and AOA channels start as not valid, as the OAT already does (`markInvalid()` in `setup()`), in the AIR sketch, not in the SensorHealth library. Valid after 5 good samples; the existing "just come back" code then starts the filters from a real reading. The heartbeat says STARTING until then, so no false failure message at power-up.
+  - **Fixed 2026-12-26 (not loaded):** pitot, static pressure and AOA start as not valid, and the heartbeat says STARTING until every sensor has given its first good readings, 2 s at most (AIR 1.0.42). This includes the outside temperature, which made the first second say DEGRADED.
 
 ---
 
