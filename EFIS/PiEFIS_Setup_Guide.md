@@ -41,7 +41,7 @@ sudo nano /boot/firmware/config.txt
 Add the following lines at the end of the file:
 
 ```ini
-dtoverlay=mcp2515-can0,oscillator=12000000,interrupt=25,spimaxfrequency=2000000
+dtoverlay=mcp2515-can0,oscillator=16000000,interrupt=25,spimaxfrequency=2000000
 dtoverlay=gpio-shutdown,gpio_pin=17,active_low=1,gpio_pull=up
 ```
 

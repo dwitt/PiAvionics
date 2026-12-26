@@ -1,6 +1,6 @@
 'use strict';
 
-export const VERSION = '1.0.7';
+export const VERSION = '1.0.8';
 
 import { Container, Graphics, Text, TextStyle, Matrix } from './pixi.mjs'
 
@@ -717,14 +717,9 @@ export class Ribbon {
         // if the numbers in 100 are evenly spaced we should have
         //   no more than 5 displayed at any one time
 
-        if (new_value >= 0 ) {
-            // positive value, round down
-            value_interval = (Math.floor(new_value / interval) * interval) ;
-        } else {
-            // negative value, round up
-            value_interval = (Math.ceil(new_value / interval) * interval) ;
-        }
-        remainder = new_value % interval;
+        // round down, below zero too, so the remainder is never negative
+        value_interval = (Math.floor(new_value / interval) * interval) ;
+        remainder = new_value - value_interval;
 
         // Position the tickmarks
         /**

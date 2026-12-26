@@ -1,6 +1,6 @@
 'use strict';
 
-export const VERSION = '1.0.0';
+export const VERSION = '1.0.1';
 
 import { Container, Graphics, TextStyle, Text } from './pixi.mjs';
 
@@ -65,14 +65,19 @@ export class RouteOverlay {
     /***********************************************************************
      * Update stored route data. If the overlay is visible, rebuild rows
      * so the active leg highlight stays current (e.g. auto-sequencing).
+     * With another plan the waypoint picked in the old one is let go.
      ***********************************************************************/
     update(routeWaypoints, activeLeg, directToActive) {
-        const changed = (activeLeg !== this._activeLeg) ||
-            (routeWaypoints?.length !== this._routeWaypoints?.length) ||
+        directToActive = directToActive || false;
+        const old = this._routeWaypoints || [], now = routeWaypoints || [];
+        const newPlan = now.length !== old.length ||
+            now.some((w, i) => w.id !== old[i].id || w.type !== old[i].type);
+        const changed = newPlan || (activeLeg !== this._activeLeg) ||
             (directToActive !== this._directToActive);
+        if (newPlan) this._selectedIndex = null;
         this._routeWaypoints = routeWaypoints;
         this._activeLeg = activeLeg;
-        this._directToActive = directToActive || false;
+        this._directToActive = directToActive;
         if (this.visible && changed) {
             this._buildPanel();
         }
@@ -114,11 +119,12 @@ export class RouteOverlay {
      * Build (or rebuild) the panel contents from current route data.
      ***********************************************************************/
     _buildPanel() {
-        // Clear previous panel contents
-        this.panel.removeChildren();
+        // Clear previous panel contents, after the tap that caused this has finished with them
+        const oldChildren = this.panel.removeChildren();
+        setTimeout(() => { for (const child of oldChildren) child.destroy({ children: true, context: true }); }, 0);
 
-        const waypoints = this._routeWaypoints;
-        if (!waypoints || waypoints.length === 0) return;
+        const waypoints = this._routeWaypoints || [];
+        const noPlan = waypoints.length === 0;
 
         const screenW = this.app.screen.width;
         const screenH = this.app.screen.height;
@@ -131,14 +137,15 @@ export class RouteOverlay {
 
         // Bottom area: action buttons if selected, or close + optional cancel D→
         const hasSelection = this._selectedIndex !== null;
-        const bottomRowCount = hasSelection ? 1 : (this._directToActive ? 2 : 1);
+        const cancelDirectTo = this._directToActive && !noPlan;
+        const bottomRowCount = hasSelection ? 1 : (cancelDirectTo ? 2 : 1);
         const bottomHeight = bottomRowCount * (rowHeight + padding);
 
         // Fixed rows: title + bottom; scrollable: waypoints
         const titleHeight = rowHeight + padding;
         const maxBoxHeight = screenH - 40;
         const scrollAreaHeight = Math.min(
-            waypoints.length * rowHeight,
+            (waypoints.length || 1) * rowHeight,
             maxBoxHeight - titleHeight - bottomHeight - 2 * padding
         );
         const boxHeight = titleHeight + scrollAreaHeight + bottomHeight + 2 * padding;
@@ -280,6 +287,16 @@ export class RouteOverlay {
             scrollContainer.addChild(row);
         }
 
+        if (noPlan) {
+            const noPlanText = new Text({
+                text: 'NO FLIGHT PLAN',
+                style: new TextStyle({ fontFamily: 'Tahoma', fontSize: 20, fill: 0xbbbbbb }),
+            });
+            noPlanText.anchor.set(0.5, 0.5);
+            noPlanText.position.set(boxWidth / 2, (rowHeight - 6) / 2);
+            scrollContainer.addChild(noPlanText);
+        }
+
         // Global move/up handlers for drag scrolling (work even if pointer leaves rows)
         if (needsScroll) {
             scrollContainer.eventMode = 'static';
@@ -370,7 +387,7 @@ export class RouteOverlay {
             // No selection — show Close button, and Cancel D→ if direct-to is active
             let currentY = bottomY;
 
-            if (this._directToActive) {
+            if (cancelDirectTo) {
                 const cancelDtoRow = new Container();
                 cancelDtoRow.position.set(rowInset, currentY);
 

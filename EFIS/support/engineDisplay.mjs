@@ -1,6 +1,6 @@
 'use strict';
 
-export const VERSION = '1.0.19';
+export const VERSION = '1.0.20';
 
 import { Container, Graphics, TextStyle, Text } from './pixi.mjs';
 import { FAILURE_LOOK } from './failureLook.mjs';
@@ -236,7 +236,10 @@ export class EngineDisplay {
                            Math.floor(age * FAILURE_LOOK.flashChangesPerSecond) % 2 == 0;
             return { text: alert.text, level: alert.level, filled: filled };
         });
-        const key = JSON.stringify({ ...engine, alerts: alerts });
+        // (the RPM, manifold pressure and OAT as they are shown: they change a little with every message)
+        const rounded = (value, step) => value == null ? null : Math.round(value / step);
+        const key = JSON.stringify({ ...engine, alerts: alerts, rpm: rounded(engine.rpm, 10), oat: rounded(engine.oat, 1),
+                                     map: engine.map == null ? null : engine.mapText || engine.map.toFixed(1) });
         if (key === this._shown) return;
         this._shown = key;
         this._draw(engine, alerts);

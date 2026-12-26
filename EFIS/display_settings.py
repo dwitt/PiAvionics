@@ -16,10 +16,12 @@ default (the log says why); a file that cannot be read gives the defaults for ev
 The SD card is written only when a setting really changes, and the server waits a few seconds after the last change
 before writing (several quick presses make one write; David, 2026-12-05, wants as few SD card writes as possible).
 """
-import json
 import os
+import threading
 
-VERSION = "1.0.0"
+import aircraft_settings
+
+VERSION = "1.0.1"
 
 SAVE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "display_settings.json")
 
@@ -63,15 +65,9 @@ def load(path=SAVE_FILE):
     """The settings and a note on where they came from: (settings, note). The default for a setting that is missing
     or bad, and for everything if the file is missing or cannot be read."""
     file_name = os.path.basename(path)
-    try:
-        with open(path) as f:
-            saved = json.load(f)
-    except FileNotFoundError:
-        return defaults(), "defaults (no settings file)"
-    except (OSError, ValueError) as e:
-        return defaults(), f"defaults ({file_name} could not be read: {e})"
-    if not isinstance(saved, dict):
-        return defaults(), f"defaults ({file_name} is not a set of settings)"
+    saved, source = aircraft_settings.read_file(path)
+    if saved is None:
+        return defaults(), f"defaults ({source})"
     settings, notes = {}, []
     for name, default in DEFAULTS.items():
         if name not in saved:
@@ -84,24 +80,19 @@ def load(path=SAVE_FILE):
             notes.append(f"{name} default ({file_name} ignored: {problem})")
         else:
             settings[name] = saved[name]
-    return settings, "; ".join(notes) or f"from {file_name}"
+    if not notes or ".bak" in source:
+        notes.insert(0, source)
+    return settings, "; ".join(notes)
 
 
 def save(settings, path=SAVE_FILE):
     """Write the settings atomically (a power cut leaves the old file or the new one, never half); the old file
-    is kept as .bak. Raises ValueError if a setting fails its check."""
+    is copied to .bak. Raises ValueError if a setting fails its check."""
     for name in DEFAULTS:
         problem = check(name, settings.get(name))
         if problem:
             raise ValueError(problem)
-    tmp = path + ".tmp"
-    with open(tmp, "w") as f:
-        json.dump({name: settings[name] for name in DEFAULTS}, f, indent=2)
-        f.flush()
-        os.fsync(f.fileno())
-    if os.path.exists(path):
-        os.replace(path, path + ".bak")
-    os.replace(tmp, path)
+    aircraft_settings.write_file({name: settings[name] for name in DEFAULTS}, path)
 
 
 class DisplaySettings:
@@ -112,8 +103,14 @@ class DisplaySettings:
         self._path = path
         self._log = log
         self.settings, note = load(path)
-        self.unsaved = False                # a change not yet written to the file
+        self._saved = self.settings         # the ones in the file
+        self._lock = threading.Lock()       # held while the file is written: saves run in threads
         log(f"display settings {note}: {self.settings}")
+
+    @property
+    def unsaved(self):
+        """True while a change is not yet written to the file"""
+        return self.settings is not self._saved
 
     def change(self, name, value):
         """Take a new value for one setting. Returns (changed, reason): (True, None) for a new value, (False, None)
@@ -126,19 +123,20 @@ class DisplaySettings:
         if self.settings[name] == value:
             return False, None
         self.settings = dict(self.settings, **{name: value})
-        self.unsaved = True
         return True, None
 
     def save(self):
         """Write the settings in memory to the file (in a thread: it waits for the SD card). Returns (ok, reason).
-        Nothing is written if nothing changed since the last save."""
-        if not self.unsaved:
-            return True, None
-        try:
-            save(self.settings, self._path)
-        except (OSError, ValueError) as e:
-            return False, str(e)
-        self.unsaved = False
+        Nothing is written if nothing changed since the last save. A change made during the write is still unsaved."""
+        with self._lock:
+            settings = self.settings
+            if settings is self._saved:
+                return True, None
+            try:
+                save(settings, self._path)
+            except (OSError, ValueError) as e:
+                return False, str(e)
+            self._saved = settings
         return True, None
 
 

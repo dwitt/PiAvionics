@@ -2,7 +2,7 @@
 
 import { Container, Graphics, TextStyle, Text } from './pixi.mjs';
 
-export const VERSION = '1.0.0';
+export const VERSION = '1.0.1';
 
 /*****************************************************************************
  * Screen orientation panels (EFIS/docs/ORIENTATION_PLAN.md).
@@ -124,14 +124,20 @@ export class OrientationPanel {
         this.state = 'idle';
         this.countdownText = null;
         if (this.overlay.parent) this.overlay.parent.removeChild(this.overlay);
-        this.overlay.removeChildren();
+        this.clear();
         if (this.onClosed) this.onClosed();
     }
 
     // ------------------------------------------------------------------ drawing
+    clear() {
+        // destroyed after the tap that caused the redraw has finished with them
+        const old = this.overlay.removeChildren();
+        setTimeout(() => { for (const child of old) child.destroy({ children: true, context: true }); }, 0);
+    }
+
     render() {
         this.countdownText = null;
-        this.overlay.removeChildren();
+        this.clear();
         const w = this.app.screen.width;
         const h = this.app.screen.height;
 

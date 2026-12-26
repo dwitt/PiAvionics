@@ -6,16 +6,18 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 
-export const VERSION = '1.1.2';
+export const VERSION = '1.1.3';
 
+globalThis.location = { search: '' };
 registerHooks({
     resolve(specifier, context, next) {
         if (specifier !== './pixi.mjs') return next(specifier, context);
         return { url: 'data:text/javascript,' + encodeURIComponent(
-            'export class TextStyle {} export class Text { anchor = { set() {} }; position = { set() {} }; }'), shortCircuit: true };
+            'export class Container {} export class Graphics {} export class CanvasTextMetrics {} export class TextStyle {} export class Text { anchor = { set() {} }; position = { set() {} }; }'), shortCircuit: true };
     }
 });
 const { QnhKnob } = await import('../../support/qnhKnob.mjs');
+const { Brightness } = await import('../../support/brightness.mjs');
 const { UserInput } = await import('../../support/userInput.mjs');
 
 // An item as the page's: the value follows the turns while it is being edited, and it starts from where it was
@@ -221,4 +223,49 @@ test('lower knob: failing goes to rest and changes nothing', () => {
     assert.equal(items.alt.state, '-');
     hand.ok = true; hand.step();
     assert.deepEqual([items.alt.value, items.hdg.value], [1, 0]);
+});
+
+test('a push that is not heard of for 0.5 s is forgotten: no push, no sync, no full brightness, on both knobs', () => {
+    for (const gap of [1000, 6500]) {
+        for (const lost of ['null', 'dead']) {
+            const { input, items, hand } = lower();
+            const qnh = new Item('qnh'), top = new QnhKnob(qnh), topHand = new Hand(top);
+            qnh.notSet = true;
+            let full = 0;
+            input.onLongHold = () => { full++; return items.bright; };
+            top.onLongHold = () => { full++; };
+            for (const h of [hand, topHand]) {
+                const state = [items.hdg.state, qnh.state];
+                h.button = true;
+                h.wait(200);
+                if (lost === 'null') h.button = null; else h.ok = false;
+                h.wait(gap);
+                h.ok = true;
+                h.button = true;                // heard of again, and still held
+                h.wait(gap);
+                h.button = false;
+                h.wait(100);
+                assert.deepEqual([items.hdg.synced, qnh.synced, full], [0, 0, 0]);
+                assert.deepEqual([items.hdg.state, qnh.state], state);
+            }
+            topHand.push();                     // the next push is a push
+            assert.equal(qnh.state, 'edit');
+            hand.push(1500);
+            assert.equal(items.hdg.synced, 1);
+        }
+    }
+});
+
+test('brightness set from outside while the knob edits it: the knob goes on from there', () => {
+    const b = Object.create(Brightness.prototype);
+    Object.assign(b, { _brightnessStep: 2, _lowerRangeValue: -100, _brightness: 100, brightnessSlider: { x: 0 },
+                       brightnessContainer: { addChild() {}, removeChild() {} } });
+    b.callback(true, true, 0);
+    for (let i = -1; i >= -60; i--) b.callback(true, true, i);
+    assert.equal(b.value, 0);
+    b.value = 100;                              // the 6 s hold
+    b.callback(true, true, -60);
+    assert.equal(b.value, 100);
+    b.callback(true, true, -61);
+    assert.equal(b.value, 98);
 });

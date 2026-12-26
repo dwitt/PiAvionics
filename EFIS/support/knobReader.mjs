@@ -1,6 +1,6 @@
 'use strict';
 
-export const VERSION = '1.0.1';
+export const VERSION = '1.0.2';
 
 // A change of more than this many clicks in one update (the page gets about 20 a second) cannot be a hand on the
 // knob: it is a bad encoder read (the server re-baselines after 5 far-off reads). It is taken as a new starting
@@ -25,6 +25,7 @@ export class KnobReader {
         this.report = null;         // optional function(text): sends a line to the server's log (set by the page)
         this.lastPosition = null;   // null: the next position is the starting point
         this.lastButton = false;
+        this.waiting = false;       // the press under way was forgotten: nothing until the button is seen released
         this.pressStart = 0;        // when the button went down
         this.holdStage = 3;         // 0 pressed, 1 past LONG_PRESS_MS, 2 past TOO_LONG_MS, 3 past LONG_HOLD_MS (or not pressed)
     }
@@ -35,13 +36,20 @@ export class KnobReader {
      */
     rebase() {
         this.lastPosition = null;
+        this.forget();
+    }
+
+    /** Forget a press that is under way: letting go of it does nothing. */
+    forget() {
+        if (this.lastButton) this.waiting = true;
         this.lastButton = false;
         this.holdStage = 3;
     }
 
     /**
      * @param {number} position The encoder's position
-     * @param {boolean} button True while the knob is pushed
+     * @param {boolean|null} button True while the knob is pushed, null when that is not known (no good reading, or no
+     *     message, for 0.5 s)
      * @param {number} now Time in ms
      * @returns {object} clicks: turned since the last call, + is clockwise; event: null, or one of
      *     'down'         just pushed
@@ -51,6 +59,7 @@ export class KnobReader {
      *     'press'        let go before LONG_PRESS_MS
      *     'longRelease'  let go between LONG_PRESS_MS and TOO_LONG_MS
      *     'holdRelease'  let go after TOO_LONG_MS
+     *     'forgotten'    not known any more whether it is still held: nothing more comes of this press
      */
     read(position, button, now) {
         const result = { clicks: 0, event: null };
@@ -72,7 +81,13 @@ export class KnobReader {
         }
         this.lastPosition = position;
 
-        button = !!button;
+        if (button === undefined || button === null) {
+            if (this.lastButton) result.event = 'forgotten';
+            this.forget();
+            return result;
+        }
+        if (!button) this.waiting = false;
+        button = !!button && !this.waiting;
         if (button !== this.lastButton) {
             this.lastButton = button;
             if (button) {

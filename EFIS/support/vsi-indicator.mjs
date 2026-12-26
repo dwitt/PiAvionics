@@ -1,6 +1,6 @@
 'use strict';
 
-export const VERSION = '1.0.0';
+export const VERSION = '1.0.1';
 import { Application, Graphics, Container, TextStyle, Text } from './pixi.mjs';
 
 /**
@@ -23,7 +23,7 @@ export class VsiIndicator {
         this.height = height; // height of the VSI indicator
         this.width = width; // width of the VSI indicator
 
-        this._value = 0; // current value of the VSI indicator
+        this._value = null; // current value of the VSI indicator, null until the first
 
         var verticalCharacterSpace = 30;
         var oneThousandSpace = .75;
@@ -334,7 +334,7 @@ export class VsiIndicator {
         if (newValue == this._value) {
             return;
         } 
-
+        this._value = newValue;
 
         let vsiBarHeight;
         // draw vertical bar

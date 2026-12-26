@@ -1,6 +1,6 @@
 'use strict';
 
-export const VERSION = '1.0.2';
+export const VERSION = '1.0.3';
 
 import { KnobReader, SyncFlash } from './knobReader.mjs';
 
@@ -60,7 +60,7 @@ export class QnhKnob {
         } else if (event === 'press' && this.qnhDisplay.notSet) {
             this.setLive(!this.live);
             this.lastActivity = now;
-        } else if (event === 'tooLong') {
+        } else if (event === 'tooLong' || event === 'forgotten') {
             this.flash.stop();
         } else if (event === 'hold') {
             if (this.onLongHold) this.onLongHold();

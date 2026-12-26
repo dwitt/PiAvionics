@@ -1,13 +1,14 @@
 """Tests for aircraft_settings.py (standard library only; run anywhere):
     python3 -m unittest tests.test_aircraft_settings       (from the EFIS directory)
 or  python3 -m unittest discover -s tests
-VERSION 1.0.9
+VERSION 1.0.10
 """
 import json
 import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import aircraft_settings as ac        # noqa: E402
@@ -62,11 +63,37 @@ class TestAircraftSettings(unittest.TestCase):
                              ({"airspeed": dict(GOOD, vfe=30)}, "vfe must be above vso"),
                              ({"airspeed": dict(GOOD, vso=0)}, "outside"),
                              ({"airspeed": dict(GOOD, vs1=True)}, "not a number"),
-                             ([1, 2], "not a set of speeds")]:
+                             ([1, 2], "not a set of settings")]:
             self.write(content)
             settings, note = ac.load(self.path)
             self.assertEqual(settings["airspeed"], ac.DEFAULT_AIRSPEED, content)
             self.assertIn(why, note, content)
+
+    def test_a_missing_or_damaged_file_uses_the_backup(self):
+        ac.save({"airspeed": dict(GOOD, vne=170)}, self.path)
+        ac.save({"airspeed": GOOD}, self.path, {"airspeed": {"version": 3, "base": 2, "checksum": 1}})
+        ac.save({"airspeed": GOOD}, self.path, {"airspeed": {"version": 4, "base": 2, "checksum": 1}})
+        for damage in (lambda: os.remove(self.path), lambda: self.write("{half"), lambda: self.write([1])):
+            damage()
+            settings, note, groups = ac.load_with_groups(self.path)
+            self.assertEqual((settings["airspeed"], groups), (GOOD, {"airspeed"}))
+            self.assertIn("aircraft_settings.json.bak", note)
+            self.assertEqual(ac.load_sharing(self.path)["airspeed"]["version"], 3)
+        ac.save({"airspeed": dict(GOOD, vne=165)}, self.path)      # over a damaged file: the good .bak stays
+        with open(self.path + ".bak") as f:
+            self.assertEqual(json.load(f)["sharing"]["airspeed"]["version"], 3)
+
+    def test_a_save_stopped_at_any_step_leaves_the_old_or_the_new(self):
+        old, new = {"airspeed": GOOD}, {"airspeed": dict(GOOD, vne=165)}
+        for step in ("os.fsync", "shutil.copyfile", "os.replace"):
+            ac.save(old, self.path)
+            with mock.patch.object(ac, step.split(".")[0]) as module:
+                real = __import__(step.split(".")[0])
+                module.configure_mock(**{n: getattr(real, n) for n in ("replace", "fsync", "path") if hasattr(real, n)})
+                setattr(module, step.split(".")[1], mock.Mock(side_effect=KeyboardInterrupt))
+                with self.assertRaises(KeyboardInterrupt):
+                    ac.save(new, self.path)
+            self.assertEqual(ac.load(self.path)[0]["airspeed"], GOOD, step)
 
     def test_save_is_atomic_keeps_a_backup_and_refuses_bad_speeds(self):
         ac.save({"airspeed": GOOD, "vspeeds": VS, "attitude": ATT}, self.path)

@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import { electricalProblem, mapScale, matchProblem, VOLTS, ALTERNATOR, AMPS, AMPS_SENSOR, MANIFOLD } from '../../support/engineElectricalPages.mjs';
 
-export const VERSION = '1.0.0';
+export const VERSION = '1.0.1';
 
 // the built-in settings (aircraft_settings.py)
 const E = { volts_low_alarm: 11, volts_low_caution: 12, volts_high_caution: 14.8, volts_high_alarm: 15.5, volts_correction: 0,
@@ -163,4 +163,21 @@ test('the note of the chosen line follows the reading', () => {
     assert.match(p.note, /^Take the sensor off/);
     update(NOW);
     assert.equal(drawn, 2);
+});
+
+test('the meter line keeps the reading it was typed against, and shows the number as it was typed', () => {
+    const p = open(VOLTS);
+    p.select(4);
+    type(p, '12.4');
+    p.engine = { ...NOW, volts_measured: 12.6 };
+    p.select(3);
+    type(p, '11.3');                    // another line: the correction stays
+    assert.equal(p.numbers().volts_correction, 0.3);
+    assert.equal(p.lineText(p.fields[4]), '12.4');
+    const a = open(AMPS_SENSOR, { ...NOW, amps_raw: 2100 }, { ...E, amps_zero: 2046, amps_scale: 90 });
+    const meter = a.fields.findIndex((f) => f.meter);
+    a.select(meter);
+    type(a, '5.2');
+    a.select(0);
+    assert.equal(a.lineText(a.fields[meter]), '5.2');
 });

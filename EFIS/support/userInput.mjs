@@ -1,6 +1,6 @@
 'use strict';
 
-export const VERSION = '1.2.1';
+export const VERSION = '1.2.2';
 import { TextStyle, Text } from './pixi.mjs';
 import { KnobReader, SyncFlash } from './knobReader.mjs';
 
@@ -135,7 +135,7 @@ export class UserInput {
                 this.wake();
             } else if (event === 'press' || event === 'longRelease') {
                 this.push();
-            } else if (event === 'tooLong') {
+            } else if (event === 'tooLong' || event === 'forgotten') {
                 this.flash.stop();
             } else if (event === 'hold') {
                 const index = this.onLongHold ? this.callbackFunction.indexOf(this.onLongHold()) : -1;

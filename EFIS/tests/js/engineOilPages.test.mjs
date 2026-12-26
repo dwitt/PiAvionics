@@ -4,10 +4,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { oilPressureProblem, oilTemperatureProblem, pointsMakeCurve, oilPScale, oilTScale,
-         OIL_P_SENDER, COLD_OIL, OIL_T_POINTS } from '../../support/engineOilPages.mjs';
+         OIL_P_SENDER, COLD_OIL, OIL_T_SENDER, OIL_T_POINTS, OIL_TEMPERATURE } from '../../support/engineOilPages.mjs';
 import { useUnits, oilPFrom, oilPTo, tempFrom, tempTo } from '../../support/units.mjs';
 
-export const VERSION = '1.0.1';
+export const VERSION = '1.0.2';
 useUnits({ temperature: 'F', oil_pressure: 'psi', manifold_pressure: 'inHg' });       // these tests are in F (units.test.mjs has the others)
 
 // the built-in settings (aircraft_settings.py)
@@ -73,4 +73,16 @@ test('what the senders read now', () => {
         'Reading now:   4400 ohm  =  LO');
     assert.equal(OIL_P_SENDER.reading({}, { rdac: false }), 'Reading now:   --- ohm  =  --- psi');
     assert.equal(OIL_P_SENDER.reading({}, undefined), 'Reading now:   --- ohm  =  --- psi');
+});
+
+test('the +/- key: only in C, on the three pages that go below zero', () => {
+    const signed = (page) => page.fields.filter((f) => f.signed).map((f) => f.name);
+    assert.deepEqual([COLD_OIL.extraKeys(), OIL_T_SENDER.extraKeys(), OIL_T_POINTS.extraKeys()], [['Off'], [], ['.']]);
+    assert.deepEqual([signed(COLD_OIL), signed(OIL_T_SENDER), signed(OIL_T_POINTS)], [[], [], []]);
+    useUnits({ temperature: 'C', oil_pressure: 'psi', manifold_pressure: 'inHg' });
+    assert.deepEqual([COLD_OIL.extraKeys(), OIL_T_SENDER.extraKeys(), OIL_T_POINTS.extraKeys()], [['+/-', 'Off'], ['+/-'], ['.', '+/-']]);
+    assert.deepEqual([signed(COLD_OIL), signed(OIL_T_SENDER), signed(OIL_T_POINTS)],
+        [['takeoff_below', 'running_below'], ['gauge_top', 'gauge_bottom'], ['c_1', 'c_2', 'c_3', 'c_4', 'c_5']]);
+    assert.deepEqual(signed(OIL_TEMPERATURE), []);
+    useUnits({ temperature: 'F', oil_pressure: 'psi', manifold_pressure: 'inHg' });
 });

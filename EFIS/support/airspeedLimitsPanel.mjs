@@ -3,7 +3,7 @@
 import { Container, Graphics, TextStyle, Text } from './pixi.mjs';
 import { unitsText } from './units.mjs';
 
-export const VERSION = '1.1.7';
+export const VERSION = '1.1.8';
 
 /*****************************************************************************
  * Speed pages in the Menu: Airspeed Limits (the speeds that colour the speed tape) and V-Speeds (its tags), in
@@ -208,6 +208,7 @@ export class AirspeedLimitsPanel {
     lineText(f) {
         if (f.line) return f.line(this.engine);
         const value = this.values[f.name];
+        if (f.meter && value !== LIVE && value !== 'OFF') return value;     // (as typed: the setting it makes is not worked out yet)
         return value === LIVE ? f.live(this.saved[f.name], this.engine, this.values) : this.shown(f, value);
     }
 
@@ -332,7 +333,7 @@ export class AirspeedLimitsPanel {
         const current = this.fresh ? (this.minus ? '-' : '') : this.values[name];
         if (current.replace('-', '').length >= (maxDigits || MAX_DIGITS) || (d === '.' && current.includes('.'))) return;
         this.values[name] = (current + d).replace(/^(-?)0+(?=\d)/, '$1');
-        this.heard = this.engine;
+        if (this.fields[this.selected].meter) this.heard = this.engine;     // the reading the meter's number goes with
         this.fresh = this.minus = false;
         this.render();
     }
@@ -444,7 +445,7 @@ export class AirspeedLimitsPanel {
     clear() {
         // destroyed after the tap that caused the redraw has finished with them
         const old = this.overlay.removeChildren();
-        setTimeout(() => { for (const child of old) child.destroy({ children: true }); }, 0);
+        setTimeout(() => { for (const child of old) child.destroy({ children: true, context: true }); }, 0);
     }
 
     render() {

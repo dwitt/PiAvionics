@@ -2,7 +2,7 @@
 
 import { units, tempUnit, tempFrom, tempTo, oilPUnit, oilPFrom, oilPTo, oilPText, unitField, degreesField } from './units.mjs';
 
-export const VERSION = '1.0.1';
+export const VERSION = '1.0.2';
 
 /*****************************************************************************
  * The oil settings in the Menu, for airspeedLimitsPanel.mjs, the same pages as the round display's
@@ -26,6 +26,8 @@ const pressureField = (name, label, more, suffix, least = 0) => unitField({ name
     format: () => units.bar ? (v) => Number(v).toFixed(1) + (suffix ? ' bar' : '') : undefined,
 });
 const degrees = (name, label, more, suffix) => degreesField({ name, label, step: 1, from: tempFrom, to: tempTo, ...more }, 350, 176, suffix);
+// (0 F is the lowest in F: only C goes below zero)
+const belowZero = (field) => unitField(field, { signed: () => !units.fahrenheit });
 const pressureLimit = (name, label, mark) => pressureField(name, label, { mark, off: true }, false, 1);
 const degreesLimit = (name, label, mark, more, suffix) => degrees(name, label, { mark, off: true, ...more }, suffix);
 
@@ -45,15 +47,15 @@ const OIL_T_FIELDS = [
     degreesLimit('high_caution', 'High caution', YELLOW),
 ];
 const COLD_FIELDS = [
-    degreesLimit('takeoff_below', 'Take-off: below', YELLOW, { longLabel: 'Take-off below' }, true),
+    belowZero(degreesLimit('takeoff_below', 'Take-off: below', YELLOW, { longLabel: 'Take-off below' }, true)),
     { name: 'takeoff_rpm', label: 'with RPM above', longLabel: 'Take-off RPM', indent: true, lowest: 500, highest: 6000, step: 50, maxDigits: 4 },
-    degreesLimit('running_below', 'Running: below', YELLOW, { longLabel: 'Running below' }, true),
+    belowZero(degreesLimit('running_below', 'Running: below', YELLOW, { longLabel: 'Running below' }, true)),
     { name: 'running_minutes', label: 'longer than', longLabel: 'Running time', indent: true, lowest: 1, highest: 60, step: 1, suffix: ' min' },
 ];
 const OIL_T_SENDER_FIELDS = [
     { name: 'sender', label: 'Sender', choices: { vdo_120: 'VDO 120 C', vdo_150: 'VDO 150 C', custom: 'Custom' } },
-    degrees('gauge_top', 'Gauge top'),
-    degrees('gauge_bottom', 'Gauge bottom'),
+    belowZero(degrees('gauge_top', 'Gauge top')),
+    belowZero(degrees('gauge_bottom', 'Gauge bottom')),
 ];
 // two fields a line: the resistance and the reading
 const points = (reading, name) => [1, 2, 3, 4, 5].flatMap((i) => [
@@ -132,6 +134,8 @@ const pressure = {
     problem: oilPressureProblem,
     extraKeys: pressureKeys,
 };
+// (the +/- key only in C, with the keys a page has anyway)
+const temperatureKeys = (before, after) => () => units.fahrenheit ? [...before, ...after] : [...before, '+/-', ...after];
 const temperature = {
     ...common,
     group: 'oil_temperature',
@@ -164,12 +168,12 @@ export const OIL_TEMPERATURE = {
     reading: (values, engine) => readingNow(engine, false, false),
 };
 export const COLD_OIL = {
-    ...temperature, title: 'Cold Oil', subtitle: 'Caution, oil too cold for', fields: COLD_FIELDS,
+    ...temperature, title: 'Cold Oil', subtitle: 'Caution, oil too cold for', fields: COLD_FIELDS, extraKeys: temperatureKeys([], ['Off']),
     reading: (values, engine) => readingNow(engine, false, false) +
         '     ' + (engine && engine.rdac && engine.rpm != null ? Math.round(engine.rpm / 10) * 10 : '----') + ' RPM',
 };
 export const OIL_T_SENDER = {
-    ...temperature, title: 'Oil Temperature Sender', fields: OIL_T_SENDER_FIELDS, extraKeys: [],
+    ...temperature, title: 'Oil Temperature Sender', fields: OIL_T_SENDER_FIELDS, extraKeys: temperatureKeys([], []),
     reading: (values, engine) => readingNow(engine, false, true),
 };
 export const OIL_P_POINTS = {
@@ -180,7 +184,8 @@ export const OIL_P_POINTS = {
 };
 export const OIL_T_POINTS = {
     ...custom, group: 'oil_temperature_points', title: 'Temperature Points', savedTitle: 'Temperature points',
-    doneText: 'The custom oil temperature sender uses them.', fields: points(degrees, 'c'),
+    doneText: 'The custom oil temperature sender uses them.', extraKeys: temperatureKeys(['.'], []),
+    fields: points((...field) => belowZero(degrees(...field)), 'c'),
     warning: (v) => pointsMakeCurve(v, 'c') ? null : NO_CURVE,
     reading: (values, engine) => readingNow(engine, false, true),
 };

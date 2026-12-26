@@ -1,7 +1,7 @@
 /*global PIXI */
 'use strict';
 
-export const VERSION = '1.0.5';
+export const VERSION = '1.0.6';
 import { Container, Graphics } from './pixi.mjs';
 import { EDITING_FILL } from './displayRectangle.mjs';
 
@@ -333,6 +333,7 @@ export class Brightness {
         }
 
         // process the encoder value provided
+        if (changable) this.knobValue = value;
         if (changable && !this.changeableFirstPass) {
 
             // ----------------------------------------------------------------
@@ -386,8 +387,13 @@ export class Brightness {
         }
     }
 
+    /** Set from anything but a turn of the knob: while it is being edited the knob goes on from the new value. */
     set value(newValue) {
         this._brightness = newValue;
+        if (this.changable) {
+            this._lowerRangeValue = this.knobValue * this._brightnessStep - newValue;
+            this.brightnessSlider.x = newValue/2.5;
+        }
     }
 
     get value() {

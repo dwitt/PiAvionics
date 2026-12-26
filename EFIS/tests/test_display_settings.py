@@ -1,12 +1,13 @@
 """Tests for display_settings.py (standard library only):
     python3 -m unittest discover -s tests          (from the EFIS directory)"""
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 
 import json
 import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 import display_settings as ds
@@ -58,6 +59,16 @@ class TestLoadAndSave(unittest.TestCase):
         self.assertEqual(ds.load(self.path + ".bak")[0], settings)
         self.assertFalse(os.path.exists(self.path + ".tmp"))
 
+    def test_a_missing_or_damaged_file_uses_the_backup(self):
+        first = dict(ds.DEFAULTS, lower_display="engine")
+        ds.save(first, self.path)
+        ds.save(dict(first, slip_cue="ball"), self.path)
+        for damage in (lambda: os.remove(self.path), lambda: self.write('{"slip')):
+            damage()
+            settings, note = ds.load(self.path)
+            self.assertEqual(settings, first)
+            self.assertIn("display_settings.json.bak", note)
+
     def test_save_refuses_a_bad_value(self):
         with self.assertRaises(ValueError):
             ds.save(dict(ds.DEFAULTS, cdi_scale=2.0), self.path)
@@ -94,6 +105,21 @@ class TestDisplaySettings(unittest.TestCase):
         self.assertEqual(self.settings.change("slip_cue", "both"), (False, None))     # the value it had
         self.assertEqual(self.settings.save(), (True, None))
         self.assertFalse(os.path.exists(self.path))
+
+    def test_a_change_during_the_write_is_still_unsaved(self):
+        save = ds.save
+
+        def slow_save(settings, path):
+            save(settings, path)
+            self.settings.change("slip_cue", "ball")        # the pilot, while the thread writes
+        self.settings.change("lower_display", "engine")
+        with mock.patch.object(ds, "save", slow_save):
+            self.assertEqual(self.settings.save(), (True, None))
+        self.assertTrue(self.settings.unsaved)
+        self.assertEqual(ds.load(self.path)[0]["slip_cue"], "both")
+        self.assertEqual(self.settings.save(), (True, None))
+        self.assertFalse(self.settings.unsaved)
+        self.assertEqual(ds.load(self.path)[0]["slip_cue"], "ball")
 
     def test_a_bad_value_is_refused(self):
         changed, problem = self.settings.change("slip_cue", "sideways")

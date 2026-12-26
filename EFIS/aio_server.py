@@ -1,7 +1,7 @@
 """ Asynchronous I/O based webserver to handle page and websocket"""
 # pyright: reportMissingImports=false
 
-VERSION = "1.7.36"
+VERSION = "1.7.37"
 
 import asyncio
 import ipaddress
@@ -58,6 +58,7 @@ import live_values
 import settings_share
 import speeds_can
 import collections
+import traceback
 
 #import board #pylint: disable=import-error
 from adafruit_extended_bus import ExtendedI2C as I2C
@@ -154,6 +155,7 @@ KNOB_FAILS_TO_REPORT = 3  # this many failed or slow reads in a row are logged a
 KNOB_CONNECT_TRIES = 5  # tries to connect to a knob without resetting it, and as many again after a reset
 KNOB_CONNECT_INTERVAL = 0.1  # seconds between those tries
 KNOB_CONNECT_LIMIT_S = 3.0  # no new try after this long: a knob must not hold up the server's start
+KNOB_BUTTON_STALE_S = 0.5  # a "pressed" with no good reading for this long is not sent any more (as the round display)
 KNOB_RETRY_INTERVAL = 0.25  # seconds between tries while the knob is failing
 KNOB_DEAD_RETRY_INTERVAL = 3.0  # and once it is "not answering": a try can hold the bus for about 1 s, and the other knob needs it
 BRIGHTNESS_LOG_SETTLE_S = 2.0  # a brightness change is logged once it has not changed for this long
@@ -175,6 +177,15 @@ EFIS_HEARTBEAT_PERIOD = 1.0         # seconds between EFIS heartbeats (CAN 0x700
 EFIS_HEARTBEAT_SEND_TIMEOUT = 0.05  # a send that cannot complete gives up after this long (seconds)
 EFIS_HEARTBEAT_LOG_PERIOD = 60.0    # failed sends are reported at most this often, with a count
 QNH_SEND_LOG_PERIOD = 60.0          # the same for the QNH message to the AIR module
+BACKLIGHT_LOG_PERIOD = 60.0         # and for a brightness that cannot be set
+TASK_LOG_PERIOD = 60.0              # and for the same error stopping a task (keep_running())
+TASK_RESTART_DELAY = 1.0            # seconds before a task that stopped with an error starts again
+# The Pi's own page says once a second that it is still drawing. Silent for PAGE_SILENT_S, its browser is restarted
+PAGE_WATCH_PERIOD = 1.0
+PAGE_SILENT_S = 5
+PAGE_RELOAD_S = 20                  # it said that it is loading itself again: this long to be back
+PAGE_RESTART_PERIOD = 60.0          # not more often than this
+KIOSK_BROWSER = "--user-data-dir=/run/piefis/chromium-kiosk"    # in the kiosk's command line (linux/piefis-labwc.service)
 DECLINATION_UNKNOWN = 0x7F  # GPS status byte 3 until the GPS module has calculated the declination
 
 # Invalid-data markers (Protocol/can_messages.yaml, protocol 0.2.0): a module sends this value in a field
@@ -241,18 +252,46 @@ class RepeatedErrorReporter:
     every `period` seconds with how many happened since (nothing acknowledging the Pi's CAN frames once logged
     366,000 lines, ISSUES.md #14)."""
 
-    def __init__(self, label, period):
+    def __init__(self, label, period, what="send failure(s)"):
         self.label = label
         self.period = period
+        self.what = what
         self.count = 0
         self.last_report = None
 
     def report(self, error, now):
         self.count += 1
         if self.last_report is None or now - self.last_report >= self.period:
-            print(f"{self.label}: {self.count} send failure(s) since the last report, last: {error}", flush=True)
+            print(f"{self.label}: {self.count} {self.what} since the last report, last: {error}", flush=True)
             self.count = 0
             self.last_report = now
+
+
+class PageWatch:
+    """Whether the Pi's own page is still drawing (monitor_page()). It is only watched once it has drawn, and it is
+    counted in checks, not on the clock: after a stop of this server its waiting messages are read first."""
+
+    def __init__(self):
+        self._silent = None             # checks since the page last said it is drawing, None: not watched
+        self._last_restart = None
+
+    def drawing(self):
+        self._silent = 0
+
+    def reloading(self):
+        """The page is about to load itself again"""
+        self._silent = PAGE_SILENT_S - PAGE_RELOAD_S
+
+    def check(self, now):
+        """Called every PAGE_WATCH_PERIOD: True when the browser is to be restarted"""
+        if self._silent is None:
+            return False
+        self._silent += 1
+        if self._silent <= PAGE_SILENT_S or \
+                (self._last_restart is not None and now - self._last_restart < PAGE_RESTART_PERIOD):
+            return False
+        self._silent, self._last_restart = None, now
+        return True
 
 
 class AvionicsData:
@@ -348,6 +387,8 @@ class AvionicsData:
         self._live_taken = 0        # the ones another display changed, not used yet (a bit for each)
         self.bugs = {"altitude_bug": None, "heading_bug": None}      # feet and degrees, None until set (for the pages)
         self._engine = engine_data.EngineData(self._started)  # the RDAC frames and the engine alarm rules
+        self._times_read = False    # the engine hours have been read from their file
+        self._button_read = {}     # when each knob's button was last read, by the name of its attribute (monotonic)
         self._modules_ok_mask = 0  # bit 0 AIR, 1 IMU, 2 GPS seen healthy (for the EFIS heartbeat 0x700)
         self._speeds_answers = collections.deque(maxlen=16)  # the backup display's copies of the speeds (0x466, 0x467), unread
         self._settings_frames = collections.deque(maxlen=128)  # the shared settings' frames (0x480-0x497), unread
@@ -384,6 +425,8 @@ class MyWebSocketResponse:
         self.data = None
         self.qnh_send_errors = RepeatedErrorReporter("QNH send", QNH_SEND_LOG_PERIOD)
         self.live_send_errors = RepeatedErrorReporter("Pitch offset and bugs send", QNH_SEND_LOG_PERIOD)
+        self.backlight_errors = RepeatedErrorReporter("Backlight", BACKLIGHT_LOG_PERIOD, "brightness change(s) not made")
+        self.page_watch = PageWatch()
         self.orientation = None     # display_orientation.DisplayOrientation, set in main()
         self._orientation_tasks = set()   # keeps the orientation commands from being garbage collected
         self.speeds_share = None          # speeds_can.SpeedsShare, set by share_speeds()
@@ -582,6 +625,12 @@ class MyWebSocketResponse:
                 page_log = dict_object.get('log', None)
                 if isinstance(page_log, str):
                     print(f"Page: {page_log[:200]}", flush=True)
+
+                # The page is still drawing (once a second), or is about to load itself again
+                if dict_object.get('drawing') is True:
+                    self.page_watch.drawing()
+                if dict_object.get('reloading') is True:
+                    self.page_watch.reloading()
                 
                 # The pilot's CDI scale ("auto", or a fixed full scale in NM), kept for reloads and viewer pages
                 cdi_scale = dict_object.get('cdi_scale', None)
@@ -614,8 +663,9 @@ class MyWebSocketResponse:
                                 self.last_brightness = brightness
                                 if DEBUG_BRIGHTNESS:
                                     print(f'Backlight brightness set to: {brightness}%')
-                        except (ValueError, TypeError, AttributeError) as e:
-                            print(f"Error setting backlight brightness: {e}")
+                        except (ValueError, TypeError, AttributeError, OSError, RuntimeError) as e:
+                            # (the page sends its brightness about once a second: that tries again)
+                            self.backlight_errors.report(e, time.monotonic())
                     else:
                         if DEBUG_BRIGHTNESS:
                             print("Backlight not available, skipping brightness update")
@@ -1631,6 +1681,21 @@ def update_status(data, last_received_times, now):
         data.to_from = None
     return snapshot
 
+def all_lost(data):
+    """monitor_status() has stopped with an error: flag all flight and engine data as lost until it works again
+    (without it a module that dies would keep its last values, flagged good)."""
+    if data.valid is not None:
+        data.valid = {name: False for name in data.valid}
+    if data.data_lost is not None:
+        data.data_lost = {name: True for name in data.data_lost}
+    if data.heading_status is not None:
+        data.heading_status = dict(data.heading_status, valid=False, suspect=False, gyro_seconds=None)
+    data.system_state = 2
+    data._modules_ok_mask = 0
+    if data.engine is not None:
+        data.engine = dict(data.engine, rdac=False, data_fault=True, alert_level=0, fuel_gal=None, fuel_gph=None)
+
+
 async def monitor_status(data, last_received_times):
     """Evaluate module health and data freshness about every STATUS_UPDATE_PERIOD seconds.
 
@@ -1685,6 +1750,24 @@ async def monitor_qnh(web_socket_response):
         await asyncio.sleep(QNH_SERVICE_PERIOD)
 
 
+async def restart_browser():
+    """Stop the Pi's own browser, by its command line. That line is also its session's, so all of it goes and systemd
+    starts it again (piefis-labwc.service: Restart=on-failure)."""
+    process = await asyncio.create_subprocess_exec("pkill", "-KILL", "-f", "--", KIOSK_BROWSER)
+    return await process.wait() == 0
+
+
+async def monitor_page(web_socket_response):
+    """Restart the Pi's own browser when its page has stopped drawing: a picture that stands still looks right. (The
+    round display's watchdog does the same.) A page on another computer never counts: its messages are not read."""
+    while True:
+        await asyncio.sleep(PAGE_WATCH_PERIOD)
+        if web_socket_response.page_watch.check(time.monotonic()):
+            found = await restart_browser()
+            print(f"The page has not drawn for {PAGE_SILENT_S} s: " +
+                  ("restarting the browser" if found else "no browser found to restart"), flush=True)
+
+
 async def monitor_orientation(data, orientation):
     """Apply the saved screen orientation at start, then every ORIENTATION_UPDATE_PERIOD seconds end a trial
     that ran out of time and publish the orientation facts for the pages (display_orientation.py)."""
@@ -1724,10 +1807,12 @@ async def share_speeds(data, bus, settings, web_socket_response=None):
     if web_socket_response is not None:
         web_socket_response.speeds_share = share
     times = data._engine.times
-    kept = engine_times.read()
-    if kept is not None and not times.load(*kept):
-        print(f"Engine hours not used, the file is wrong: {kept}", flush=True)
-    print(f"Engine hours {times.hours:.1f}", flush=True)
+    if not data._times_read:        # (not when this task is started again: they have been counted on since)
+        kept = engine_times.read()
+        if kept is not None and not times.load(*kept):
+            print(f"Engine hours not used, the file is wrong: {kept}", flush=True)
+        print(f"Engine hours {times.hours:.1f}", flush=True)
+        data._times_read = True
     while True:
         now = time.monotonic()
         payload = times.due(int((now - data._started) * 1000))
@@ -1798,6 +1883,9 @@ async def send_json(web_socket_response, data):
             if data.valid is not None:
                 apply_markers_to_valid(data, data.valid)
             d = {k: v for k, v in data.__dict__.items() if not k.startswith('_')}
+            for knob in (QNH_KNOB, LOWER_KNOB):         # null: not known, the page forgets the push
+                if d[knob.pressed] and time.monotonic() - data._button_read[knob.pressed] >= KNOB_BUTTON_STALE_S:
+                    d[knob.pressed] = None
             text = json.dumps(d)
             # Every client gets the same message. Each client's send is its own task with its own
             # timeout, and a client whose last send has not finished is skipped this time, so a
@@ -1937,6 +2025,7 @@ def read_input(encoder, button, data, knob):
                     last_encoder_position = new_encoder_position
                     consecutive_rejects = 0
             pressed = not button.value
+            data._button_read[knob.pressed] = time.monotonic()
             setattr(data, knob.pressed, pressed)
             setattr(data, knob.ok, True)    # a slow read is still good: the other knob may be holding the bus
             error_count = 0  # Reset error count on successful read
@@ -2091,6 +2180,30 @@ _running_tasks = None
 # --- Main Loop - Called from the end of this file                          ---
 # -----------------------------------------------------------------------------
 
+async def keep_running(label, start, stopped=None):
+    """Run a task that is to run for ever: one that stops with an error is logged, with the place, and started again.
+
+    Args:
+        label: its name in the log
+        start: function that returns its coroutine
+        stopped: optional function called when it stops, before it is started again
+    """
+    errors = {}         # the place and kind of an error -> its reporter: each is logged when it is new
+    while True:
+        try:
+            await start()
+            return
+        except Exception as error:
+            if stopped is not None:
+                stopped()
+            place = traceback.extract_tb(error.__traceback__)[-1]
+            where = f"{type(error).__name__} at {os.path.basename(place.filename)}:{place.lineno} ({place.name})"
+            if where not in errors:
+                errors[where] = RepeatedErrorReporter(f"Task {label} stopped", TASK_LOG_PERIOD, "time(s)")
+            errors[where].report(f"{where}: {error}", time.monotonic())
+        await asyncio.sleep(TASK_RESTART_DELAY)
+
+
 async def main():
     """
     The main function for the program declared as a coroutine so that it can
@@ -2212,21 +2325,22 @@ async def main():
     # -------------------------------------------------------------------------
 
     # We should now be able to use the reader to get messages
-    # Build the list of coroutines to run based on what's enabled
+    # Build the list of coroutines to run based on what's enabled: each is started again if it stops with an error
+    heartbeat = efis_heartbeat.EfisHeartbeat(VERSION, time.monotonic())
     coroutines = [
-    #    process_can_messages(reader, avionics_data, last_received_times),
-        monitor_status(avionics_data, last_received_times),
-        send_json(web_socket_response, avionics_data),
-        monitor_flight_plan(avionics_data),
-        monitor_orientation(avionics_data, orientation),
-        monitor_aircraft_settings(avionics_data, settings),
-        share_speeds(avionics_data, bus, settings, web_socket_response),
-        monitor_qnh(web_socket_response),
-        send_efis_heartbeat(avionics_data, bus, efis_heartbeat.EfisHeartbeat(VERSION, time.monotonic())),
+        keep_running("status", lambda: monitor_status(avionics_data, last_received_times), lambda: all_lost(avionics_data)),
+        keep_running("page data", lambda: send_json(web_socket_response, avionics_data)),
+        keep_running("flight plan", lambda: monitor_flight_plan(avionics_data)),
+        keep_running("orientation", lambda: monitor_orientation(avionics_data, orientation)),
+        keep_running("aircraft settings", lambda: monitor_aircraft_settings(avionics_data, settings)),
+        keep_running("shared settings", lambda: share_speeds(avionics_data, bus, settings, web_socket_response)),
+        keep_running("QNH", lambda: monitor_qnh(web_socket_response)),
+        keep_running("heartbeat", lambda: send_efis_heartbeat(avionics_data, bus, heartbeat)),
+        keep_running("page watch", lambda: monitor_page(web_socket_response)),
     ]
     
     if not DEBUG_DISABLE_CAN and reader is not None:
-        coroutines.append(process_can_messages(reader, avionics_data, last_received_times))
+        coroutines.append(keep_running("CAN", lambda: process_can_messages(reader, avionics_data, last_received_times)))
     
     # The knobs that were found: each has its own thread, not a coroutine (a stuck knob must not hold up the loop
     # or the other knob's reading)

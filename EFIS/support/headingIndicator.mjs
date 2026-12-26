@@ -1,6 +1,6 @@
 'use strict';
 
-export const VERSION = '1.0.14';
+export const VERSION = '1.0.15';
 
 import { Container, Graphics, TextStyle, Text, CanvasTextMetrics } from './pixi.mjs';
 import { EDITING_FILL } from './displayRectangle.mjs';
@@ -438,10 +438,12 @@ export class HeadingIndicator {
 
     /*************************************************************************
      * Position the heading bug on the ribbon using the class properties 
-     * _value and _bugValue to locate the bug.
+     * _value and _bugValue to locate the bug. Off the tape it parks on the
+     * shorter way round, with the tip of its V on the edge (as the round
+     * display).
      *************************************************************************/
     positionHeadingBugOnRibbon(){
-        var bugValue = this._bugValue;
+        const bugValue = this._bugValue;
 
         // no bug on the tape until it is set
         this.headingBugContainer.visible = (bugValue !== null);
@@ -449,24 +451,9 @@ export class HeadingIndicator {
             return;
         }
 
-        // check if we are displaying the extra bit of ribbon
-        if (this._value < this.extraRibbonDegrees) {
-            // extra ribbon is being displayed to the left of the magnifier
-            // check if the bug should be in the extra
-            if (bugValue > (360 - this.extraRibbonDegrees)) {
-                // the bug needs to be displayed early
-                bugValue = bugValue - 360;
-            }
-        } else if (this._value > (360 - this.extraRibbonDegrees)) {
-            // we are displaying the extra at the right of the magnifier
-            // check if bug should be in the extra
-            if (bugValue < this.extraRibbonDegrees) {
-                // the bug needs to be displayed late
-                bugValue = bugValue + 360;
-            }
-        }
-
-        this.headingBugContainer.x =  (bugValue - this._value) * this.pixelsPerDegree;
+        const offset = ((bugValue - this._value) % 360 + 540) % 360 - 180;    // -180 .. 180, the short way round
+        const edge = this.displayWidth / 2 - 1;
+        this.headingBugContainer.x = Math.max(-edge, Math.min(edge, offset * this.pixelsPerDegree));
     }
 
     /*************************************************************************

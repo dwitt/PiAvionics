@@ -44,6 +44,7 @@ import { MenuOverlay } from './menuOverlay.mjs';
 import { HSI } from './hsi.mjs';
 import { WindEstimate } from './windEstimate.mjs';
 import { RouteOverlay } from './routeOverlay.mjs';
+import { DisplayGuard, displayCover } from './displayGuard.mjs';
 import { OrientationPanel } from './orientationPanel.mjs';
 import { AirspeedLimitsPanel, AIRSPEED_LIMITS, V_SPEEDS } from './airspeedLimitsPanel.mjs';
 import { ENGINE_SPEED, ENGINE_SENSORS } from './engineSpeedPages.mjs';
@@ -67,7 +68,7 @@ import { DisplaySettings, fetchSaved } from './displaySettings.mjs';
 
 // ----------------------------------------------------------------------------
 
-const VERSION = "0.8.75";
+const VERSION = "0.8.76";
 
 // The engine settings the displays share (aircraft_settings.py)
 const ENGINE_GROUPS = ['engine_speed', 'oil_pressure', 'oil_temperature', 'oil_pressure_points', 'oil_temperature_points', 'cylinders', 'electrical', 'times', 'units', 'fuel'];
@@ -104,6 +105,8 @@ const VIEW_ONLY = pageParams.get('view') === '1' || serverOverride !== null
 var gotFirstMessage = false;
 var lastMessageAt = Date.now();   // time (ms) the last message from the server arrived (logged with a long hold)
 var restoredFromServer = false;
+const KNOB_MESSAGE_GAP_MS = 500;  // no message for this long: a knob pushed before it is forgotten (as the round display)
+var knobGap = false;              // the last message came after such a gap
 
 // What the server's facts mean for the display: which instruments can be trusted and what to announce
 const instrumentStatus = new InstrumentStatus();
@@ -171,7 +174,7 @@ if (!USE_PI_SIZE) {
     window.addEventListener('resize', () => {
         clearTimeout(reloadTimer);
         reloadTimer = setTimeout(() => {
-            if ((window.innerWidth > window.innerHeight) !== loadedLandscape) location.reload();
+            if ((window.innerWidth > window.innerHeight) !== loadedLandscape) reloadPage();
         }, 400);
     });
 }
@@ -228,7 +231,13 @@ let slipCue = displaySettings.get('slip_cue');
 // A setting that needs a reload (antialias, the cap): give the server a moment to take it before the page goes
 const RELOAD_AFTER_SETTING_MS = 300;
 function reloadSoon() {
-    setTimeout(() => location.reload(), RELOAD_AFTER_SETTING_MS);
+    setTimeout(reloadPage, RELOAD_AFTER_SETTING_MS);
+}
+// Tell the server first, or it takes the silence for a page that has stopped drawing and restarts the browser
+const RELOAD_AFTER_TELLING_MS = 100;
+function reloadPage() {
+    sendCommand({ reloading: true });
+    setTimeout(() => location.reload(), RELOAD_AFTER_TELLING_MS);
 }
 
 const app = new Application();  // the applicaiton object available globally
@@ -259,6 +268,18 @@ await app2.init({width: width,
 // ----------------------------------------------------------------------------
 document.body.appendChild(app.canvas);
 document.body.appendChild(app2.canvas);
+
+// An error while drawing: log it on the Pi, cover the screens if it lasts, then load the page again
+const displayGuard = new DisplayGuard({
+    log: (text) => sendCommand({ log: text }),
+    drawing: () => sendCommand({ drawing: true }),
+    cover: displayCover([app.canvas, app2.canvas]),
+    reload: reloadPage,
+    lastReload: () => Number(sessionStorage.getItem('failedReload')) || null,
+    setLastReload: (time) => sessionStorage.setItem('failedReload', time),
+});
+displayGuard.watch(app.ticker);
+displayGuard.watch(app2.ticker);
 
 // 30 fps cap: stop the two canvases' own tickers and drive both from one loop that draws on every other screen
 // refresh. A frame is drawn when at least 25 ms have passed since the last one (more than one refresh of 16.7 ms,
@@ -318,7 +339,7 @@ const hsiFlag = new FailureFlag(app2, app2.screen.width / 2 - hsiDiameter / 2,
 // --- Route overlay and button ---
 function sendCommand(cmd) {
     if (VIEW_ONLY) return;
-    if (myWebSocket.readyState == 1) {
+    if (myWebSocket && myWebSocket.readyState == 1) {
         myWebSocket.send("json" + JSON.stringify(cmd));
     }
 }
@@ -490,6 +511,7 @@ function RecieveWebSocketMessage(event) {
     // this will contain the data from the CAN bus
     dataObject = JSON.parse(event.data);
     gotFirstMessage = true;
+    if (Date.now() - lastMessageAt >= KNOB_MESSAGE_GAP_MS) knobGap = true;
     lastMessageAt = Date.now();
     if (encoderRebasePending) {
         encoderRebasePending = false;
@@ -1308,8 +1330,10 @@ function DisplayUpdateLoop(delta) {
 
     // // Process any change in the user input encoder
     // (the lower knob first: it lets go of the QNH when the QNH knob answers again)
-    userInput.processState(dataObject.position, dataObject.pressed, dataObject.knob_ok);
-    qnhKnob.processState(dataObject.qnh_position, dataObject.qnh_pressed, dataObject.qnh_knob_ok);
+    const pushKnown = !knobGap && Date.now() - lastMessageAt < KNOB_MESSAGE_GAP_MS;
+    knobGap = false;
+    userInput.processState(dataObject.position, pushKnown ? dataObject.pressed : null, dataObject.knob_ok);
+    qnhKnob.processState(dataObject.qnh_position, pushKnown ? dataObject.qnh_pressed : null, dataObject.qnh_knob_ok);
 
     current_time_millis = Date.now();
 

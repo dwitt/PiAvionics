@@ -1,6 +1,6 @@
 'use strict';
 
-export const VERSION = '1.0.7';
+export const VERSION = '1.0.8';
 import { Container, Graphics, Text, TextStyle } from './pixi.mjs';
 import { Ribbon, Colour_Bar } from './ribbon.mjs';
 
@@ -103,7 +103,7 @@ export class AirspeedRibbon extends Ribbon {
         if (this.vspeeds && names.every(n => this.vspeeds[n] === vspeeds[n])) return;
         this.vspeeds = Object.fromEntries(names.map(n => [n, vspeeds[n]]));
 
-        for (const child of this.tagContainer.removeChildren()) child.destroy({ children: true });
+        for (const child of this.tagContainer.removeChildren()) child.destroy({ children: true, context: true });
         for (const name of names) {
             const speed = this.vspeeds[name];
             const tag = new Container();
@@ -143,7 +143,7 @@ export class AirspeedRibbon extends Ribbon {
 
     updateVSpeedList() {
         if (!this.vspeedList || !this.vspeeds) return;
-        for (const child of this.vspeedList.removeChildren()) child.destroy({ children: true });
+        for (const child of this.vspeedList.removeChildren()) child.destroy({ children: true, context: true });
         const entries = Object.entries(this.vspeeds).sort((a, b) => b[1] - a[1]);
         const height = entries.length * LIST_LINE + 8;
         const back = new Graphics();

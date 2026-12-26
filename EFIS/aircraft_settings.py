@@ -32,9 +32,10 @@ is set with the knob (the last knob item) and may be changed in the air, unlike 
 """
 import json
 import os
+import shutil
 import threading
 
-VERSION = "1.0.14"
+VERSION = "1.0.15"
 
 SAVE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "aircraft_settings.json")
 
@@ -573,23 +574,57 @@ def load(path=SAVE_FILE):
     return settings, note
 
 
+def read_file(path):
+    """What a settings file holds, or its .bak when the file is missing or damaged: (dict, note), or (None, the
+    reason) when neither can be used."""
+    reason = None
+    for file in (path, path + ".bak"):
+        name = os.path.basename(file)
+        try:
+            with open(file) as f:
+                saved = json.load(f)
+            if isinstance(saved, dict):
+                return saved, f"from {name}" + (f" ({reason})" if reason else "")
+            problem = f"{name} is not a set of settings"
+        except FileNotFoundError:
+            problem = "no settings file"
+        except (OSError, ValueError) as e:
+            problem = f"{name} could not be read: {e}"
+        reason = reason or problem
+    return None, reason
+
+
+def write_file(saved, path):
+    """Write a settings file so that there is a good one at every moment: a power cut leaves the old file or the new
+    one, never half and never none. The old one is copied to .bak (not if it is damaged: the .bak is then the good one)."""
+    tmp = path + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(saved, f, indent=2)
+        f.flush()
+        os.fsync(f.fileno())
+    try:
+        with open(path) as f:
+            good = isinstance(json.load(f), dict)
+        if good:
+            shutil.copyfile(path, path + ".bak")
+    except (FileNotFoundError, ValueError):
+        pass
+    os.replace(tmp, path)
+
+
 def load_with_groups(path=SAVE_FILE):
     """As load(), and the set of groups taken from the file (the others are defaults): (settings, note, groups)."""
     name = os.path.basename(path)
-    try:
-        with open(path) as f:
-            saved = json.load(f)
-    except FileNotFoundError:
-        return defaults(), "defaults (no settings file)", set()
-    except (OSError, ValueError) as e:
-        return defaults(), f"defaults ({name} could not be read: {e})", set()
+    saved, source = read_file(path)
+    if saved is None:
+        return defaults(), f"defaults ({source})", set()
     settings, notes, groups = {}, [], set()
     for group, (default, check) in GROUPS.items():
-        if isinstance(saved, dict) and group not in saved:
+        if group not in saved:
             settings[group] = dict(default)
             notes.append(f"{group} defaults (not in {name})")
             continue
-        speeds = saved.get(group) if isinstance(saved, dict) else None
+        speeds = saved[group]
         problem = check(speeds)
         if problem:
             settings[group] = dict(default)
@@ -597,14 +632,15 @@ def load_with_groups(path=SAVE_FILE):
         else:
             settings[group] = {n: speeds.get(n, default[n]) for n in default}
             groups.add(group)
-    return settings, "; ".join(notes) or f"from {name}", groups
+    if not notes or ".bak" in source:
+        notes.insert(0, source)
+    return settings, "; ".join(notes), groups
 
 
 def load_sharing(path=SAVE_FILE):
     """Each group's version, base and checksum as they were saved: {group: {...}}, empty if there are none."""
     try:
-        with open(path) as f:
-            sharing = json.load(f)["sharing"]
+        sharing = read_file(path)[0]["sharing"]
         return {group: {n: int(sharing[group][n]) & 0xFFFF for n in ("version", "base", "checksum")}
                 for group in sharing if group in GROUPS}
     except (OSError, ValueError, KeyError, TypeError):
@@ -613,7 +649,7 @@ def load_sharing(path=SAVE_FILE):
 
 def save(settings, path=SAVE_FILE, sharing=None):
     """Write the groups in `settings` atomically (a power cut leaves the old file or the new one, never half); the
-    old file is kept as .bak. A group left out is not written (it loads as its defaults). `sharing` is
+    old file is copied to .bak. A group left out is not written (it loads as its defaults). `sharing` is
     written with them. Raises ValueError if a group fails its checks or none is known."""
     settings = {group: settings[group] for group in GROUPS if group in settings}
     if not settings:
@@ -625,14 +661,7 @@ def save(settings, path=SAVE_FILE, sharing=None):
                 raise ValueError(problem)
     if sharing:
         settings["sharing"] = sharing
-    tmp = path + ".tmp"
-    with open(tmp, "w") as f:
-        json.dump(settings, f, indent=2)
-        f.flush()
-        os.fsync(f.fileno())
-    if os.path.exists(path):
-        os.replace(path, path + ".bak")
-    os.replace(tmp, path)
+    write_file(settings, path)
 
 
 class AircraftSettings:

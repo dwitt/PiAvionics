@@ -21,7 +21,7 @@ I suggest doing this first as I had issues sometimes with it and wanted to make 
 - Edit /boot/config.txt using the command `sudo nano /boot/config.txt`
 - Add the following line at the end of the file. 
 ~~~
-dtoverlay=mcp2515-can0,oscillator=12000000,interrupt=25,spimaxfrequency=2000000
+dtoverlay=mcp2515-can0,oscillator=16000000,interrupt=25,spimaxfrequency=2000000
 ~~~
 - You need to check the frequency of the oscillator/crystal on your CAN board and ensure that the frequency entered into the config.txt file matches. If you find your board doesn't work you can try reducing the spimaxfrequency value. Some boards need 1000000.
 - To save the file and exit the nano editor type `ctrl-s` and `ctrl-x`.

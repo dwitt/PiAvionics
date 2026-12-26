@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 
-export const VERSION = '1.0.0';
+export const VERSION = '1.0.1';
 
 globalThis.location = { search: '' };
 registerHooks({
@@ -14,6 +14,8 @@ registerHooks({
 });
 const { SelectedAltitudeDisplay } = await import('../../support/selectedAltitudeDisplay.mjs');
 const { HeadingIndicator } = await import('../../support/headingIndicator.mjs');
+const { RouteOverlay } = await import('../../support/routeOverlay.mjs');
+const { EngineDisplay, ENGINE_TEST_DATA } = await import('../../support/engineDisplay.mjs');
 const { DisplayRectangle } = await import('../../support/displayRectangle.mjs');
 DisplayRectangle.prototype.callback = () => {};
 
@@ -58,4 +60,43 @@ test('the heading bug the same', () => {
     d._bugValue = 90;
     d.callback(false, true, 2);
     assert.equal(d._bugValue, 91);
+});
+
+test('a heading bug off the tape parks at its edge, on the shorter way round', () => {
+    const at = (heading, bug) => {
+        const d = Object.create(HeadingIndicator.prototype);
+        Object.assign(d, { _value: heading, _bugValue: bug, displayWidth: 576, pixelsPerDegree: 6, headingBugContainer: {} });
+        d.positionHeadingBugOnRibbon();
+        return d.headingBugContainer.x;
+    };
+    assert.deepEqual([at(90, 100), at(355, 5), at(5, 355), at(90, 90)], [60, 60, -60, 0]);
+    assert.deepEqual([at(90, 200), at(90, 300), at(10, 200), at(350, 180)], [287, -287, -287, -287]);
+});
+
+test('the route list is drawn again for another plan of the same length, and the waypoint picked in the old one is let go', () => {
+    const plan = (...ids) => ids.map((id) => ({ id, type: 'AIRPORT' }));
+    const r = Object.create(RouteOverlay.prototype);
+    let drawn = 0;
+    Object.assign(r, { visible: true, _routeWaypoints: null, _activeLeg: null, _directToActive: false, _buildPanel() { drawn++; } });
+    r.update(plan('CYFD', 'CYHM', 'CYTZ'), 1, false);
+    r._selectedIndex = 2;
+    r.update(plan('CYFD', 'CYHM', 'CYTZ'), 1, undefined);
+    assert.deepEqual([drawn, r._selectedIndex], [1, 2]);
+    r.update(plan('CYFD', 'CYXU', 'CYTZ'), 1, false);
+    assert.deepEqual([drawn, r._selectedIndex], [2, null]);
+    r.update(null, null, false);
+    r.update(null, null, false);
+    assert.equal(drawn, 3);
+});
+
+test('the engine page is drawn again only when something shown changes', () => {
+    const d = Object.create(EngineDisplay.prototype);
+    let drawn = 0;
+    Object.assign(d, { _flashTimes: { keepOnly() {}, seen: () => 0 }, _shown: null, _draw() { drawn++; } });
+    const cruise = { ...ENGINE_TEST_DATA.cruise, rpm: 3200, map: 24.5, mapText: '24.5', oat: 9 };
+    d.update(cruise);
+    for (const change of [{ rpm: 3203.4 }, { map: 24.52 }, { oat: 9.3 }]) d.update({ ...cruise, ...change });
+    assert.equal(drawn, 1);
+    for (const change of [{ rpm: 3206 }, { map: 24.6, mapText: '24.6' }, { oat: 9.6 }, { rpm: null }]) d.update({ ...cruise, ...change });
+    assert.equal(drawn, 5);
 });

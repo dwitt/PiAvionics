@@ -1,7 +1,7 @@
 """Runs the real aio_server handlers and receive loop with a fake CAN reader.
 Needs the server's own libraries (aiohttp, python-can, ...), so it is skipped where they are not
 installed (for example on the Mac) and is run on the Pi:  python3 -m unittest discover -s tests -v"""
-VERSION = "1.7.12"
+VERSION = "1.7.13"
 
 import asyncio
 import contextlib
@@ -682,7 +682,11 @@ class TestShareSpeeds(unittest.TestCase):
         run_loop(self.data, {}, [FakeMsg(0x4A3, bytes([60, 0, 0, 2, 10, 0, 0, 0])), FakeMsg(times.can_id, bytes([0, 0, 0, 9, 0, 0, 0, 0]))])
         self.assertEqual((times.seconds, times.set_number, times.oil_changed_at), (3600, 2, 10))      # not its own
         self.assertTrue(times.save)                                  # the task writes the file
+        self.run_task(FakeBus(), settings)                          # the task started again: counted on, not from the file
+        self.assertEqual(times.set_number, 2)
+        srv.engine_times.write({"engine_seconds": 311040, "set_number": 1, "oil_changed_at": 864})
         times.load(0, 0, 0)
+        times.save = self.data._times_read = False
         self.run_task(FakeBus(), settings)                          # a new start: from the file
         self.assertEqual(times.set_number, 1)
         self.assertGreaterEqual(times.seconds, 311040)
@@ -744,6 +748,163 @@ class TestShareSpeeds(unittest.TestCase):
         display.service(2200)
         run_loop(self.data, {}, out)
         self.assertEqual({m.arbitration_id for m in out}, {0x48B})
+
+
+@unittest.skipIf(srv is None, "aio_server cannot be imported here")
+class TestKeepRunning(unittest.TestCase):
+    """A server task that stops with an error is logged and started again; without the status task all data is lost."""
+
+    def run_briefly(self, seconds, *tasks):
+        async def run():
+            running = [asyncio.create_task(t) for t in tasks]
+            await asyncio.sleep(seconds)
+            for t in running:
+                t.cancel()
+            return await asyncio.gather(*running, return_exceptions=True)
+        out = io.StringIO()
+        with mock.patch.object(srv, "TASK_RESTART_DELAY", 0.02), contextlib.redirect_stdout(out):
+            results = asyncio.run(run())
+        self.assertTrue(all(isinstance(r, asyncio.CancelledError) for r in results), results)       # as at shutdown
+        return out.getvalue()
+
+    def test_started_again_and_logged_once(self):
+        starts, others = [], []
+
+        async def fails():
+            starts.append(1)
+            await asyncio.sleep(0)
+            {}["gone"]
+
+        async def other():
+            while True:
+                others.append(1)
+                await asyncio.sleep(0.01)
+        log = self.run_briefly(0.3, srv.keep_running("test", fails), srv.keep_running("other", other))
+        self.assertGreater(len(starts), 4)
+        self.assertGreater(len(others), 15)
+        self.assertEqual(log.count("Task test stopped"), 1)
+        self.assertIn("KeyError at test_server_glue.py:", log)
+        self.assertIn("(fails)", log)
+
+    def test_without_the_status_everything_is_lost_until_it_works_again(self):
+        data = srv.AvionicsData()
+        with contextlib.redirect_stdout(io.StringIO()):
+            run_loop(data, {}, [air_frame()])
+        seen = {n: time.monotonic() for n in (0x28, 0x2A, 0x2B, 0x48, 0x49)}
+        srv.update_status(data, seen, time.monotonic())
+        data.engine = data._engine.evaluate(time.monotonic())
+        self.assertTrue(data.valid["attitude"])
+        with mock.patch.object(data._engine, "evaluate", side_effect=ValueError("on purpose")):
+            log = self.run_briefly(0.1, srv.keep_running("status", lambda: srv.monitor_status(data, seen), lambda: srv.all_lost(data)))
+            self.assertIn("on purpose", log)
+            self.assertFalse(any(data.valid.values()))
+            self.assertTrue(all(data.data_lost.values()))
+            self.assertEqual((data.engine["rdac"], data.engine["data_fault"], data._modules_ok_mask), (False, True, 0))
+            json.dumps(data.engine)
+        self.run_briefly(0.05, srv.keep_running("status", lambda: srv.monitor_status(data, seen), lambda: srv.all_lost(data)))
+        self.assertTrue(data.valid["attitude"])
+
+    def test_every_task_of_the_server_runs_through_it(self):
+        import inspect
+        source = inspect.getsource(srv.main)
+        tasks = source[source.index("coroutines = ["):source.index("# The knobs that were found")]
+        self.assertEqual(tasks.count("keep_running("), 10)
+
+
+@unittest.skipIf(srv is None, "aio_server cannot be imported here")
+class TestPageWatch(unittest.TestCase):
+    """The Pi's own browser is restarted when its page stops drawing (monitor_page)."""
+
+    def silent(self, watch, start, seconds):
+        return [t for t in range(start, start + seconds) if watch.check(t)]
+
+    def test_silence(self):
+        watch = srv.PageWatch()
+        self.assertEqual(self.silent(watch, 0, 100), [])            # never drew: not watched
+        for t in range(100, 200):
+            watch.drawing()
+            self.assertFalse(watch.check(t))
+        self.assertEqual(self.silent(watch, 200, 100), [204])       # (one check since it last drew) once: it has to draw again first
+        watch.drawing()
+        watch.reloading()
+        self.assertEqual(self.silent(watch, 300, 60), [320])        # it said so: 20 s
+
+    def test_not_more_than_once_a_minute(self):
+        watch = srv.PageWatch()
+        watch.drawing()
+        self.assertEqual(self.silent(watch, 0, 10), [5])
+        watch.drawing()
+        self.assertEqual(self.silent(watch, 10, 100), [65])
+
+    def test_from_the_page_and_only_the_kiosk(self):
+        response = srv.MyWebSocketResponse.__new__(srv.MyWebSocketResponse)
+        response.data = response.backlight = response.orientation = response.aircraft_settings = response.speeds_share = None
+        response.page_watch = srv.PageWatch()
+        runs = []
+
+        async def fake_run(*command):
+            runs.append(command)
+            return mock.Mock(wait=mock.AsyncMock(return_value=0))
+
+        async def run():
+            task = asyncio.create_task(srv.monitor_page(response))
+            await asyncio.sleep(0.2)
+            self.assertEqual(runs, [])
+            response.process_json_data(mock.Mock(data='json{"drawing": true}'))
+            await asyncio.sleep(0.2)
+            task.cancel()
+        out = io.StringIO()
+        with mock.patch.object(srv, "PAGE_WATCH_PERIOD", 0.01), contextlib.redirect_stdout(out), \
+                mock.patch.object(asyncio, "create_subprocess_exec", fake_run):
+            asyncio.run(run())
+        self.assertEqual(runs, [("pkill", "-KILL", "-f", "--", srv.KIOSK_BROWSER)])
+        self.assertIn("restarting the browser", out.getvalue())
+        with open(os.path.join(os.path.dirname(srv.__file__), "linux", "piefis-labwc.service")) as f:
+            self.assertIn(srv.KIOSK_BROWSER, f.read())
+
+
+@unittest.skipIf(srv is None, "aio_server cannot be imported here")
+class TestPageMessages(unittest.TestCase):
+    def test_a_backlight_that_always_fails(self):
+        class Backlight:
+            tries = 0
+
+            @property
+            def brightness(self):
+                return 50
+
+            @brightness.setter
+            def brightness(self, value):
+                Backlight.tries += 1
+                raise (OSError(5, "Input/output error") if Backlight.tries % 2 else RuntimeError("odd"))
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            response = srv.MyWebSocketResponse()
+            response.data, response.backlight = srv.AvionicsData(), Backlight()
+            for _ in range(10):
+                response.process_json_data(mock.Mock(data='json{"brightness": 40}'))
+        self.assertEqual(Backlight.tries, 10)                       # each message tries again
+        self.assertEqual(out.getvalue().count("Backlight: "), 1)
+        self.assertEqual(response.data.controller_state["brightness"], 40)
+
+    def test_an_old_pressed_is_not_known(self):
+        data = srv.AvionicsData()
+        sent = []
+
+        async def send(response, ws, text):
+            sent.append(json.loads(text))
+        response = mock.Mock(clients=["page"], _send_tasks={})
+
+        async def run():
+            with mock.patch.object(srv, "send_to_client", send):
+                task = asyncio.create_task(srv.send_json(response, data))
+                await asyncio.sleep(0.12)
+                task.cancel()
+            return sent[-1]
+        self.assertIsNone(asyncio.run(run())["pressed"])            # no knob read yet
+        data.pressed = data.qnh_pressed = True
+        data._button_read = {"pressed": time.monotonic(), "qnh_pressed": time.monotonic() - 0.6}
+        last = asyncio.run(run())
+        self.assertEqual((last["pressed"], last["qnh_pressed"]), (True, None))
 
 
 @unittest.skipIf(srv is None, "aio_server cannot be imported here")
