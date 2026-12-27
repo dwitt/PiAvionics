@@ -632,6 +632,7 @@ tools and the calibration scripts' screens were only skimmed.
   - **Built 2026-12-26 (not loaded):** Feather display 1.7.53. It follows the engine speed, oil, cylinder, electrical and units groups and keeps them in its flash. With them come the cold oil and alternator cautions, amps limits, the dead bands, and LO and HI past the end of an oil sender's range, as on the other displays; an alarm already there when the first 10 s end is steady (item 62). An oil sender or probe type it does not know shows dashes. Tested on the Mac against the EFIS's own rules (`EFIS/tests/test_settings_follow.py`): the same values, cautions and alarms.
   - **Loaded 2026-12-26** (1.7.53). The Pi's engine groups were all still the built-in values (version 0), so there was nothing to take yet.
   - **Built 2026-12-26 (not loaded):** 1.7.54, asked for by David: every oil sender (VDO 2, 5 and 10 bar, 120 and 150 C, custom points) and type J CHT probes, as on the other displays. Tested on the Mac with every raw number of every sender against the EFIS's own conversions.
+  - **Loaded 2026-12-27** (1.7.54). It runs normally on the bus. The Pi's engine groups were still all built in, so taking a changed setting is still to be seen (bench check 61).
 
 - [x] **62. A failed RPM pickup switches off the low oil pressure alarm**
   - Where: both displays' "running" rule
