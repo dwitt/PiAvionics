@@ -2,7 +2,7 @@
 
 > **Generated file. Do not edit.** Edit `Protocol/can_messages.yaml` and run `Protocol/.venv/bin/python Protocol/generate_can_docs.py`.
 
-Version 0.5.6 · reviewed 2026-12-26
+Version 0.5.7 · reviewed 2026-12-26
 
 Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares the QNH with the AIR module and the other displays, and sends its own heartbeat (0x700). The only command to a module is the 0x24 from a round EFIS to the IMU: compass calibrations, and asking for its extra data; there is no general way to address a module yet (see ISSUES.md issue 9).
 
@@ -1548,7 +1548,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 
 **Code**
 
-- Sender: Backup_Display SettingsFollow.h (1.7.54); tested on the Mac with settings_share.py, not seen on the bus yet
+- Sender: Backup_Display SettingsFollow.h (1.7.54); tested on the Mac with settings_share.py; checked on the bus 2026-12-27
 
 ### 0x492 SETTINGS_REQUEST_EFIS
 
