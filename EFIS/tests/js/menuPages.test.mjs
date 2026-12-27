@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 
-export const VERSION = '1.0.1';
+export const VERSION = '1.0.2';
 
 globalThis.location = { search: '' };
 globalThis.window = { addEventListener() {} };
@@ -174,11 +174,14 @@ test('the trial of an orientation starts on Revert, over whatever is open', () =
     assert.equal(menuPages.showing, p.menu);
 });
 
-test('every menu fits the screen: the Engine menu (8 rows and Back) was taller than the 512 pixels', () => {
-    for (const height of [400, 512, 576]) for (let rows = 1; rows <= 8; rows++) {
+test('every menu fits the screen (the Engine menu was taller than the 512 pixels); more than 6 rows go in two columns', () => {
+    for (const height of [400, 512, 576]) for (let rows = 1; rows <= 12; rows++) {
         const app = { screen: { width: 576, height }, stage: new Container() };
         const menu = new MenuOverlay(app, [], Array.from({ length: rows }, () => ({ label: '', getValue: () => '', action() {} })));
         assert.ok(menu.boxHeight <= height - 12, rows + ' rows on ' + height);
+        const wide = menu.focus.stops.slice(0, -1).map(s => s.width);
+        assert.ok(wide.every(w => rows > 6 ? w < 270 : w > 300));
+        assert.deepEqual(menu.focus.stops.map(s => s.key), [...wide.map((w, i) => 'action' + i), 'close']);
     }
 });
 

@@ -1,9 +1,11 @@
 'use strict';
 
-export const VERSION = '1.0.4';
+export const VERSION = '1.0.5';
 
 import { Container, Graphics, TextStyle, Text } from './pixi.mjs';
 import { menuPages, KnobFocus } from './menuPages.mjs';
+
+const ONE_COLUMN = 6;           // more action rows than this go in two columns, down the left one first
 
 /*****************************************************************************
  * Simple toggle menu overlay for the EFIS display.
@@ -34,9 +36,11 @@ export class MenuOverlay {
         const screenW = app.screen.width;
         const screenH = app.screen.height;
 
-        const boxWidth = Math.min(400, screenW - 20);   // keeps a margin on a narrow canvas
+        const columns = actionDefs.length > ONE_COLUMN ? 2 : 1;
+        const perColumn = Math.ceil(actionDefs.length / columns);
+        const boxWidth = Math.min(columns > 1 ? 540 : 400, screenW - 20);   // keeps a margin on a narrow canvas
         const padding = 10;
-        const rowCount = toggleDefs.length + actionDefs.length + 2; // title + toggles + actions + close
+        const rowCount = toggleDefs.length + perColumn + 2; // title + toggles + actions + close
         const rowHeight = Math.min(50, Math.floor((screenH - 12 - 2 * padding) / rowCount));    // (12: a margin top and bottom)
         const boxHeight = this.boxHeight = rowCount * rowHeight + 2 * padding;
         const boxX = (screenW - boxWidth) / 2;
@@ -102,14 +106,17 @@ export class MenuOverlay {
         }
 
         // --- Action rows (after the toggles) ---
+        const columnGap = 8;
+        const columnWidth = (rowWidth - (columns - 1) * columnGap) / columns;
         for (let i = 0; i < actionDefs.length; i++) {
-            const rowY = padding + (toggleDefs.length + 1 + i) * rowHeight;
+            const rowY = padding + (toggleDefs.length + 1 + i % perColumn) * rowHeight;
+            const rowX = rowInset + Math.floor(i / perColumn) * (columnWidth + columnGap);
             menuBox.addChild(this.createActionRow(
-                actionDefs[i], rowInset, rowY, rowWidth, rowHeight - 6, i));
+                actionDefs[i], rowX, rowY, columnWidth, rowHeight - 6, i));
         }
 
         // --- Close row ---
-        const closeY = padding + (toggleDefs.length + actionDefs.length + 1) * rowHeight;
+        const closeY = padding + (toggleDefs.length + perColumn + 1) * rowHeight;
         const closeRow = this.createCloseRow(
             rowInset, closeY, rowWidth, rowHeight - 6
         );
