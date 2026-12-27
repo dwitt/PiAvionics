@@ -217,9 +217,12 @@ private:
   bool starting = true, takeoffRpm = false, chargingRpm = false, running = false;
   uint32_t runningSince = 0;
 
-  static int levelOf(float value, const Limits &l, float band) {     // a comparison with NAN is false: an off limit never trips
-    if (value < l.lowAlarm + band || value > l.highAlarm - band) return 2;
-    if (value < l.lowCaution + band || value > l.highCaution - band) return 1;
+  // NAN is an off limit, asked for before any sum with it: on the RP2040 NAN + 1 is infinity, and everything is below that
+  static bool below(float value, float limit, float band) { return !isnan(limit) && value < limit + band; }
+  static bool above(float value, float limit, float band) { return !isnan(limit) && value > limit - band; }
+  static int levelOf(float value, const Limits &l, float band) {
+    if (below(value, l.lowAlarm, band) || above(value, l.highAlarm, band)) return 2;
+    if (below(value, l.lowCaution, band) || above(value, l.highCaution, band)) return 1;
     return 0;
   }
   // Getting worse is at once; a level is kept until the value is the dead band back inside its limit

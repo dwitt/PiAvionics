@@ -101,7 +101,7 @@
 #include "src/Adafruit_MCP2515/src/Adafruit_MCP2515.h"   // patched copy, see Sensors/Libraries/README.md
 #include "EngineData.h"
 
-#define VERSION "1.7.55"
+#define VERSION "1.7.56"
 
 #define FAULT_INJECT 1    // test commands on USB serial (above). Set it to 0 for flight: then nothing on USB can start the simulation
 
@@ -1308,6 +1308,22 @@ bool channelsFlashing(int first, int count, uint32_t now) {
   return (now / ALARM_FLASH_MS) % 2 == 1 && alarms.unacknowledged(first, count);
 }
 
+// On USB serial when one changes: each channel's level (AlarmChannel's order), f while it is flashing
+void alarmsPrint() {
+  static char printed[2 * ALARM_CHANNELS + 1] = "";
+  char text[sizeof(printed)];
+  int n = 0;
+  for (int i = 0; i < ALARM_CHANNELS; i++) {
+    text[n++] = '0' + alarms.level[i];
+    if (alarms.unacknowledged(i, 1)) text[n++] = 'f';
+  }
+  text[n] = 0;
+  if (strcmp(text, printed) == 0) return;
+  strcpy(printed, text);
+  Serial.print("Alarms: RPM oilP oilT volts amps EGT1-4 CHT1-4 ");
+  Serial.println(text);
+}
+
 // The mark that goes after a label: ! for a caution or an alarm
 char alarmMark(int level) { return level > 0 ? '!' : ' '; }
 
@@ -1455,6 +1471,8 @@ void loop1() {
   else viewFromCan(v, now);
   alarms.update(v, engineSet, now);
   alarms.acknowledge(ackPass(ackHeard, 0));    // (on another display)
+
+  alarmsPrint();
 
   if (page != drawnPage) {                     // a new page: start from a clean screen
     lcd.clear();
