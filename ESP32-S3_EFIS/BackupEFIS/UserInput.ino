@@ -19,13 +19,16 @@
  *      altitude bug to the current altitude, the heading bug to the current
  *      heading, ...) and editing carries on.
  *    - Hold: held LONG_HOLD_MS, nothing is synced and RELEASE TO CHANGE
- *      SCREENS shows; letting go then goes to the next screen: the EFIS, the engine pages (EngineDisplay.ino) and, on
+ *      SCREENS shows; letting go then goes to the next screen: the EFIS, the HSI (HsiPage.ino), the engine pages (EngineDisplay.ino) and, on
  *      the ground only, the settings (Settings.ino). (On the Pi EFIS nothing
  *      happens: it has no screens to change.)
  *    - Held on to FULL_HOLD_MS: the message goes, and full brightness, so a
  *      screen left dark can be found again (as the Pi EFIS). The screen stays
  *      the same, and letting go does nothing. On the EFIS the brightness is
  *      then being changed.
+ *
+ * The HSI has one item, the heading bug: always the one chosen, and changed as on
+ * the EFIS.
  *
  * On every screen a turn chooses the next item, page or line, or changes the
  * one being changed; a push goes into the one chosen, or finishes; and the holds
@@ -64,6 +67,14 @@ const KnobItem KNOB_RING[] = { ITEM_QNH, ITEM_HEADING_BUG, ITEM_ALTITUDE_BOX, IT
 #endif
 	ITEM_PITCH_OFFSET };
 const int KNOB_RING_SIZE = sizeof(KNOB_RING) / sizeof(KNOB_RING[0]);
+
+// The ring of the screen shown: the HSI's is only the heading bug
+int ringSize() {
+	return displayMode == MODE_HSI ? 1 : KNOB_RING_SIZE;
+}
+KnobItem ringItem(int i) {
+	return displayMode == MODE_HSI ? ITEM_HEADING_BUG : KNOB_RING[i];
+}
 
 // The knob's state
 static int ringIndex = 0;					// the selected item's place in the ring
@@ -208,13 +219,13 @@ void updateInFlight() {
 	} else if (valid.airspeed || valid.gps) {
 		inFlight = false;
 	}
-	if (inFlight && displayMode != MODE_EFIS && displayMode != MODE_ENGINE) {
+	if (inFlight && !isFlightScreen(displayMode)) {
 		showScreen(lastFlightScreen);
 	}
 }
 
 /*****************************************************************************
- * Show a screen. The EFIS and the engine pages are remembered for the next
+ * Show a screen. The EFIS, the HSI and the engine pages are remembered for the next
  * power-up, the settings and the pages opened from them never.
  *****************************************************************************/
 void showScreen(DisplayMode screen) {
@@ -224,13 +235,13 @@ void showScreen(DisplayMode screen) {
 	if (screen == MODE_SCREEN) enterScreenPage();
 	if (onSettingPage()) enterEnginePage();
 	if (screen == MODE_SET_HOURS) enterSetHours();
-	if (screen == MODE_EFIS || screen == MODE_ENGINE) {
+	if (isFlightScreen(screen)) {
 		lastFlightScreen = screen;
 		preferences.putUChar("displayMode", (uint8_t)screen);
 	}
 	// the EFIS starts again at home, the engine at its main page
 	ringIndex = 0;
-	knobItem = KNOB_RING[ringIndex];
+	knobItem = ringItem(ringIndex);
 	knobEditing = false;
 	syncPending = false;
 	engineAlertArrived();
@@ -240,7 +251,7 @@ void showScreen(DisplayMode screen) {
 		"oil temperature", "cold oil", "oil temperature sender", "oil temperature points",
 		"cylinders", "cylinder limits", "EGT probes", "CHT probes", "lean mode",
 		"volts, amps and MAP menu", "volts", "alternator", "volts meter", "amps", "amps sensor", "amps meter", "manifold pressure", "MAP match",
-		"times", "set engine hours", "units", "clock", "fuel" };
+		"times", "set engine hours", "units", "clock", "fuel", "HSI" };
 	Serial.printf("%.1f s: screen %s\n", millis() / 1000.0, names[screen]);
 #endif
 }
@@ -248,6 +259,8 @@ void showScreen(DisplayMode screen) {
 // The hold, let go: the next screen
 void nextScreen() {
 	if (displayMode == MODE_EFIS) {
+		showScreen(MODE_HSI);
+	} else if (displayMode == MODE_HSI) {
 		showScreen(MODE_ENGINE);
 	} else if (displayMode == MODE_ENGINE && !inFlight) {
 		showScreen(MODE_SETTINGS);
@@ -416,7 +429,7 @@ void readKnob() {
 		enginePageKnob(event, pressed ? 0 : clicks);
 		return;
 	}
-	KnobItem item = KNOB_RING[ringIndex];
+	KnobItem item = ringItem(ringIndex);
 
 	//------------------------------------------------------------------------
 	// The button
@@ -446,16 +459,16 @@ void readKnob() {
 		if (knobEditing) {
 			adjustItem(item, clicks, abs(clicks) >= FAST_CLICKS);
 		} else {
-			ringIndex = ((ringIndex + clicks) % KNOB_RING_SIZE + KNOB_RING_SIZE) % KNOB_RING_SIZE;
+			ringIndex = ((ringIndex + clicks) % ringSize() + ringSize()) % ringSize();
 		}
 #ifdef DEBUG
-		Serial.printf("%.1f s: item %d %s, altitude bug %.0f, heading bug %.0f\n", now / 1000.0, (int)KNOB_RING[ringIndex],
+		Serial.printf("%.1f s: item %d %s, altitude bug %.0f, heading bug %.0f\n", now / 1000.0, (int)ringItem(ringIndex),
 			knobEditing ? "editing" : "selected", altitudeBug, headingBug);
 #endif
 	}
 
 	//------------------------------------------------------------------------
-	// Home: left alone anywhere but the QNH selected, go back there
+	// Home: left alone anywhere but the QNH selected (on the HSI, the heading bug), go back there
 	//------------------------------------------------------------------------
 	bool atHome = (ringIndex == 0 && !knobEditing);
 	if (!atHome && !pressed && now - lastActivity >= HOME_TIMEOUT_MS) {
@@ -463,7 +476,7 @@ void readKnob() {
 		knobEditing = false;
 		syncPending = false;
 	}
-	knobItem = KNOB_RING[ringIndex];
+	knobItem = ringItem(ringIndex);
 }
 
 /*****************************************************************************

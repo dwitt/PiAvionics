@@ -2,8 +2,8 @@
  * Settings.ino - part of BackupEFIS (see VERSION in BackupEFIS.ino)
  *
  * The settings screen, and the information page opened from it. On the ground
- * only: a hold of the knob goes from the EFIS to the engine pages and then
- * here (UserInput.ino), and above IN_FLIGHT_KT the display leaves it by itself.
+ * only: a hold of the knob goes from the EFIS to the HSI, the engine pages and
+ * then here (UserInput.ino), and above IN_FLIGHT_KT the display leaves it by itself.
  *
  * The knob works as on the EFIS's items: a turn chooses a line (a thin cyan
  * outline), and a push opens it, or changes it to its next choice.

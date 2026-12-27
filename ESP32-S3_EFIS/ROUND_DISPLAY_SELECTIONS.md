@@ -50,6 +50,9 @@ Now: EFIS, Engine, Compass (only while compass data arrives), then EFIS again.
 | 1 | In flight, above 30 knots | EFIS, Engine, EFIS | **Yes** (2026-12-24) |
 | 1a | On the ground | EFIS, Engine, Settings, EFIS | **Yes** (2026-12-24) |
 
+Since 1.0.161 (2026-12-27) the HSI comes after the EFIS: EFIS, HSI, Engine, and on the ground Settings. On the HSI the heading bug is
+the only item, so it is always the one chosen; a push starts and stops changing it.
+
 Agreed with it (2026-12-24):
 
 - In flight means airspeed or GPS ground speed above 30 knots, the same rule the IMU uses to refuse a compass save.

@@ -10,7 +10,7 @@
 #include <stdint.h>
 #include <math.h>
 
-// What the display shows: the EFIS, the engine pages, or on the ground the
+// What the display shows: the EFIS, the HSI, the engine pages, or on the ground the
 // settings (a hold of the knob goes to the next, see UserInput.ino) and the
 // pages opened from them
 enum DisplayMode { MODE_EFIS = 0, MODE_ENGINE = 1, MODE_COMPASS = 2, MODE_SETTINGS = 3, MODE_INFORMATION = 4,
@@ -20,7 +20,19 @@ enum DisplayMode { MODE_EFIS = 0, MODE_ENGINE = 1, MODE_COMPASS = 2, MODE_SETTIN
 	MODE_CYLINDERS = 18, MODE_CYLINDER_LIMITS = 19, MODE_EGT_PROBES = 20, MODE_CHT_PROBES = 21, MODE_LEAN = 22,
 	MODE_ELECTRICAL = 23, MODE_VOLTS = 24, MODE_ALTERNATOR = 25, MODE_VOLTS_METER = 26, MODE_AMPS = 27, MODE_AMPS_SENSOR = 28,
 	MODE_AMPS_METER = 29, MODE_MAP = 30, MODE_MAP_MATCH = 31,
-	MODE_TIMES = 32, MODE_SET_HOURS = 33, MODE_UNITS = 34, MODE_CLOCK = 35, MODE_FUEL = 36 };
+	MODE_TIMES = 32, MODE_SET_HOURS = 33, MODE_UNITS = 34, MODE_CLOCK = 35, MODE_FUEL = 36,
+	MODE_HSI = 37 };
+
+// The screens for flight: not left when the aircraft moves, and one of them is shown at power-up
+static inline bool isFlightScreen(DisplayMode mode) {
+	return mode == MODE_EFIS || mode == MODE_HSI || mode == MODE_ENGINE;
+}
+
+// A number or letter on the HSI's compass, drawn once (HsiPage.ino): a byte a dot
+struct HsiLabel {
+	int16_t width = 0, height = 0;
+	uint8_t *dots = NULL;
+};
 
 // What the knob's button did this frame (see buttonEvent() in UserInput.ino)
 enum ButtonEvent {

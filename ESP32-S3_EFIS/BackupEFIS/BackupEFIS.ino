@@ -31,6 +31,9 @@
  * ESP32-S3_EFIS/EngineDisplayProposal). The EFIS alone is kept at the git tag
  * backupefis-efis-only.
  *
+ * HSI (1.0.161): the compass, the heading bug, the GPS track and the wind
+ * (HsiPage.ino), the screen after the EFIS.
+ *
  * Compass calibration page (1.0.127): a ball that fills in as the IMU is
  * turned every way (CompassCal.ino, MagBall.h).
  *
@@ -88,9 +91,10 @@
 #include "EngineTimes.h"			// and the engine hours (EngineData.ino)
 #include "AlarmAck.h"				// and an alarm that was acknowledged (EngineData.ino)
 #include "LiveValues.h"				// and the pitch offset and the bugs (Speeds.ino)
+#include "WindEstimate.h"			// the wind (HsiPage.ino)
 #include "EngineTypes.h"			// types for the engine pages (EngineData.ino, EngineDisplay.ino)		// the rotary encoder (Adafruit seesaw encoder on the STEMMA QT port)
 
-#define VERSION "1.0.160"
+#define VERSION "1.0.161"
 
 /*****************************************************************************
  * The board: the Waveshare ESP32-S3-LCD-2.8C with this on, the Qualia
@@ -183,6 +187,7 @@ static const uint8_t right_way_up_operations[] = {
 
 #define BENCH_MARK_TOP			6		// the BENCH box at the top of the screen
 #define BENCH_MARK_HEIGHT		17
+#define BENCH_MARK_TOP_HSI		98		// on the HSI: under the heading box, clear of the compass
 
 /*****************************************************************************
  * Create the display objects
@@ -1060,7 +1065,8 @@ void setup() {
 	timeIsLocal = timeIsLocalSaved = preferences.getBool("timeLocal", false);
 	liveValues.load(lroundf(pitchOffset * 10), preferences.getUChar("pitchNumber", 0));
 	// The display mode shown last, and the engine hours (EngineData.ino)
-	displayMode = preferences.getUChar("displayMode", MODE_EFIS) == MODE_ENGINE ? MODE_ENGINE : MODE_EFIS;
+	displayMode = (DisplayMode)preferences.getUChar("displayMode", MODE_EFIS);
+	if (!isFlightScreen(displayMode)) displayMode = MODE_EFIS;
 	lastFlightScreen = displayMode;
 	recordMode = min((int)preferences.getUChar("recordMode", RECORD_OFF), (int)RECORD_RAW);
 	loadScreenSettings();		// how the screen looks, and which way up (ScreenPage.ino)
@@ -1080,6 +1086,7 @@ void setup() {
 	// preparePitchLabels()), and the shaded slip ball
 	preparePitchLabels();
 	prepareShadedBall();
+	prepareHsiLabels();			// and the HSI's compass labels (HsiPage.ino)
 
 	//------------------------------------------------------------------------
 	// The encoder. The display is started, so the I2C bus can slow down to
@@ -1149,10 +1156,13 @@ void loop() {
 	savePitchOffset();
 	saveTimeChoice();
 	timesService();				// the engine hours shared with them (EngineData.ino)
+	updateWind();				// for the HSI (HsiPage.ino)
 	updateEngine();				// in both modes: the EFIS shows ENGINE for an engine alert
 
 	if (displayMode == MODE_ENGINE) {
 		drawEnginePage();			// the engine pages instead (EngineDisplay.ino)
+	} else if (displayMode == MODE_HSI) {
+		drawHsiPage();				// (HsiPage.ino)
 	} else if (displayMode == MODE_COMPASS) {
 		drawCompassPage();			// the compass calibration page (CompassCal.ino)
 	} else if (displayMode == MODE_SETTINGS) {
@@ -3034,6 +3044,45 @@ void drawQnhBox() {
 }
 
 /*****************************************************************************
+ * The heading in a heading box (here and on the HSI): whole degrees with a
+ * degree sign, or dashes when it is not known
+ *****************************************************************************/
+void drawHeadingNumber(int boxTop, bool known, uint16_t colour) {
+	if (!known) {
+		textMidAt(&FreeSansBold18pt7b, CENTRE_X, boxTop + HDG_BOX_HEIGHT / 2, "---", colour);
+		return;
+	}
+	// Whole degrees, 001 to 360 (a heading of north is shown as 360)
+	int whole = (int)lroundf(heading) % 360;
+	if (whole == 0) {
+		whole = 360;
+	}
+	char text[4];
+	snprintf(text, sizeof(text), "%03d", whole);
+	// The digits are placed by the font's digit spacing and centred on the
+	// width of "000" (as the Pi EFIS), so they stay in the same places
+	// whatever the heading (centring on the digits' own shapes moved them
+	// about, a 1 being narrower than an 8)
+	canvas->setFont(&FreeSansBold18pt7b);
+	int16_t boxX, boxY;
+	uint16_t boxW, boxH;
+	canvas->getTextBounds("000", 0, 0, &boxX, &boxY, &boxW, &boxH);
+	const int digitsWidth = textAdvance(&FreeSansBold18pt7b, "000");
+	const int degreeSignSpace = 8;				// room for the small circle after the digits
+	int textLeft = CENTRE_X - (digitsWidth + degreeSignSpace) / 2;
+	int textTop = boxTop + (HDG_BOX_HEIGHT - boxH) / 2 + 1;
+	canvas->setTextColor(colour);
+	canvas->setCursor(textLeft, textTop - boxY);
+	canvas->print(text);
+
+	// The degree sign (the fonts do not have one): a small circle, 2 pixels
+	// thick, level with the top of the digits
+	int signX = textLeft + digitsWidth + degreeSignSpace / 2;
+	canvas->drawCircle(signX, textTop + 3, 3, colour);
+	canvas->drawCircle(signX, textTop + 3, 2, colour);
+}
+
+/*****************************************************************************
  * Draw the heading tape and the heading box (along the bottom)
  *
  * A moving tape: the current heading is at the middle of the display, and
@@ -3189,34 +3238,7 @@ void drawHeadingTape() {
 	canvas->drawLine(boxRight, boxBottom, boxLeft, boxBottom, white);
 	canvas->drawLine(boxLeft, boxBottom, boxLeft, boxTop, white);
 
-	// Whole degrees, 001 to 360 (a heading of north is shown as 360)
-	int whole = (int)lroundf(heading) % 360;
-	if (whole == 0) {
-		whole = 360;
-	}
-	char text[4];
-	snprintf(text, sizeof(text), "%03d", whole);
-	// The digits are placed by the font's digit spacing and centred on the
-	// width of "000" (as the Pi EFIS), so they stay in the same places
-	// whatever the heading (centring on the digits' own shapes moved them
-	// about, a 1 being narrower than an 8)
-	canvas->setFont(&FreeSansBold18pt7b);
-	int16_t boxX, boxY;
-	uint16_t boxW, boxH;
-	canvas->getTextBounds("000", 0, 0, &boxX, &boxY, &boxW, &boxH);
-	const int digitsWidth = textAdvance(&FreeSansBold18pt7b, "000");
-	const int degreeSignSpace = 8;				// room for the small circle after the digits
-	int textLeft = CENTRE_X - (digitsWidth + degreeSignSpace) / 2;
-	int textTop = boxTop + (HDG_BOX_HEIGHT - boxH) / 2 + 1;
-	canvas->setTextColor(white);
-	canvas->setCursor(textLeft, textTop - boxY);
-	canvas->print(text);
-
-	// The degree sign (the fonts do not have one): a small circle, 2 pixels
-	// thick, level with the top of the digits
-	int signX = textLeft + digitsWidth + degreeSignSpace / 2;
-	canvas->drawCircle(signX, textTop + 3, 3, white);
-	canvas->drawCircle(signX, textTop + 3, 2, white);
+	drawHeadingNumber(boxTop, true, white);
 
 	//------------------------------------------------------------------------
 	// The gyro only heading (magnetometer lost): the whole band dimmed to
@@ -4087,10 +4109,11 @@ void drawTopMark() {
 	if (text[0] == 0) {
 		return;
 	}
+	const int top = displayMode == MODE_HSI ? BENCH_MARK_TOP_HSI : BENCH_MARK_TOP;
 	int halfWidth = (textAdvance(&FreeSans7pt7b, text) + 14) / 2;
-	canvas->fillRoundRect(CENTRE_X - halfWidth, BENCH_MARK_TOP, 2 * halfWidth, BENCH_MARK_HEIGHT, 4, rgb565(OUTLINE_COLOUR));
-	canvas->drawRoundRect(CENTRE_X - halfWidth, BENCH_MARK_TOP, 2 * halfWidth, BENCH_MARK_HEIGHT, 4, rgb565(VS_OUTLINE_COLOUR));
-	textMidAt(&FreeSans7pt7b, CENTRE_X, BENCH_MARK_TOP + BENCH_MARK_HEIGHT / 2, text, rgb565(colour));
+	canvas->fillRoundRect(CENTRE_X - halfWidth, top, 2 * halfWidth, BENCH_MARK_HEIGHT, 4, rgb565(OUTLINE_COLOUR));
+	canvas->drawRoundRect(CENTRE_X - halfWidth, top, 2 * halfWidth, BENCH_MARK_HEIGHT, 4, rgb565(VS_OUTLINE_COLOUR));
+	textMidAt(&FreeSans7pt7b, CENTRE_X, top + BENCH_MARK_HEIGHT / 2, text, rgb565(colour));
 }
 
 int textAdvance(const GFXfont *font, const char *text) {
