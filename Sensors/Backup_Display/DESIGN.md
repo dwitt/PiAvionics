@@ -58,11 +58,10 @@ PG>3   13.8V  -----A
 
 Limits and settings (since 1.7.53): this display follows the engine settings that the Pi EFIS and the round displays share
 (`SETTINGS.md`; `SettingsFollow.h`, `EngineSettings.h`): the RPM pulses per revolution and which RPM is shown, every limit, the
-thermocouple input of each probe, the volts correction, the current sensor and the units. Nothing is set here. It listens to the
+thermocouple input and type of each probe, the oil senders with the custom sender's points, the volts correction, the current sensor and the units. Nothing is set here. It listens to the
 others' summaries, asks for a group that is not the copy it has (0x491) and keeps the last copy in the flash, written only on a
 change. It sends no copy of its own, and while two displays do not match it keeps what it has. Until a copy has come it uses the
-same built-in values as the others. It knows the VDO 5 bar and 150 C oil senders and type K probes; with another one chosen that value
-is dashes. An oil sender past the end of its range shows LO or HI.
+same built-in values as the others. It has the conversions of every oil sender and probe type that can be chosen (since 1.7.54). An oil sender past the end of its range shows LO or HI.
 
 Alarms (`EngineData.h`, the rules of the other displays): a caution puts `!` after the label (volts and amps: in front of the
 value) and an alarm also flashes the value (250 ms on, 250 ms off). A missing value never alarms and nothing alarms in the first 10 s

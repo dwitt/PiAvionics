@@ -22,7 +22,7 @@ schema_version: 1
 
 protocol:
   name: PiAvionics CAN
-  version: 0.5.4
+  version: 0.5.5
   last_reviewed: 2026-12-26
   bitrate: 250000
   identifier: Standard 11-bit
@@ -1281,7 +1281,7 @@ messages:
     notes:
       - Answered at once on the 0x488 block. Byte 3 is always 0, so its copy never counts as agreed between the displays that can change it.
     code:
-      sender: "Backup_Display SettingsFollow.h (1.7.53); tested on the Mac with settings_share.py, not on the bus yet"
+      sender: "Backup_Display SettingsFollow.h (1.7.54); tested on the Mac with settings_share.py, not seen on the bus yet"
 
   # ---------------------------------------------------------------------------
   - id: 0x492

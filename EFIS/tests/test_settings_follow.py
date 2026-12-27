@@ -2,7 +2,7 @@
 EngineSettings.h and EngineData.h): with the EFIS's settings_share.py on a made up bus, and its checks, values and alarms
 against the EFIS's (aircraft_settings.py, engine_data.py) with the same numbers.
 Run:  python3 -m unittest tests.test_settings_follow     (needs a C++ compiler, else it is skipped)"""
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 
 import ctypes
 import math
@@ -23,7 +23,8 @@ import settings_share as ss
 import speeds_can
 
 SENDER = ctypes.CFUNCTYPE(None, ctypes.c_uint16, ctypes.POINTER(ctypes.c_uint8))
-FOLLOWED = ("engine_speed", "oil_pressure", "cylinders", "electrical", "units", "oil_temperature")
+FOLLOWED = ("engine_speed", "oil_pressure", "cylinders", "electrical", "units", "oil_temperature",
+            "oil_pressure_points", "oil_temperature_points")
 NUMBER = {name: speeds_can.GROUP_NUMBER[name] for name in FOLLOWED}
 LIBRARY = None
 
@@ -139,7 +140,9 @@ class Follow(unittest.TestCase):
         for name in FOLLOWED:
             data = {"engine_speed": A, "oil_pressure": with_limits(name, low_alarm=0.8), "cylinders": with_limits(name, egt_tc_1=9 - 1, cht_tc_4=1),
                     "electrical": with_limits(name, amps_zero=2048, amps_scale=20.0), "units": with_limits(name, temperature="F"),
-                    "oil_temperature": with_limits(name, high_alarm=120.0)}[name]
+                    "oil_temperature": with_limits(name, high_alarm=120.0),
+                    "oil_pressure_points": with_limits(name, ohms_1=12.0),
+                    "oil_temperature_points": with_limits(name, ohms_1=500.0)}[name]
             self.assertTrue(bus.nodes[2].edit(NUMBER[name], data), name)
         bus.run(40)
         for name in FOLLOWED:
@@ -320,16 +323,41 @@ class Engine(unittest.TestCase):
                             "amps_high_alarm": 30, "volts_correction": -0.3, "amps_direction": ("normal", "reversed")[seed % 2]})
         self.assertEqual({(i, x) for i in range(13) for x in range(3)} - seen, set())        # every level of every channel
 
-    def test_senders_it_does_not_know(self):
+    def test_every_sender_and_probe(self):
+        rising = {"ohms_1": 240, "bar_1": 0, "ohms_2": 33, "bar_2": 6, "ohms_3": 100, "bar_3": 3, "ohms_4": 150, "bar_4": 2,
+                  "ohms_5": 60, "bar_5": 4.5}               # (not in order, and falling with the resistance)
+        for seed, (pressure, temperature, probes) in enumerate((("vdo_2", "vdo_120", "J"), ("vdo_10", "vdo_150", "K"),
+                                                                ("custom", "custom", "J"), ("vdo_5", "vdo_120", "K"))):
+            self.both(20 + seed, oil_pressure={"sender": pressure}, oil_temperature={"sender": temperature},
+                      cylinders={"cht_type": probes}, oil_pressure_points=rising if seed == 2 else {},
+                      oil_temperature_points={"ohms_1": 600, "c_1": 20} if seed == 2 else {})
+
+    def test_every_number_of_every_sender(self):
+        """Each raw number once, against the EFIS's own functions."""
+        settings = aircraft_settings.defaults()
+        points = settings["oil_pressure_points"], settings["oil_temperature_points"]
+        for pressure in ("vdo_2", "vdo_5", "vdo_10", "custom"):
+            for temperature in ("vdo_120", "vdo_150", "custom"):
+                f = Feather()
+                f.set("oil_pressure", with_limits("oil_pressure", sender=pressure))
+                f.set("oil_temperature", with_limits("oil_temperature", sender=temperature))
+                for raw in range(0, 3909):
+                    value = f.engine([1] * 5 + [100] * 8 + [20, raw, raw, 800, 0, 0, 0], 1000)[0]
+                    p = engine_data.oil_pressure_bar(engine_data.sender_ohms(raw, engine_data.OILP_PULLUP_OHM), pressure, points[0])
+                    t = engine_data.oil_temp_c(engine_data.sender_ohms(raw, engine_data.OILT_PULLUP_OHM), temperature, points[1])
+                    for got, off, (want, scale) in ((value[1], value[13], p), (value[2], value[14], t)):
+                        self.assertEqual(math.isnan(got), want is None, (pressure, temperature, raw))
+                        if want is not None:
+                            self.assertAlmostEqual(got, want, delta=0.02, msg=f"{pressure} {temperature} {raw}")
+                            self.assertEqual({None: 0, "lo": -1, "hi": 1}[scale], off, (pressure, temperature, raw))
+
+    def test_points_that_make_no_curve(self):
         f = Feather()
+        f.set("oil_pressure", with_limits("oil_pressure", sender="custom"))
         raw = [1] * 5 + [100] * 8 + [20, 150, 390, 800, 14700, 0, 0]
-        self.assertFalse(any(math.isnan(f.engine(raw, 1000)[0][i]) for i in (1, 2, 9)))
-        f.set("oil_pressure", with_limits("oil_pressure", sender="vdo_10"))
-        f.set("oil_temperature", with_limits("oil_temperature", sender="custom"))
-        f.set("cylinders", with_limits("cylinders", cht_type="J"))
-        value = f.engine(raw, 1000)[0]
-        self.assertTrue(all(math.isnan(value[i]) for i in (1, 2, 9, 10)))
-        self.assertEqual(value[5:9], [120] * 4)
+        self.assertFalse(math.isnan(f.engine(raw, 1000)[0][1]))
+        f.set("oil_pressure_points", with_limits("oil_pressure_points", bar_3=0.5))
+        self.assertTrue(math.isnan(f.engine(raw, 1000)[0][1]))
 
     def test_acknowledged(self):
         f = Feather()

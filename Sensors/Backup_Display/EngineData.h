@@ -16,7 +16,6 @@ const float RDAC_ADC_FULL_SCALE = 3908;              // an open input reads this
 const int RDAC_RAW_OPEN = 3888;                      // and this or more is an open input
 const float OILP_PULLUP_OHM = 1000, OILT_PULLUP_OHM = 1500;
 const float OILP_FAILED_OHM = 250;                   // more than the oil pressure sender can read: a bad connection
-const float OILP_TOP_BAR = 5.3f;                     // a little past the sender's 5 bar still reads
 const float RDAC_SUPPLY_COUNTS_PER_VOLT = 57.3758f;
 const int AMPS_RAW_LOWEST = 200;                     // less is no current sensor
 const int TC_LOWEST_C = -50, TC_HIGHEST_C = 1100;    // a thermocouple outside these is a failed probe
@@ -38,7 +37,7 @@ struct EngineValues {
   bool hasEgt[4] = { false, false, false, false }, hasCht[4] = { false, false, false, false };
   float rpm = 0, oilP = 0, oilT = 0, volts = 0, amps = 0;    // bar, deg C
   int oilPOffScale = 0, oilTOffScale = 0;            // past the end of the sender's range: -1 LO, 1 HI (the value is the end)
-  int egt[4] = { 0, 0, 0, 0 }, cht[4] = { 0, 0, 0, 0 };      // deg C; with one CHT probe a head: the left, the right
+  float egt[4] = { 0, 0, 0, 0 }, cht[4] = { 0, 0, 0, 0 };    // deg C; with one CHT probe a head: the left, the right
 };
 
 // Sender resistance from the raw divider reading, -1 when the input is open or shorted
@@ -47,56 +46,102 @@ inline float senderOhms(int raw, float pullupOhm) {
   return pullupOhm * raw / (RDAC_ADC_FULL_SCALE - raw);
 }
 
-// VDO 5 bar (80 psi) sender: R = a p^2 + b p + c. NAN when it has failed (open, shorted or more than it can read)
-inline float oilPressureBar(float ohms, int &offScale) {
-  offScale = 0;
-  if (ohms < 0 || ohms > OILP_FAILED_OHM) return NAN;
-  const float a = -0.3682f, b = 36.465f, c = 10.648f;
-  if (ohms <= c) return 0;
-  const float disc = b * b - 4 * a * (c - ohms);
-  const float p = disc < 0 ? OILP_TOP_BAR + 1 : (-b + sqrtf(disc)) / (2 * a);
-  if (p <= OILP_TOP_BAR) return p;
-  offScale = 1;
-  return OILP_TOP_BAR;
+// The reading at a resistance, between a sender's points. Past the end points it is LO or HI, except a pressure that has come
+// down to 0. A temperature is worked out on 1/T against the logarithm of the resistance, nearly a straight line for a thermistor
+inline float curveReading(const CurvePoint *c, int points, float ohms, bool temperature, int &offScale) {
+  const int last = points - 1;
+  if (ohms < c[0].ohms || ohms > c[last].ohms) {
+    const int end = ohms < c[0].ohms ? 0 : last;
+    const bool top = c[end].value > c[last - end].value;
+    offScale = top ? 1 : !temperature && c[end].value == 0 ? 0 : -1;
+    return c[end].value;
+  }
+  int i = 1;
+  while (i < last && ohms > c[i].ohms) i++;
+  const CurvePoint &p = c[i - 1], &q = c[i];
+  if (temperature) {
+    const float t0 = 1 / (p.value + 273.15f), t1 = 1 / (q.value + 273.15f);
+    return 1 / (t0 + (t1 - t0) * logf(ohms / p.ohms) / logf(q.ohms / p.ohms)) - 273.15f;
+  }
+  return p.value + (q.value - p.value) * (ohms - p.ohms) / (q.ohms - p.ohms);
 }
 
-// VDO 150 degC (300 F) sender, from VDO's curve table 2: ohm and degrees C, straight lines in 1/T against ln(R) between them.
-// NAN when open or shorted
-inline float oilTempC(float ohms, int &offScale) {
-  static const float POINTS[][2] = {
+// The VDO pressure senders, 2, 5 and 10 bar: R = a p^2 + b p + c (VDO's curve tables I, III and IV). A little past the range
+// still reads, beyond it is HI. NAN when it has failed (open, shorted or more than it can read)
+inline float oilPressureBar(float ohms, const EngineSettings &s, int &offScale) {
+  static const struct { float a, b, c, top; } CURVES[] = {
+    { -3.1515f, 93.686f, 9.6307f, 2.12f }, { -0.3682f, 36.465f, 10.648f, 5.3f }, { -0.4108f, 21.475f, 10.241f, 10.6f } };
+  offScale = 0;
+  if (ohms < 0) return NAN;
+  if (s.oilPSender == OILP_CUSTOM) return s.oilPCurve.good ? curveReading(s.oilPCurve.points, CURVE_POINTS, ohms, false, offScale) : NAN;
+  if (ohms > OILP_FAILED_OHM) return NAN;
+  const float a = CURVES[s.oilPSender].a, b = CURVES[s.oilPSender].b, c = CURVES[s.oilPSender].c, top = CURVES[s.oilPSender].top;
+  if (ohms <= c) return 0;
+  const float disc = b * b - 4 * a * (c - ohms);
+  const float p = disc < 0 ? top + 1 : (-b + sqrtf(disc)) / (2 * a);
+  if (p <= top) return p;
+  offScale = 1;
+  return top;
+}
+
+// The VDO temperature senders, 120 C and 150 C: ohm and degrees C every 10 C, from VDO's curve tables 1 and 2. NAN when open
+// or shorted
+inline float oilTempC(float ohms, const EngineSettings &s, int &offScale) {
+  static const CurvePoint VDO_120[] = {
+    { 10.96f, 150 }, { 13.75f, 140 }, { 17.44f, 130 }, { 22.44f, 120 }, { 29.12f, 110 }, { 38.47f, 100 }, { 51.21f, 90 },
+    { 70.12f, 80 }, { 97.05f, 70 }, { 134.03f, 60 }, { 197.29f, 50 }, { 291.46f, 40 }, { 439.29f, 30 }, { 676.95f, 20 },
+    { 1075.63f, 10 }, { 1743.15f, 0 }, { 2929.9f, -10 }, { 5067.6f, -20 }, { 9134.53f, -30 }, { 17162.35f, -40 } };
+  static const CurvePoint VDO_150[] = {
     { 15.11f, 160 }, { 18.59f, 150 }, { 23.0f, 140 }, { 28.81f, 130 }, { 36.51f, 120 }, { 47.24f, 110 }, { 61.92f, 100 },
     { 82.96f, 90 }, { 112.08f, 80 }, { 155.29f, 70 }, { 221.17f, 60 }, { 322.17f, 50 }, { 481.53f, 40 }, { 739.98f, 30 },
     { 1168.64f, 20 }, { 1905.87f, 10 }, { 3240.18f, 0 }, { 5720.88f, -10 }, { 10540.68f, -20 }, { 19149.2f, -30 }, { 36563.56f, -40 } };
-  const int last = sizeof(POINTS) / sizeof(POINTS[0]) - 1;
   offScale = 0;
   if (ohms < 0) return NAN;
-  if (ohms < POINTS[0][0]) { offScale = 1; return POINTS[0][1]; }
-  if (ohms > POINTS[last][0]) { offScale = -1; return POINTS[last][1]; }
-  int i = 1;
-  while (i < last && ohms > POINTS[i][0]) i++;
-  const float t0 = 1 / (POINTS[i - 1][1] + 273.15f), t1 = 1 / (POINTS[i][1] + 273.15f);
-  return 1 / (t0 + (t1 - t0) * logf(ohms / POINTS[i - 1][0]) / logf(POINTS[i][0] / POINTS[i - 1][0])) - 273.15f;
+  if (s.oilTSender == OILT_CUSTOM) return s.oilTCurve.good ? curveReading(s.oilTCurve.points, CURVE_POINTS, ohms, true, offScale) : NAN;
+  if (s.oilTSender == OILT_VDO_120) return curveReading(VDO_120, sizeof(VDO_120) / sizeof(VDO_120[0]), ohms, true, offScale);
+  return curveReading(VDO_150, sizeof(VDO_150) / sizeof(VDO_150[0]), ohms, true, offScale);
+}
+
+// The RDAC gives every thermocouple's voltage as degrees C of a type K probe, 24.9 mV for 600 C in a straight line, to which
+// its own temperature (the cold junction) is added. For a type J probe the number is turned back into the voltage first: mV
+// every 50 C from -50 C (NIST). NAN when it cannot be real
+inline float thermocoupleReading(int raw, int coldJunction, bool typeJ) {
+  static const float TYPE_J_MV[] = { -2.431f, 0, 2.585f, 5.269f, 8.010f, 10.779f, 13.555f, 16.327f, 19.090f, 21.848f, 24.610f, 27.393f,
+                                     30.216f, 33.102f, 36.071f, 39.132f, 42.281f };
+  if (typeJ) {
+    const int last = sizeof(TYPE_J_MV) / sizeof(TYPE_J_MV[0]) - 1;
+    const float at = (coldJunction + 50) / 50.0f;
+    int i = (int)floorf(at);
+    i = i < 0 ? 0 : i > last - 1 ? last - 1 : i;
+    const float mv = raw * (24.9f / 600) + TYPE_J_MV[i] + (TYPE_J_MV[i + 1] - TYPE_J_MV[i]) * (at - i);
+    if (mv < TYPE_J_MV[0] || mv > TYPE_J_MV[last]) return NAN;
+    i = 0;
+    while (i < last - 1 && mv > TYPE_J_MV[i + 1]) i++;
+    return 50 * (i + (mv - TYPE_J_MV[i]) / (TYPE_J_MV[i + 1] - TYPE_J_MV[i])) - 50;
+  }
+  const float c = raw + coldJunction;
+  return c >= TC_LOWEST_C && c <= TC_HIGHEST_C ? c : NAN;
 }
 
 // One probe. An input of 0 is a probe that is not fitted
-inline void readProbe(const RdacRaw &raw, int input, bool &has, int &value) {
+inline void readProbe(const RdacRaw &raw, int input, bool typeJ, bool &has, float &value) {
   has = false;
   if (input < 1 || !raw.supplyOk || !raw.tcOk[input > 4]) return;
-  value = raw.tc[input - 1] + raw.coldJunction;
-  has = value >= TC_LOWEST_C && value <= TC_HIGHEST_C;
+  value = thermocoupleReading(raw.tc[input - 1], raw.coldJunction, typeJ);
+  has = !isnan(value);
 }
 
 inline void engineFromRdac(EngineValues &e, const RdacRaw &raw, const EngineSettings &s) {
   e.rdac = raw.heard;
   if (!raw.heard) return;                            // the RDAC is lost: everything stays missing
   for (int i = 0; i < 4; i++) {
-    readProbe(raw, s.egtTc[i], e.hasEgt[i], e.egt[i]);
-    readProbe(raw, s.chtKnown ? s.chtTc[i] : 0, e.hasCht[i], e.cht[i]);
+    readProbe(raw, s.egtTc[i], false, e.hasEgt[i], e.egt[i]);
+    readProbe(raw, s.chtTc[i], s.chtTypeJ, e.hasCht[i], e.cht[i]);
   }
-  e.oilT = oilTempC(senderOhms(raw.oilT, OILT_PULLUP_OHM), e.oilTOffScale);
-  e.hasOilT = s.oilTKnown && raw.analogOk && !isnan(e.oilT);
-  e.oilP = oilPressureBar(senderOhms(raw.oilP, OILP_PULLUP_OHM), e.oilPOffScale);
-  e.hasOilP = s.oilPKnown && raw.analogOk && !isnan(e.oilP);
+  e.oilT = oilTempC(senderOhms(raw.oilT, OILT_PULLUP_OHM), s, e.oilTOffScale);
+  e.hasOilT = raw.analogOk && !isnan(e.oilT);
+  e.oilP = oilPressureBar(senderOhms(raw.oilP, OILP_PULLUP_OHM), s, e.oilPOffScale);
+  e.hasOilP = raw.analogOk && !isnan(e.oilP);
   e.hasVolts = raw.supplyOk;
   e.volts = raw.supply / RDAC_SUPPLY_COUNTS_PER_VOLT + s.voltsTrim;
   // RPM 1, RPM 2 or the higher. From 50000 pulses a minute up the RDAC counts in tens

@@ -5,20 +5,20 @@
 // (BackupEFIS EngineSettings.ino) and the EFIS (aircraft_settings.py): change them together. EFIS/tests/test_settings_follow.py
 // compares them with the EFIS's.
 //
-// The senders are not followed: this display knows the VDO 5 bar and 150 C senders and type K probes only. With another one
-// chosen its value is dashes, as it would be wrong. The thermocouple input of each probe is followed.
+// The senders and the probe type are followed too: the conversions of all of them are in EngineData.h.
 #pragma once
 #include <math.h>
 #include <stdlib.h>
 #include "SettingsFollow.h"
 
 const uint8_t GROUP_ENGINE_SPEED = 1, GROUP_OIL_PRESSURE = 2, GROUP_CYLINDERS = 3, GROUP_ELECTRICAL = 4, GROUP_UNITS = 8,
-              GROUP_OIL_TEMPERATURE = 12;
+              GROUP_OIL_TEMPERATURE = 12, GROUP_OILP_POINTS = 13, GROUP_OILT_POINTS = 14;
 const uint8_t BYTE_OFF = 255;                        // an RPM or volts limit that is off
 const int SETTING_OFF = 0x7FFF;                      // a pressure or temperature limit that is off
 const int AMPS_OFF = -128;
-const uint8_t OILP_VDO_5 = 1, OILT_VDO_150 = 1;      // the senders this display knows
-const uint8_t OILP_SENDERS = 4, OILT_SENDERS = 3;
+enum { OILP_VDO_2, OILP_VDO_5, OILP_VDO_10, OILP_CUSTOM, OILP_SENDERS };       // the oil pressure senders
+enum { OILT_VDO_120, OILT_VDO_150, OILT_CUSTOM, OILT_SENDERS };                // the oil temperature senders
+const int CURVE_POINTS = 5;                          // of a custom sender
 const int RPM_UNIT = 50, RPM_TOP = 120;              // the RPMs are in 50s, to 6000
 
 #define TWO_BYTES(v) (uint8_t)((v) & 0xFF), (uint8_t)((v) >> 8)
@@ -32,6 +32,11 @@ const uint8_t BUILT_IN_ELECTRICAL[] = { 110, 120, 148, 155, 0, 130, 30, (uint8_t
 const uint8_t BUILT_IN_UNITS[] = { 0, 0, 0 };        // C, psi, inHg
 const uint8_t BUILT_IN_OIL_TEMPERATURE[] = { TWO_BYTES(220), TWO_BYTES(231), TWO_BYTES(53), TWO_BYTES(142),                // 230, 240, 80, 160 F
                                              TWO_BYTES(76), TWO_BYTES(253), 50, 10, OILT_VDO_150 };
+// A custom sender's points, the resistance in 0.1 ohm and the reading: the VDO 5 bar and 150 C curves
+const uint8_t BUILT_IN_OILP_POINTS[] = { TWO_BYTES(106), TWO_BYTES(0), TWO_BYTES(603), TWO_BYTES(138), TWO_BYTES(1085), TWO_BYTES(276),
+                                         TWO_BYTES(1553), TWO_BYTES(414), TWO_BYTES(1825), TWO_BYTES(496) };
+const uint8_t BUILT_IN_OILT_POINTS[] = { TWO_BYTES(4815), TWO_BYTES(80), TWO_BYTES(2212), TWO_BYTES(120), TWO_BYTES(1121), TWO_BYTES(160),
+                                         TWO_BYTES(365), TWO_BYTES(240), TWO_BYTES(186), TWO_BYTES(300) };
 
 // --- The checks -------------------------------------------------------------------------------------------------------
 // The limits that are on are in order, each above the one before; the green may start at the low caution
@@ -125,16 +130,31 @@ inline bool electricalGood(const uint8_t *b) {
   return b[19] <= 70 && b[18] + 10 <= b[19] && abs(bytesInt16(b, 20)) <= 150;
 }
 
+// The points can be in any order; points that make no curve are good, but give no reading (senderCurve())
+inline bool pointsGood(const uint8_t *b, int lowest, int highest) {
+  for (int i = 0; i < CURVE_POINTS; i++) {
+    const int ohms = bytesUint16(b, 4 * i), value = bytesInt16(b, 4 * i + 2);
+    if (ohms < 1 || ohms > 50000 || value < lowest || value > highest) return false;
+  }
+  return true;
+}
+inline bool oilPPointsGood(const uint8_t *b) { return pointsGood(b, 0, 1034); }
+inline bool oilTPointsGood(const uint8_t *b) { return pointsGood(b, -36, 353); }
+
 inline bool unitsGood(const uint8_t *b) { return b[0] <= 1 && b[1] <= 1 && b[2] <= 1; }
 
 // --- In use -------------------------------------------------------------------------------------------------------------
 // In bar, degrees C, volts and amps. NAN is a limit that is off
 struct Limits { float lowAlarm, lowCaution, highCaution, highAlarm; };
+struct CurvePoint { float ohms, value; };             // bar or degrees C
+struct SenderCurve { CurvePoint points[CURVE_POINTS]; bool good; };
 struct EngineSettings {
   float pulses[2];                                   // a revolution, RPM 1 and RPM 2 (0: not used)
   int show;                                          // 0 RPM 1, 1 RPM 2, 2 the higher of the two
   Limits rpm, oilP, oilT, egt, cht, volts, amps;
-  bool oilPKnown, oilTKnown, chtKnown;               // the sender chosen is the one this display knows
+  uint8_t oilPSender, oilTSender;                    // OILP_VDO_2..., OILT_VDO_120...
+  SenderCurve oilPCurve, oilTCurve;                  // of the custom senders
+  bool chtTypeJ;                                     // the CHT probes are type J, not K
   float takeoffBelow, takeoffRpm;                    // the oil is too cold below this with the RPM above that
   float runningBelow; uint32_t runningMs;            // and below this once the engine has run this long
   uint8_t egtTc[4], chtTc[4];                        // the thermocouple input of each probe, 1 to 8 (0: not fitted)
@@ -151,12 +171,32 @@ inline void addEngineGroups(SettingsFollow &follow) {
   follow.add(GROUP_ELECTRICAL, sizeof(BUILT_IN_ELECTRICAL), BUILT_IN_ELECTRICAL, electricalGood);
   follow.add(GROUP_UNITS, sizeof(BUILT_IN_UNITS), BUILT_IN_UNITS, unitsGood);
   follow.add(GROUP_OIL_TEMPERATURE, sizeof(BUILT_IN_OIL_TEMPERATURE), BUILT_IN_OIL_TEMPERATURE, oilTemperatureGood);
+  follow.add(GROUP_OILP_POINTS, sizeof(BUILT_IN_OILP_POINTS), BUILT_IN_OILP_POINTS, oilPPointsGood);
+  follow.add(GROUP_OILT_POINTS, sizeof(BUILT_IN_OILT_POINTS), BUILT_IN_OILT_POINTS, oilTPointsGood);
 }
 
 inline float settingBar(const uint8_t *b, int i) { const int v = bytesInt16(b, i); return v == SETTING_OFF ? NAN : v / 100.0f; }
 inline float settingCelsius(const uint8_t *b, int i) { const int v = bytesInt16(b, i); return v == SETTING_OFF ? NAN : v / 2.0f; }
 inline float settingByte(const uint8_t *b, int i, float unit) { return b[i] == BYTE_OFF ? NAN : b[i] * unit; }
 inline float settingAmps(const uint8_t *b, int i) { return (int8_t)b[i] == AMPS_OFF ? NAN : (float)(int8_t)b[i]; }
+
+// A custom sender's points in the order of their resistance. A curve only if the reading then rises, or falls, all the way
+inline SenderCurve senderCurve(const uint8_t *b, float unit) {
+  SenderCurve c;
+  for (int i = 0; i < CURVE_POINTS; i++) {
+    const CurvePoint p = { bytesUint16(b, 4 * i) / 10.0f, bytesInt16(b, 4 * i + 2) * unit };
+    int j = i;
+    for (; j > 0 && c.points[j - 1].ohms > p.ohms; j--) c.points[j] = c.points[j - 1];
+    c.points[j] = p;
+  }
+  c.good = true;
+  const bool rises = c.points[1].value > c.points[0].value;
+  for (int i = 1; i < CURVE_POINTS; i++) {
+    const CurvePoint &p = c.points[i - 1], &q = c.points[i];
+    if (q.ohms == p.ohms || q.value == p.value || (q.value > p.value) != rises) c.good = false;
+  }
+  return c;
+}
 
 inline EngineSettings engineSettingsFrom(const SettingsFollow &follow) {
   EngineSettings s = {};
@@ -168,7 +208,8 @@ inline EngineSettings engineSettingsFrom(const SettingsFollow &follow) {
 
   b = follow.find(GROUP_OIL_PRESSURE)->data;
   s.oilP = { settingBar(b, 0), settingBar(b, 2), settingBar(b, 4), settingBar(b, 6) };
-  s.oilPKnown = b[12] == OILP_VDO_5;
+  s.oilPSender = b[12];
+  s.oilPCurve = senderCurve(follow.find(GROUP_OILP_POINTS)->data, 0.01f);
 
   b = follow.find(GROUP_OIL_TEMPERATURE)->data;
   s.oilT = { NAN, NAN, settingCelsius(b, 0), settingCelsius(b, 2) };
@@ -176,7 +217,8 @@ inline EngineSettings engineSettingsFrom(const SettingsFollow &follow) {
   s.runningBelow = settingCelsius(b, 6);
   s.takeoffRpm = b[12] * (float)RPM_UNIT;
   s.runningMs = b[13] * 60000UL;
-  s.oilTKnown = b[14] == OILT_VDO_150;
+  s.oilTSender = b[14];
+  s.oilTCurve = senderCurve(follow.find(GROUP_OILT_POINTS)->data, 0.5f);
 
   b = follow.find(GROUP_CYLINDERS)->data;
   s.egt = { NAN, NAN, settingCelsius(b, 0), settingCelsius(b, 2) };
@@ -186,7 +228,7 @@ inline EngineSettings engineSettingsFrom(const SettingsFollow &follow) {
     s.egtTc[i] = b[8 + i];
     s.chtTc[i] = s.heads && i > 1 ? 0 : b[13 + i];
   }
-  s.chtKnown = b[17] == 0;
+  s.chtTypeJ = b[17] == 1;
 
   b = follow.find(GROUP_ELECTRICAL)->data;
   s.volts = { settingByte(b, 0, 0.1f), settingByte(b, 1, 0.1f), settingByte(b, 2, 0.1f), settingByte(b, 3, 0.1f) };

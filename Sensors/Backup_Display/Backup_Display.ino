@@ -53,10 +53,9 @@
   each set it has received. It does not show them yet. Until a set is received it holds none and answers nothing.
 
   Engine settings (SETTINGS.md, Protocol/can_messages.yaml 0x480 to 0x497): the limits, the pulses per revolution, the probes'
-  thermocouple inputs, the volts correction, the current sensor and the units are those of the Pi EFIS and the round displays
+  thermocouple inputs and type, the oil senders, the volts correction, the current sensor and the units are those of the Pi EFIS and the round displays
   (SettingsFollow.h). Nothing is set here. The last copy of each group is kept in the flash; until one has come, the same
-  built-in values as the others have are used. Another oil sender or type J probes chosen there: this display does not know
-  them and shows dashes.
+  built-in values as the others have are used.
 
   Watchdog: the chip restarts if either core stops for WATCHDOG_MS. Core 0 feeds the watchdog, but only while core 1 is
   still looping, and an I2C transaction that gets no answer gives up after 25 ms instead of waiting for ever. A restart
@@ -101,7 +100,7 @@
 #include "src/Adafruit_MCP2515/src/Adafruit_MCP2515.h"   // patched copy, see Sensors/Libraries/README.md
 #include "EngineData.h"
 
-#define VERSION "1.7.53"
+#define VERSION "1.7.54"
 
 #define FAULT_INJECT 1    // test commands on USB serial (above). Set it to 0 for flight: then nothing on USB can start the simulation
 
@@ -1264,7 +1263,7 @@ void numberOrDashes(char *out, size_t size, bool has, const char *format, float 
 }
 
 // Highest of the four values that are present: its cylinder number (1 to 4) or 0 when none is
-int highestOf(const bool has[4], const int value[4]) {
+int highestOf(const bool has[4], const float value[4]) {
   int best = 0;
   for (int i = 0; i < 4; i++) if (has[i] && (best == 0 || value[i] > value[best - 1])) best = i + 1;
   return best;
@@ -1300,7 +1299,7 @@ void drawEngineText(const View &v, uint32_t now) {
   const char chtName = c == 0 ? '-' : engineSet.heads ? (c == 1 ? 'L' : 'R') : '0' + c;      // one probe on each head: left, right
 
   numberOrDashes(rpm, sizeof(rpm), v.hasRpm, "%.0f", v.rpm, 4);
-  numberOrDashes(oilP, sizeof(oilP), v.hasOilP, engineSet.bar ? "%.1f" : "%.0f", pressureShown(v.oilP), 3);
+  numberOrDashes(oilP, sizeof(oilP), v.hasOilP, engineSet.bar && v.oilP < 9.95f ? "%.1f" : "%.0f", pressureShown(v.oilP), 3);
   numberOrDashes(oilT, sizeof(oilT), v.hasOilT, "%.0f", tempShown(v.oilT), 3);
   offScaleText(oilP, v.hasOilP, v.oilPOffScale);
   offScaleText(oilT, v.hasOilT, v.oilTOffScale);
@@ -1332,7 +1331,7 @@ void drawEngineText(const View &v, uint32_t now) {
 }
 
 // Four values in columns, right justified in 4 characters, or dashes for a missing one
-void cylinderRow(char *buf, size_t size, char label, const bool has[4], const int value[4], int firstChannel, uint32_t now) {
+void cylinderRow(char *buf, size_t size, char label, const bool has[4], const float value[4], int firstChannel, uint32_t now) {
   char col[4][8];
   for (int i = 0; i < 4; i++) {
     numberOrDashes(col[i], sizeof(col[i]), has[i], "%.0f", tempShown(value[i]), 4);
