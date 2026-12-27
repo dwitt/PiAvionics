@@ -1,10 +1,12 @@
 """Flight plan parser and navigation computer for Garmin FPL format."""
 
+import os
+import json
 import math
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-VERSION = "1.0.2"
+VERSION = "1.0.3"
 
 # Earth radius in nautical miles (WGS84 mean radius)
 EARTH_RADIUS_NM = 3440.065
@@ -235,6 +237,59 @@ class FlightPlan:
                 for w in self.waypoints
             ],
         }
+
+
+# =============================================================================
+# The active leg over a restart of the server
+# =============================================================================
+# A plan starts on its first leg, but not when the server only restarted in flight: the leg (and a Direct-To's start) is
+# kept in LEG_FILE for the file it belongs to. Slow and at the last waypoint the flight is over: then it is forgotten.
+LEG_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "active_leg.json")
+ARRIVED_KT = 30
+
+
+def leg_to_keep(flight_plan, mtime, distance, speed):
+    """What to keep of the plan in use (its file's time is mtime), {} when it has arrived. distance (NM) and speed (kt)
+    are None when not known."""
+    if (flight_plan.active_leg == len(flight_plan.waypoints) - 1 and distance is not None and speed is not None
+            and distance < SEQUENCE_DISTANCE_NM and speed < ARRIVED_KT):
+        return {}
+    return {"file": Path(flight_plan._filepath).name, "mtime": mtime, "leg": flight_plan.active_leg,
+            "direct_to": flight_plan.direct_to_origin}
+
+
+def restore_leg(flight_plan, mtime, kept):
+    """Go on with the kept leg if it is this file's (the same name and time). True if it was."""
+    try:
+        if (kept["file"], kept["mtime"]) != (Path(flight_plan._filepath).name, mtime):
+            return False
+        leg, origin = int(kept["leg"]), kept["direct_to"]
+        if not 1 <= leg < len(flight_plan.waypoints):
+            return False
+        origin = None if origin is None else {"lat": float(origin["lat"]), "lon": float(origin["lon"])}
+    except (KeyError, TypeError, ValueError):
+        return False
+    flight_plan.active_leg, flight_plan.direct_to_origin = leg, origin
+    return True
+
+
+def read_leg(path=None):
+    try:
+        with open(path or LEG_FILE) as f:
+            kept = json.load(f)
+        return kept if isinstance(kept, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def write_leg(kept, path=None):
+    """Written so that a power cut leaves the old file or the new one."""
+    path = path or LEG_FILE
+    with open(path + ".tmp", "w") as f:
+        json.dump(kept, f)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(path + ".tmp", path)
 
 
 # =============================================================================

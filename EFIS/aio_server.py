@@ -1,7 +1,7 @@
 """ Asynchronous I/O based webserver to handle page and websocket"""
 # pyright: reportMissingImports=false
 
-VERSION = "1.7.40"
+VERSION = "1.7.41"
 
 import asyncio
 import ipaddress
@@ -46,6 +46,8 @@ import can #pylint: disable=import-error
 
 from enum import Enum
 from flightplan import FlightPlan, compute_navigation
+import flightplan
+import nav_can
 import module_status
 import display_orientation
 import aircraft_settings
@@ -177,6 +179,7 @@ NULL_INVALID_VALUES = True    # a value that cannot be trusted is sent as null (
 STATUS_UPDATE_PERIOD = 0.1  # seconds between status evaluations
 EFIS_HEARTBEAT_PERIOD = 1.0         # seconds between EFIS heartbeats (CAN 0x700)
 EFIS_HEARTBEAT_SEND_TIMEOUT = 0.05  # a send that cannot complete gives up after this long (seconds)
+NAV_SERVICE_PERIOD = 0.2            # seconds between looks at whether the active waypoint has to be sent (nav_can.py)
 EFIS_HEARTBEAT_LOG_PERIOD = 60.0    # failed sends are reported at most this often, with a count
 QNH_SEND_LOG_PERIOD = 60.0          # the same for the QNH message to the AIR module
 BACKLIGHT_LOG_PERIOD = 60.0         # and for a brightness that cannot be set
@@ -1800,6 +1803,32 @@ async def send_efis_heartbeat(data, bus, heartbeat):
         await asyncio.sleep(EFIS_HEARTBEAT_PERIOD)
 
 
+def navigation_frames(data):
+    """The active waypoint as nav_can.py's frames, or None: no plan, no position or no declination."""
+    if not (data.valid or {}).get("gps_position"):
+        return None
+    scale = data.controller_state.get('cdi_scale', 'auto')      # the pilot's, or the automatic one, as the page
+    if scale == 'auto':
+        scale = data.cdi_auto_nm or 5.0
+    return nav_can.frames(data.wpt_id, data.dist, to_magnetic(data._dtk_true, data.gps_declination), data.xtrack, scale, data.to_from)
+
+
+async def send_navigation(data, bus):
+    """Send the active waypoint to the round displays (nav_can.py)."""
+    sender = nav_can.NavSender()
+    send_errors = RepeatedErrorReporter("Waypoint send", EFIS_HEARTBEAT_LOG_PERIOD)
+    while True:
+        now = time.monotonic()
+        for can_id, payload in sender.due(now, navigation_frames(data)):
+            if bus is not None:
+                try:
+                    bus.send(can.Message(arbitration_id=can_id, data=payload, is_extended_id=False),
+                             timeout=EFIS_HEARTBEAT_SEND_TIMEOUT)
+                except (can.CanError, OSError) as error:
+                    send_errors.report(error, now)
+        await asyncio.sleep(NAV_SERVICE_PERIOD)
+
+
 async def monitor_qnh(web_socket_response):
     """Every QNH_SERVICE_PERIOD seconds send the QNH if one is due (the keep-alive after silence, or a change waiting
     for the 20 ms guard) and publish qnh_set and qnh_mismatch for the pages. The same for the pitch offset and the bugs, and
@@ -1996,8 +2025,9 @@ def clear_navigation(data):
 
 
 async def monitor_flight_plan(data):
-    """Monitor ~/flightplans for new/changed .fpl files and load the newest."""
+    """Monitor ~/flightplans for new/changed .fpl files and load the newest. The active leg is kept over a restart."""
     fp = FlightPlan()
+    kept = flightplan.read_leg()
     last_loaded_file = None     # the file tried last, loaded or not
     last_mtime = 0
 
@@ -2018,6 +2048,8 @@ async def monitor_flight_plan(data):
                         last_loaded_file = newest
                         last_mtime = mtime
                         if fp.load(newest):
+                            if flightplan.restore_leg(fp, mtime, kept):
+                                print(f"Going on to {fp.active_waypoint_id} (leg {fp.active_leg}), as before the restart", flush=True)
                             data._flight_plan = fp
                             data.route_waypoints = [
                                 {'id': w['id'], 'type': w['type']}
@@ -2032,6 +2064,11 @@ async def monitor_flight_plan(data):
                         print("No flight plan files found")
                         clear_navigation(data)
                         last_loaded_file = None
+                if data._flight_plan is not None:
+                    latest = flightplan.leg_to_keep(fp, last_mtime, data.dist, data.gps_speed)
+                    if latest != kept:
+                        kept = latest
+                        await asyncio.to_thread(flightplan.write_leg, kept)
         except Exception as e:
             print(f"Error checking flight plans: {e}")
 
@@ -2397,6 +2434,7 @@ async def main():
         keep_running("shared settings", lambda: share_speeds(avionics_data, bus, settings, web_socket_response)),
         keep_running("QNH", lambda: monitor_qnh(web_socket_response)),
         keep_running("heartbeat", lambda: send_efis_heartbeat(avionics_data, bus, heartbeat)),
+        keep_running("waypoint", lambda: send_navigation(avionics_data, bus)),
         keep_running("page watch", lambda: monitor_page(web_socket_response)),
     ]
     

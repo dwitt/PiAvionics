@@ -1,7 +1,7 @@
 """Runs the real aio_server handlers and receive loop with a fake CAN reader.
 Needs the server's own libraries (aiohttp, python-can, ...), so it is skipped where they are not
 installed (for example on the Mac) and is run on the Pi:  python3 -m unittest discover -s tests -v"""
-VERSION = "1.7.15"
+VERSION = "1.7.16"
 
 import asyncio
 import contextlib
@@ -841,7 +841,7 @@ class TestKeepRunning(unittest.TestCase):
         import inspect
         source = inspect.getsource(srv.main)
         tasks = source[source.index("coroutines = ["):source.index("# The knobs that were found")]
-        self.assertEqual(tasks.count("keep_running("), 10)
+        self.assertEqual(tasks.count("keep_running("), 11)
 
 
 @unittest.skipIf(srv is None, "aio_server cannot be imported here")
@@ -1051,6 +1051,9 @@ class FlightPlanMonitorTests(unittest.TestCase):
         self.times = {}
         self.folder = tempfile.mkdtemp(prefix="efis_fpl_")
         self.file = os.path.join(self.folder, "plan.fpl")
+        leg = mock.patch.object(srv.flightplan, "LEG_FILE", os.path.join(self.folder, "active_leg.json"))
+        leg.start()
+        self.addCleanup(leg.stop)
 
     def write(self, text):
         with open(self.file, "w") as f:
@@ -1121,6 +1124,56 @@ class FlightPlanMonitorTests(unittest.TestCase):
                    lambda: self.write(fpl_text(("X", 44.0, -76.0), ("Y", 44.0, -75.0))), self.fly)
         self.assertFalse(self.data.direct_to_active)
         self.assertEqual((self.data.wpt_id, self.data.active_leg), ("Y", 1))
+
+    def restarted(self):
+        self.data, self.times = srv.AvionicsData(), {}
+
+    def test_the_leg_is_kept_over_a_restart_but_not_for_another_plan(self):
+        points = (("A", 45.0, -75.0), ("B", 46.0, -75.0), ("C", 46.0, -74.0))
+        self.write(fpl_text(*points))
+
+        def select():
+            self.data._flight_plan.active_leg = 2
+        self.watch(self.fly, select, self.fly)
+        self.restarted()
+        out = self.watch(self.fly, lambda: self.data._flight_plan.activate_direct_to(1, 45.2, -74.5))
+        self.assertEqual((self.data.wpt_id, self.data.active_leg), ("C", 2))
+        self.assertIn("as before the restart", out)
+        self.restarted()                                            # and a Direct-To, with where it started
+        self.watch(self.fly)
+        self.assertEqual((self.data.wpt_id, self.data.direct_to_active), ("B", True))
+        self.assertEqual(self.data._flight_plan.direct_to_origin, {"lat": 45.2, "lon": -74.5})
+        self.restarted()
+        os.utime(self.file, (1, 1))                                 # the plan sent again: another flight
+        self.watch(self.fly)
+        self.assertEqual((self.data.wpt_id, self.data.direct_to_active), ("B", False))
+
+    def test_a_flight_that_has_arrived_starts_over(self):
+        self.write(fpl_text(("A", 45.0, -75.0), ("B", 46.0, -75.0), ("C", 45.5, -74.9)))
+
+        def landed():
+            self.data._flight_plan.active_leg = 2
+            self.data.gps_speed = 5
+        self.watch(self.fly, landed, self.fly)
+        self.assertEqual(self.data.wpt_id, "C")
+        self.restarted()
+        self.watch(self.fly)
+        self.assertEqual(self.data.wpt_id, "B")
+
+    def test_what_goes_to_the_round_displays(self):
+        self.write(fpl_text(("A", 45.0, -75.0), ("B", 46.0, -75.0)))
+        self.watch(self.fly)
+        d = self.data
+        d.valid, d.gps_declination, d.controller_state = {"gps_position": True}, -10, {"cdi_scale": 1.25}
+        (name_id, name), (course_id, course) = srv.navigation_frames(d)
+        self.assertEqual((name_id, name, course_id), (0x4B0, b"B" + bytes(7), 0x4B1))
+        self.assertEqual(struct.unpack("<HhhBB", course), (round(d.dist * 10), 100, round(d.xtrack * 100), 25, 1))
+        d.controller_state = {"cdi_scale": "auto"}
+        self.assertEqual(srv.navigation_frames(d)[1][1][6], round(d.cdi_auto_nm / 0.05))
+        for lose in (lambda: setattr(d, "gps_declination", None), lambda: d.valid.update(gps_position=False)):
+            lose()
+            self.assertIsNone(srv.navigation_frames(d))
+            d.gps_declination = -10
 
     def test_a_file_that_does_not_load_is_tried_once(self):
         self.write("<not a flight plan")

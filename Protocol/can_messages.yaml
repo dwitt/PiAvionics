@@ -22,7 +22,7 @@ schema_version: 1
 
 protocol:
   name: PiAvionics CAN
-  version: 0.5.9
+  version: 0.5.10
   last_reviewed: 2026-12-27
   bitrate: 250000
   identifier: Standard 11-bit
@@ -1611,6 +1611,51 @@ messages:
     fields: *ack_fields
     notes:
       - The rules of 0x4A9.
+
+  # ---------------------------------------------------------------------------
+  - id: 0x4B0
+    name: NAV_WAYPOINT
+    title: The name of the active waypoint
+    sender: efis
+    receivers: [round_efis]
+    period_ms: 1000
+    period_note: "While a flight plan is flown, just before 0x4B1; also when something in the two changes"
+    dlc: 8
+    timeout_ms: 3500
+    status: active
+    fields:
+      - {bytes: "0-7", name: waypoint, type: char, desc: "ASCII, filled up with 0. A name longer than 8 is cut"}
+    notes:
+      - Goes with 0x4B1, which has the rules.
+    code:
+      sender: "nav_can.py, aio_server.py send_navigation() (server 1.7.41)"
+      receiver: "BackupEFIS NavData.h (1.0.165)"
+
+  # ---------------------------------------------------------------------------
+  - id: 0x4B1
+    name: NAV_COURSE
+    title: The distance to the active waypoint, the course and how far off it
+    sender: efis
+    receivers: [round_efis]
+    period_ms: 1000
+    period_note: "While a flight plan is flown; also when something in it changes"
+    dlc: 8
+    timeout_ms: 3500
+    status: active
+    fields:
+      - {bytes: "0-1", name: distance, type: uint16, unit: NM, scale: 0.1}
+      - {bytes: "2-3", name: course, type: int16, unit: deg, scale: 0.1, invalid: 0x7FFF, desc: "Of the leg, magnetic. 0x7FFF: there is no waypoint, and the other bytes are 0"}
+      - {bytes: "4-5", name: cross_track, type: int16, unit: NM, scale: 0.01, desc: "Off the course, positive: right of it"}
+      - {bytes: "6", name: cdi_scale, type: uint8, unit: NM, scale: 0.05, desc: "The full scale of the CDI, as the Pi's HSI has it"}
+      - {bytes: "7", name: to_from, type: uint8, desc: "1: TO, 2: FROM"}
+    notes:
+      - >
+        The Pi EFIS does all the sums; a round display only shows them. With the plan cleared, the position lost or the
+        declination not known the Pi says "no waypoint" once and stops. A round display that hears that, or nothing for
+        3.5 s, goes back to a plain heading indicator (David, 2026-12-27).
+    code:
+      sender: "nav_can.py, aio_server.py send_navigation() (server 1.7.41)"
+      receiver: "BackupEFIS NavData.h (1.0.165)"
 
 
 # IDs that code refers to but which carry no CAN traffic

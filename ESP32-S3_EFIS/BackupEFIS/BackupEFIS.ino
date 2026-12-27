@@ -92,9 +92,10 @@
 #include "AlarmAck.h"				// and an alarm that was acknowledged (EngineData.ino)
 #include "LiveValues.h"				// and the pitch offset and the bugs (Speeds.ino)
 #include "WindEstimate.h"			// the wind (HsiPage.ino)
+#include "NavData.h"				// the Pi EFIS's active waypoint (HsiPage.ino)
 #include "EngineTypes.h"			// types for the engine pages (EngineData.ino, EngineDisplay.ino)		// the rotary encoder (Adafruit seesaw encoder on the STEMMA QT port)
 
-#define VERSION "1.0.164"
+#define VERSION "1.0.165"
 
 /*****************************************************************************
  * The board: the Waveshare ESP32-S3-LCD-2.8C with this on, the Qualia

@@ -60,6 +60,9 @@ const int32_t NO_VALUE_32 = 0x7FFFFFFF;
 // Turn rate from the AHRS, degrees a second (not shown yet)
 static float turnRate = 0.0;
 
+// The active waypoint of the Pi EFIS's flight plan
+static NavData navData;
+
 //----------------------------------------------------------------------------
 // How long each message may be missing before its values fail (milliseconds)
 //----------------------------------------------------------------------------
@@ -293,6 +296,9 @@ void handleCanFrame(uint16_t id, const uint8_t *b) {
 
 	} else if (id >= ID_ACK && id <= ID_ACK_LAST) {
 		if (!ownEcho(id, alarmAck.id())) acknowledgeAlarms(AlarmAck::heard(b));	// acknowledged on another display (AlarmAck.h)
+
+	} else if (id == ID_NAV_WAYPOINT || id == ID_NAV_COURSE) {
+		navData.heard(id, b, millis());			// the active waypoint (NavData.h)
 
 	} else if (id >= 0x201 && id <= 0x209) {
 		handleRdacFrame(id, b);					// the engine (MGL RDAC XF), see EngineData.ino

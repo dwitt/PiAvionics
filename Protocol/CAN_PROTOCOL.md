@@ -2,7 +2,7 @@
 
 > **Generated file. Do not edit.** Edit `Protocol/can_messages.yaml` and run `Protocol/.venv/bin/python Protocol/generate_can_docs.py`.
 
-Version 0.5.9 · reviewed 2026-12-27
+Version 0.5.10 · reviewed 2026-12-27
 
 Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares the QNH with the AIR module and the other displays, and sends its own heartbeat (0x700). The only command to a module is the 0x24 from a round EFIS to the IMU: compass calibrations, and asking for its extra data; there is no general way to address a module yet (see ISSUES.md issue 9).
 
@@ -102,6 +102,8 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 | `0x4AC` | [ALARM_ACK_ROUND_2](#0x4ac-alarm_ack_round_2) | Round backup EFIS | Pi EFIS, Backup display, Round backup EFIS | — | 8 | ✅ Active |
 | `0x4AD` | [ALARM_ACK_ROUND_3](#0x4ad-alarm_ack_round_3) | Round backup EFIS | Pi EFIS, Backup display, Round backup EFIS | — | 8 | ✅ Active |
 | `0x4AE` | [ALARM_ACK_ROUND_4](#0x4ae-alarm_ack_round_4) | Round backup EFIS | Pi EFIS, Backup display, Round backup EFIS | — | 8 | ✅ Active |
+| `0x4B0` | [NAV_WAYPOINT](#0x4b0-nav_waypoint) | Pi EFIS | Round backup EFIS | 1 s | 8 | ✅ Active |
+| `0x4B1` | [NAV_COURSE](#0x4b1-nav_course) | Pi EFIS | Round backup EFIS | 1 s | 8 | ✅ Active |
 | `0x700` | [EFIS_HEARTBEAT](#0x700-efis_heartbeat) | Pi EFIS | Backup display, Round backup EFIS | 1 s | 8 | ✅ Active |
 | `0x701` | [IMU_HEARTBEAT](#0x701-imu_heartbeat) | IMU / AHRS module | Pi EFIS, Backup display, Round backup EFIS | 1 s | 8 | ✅ Active |
 | `0x702` | [AIR_HEARTBEAT](#0x702-air_heartbeat) | AIR module | Pi EFIS, Backup display, Round backup EFIS | 1 s | 8 | ✅ Active |
@@ -2182,6 +2184,74 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 **Notes**
 
 - The rules of 0x4A9.
+
+### 0x4B0 NAV_WAYPOINT
+
+**The name of the active waypoint**
+
+| | |
+|---|---|
+| Sent by | Pi EFIS |
+| Received by | Round backup EFIS |
+| Rate | 1 s (While a flight plan is flown, just before 0x4B1; also when something in the two changes) |
+| Data length | 8 bytes |
+| Status | ✅ Active |
+| Treated as lost after | 3.5 s without a message |
+
+| Bytes | Field | Type | Unit | Description |
+|:-----:|-------|------|------|-------------|
+| 0-7 | `waypoint` | char |  | ASCII, filled up with 0. A name longer than 8 is cut |
+
+**Byte layout**
+
+| Byte | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+|------|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| Field | `waypoint` (1/8) | `waypoint` (2/8) | `waypoint` (3/8) | `waypoint` (4/8) | `waypoint` (5/8) | `waypoint` (6/8) | `waypoint` (7/8) | `waypoint` (8/8) |
+
+**Notes**
+
+- Goes with 0x4B1, which has the rules.
+
+**Code**
+
+- Sender: nav_can.py, aio_server.py send_navigation() (server 1.7.41)
+- Receiver: BackupEFIS NavData.h (1.0.165)
+
+### 0x4B1 NAV_COURSE
+
+**The distance to the active waypoint, the course and how far off it**
+
+| | |
+|---|---|
+| Sent by | Pi EFIS |
+| Received by | Round backup EFIS |
+| Rate | 1 s (While a flight plan is flown; also when something in it changes) |
+| Data length | 8 bytes |
+| Status | ✅ Active |
+| Treated as lost after | 3.5 s without a message |
+
+| Bytes | Field | Type | Unit | Description | Invalid marker |
+|:-----:|-------|------|------|-------------|-------------|
+| 0-1 | `distance` | uint16 | NM (raw × 0.1) |  | — |
+| 2-3 | `course` | int16 | deg (raw × 0.1) | Of the leg, magnetic. 0x7FFF: there is no waypoint, and the other bytes are 0 | `0x7FFF` |
+| 4-5 | `cross_track` | int16 | NM (raw × 0.01) | Off the course, positive: right of it | — |
+| 6 | `cdi_scale` | uint8 | NM (raw × 0.05) | The full scale of the CDI, as the Pi's HSI has it | — |
+| 7 | `to_from` | uint8 |  | 1: TO, 2: FROM | — |
+
+**Byte layout**
+
+| Byte | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+|------|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| Field | `distance` (1/2) | `distance` (2/2) | `course` (1/2) | `course` (2/2) | `cross_track` (1/2) | `cross_track` (2/2) | `cdi_scale` | `to_from` |
+
+**Notes**
+
+- The Pi EFIS does all the sums; a round display only shows them. With the plan cleared, the position lost or the declination not known the Pi says "no waypoint" once and stops. A round display that hears that, or nothing for 3.5 s, goes back to a plain heading indicator (David, 2026-12-27).
+
+**Code**
+
+- Sender: nav_can.py, aio_server.py send_navigation() (server 1.7.41)
+- Receiver: BackupEFIS NavData.h (1.0.165)
 
 ### 0x700 EFIS_HEARTBEAT
 

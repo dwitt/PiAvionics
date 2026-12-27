@@ -10,9 +10,15 @@
  *                  way it blows, seen from the aircraft (WindEstimate.h)
  *    bottom        the GPS fix, and the heading bug
  * The magenta diamond on the compass is the GPS track, the cyan bug the heading
- * bug. There is no course needle yet: the flight plan is not on the CAN bus
- * (PLAN.md 29). Its place is upper right (the course) and lower left (the
- * waypoint).
+ * bug.
+ *
+ * While the Pi EFIS flies a flight plan it sends the active waypoint (NavData.h):
+ *    lower left    the waypoint and the distance to it
+ *    upper right   the course (DTK) in place of the track
+ *    the middle    the course needle, as the Pi's: its middle moves sideways to
+ *                  where the course is (two dots: the scale shown at the bottom),
+ *                  with a triangle for TO or FROM
+ * When it stops they all go, and this is a plain heading indicator again.
  *
  * The knob has one item here, the heading bug, so it is always the one chosen: a
  * push starts and stops changing it, as on the EFIS (UserInput.ino).
@@ -35,9 +41,14 @@
 #define HSI_VALUE_OFFSET	113		// the values' middles, left and right of the middle of the display
 #define HSI_UPPER_Y			150
 #define HSI_LOWER_Y			322
+#define HSI_SCALE_Y			338		// the CDI's scale
 #define HSI_FIX_Y			358
 #define HSI_BUG_BOX_TOP		371
 #define HSI_BUG_BOX_HALF	42
+#define HSI_CDI_RADIUS		80		// the needle's middle is inside this, its head and tail outside
+#define HSI_NEEDLE_TIP		225
+#define HSI_NEEDLE_WIDTH	5
+#define HSI_CDI_DOT			32		// from dot to dot: two are the full scale
 #define HSI_DIM				0.38f	// a gyro only heading (as the Pi EFIS)
 
 static WindEstimate wind;
@@ -211,6 +222,30 @@ void drawHsiTrack(float brightness) {
 	diamond(0, dimmed(TREND_COLOUR, brightness));
 }
 
+// The course needle with the CDI (hsi.mjs _createCoursePointer)
+void drawHsiNeedle(float brightness) {
+	const TurnedFrame f(navData.course - heading);
+	const uint16_t magenta = dimmed(TREND_COLOUR, brightness), grey = dimmed(TAPE_TICK_COLOUR, brightness);
+	auto line = [&](float x, float r0, float r1) {
+		drawSmoothLine(CENTRE_X + x * f.c + r0 * f.s, CENTRE_Y + x * f.s - r0 * f.c, CENTRE_X + x * f.c + r1 * f.s, CENTRE_Y + x * f.s - r1 * f.c,
+			HSI_NEEDLE_WIDTH, magenta);
+	};
+	auto arrow = [&](float tip, float base, float half) {
+		canvas->fillTriangle(f.x(0, tip), f.y(0, tip), f.x(-half, base), f.y(-half, base), f.x(half, base), f.y(half, base), magenta);
+	};
+	line(0, HSI_CDI_RADIUS + 5, HSI_NEEDLE_TIP - 17);
+	arrow(HSI_NEEDLE_TIP, HSI_NEEDLE_TIP - 18, 12);
+	line(0, -HSI_CDI_RADIUS - 5, -HSI_NEEDLE_TIP + 7);
+	for (int dot = -2; dot <= 2; dot++) {
+		if (dot == 0) continue;							// (the aircraft)
+		canvas->drawCircle(f.x(dot * HSI_CDI_DOT, 0), f.y(dot * HSI_CDI_DOT, 0), 5, grey);
+		canvas->drawCircle(f.x(dot * HSI_CDI_DOT, 0), f.y(dot * HSI_CDI_DOT, 0), 4, grey);
+	}
+	line(navData.deflection() * 2 * HSI_CDI_DOT, -HSI_CDI_RADIUS + 9, HSI_CDI_RADIUS - 9);
+	if (navData.to) arrow(50, 34, 9);
+	else arrow(-50, -34, 9);
+}
+
 // The aircraft from above, in the middle (hsi.mjs _createAircraftSymbol)
 void drawHsiAircraft() {
 	const uint16_t white = rgb565(LINE_COLOUR);
@@ -302,7 +337,9 @@ void drawHsiPage() {
 	canvas->fillScreen(rgb565(OUTLINE_COLOUR));
 
 	const float brightness = headingStatus.dim ? HSI_DIM : 1;
+	const bool navigating = navData.valid(millis());
 	if (headingStatus.show) {
+		if (navigating) drawHsiNeedle(brightness);		// (under the numbers)
 		drawCompassRose(brightness);
 		if (headingBugSet) drawHsiBug(brightness);
 	}
@@ -325,12 +362,24 @@ void drawHsiPage() {
 	if (valid.gps) snprintf(text, sizeof(text), "%d", (int)lroundf(groundSpeed));
 	else snprintf(text, sizeof(text), "---");
 	drawHsiValue(CENTRE_X - HSI_VALUE_OFFSET, HSI_UPPER_Y, "GS", text, "KT", false);
-	directionText(text, sizeof(text), track, trackValid());
-	drawHsiValue(CENTRE_X + HSI_VALUE_OFFSET, HSI_UPPER_Y, "TRK", text, "", true);
+	if (navigating) {
+		directionText(text, sizeof(text), navData.course, true);
+		drawHsiValue(CENTRE_X + HSI_VALUE_OFFSET, HSI_UPPER_Y, "DTK", text, "", true);
+		snprintf(text, sizeof(text), "%.*f", navData.distance < 99.95f ? 1 : 0, navData.distance);
+		drawHsiValue(CENTRE_X - HSI_VALUE_OFFSET, HSI_LOWER_Y, navData.waypoint, text, "NM", false);
+		char scale[16];
+		snprintf(scale, sizeof(scale), "CDI %.2f NM", navData.fullScale);
+		canvas->fillRect(CENTRE_X - 44, HSI_SCALE_Y - 8, 88, 16, rgb565(OUTLINE_COLOUR));
+		textMidAt(&FreeSans7pt7b, CENTRE_X, HSI_SCALE_Y, scale, rgb565(TAPE_TEXT_COLOUR));
+	} else {
+		directionText(text, sizeof(text), track, trackValid());
+		drawHsiValue(CENTRE_X + HSI_VALUE_OFFSET, HSI_UPPER_Y, "TRK", text, "", true);
+	}
 	drawHsiWind(CENTRE_X + HSI_VALUE_OFFSET, HSI_LOWER_Y);
 
 	uint32_t fixColour;
 	const char *fix = gpsFixText(fixColour);
+	canvas->fillRect(CENTRE_X - 32, HSI_FIX_Y - 8, 64, 15, rgb565(OUTLINE_COLOUR));
 	textMidAt(&FreeSans7pt7b, CENTRE_X, HSI_FIX_Y, fix, rgb565(fixColour));
 	drawHsiBugBox();
 	drawAnnunciations();		// on top of everything
