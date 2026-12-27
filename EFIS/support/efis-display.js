@@ -70,7 +70,7 @@ import { DisplaySettings, fetchSaved } from './displaySettings.mjs';
 
 // ----------------------------------------------------------------------------
 
-const VERSION = "0.8.79";
+const VERSION = "0.8.80";
 
 // The engine settings the displays share (aircraft_settings.py)
 const ENGINE_GROUPS = ['engine_speed', 'oil_pressure', 'oil_temperature', 'oil_pressure_points', 'oil_temperature_points', 'cylinders', 'electrical', 'times', 'units', 'fuel'];
@@ -374,9 +374,11 @@ let _lastActiveLeg = undefined;
 // fixed values, to look at the layout) ---
 const engineParam = pageParams.get('engine');
 const engineDisplay = new EngineDisplay(app2, 0, 0, app2.screen.width, app2.screen.height);
-// its three pages, worked by the lower knob; a touch on the page dots shows the next one
-const enginePages = new EnginePages((name) => sendCommand({ engine_reset: name }));
+// its three pages, worked by the lower knob; a touch on the page dots shows the next one, one on the
+// annunciations acknowledges the alarms
+const enginePages = new EnginePages((name) => sendCommand({ engine_reset: name }), () => sendCommand({ engine_ack: true }));
 engineDisplay.onTouchDots = () => enginePages.touchDots(performance.now());
+engineDisplay.onTouchAlerts = () => enginePages.touchAlerts(performance.now());
 if (engineParam) engineShown = true;
 showLowerDisplay();
 
@@ -1063,6 +1065,12 @@ function setup() {
     // from the bottom, ball and tube about 22 pixels tall)
     // The widest line may use the space between the two tapes (90 pixels on the left, 125 on the right).
     annunciators = new Annunciators(app, y - 50 - 22, x - 90 - 125);
+    // ENGINE touched: the engine page, and its alarms are acknowledged
+    annunciators.onTouch = (text) => {
+        if (text !== 'ENGINE' || engineShown) return;
+        changeLowerDisplay();
+        sendCommand({ engine_ack: true });
+    };
 
     // New speeds from the round display (speeds_can.py)
     settingsNotice = new SettingsNotice(app, x / 2, y / 2 + 60);
@@ -1284,9 +1292,10 @@ function DisplayUpdateLoop(delta) {
     enginePages.update(dataObject.engine, dataObject.aircraft && dataObject.aircraft.cylinders, performance.now());
     if (engineShown) {
         const testData = engineParam && engineParam !== 'live';
-        engineDisplay.update(testData ? (ENGINE_TEST_DATA[engineParam] || ENGINE_TEST_DATA.cruise)
-                                      : engineView(dataObject.engine, valid.oat ? dataObject.oat : null, dataObject.aircraft, utc), Date.now(),
-                             enginePages.view(performance.now()));
+        const view = testData ? (ENGINE_TEST_DATA[engineParam] || ENGINE_TEST_DATA.cruise)
+                              : engineView(dataObject.engine, valid.oat ? dataObject.oat : null, dataObject.aircraft, utc);
+        enginePages.alertCount = view.alerts.length;
+        engineDisplay.update(view, Date.now(), enginePages.view(performance.now()));
     }
 
     altitudeDisplay.gpsAltitude = dataObject.gps_altitude;
@@ -1539,14 +1548,15 @@ function updateFailureDisplay(status) {
     hsiFlag.shown = heading.flag;
 
     // With the HSI showing, an engine alarm is a red ENGINE and a caution, a failed sender or the RDAC lost an amber
-    // one (the round display's EFIS page does the same); the engine page shows the details
+    // one (the round display's EFIS page does the same); the engine page shows the details. The red one flashes until
+    // the alarms are acknowledged
     const annunciations = status.annunciations.slice();
     const engine = dataObject.engine;
     if (!engineShown && engine) {
         if (engine.alert_level == 2) {
             const firstCaution = annunciations.findIndex((item) => item.level === CAUTION);
             annunciations.splice(firstCaution < 0 ? annunciations.length : firstCaution, 0,
-                                 { text: 'ENGINE', level: WARNING, steady: engine.alert_from_start });
+                                 { text: 'ENGINE', level: WARNING, flash: !!engine.unacknowledged });
         } else if (engine.alert_level == 1 || engine.data_fault) {
             annunciations.push({ text: 'ENGINE', level: CAUTION });
         }

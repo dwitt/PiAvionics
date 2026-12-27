@@ -1,7 +1,7 @@
 """ Asynchronous I/O based webserver to handle page and websocket"""
 # pyright: reportMissingImports=false
 
-VERSION = "1.7.39"
+VERSION = "1.7.40"
 
 import asyncio
 import ipaddress
@@ -55,6 +55,7 @@ import qnh_state
 import engine_data
 import engine_times
 import live_values
+import alarm_ack
 import settings_share
 import speeds_can
 import collections
@@ -388,6 +389,7 @@ class AvionicsData:
         self._live_taken = 0        # the ones another display changed, not used yet (a bit for each)
         self.bugs = {"altitude_bug": None, "heading_bug": None}      # feet and degrees, None until set (for the pages)
         self._engine = engine_data.EngineData(self._started)  # the RDAC frames and the engine alarm rules
+        self._ack = alarm_ack.AlarmAck(settings_share.PI)   # an alarm acknowledged here, for the other displays
         self._times_read = False    # the engine hours have been read from their file
         self._button_read = {}     # when each knob's button was last read, by the name of its attribute (monotonic)
         self._modules_ok_mask = 0  # bit 0 AIR, 1 IMU, 2 GPS seen healthy (for the EFIS heartbeat 0x700)
@@ -425,6 +427,7 @@ class MyWebSocketResponse:
         self.can_bus = None
         self.data = None
         self.qnh_send_errors = RepeatedErrorReporter("QNH send", QNH_SEND_LOG_PERIOD)
+        self.ack_send_errors = RepeatedErrorReporter("Alarm acknowledge send", QNH_SEND_LOG_PERIOD)
         self.live_send_errors = RepeatedErrorReporter("Pitch offset and bugs send", QNH_SEND_LOG_PERIOD)
         self.backlight_errors = RepeatedErrorReporter("Backlight", BACKLIGHT_LOG_PERIOD, "brightness change(s) not made")
         self.page_watch = PageWatch()
@@ -723,6 +726,10 @@ class MyWebSocketResponse:
                         self._schedule_pitch_offset_save()
                         self.service_live()
 
+                # The engine alarms acknowledged with the knob or a touch: {"engine_ack": true}
+                if dict_object.get('engine_ack') is True and self.data is not None:
+                    self.acknowledge_alarms()
+
                 # A timer reset with the knob on the engine's Timers page: {"engine_reset": "flight", "oil_change" or "extremes"}
                 if 'engine_reset' in dict_object and self.data is not None:
                     self.engine_reset(dict_object['engine_reset'])
@@ -911,6 +918,26 @@ class MyWebSocketResponse:
         self.data.controller_state["qnh"] = state.value
         self.data.qnh_set = state.is_set
         self.data.qnh_mismatch = state.mismatch(now)
+
+    def acknowledge_alarms(self):
+        """The person at the page acknowledged the engine alarms: they stop flashing here and on the other displays
+        (alarm_ack.py)"""
+        channels = self.data._engine.acknowledge()
+        if channels:
+            print(f"Engine alarms acknowledged on the page: {alarm_names(channels)}", flush=True)
+            self.data._ack.press(channels)
+            self.service_ack()
+
+    def service_ack(self):
+        """Send what is due of it. Called as service_qnh()."""
+        if self.data is None:
+            return
+        payload = self.data._ack.due(self.data.ms())
+        if payload is not None and self.can_bus is not None:
+            try:
+                self.can_bus.send(can.Message(arbitration_id=self.data._ack.can_id, data=payload, is_extended_id=False))
+            except Exception as e:
+                self.ack_send_errors.report(e, time.monotonic())
 
     def service_live(self):
         """Keep the pitch offset and the bugs the same as the other displays' (live_values.py): use what they changed, see
@@ -1523,6 +1550,21 @@ async def process_live_frame(msg, data, last_received_times):
     return True
 
 
+def alarm_names(channels):
+    """The alarms of alarm_ack.py's bits, for the log"""
+    return ", ".join(name if i is None else f"{name} {i + 1}" for bit, (name, i) in enumerate(alarm_ack.CHANNELS) if channels & (1 << bit))
+
+
+async def process_ack_frame(msg, data, last_received_times):
+    """The engine alarms were acknowledged on another display (0x4A8 to 0x4AF, alarm_ack.py)."""
+    if msg.arbitration_id != data._ack.can_id:
+        flashing = data._engine._alarms(flashing=True)
+        channels = data._engine.acknowledge(alarm_ack.heard(bytes(msg.data))) & flashing
+        if channels:                # (it is said twice)
+            print(f"Engine alarms acknowledged on another display: {alarm_names(channels)}", flush=True)
+    return True
+
+
 async def process_settings_frame(msg, data, last_received_times):
     """The settings the displays share (0x480 to 0x497, settings_share.py): kept for share_speeds()."""
     data._settings_frames.append((msg.arbitration_id, bytes(msg.data)))
@@ -1551,6 +1593,7 @@ CAN_MESSAGE_HANDLERS = {
     **{answer_id: process_speeds_answer for answer_id in speeds_can.ANSWER_IDS},
     **{times_id: process_times_frame for times_id in range(engine_times.FIRST_ID, engine_times.LAST_ID + 1)},
     **{live_id: process_live_frame for live_id in range(live_values.ID_FIRST, live_values.ID_LAST + 1)},
+    **{ack_id: process_ack_frame for ack_id in range(alarm_ack.ID_FIRST, alarm_ack.ID_LAST + 1)},
     **{settings_id: process_settings_frame for settings_id in range(settings_share.FIRST_ID, settings_share.LAST_ID + 1)},
 }
 
@@ -1759,10 +1802,12 @@ async def send_efis_heartbeat(data, bus, heartbeat):
 
 async def monitor_qnh(web_socket_response):
     """Every QNH_SERVICE_PERIOD seconds send the QNH if one is due (the keep-alive after silence, or a change waiting
-    for the 20 ms guard) and publish qnh_set and qnh_mismatch for the pages. The same for the pitch offset and the bugs."""
+    for the 20 ms guard) and publish qnh_set and qnh_mismatch for the pages. The same for the pitch offset and the bugs, and
+    for an alarm acknowledged here."""
     while True:
         web_socket_response.service_qnh()
         web_socket_response.service_live()
+        web_socket_response.service_ack()
         await asyncio.sleep(QNH_SERVICE_PERIOD)
 
 

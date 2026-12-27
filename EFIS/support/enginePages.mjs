@@ -2,7 +2,7 @@
 
 import { riseFrom } from './units.mjs';
 
-export const VERSION = '1.0.0';
+export const VERSION = '1.0.1';
 
 /*****************************************************************************
  * The engine's three pages: which one is shown, what the lower knob does on them, and lean mode. The same rules as the
@@ -10,16 +10,20 @@ export const VERSION = '1.0.0';
  * together. No drawing in here (engineDisplay.mjs has that), so it can be tested alone.
  *
  *   Turn: the next or previous page; on the Timers page while choosing, the next timer.
- *   Push: Cylinders: start or end lean mode. Timers: choose a timer to reset, or stop choosing.
+ *   Push: with an alarm flashing, acknowledge the alarms (on every display, alarm_ack.py); on Main with more alerts than
+ *         fit, that and show them all (the alert list; a push or a turn then only closes it, or 5 s). Else Cylinders: start or end lean mode. Timers: choose a timer to reset, or stop choosing.
  *   Held 1 s and let go: start lean mode again, or reset the timer chosen (else it is a push).
  *   Left alone: choosing a timer stops after 10 s; the other pages go back to Main after 30 s, but not in lean mode.
  *   A new alert goes back to Main.
+ *   A touch on the annunciations: as the push on Main, but only those two things.
  ****************************************************************************/
 export const MAIN = 0, CYLINDERS = 1, TIMERS = 2;
 const PAGE_COUNT = 3;
 const CHOOSE_TIMEOUT_MS = 10000, PAGE_TIMEOUT_MS = 30000;
 const FLASH_MS = 125;               // what letting go resets flashes on and off this fast
 const RESET_MESSAGE_MS = 3000;
+const ALERT_LIST_MS = 5000;
+export const ALERTS_SHOWN = 4;      // the annunciations that fit under the page, the rest are "+N"
 
 // The timers that can be reset, in the order the knob chooses them: the server's name, and what is said when it is done
 export const TIMER_CHOICES = [
@@ -75,9 +79,15 @@ export class EnginePages {
 
     /**
      * @param {function} reset Optional: reset(name) asks the server to reset a timer; false when it could not be sent
+     * @param {function} acknowledge Optional: acknowledge() tells the server that the alarms were seen
      */
-    constructor(reset = null) {
+    constructor(reset = null, acknowledge = null) {
         this.reset = reset;
+        this.acknowledge = acknowledge;
+        this.alertCount = 0;            // set by the page: the annunciations there are
+        this.listOpen = false;          // the alert list
+        this.listOpened = 0;
+        this._flashing = false;         // an alarm not acknowledged
         this.page = MAIN;
         this.lean = new Lean();
         this.choosing = false;          // choosing a timer to reset
@@ -101,6 +111,10 @@ export class EnginePages {
         if (event === 'tooLong' || event === 'hold' || event === 'holdRelease' || event === 'forgotten') this.longPending = false;
         if (event === 'forgotten') return;
         if (clicks !== 0 || event || held) this.lastActivity = now;
+        if (this.listOpen) {                // a turn or a push only closes it
+            if (clicks !== 0 || event === 'press' || event === 'longRelease') this.listOpen = false;
+            return;
+        }
         if (clicks !== 0 && !held) {        // (a knock on the knob while it is pressed is not a turn)
             if (this.page === TIMERS && this.choosing) {
                 // one step a turn however many clicks arrived together
@@ -115,7 +129,7 @@ export class EnginePages {
             this.longPending = false;
             this._longPress(now);
         } else if (event === 'press' || event === 'longRelease') {
-            this._push();
+            this._push(now);
         }
     }
 
@@ -128,10 +142,35 @@ export class EnginePages {
     touchDots(now) {
         this.lastActivity = now;
         this.longPending = false;
+        this.listOpen = false;
         this.turn(1);
     }
 
-    _push() {
+    /** A touch on the annunciations or the alert list (the knob may have failed) */
+    touchAlerts(now) {
+        this.lastActivity = now;
+        if (this.listOpen) {
+            this.listOpen = false;
+            return;
+        }
+        if (this.alertCount > ALERTS_SHOWN) this.toMain();
+        this._seen(now);
+    }
+
+    /** The alarms are acknowledged, and all alerts shown if they do not fit. False when there was nothing to do */
+    _seen(now) {
+        const list = this.page === MAIN && this.alertCount > ALERTS_SHOWN;
+        if (!list && !this._flashing) return false;
+        if (this._flashing && this.acknowledge) this.acknowledge();
+        if (list) {
+            this.listOpen = true;
+            this.listOpened = now;
+        }
+        return true;
+    }
+
+    _push(now) {
+        if (this._seen(now)) return;
         if (this.page === CYLINDERS) {
             if (this.lean.active) this.lean.stop();
             else this.lean.start();
@@ -161,11 +200,13 @@ export class EnginePages {
     update(facts, cylinders, now) {
         if (facts) {
             if (this._worse !== null && facts.worse_count > this._worse) this.toMain();
+            this._flashing = !!facts.unacknowledged;
             this._worse = facts.worse_count ?? this._worse;
             this._egt = facts.rdac ? facts.egt_c : null;
             this._probes = facts.egt_off ? facts.egt_off.filter((off) => !off).length : 4;
             this.lean.update(this._egt, cylinders);
         }
+        if (now - this.listOpened >= ALERT_LIST_MS) this.listOpen = false;
         const idle = now - this.lastActivity;
         if (idle >= CHOOSE_TIMEOUT_MS) this.choosing = false;
         if (idle >= PAGE_TIMEOUT_MS && !(this.page === CYLINDERS && this.lean.active)) this.page = MAIN;
@@ -176,13 +217,14 @@ export class EnginePages {
         this.page = MAIN;
         this.choosing = false;
         this.longPending = false;
+        this.listOpen = false;
     }
 
     /** What there is to draw, for EngineDisplay.update() */
     view(now) {
         const lean = this.lean, probes = this._probes;
         const flashOff = this.longPending && Math.floor(now / FLASH_MS) % 2 === 1;
-        const shown = { page: this.page, flashOff, lean: null, chosen: null, hint: null };
+        const shown = { page: this.page, flashOff, lean: null, chosen: null, hint: null, list: this.listOpen };
         if (this.page === CYLINDERS) {
             if (lean.active) {
                 // the difference from its peak, for the ones that have peaked

@@ -1,7 +1,7 @@
 """Runs the real aio_server handlers and receive loop with a fake CAN reader.
 Needs the server's own libraries (aiohttp, python-can, ...), so it is skipped where they are not
 installed (for example on the Mac) and is run on the Pi:  python3 -m unittest discover -s tests -v"""
-VERSION = "1.7.14"
+VERSION = "1.7.15"
 
 import asyncio
 import contextlib
@@ -707,6 +707,22 @@ class TestShareSpeeds(unittest.TestCase):
         self.assertEqual((times.oil_changed_at, engine._extremes["max_rpm"], times.save), (100, 3000, True))
         response.engine_reset("extremes")
         self.assertEqual((engine._extremes["max_rpm"], engine._max_egt[0]), (None, None))
+
+    def test_alarms_acknowledged_here_and_on_another_display(self):
+        engine, sent = self.data._engine, []
+        response = srv.MyWebSocketResponse.__new__(srv.MyWebSocketResponse)
+        response.data = self.data
+        response.can_bus = type("Bus", (), {"send": lambda self, m, timeout=None: sent.append((m.arbitration_id, bytes(m.data)))})()
+        response.ack_send_errors = srv.RepeatedErrorReporter("test", 1)
+        response.acknowledge_alarms()                               # none on: nothing said
+        self.assertEqual(sent, [])
+        engine._levels["oil_p"] = engine._levels["cht"][1] = 2
+        run_loop(self.data, {}, [FakeMsg(0x4AB, bytes([2, 0]) + bytes(6)), FakeMsg(0x4AA, bytes([255, 63]) + bytes(6))])     # (0x4AA: its own)
+        self.assertEqual((engine._acked["oil_p"], engine._acked["cht"][1]), (True, False))
+        response.service_ack()
+        self.assertEqual(sent, [])                                  # what was heard is not said again
+        response.acknowledge_alarms()
+        self.assertEqual((sent, engine._acked["cht"]), ([(0x4AA, bytes([2, 8]) + bytes(6))], [False, True, False, False]))
 
     def run_task(self, bus, settings, seconds=0.12):
         saved = srv.SPEEDS_SERVICE_PERIOD

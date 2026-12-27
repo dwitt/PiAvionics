@@ -26,7 +26,8 @@
   Encoder (Adafruit seesaw rotary encoder with push button, I2C 0x36 or 0x37), same idea as the EFIS:
       Adjusting (the start state): PG is selected and a turn changes the page. The marker next to the label is the built-in
           right arrow. (On the Flight page, push to select, turn to QNH, push to adjust it, 0.01 inHg per click.)
-      Push: toggles between adjusting and selecting; on the Engine and Cylinders pages, while an engine alarm is flashing, it acknowledges the alarm instead.
+      Push: toggles between adjusting and selecting; on the Engine and Cylinders pages, while an engine alarm is flashing, it acknowledges the alarm instead, on
+          every display (0x4A8 block, AlarmAck.h). One acknowledged on another display stops flashing here.
       Selecting: a turn moves the marker to the next field (clockwise: QNH, then PG, then back to QNH). The marker flashes
           between the arrow and a blank, in the column between the label and the value.
   There is no timeout.
@@ -100,7 +101,7 @@
 #include "src/Adafruit_MCP2515/src/Adafruit_MCP2515.h"   // patched copy, see Sensors/Libraries/README.md
 #include "EngineData.h"
 
-#define VERSION "1.7.54"
+#define VERSION "1.7.55"
 
 #define FAULT_INJECT 1    // test commands on USB serial (above). Set it to 0 for flight: then nothing on USB can start the simulation
 
@@ -628,6 +629,30 @@ void encoderTurned(int clicks) {
 }
 
 
+// --- An alarm acknowledged, between the cores (AlarmAck.h) ---------------------------------------------------------------
+AlarmAck alarmAck(1);                                // device 1; owned by core 0
+auto_init_mutex(ackMutex);
+uint16_t ackToSend = 0, ackHeard = 0;                // from core 1 to core 0, and from core 0 to core 1, with the mutex
+
+uint16_t ackPass(uint16_t &box, uint16_t add) {      // add some, or take what is there (add 0)
+  mutex_enter_blocking(&ackMutex);
+  const uint16_t was = box;
+  box = add ? was | add : 0;
+  mutex_exit(&ackMutex);
+  return was;
+}
+void ackPressed(uint16_t channels) { if (channels) ackPass(ackToSend, channels); }      // core 1
+
+// Call every pass of loop() on core 0
+void ackService(uint32_t now) {
+  uint8_t b[8];
+  alarmAck.press(ackPass(ackToSend, 0));
+  if (!alarmAck.due(now, b) || !canUp) return;
+  can.beginPacket(alarmAck.id());
+  can.write(b, 8);
+  can.endPacket();
+}
+
 void encoderPoll() {
   static unsigned long lastPoll = 0;
   static bool wasPressed = false;
@@ -645,7 +670,7 @@ void encoderPoll() {
   if (!encoder.readPressed(SEESAW_SWITCH_PIN, pressed)) { pressed = wasPressed; encoderBadReads++; }
   if (wasPressed && !pressed) {              // toggled on release, as on the EFIS
     if ((page == PAGE_ENGINE || page == PAGE_CYLINDERS) && alarms.unacknowledged()) {   // a flashing alarm: the push acknowledges it instead
-      alarms.acknowledge();
+      ackPressed(alarms.acknowledge());
       Serial.println("alarm acknowledged");
     } else {
       adjusting = !adjusting;
@@ -986,6 +1011,9 @@ void canHandleFrame(uint16_t id, const uint8_t *b, uint32_t now) {
     speedsHeard(id, b, now);
   } else if (id >= ID_SETTINGS_FIRST && id <= ID_SETTINGS_LAST) {
     follow.heard(id, b, now);
+  } else if (id >= ID_ACK && id <= ID_ACK_LAST) {
+    const uint16_t channels = AlarmAck::heard(b);
+    if (channels && id != alarmAck.id()) ackPass(ackHeard, channels);
   } else if (id == ID_RDAC_TC_1_4 || id == ID_RDAC_TC_5_8) {
     const int first = (id == ID_RDAC_TC_1_4) ? 0 : 4;
     for (int i = 0; i < 4; i++) storeSignal(sigTc[first + i], int16At(b, 2 * i), true, now);
@@ -1071,6 +1099,7 @@ void loop() {
   qnhService(now);
   speedsService(now);
   engineSettingsService(now);
+  ackService(now);
   heartbeatService(now);
   if (now - core1Beat < WATCHDOG_MS / 2) rp2040.wdt_reset();   // not fed when core 1 has stopped
 }
@@ -1425,6 +1454,7 @@ void loop1() {
   if (simulate) viewFromSimulation(v, now);
   else viewFromCan(v, now);
   alarms.update(v, engineSet, now);
+  alarms.acknowledge(ackPass(ackHeard, 0));    // (on another display)
 
   if (page != drawnPage) {                     // a new page: start from a clean screen
     lcd.clear();

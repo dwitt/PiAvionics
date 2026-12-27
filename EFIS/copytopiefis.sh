@@ -1,5 +1,5 @@
 #!/bin/bash
-# VERSION 1.0.6
+# VERSION 1.0.7
 # rsync -t keeps the file times, so only files that changed are written on the Pi (David, 2026-12-05:
 # without it every deploy rewrote about 13 MB on the Pi's SD card, Pixi and the fonts included)
 
@@ -37,6 +37,7 @@ copy display_orientation.py "$user"@"$destination_server":"$piefis_main_dir"disp
 copy qnh_state.py "$user"@"$destination_server":"$piefis_main_dir"qnh_state.py
 copy engine_data.py "$user"@"$destination_server":"$piefis_main_dir"engine_data.py
 copy engine_times.py "$user"@"$destination_server":"$piefis_main_dir"engine_times.py
+copy alarm_ack.py "$user"@"$destination_server":"$piefis_main_dir"alarm_ack.py
 copy live_values.py "$user"@"$destination_server":"$piefis_main_dir"live_values.py
 copy speeds_can.py "$user"@"$destination_server":"$piefis_main_dir"speeds_can.py
 copy settings_share.py "$user"@"$destination_server":"$piefis_main_dir"settings_share.py

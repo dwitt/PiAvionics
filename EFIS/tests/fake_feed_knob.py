@@ -21,7 +21,7 @@ screen orientation facts come from the real display_orientation.py with a preten
 
 tests/page_shots.py drives a headless Chrome through the scenarios and saves a screenshot of each.
 """
-VERSION = "1.9.3"
+VERSION = "1.9.4"
 import argparse
 import asyncio
 import copy
@@ -229,6 +229,14 @@ def main():
         name = state.get("engine", "cruise")
         engine = data["engine"] = copy.deepcopy(fake_feed.ENGINE_FACTS[name])
         engine.update(state.get("engine_change", {}))
+        for key, level in state.get("levels", {}).items():
+            engine["levels"][key] = level
+        if state.get("new_alarms"):         # (else the feed's alarms are known, there from the start)
+            engine["acked"] = {}
+            engine["unacknowledged"] = True
+        elif engine.get("rdac"):
+            engine["acked"] = {k: [True] * 4 if isinstance(x, list) else True for k, x in engine["levels"].items()}
+        engine["alert_level"] = max([engine.get("alert_level", 0)] + [max(x) if isinstance(x, list) else x for x in engine.get("levels", {}).values()])
         data["aircraft"] = {**copy.deepcopy(fake_feed.SCENARIO_DATA.get(name, {}).get("aircraft", fake_feed._SPEEDS)), **data["aircraft"]}
         data["efis"] = efis_facts(facts, state["scenario"])
         data.update(SCENARIO_DATA.get(state["scenario"], {}))
@@ -257,6 +265,9 @@ def main():
                 if "cdi_scale" in command:
                     state["cdi_scale"] = command["cdi_scale"]
                     print("CDI scale ->", command["cdi_scale"], flush=True)
+                if command.get("engine_ack") is True:
+                    print("engine alarms acknowledged", flush=True)
+                    state["new_alarms"] = False
                 if "engine_reset" in command:
                     print("engine reset:", command["engine_reset"], flush=True)
                 if "pitch_offset" in command:
@@ -305,6 +316,11 @@ def main():
         if "engine" in request.query:
             state["engine"] = request.query["engine"]
             state["engine_change"] = {}
+            state["levels"] = {}
+        if "levels" in request.query:       # {"rpm": 2, "cht": [0, 2, 0, 0]}
+            state["levels"] = json.loads(request.query["levels"])
+        if "new_alarms" in request.query:   # the alarms flash until the page acknowledges them
+            state["new_alarms"] = request.query["new_alarms"] == "1"
         change = state.setdefault("engine_change", {})
         if "egt" in request.query:          # degrees F
             change["egt_c"] = [(float(f) - 32) / 1.8 for f in request.query["egt"].split(",")]

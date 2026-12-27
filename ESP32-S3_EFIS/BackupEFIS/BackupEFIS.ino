@@ -86,10 +86,11 @@
 #include "CompassLink.h"			// sends the calibration to the IMU
 #include "SettingsShare.h"			// keeps the aircraft settings the same on every display (Speeds.ino)
 #include "EngineTimes.h"			// and the engine hours (EngineData.ino)
+#include "AlarmAck.h"				// and an alarm that was acknowledged (EngineData.ino)
 #include "LiveValues.h"				// and the pitch offset and the bugs (Speeds.ino)
 #include "EngineTypes.h"			// types for the engine pages (EngineData.ino, EngineDisplay.ino)		// the rotary encoder (Adafruit seesaw encoder on the STEMMA QT port)
 
-#define VERSION "1.0.158"
+#define VERSION "1.0.159"
 
 /*****************************************************************************
  * The board: the Waveshare ESP32-S3-LCD-2.8C with this on, the Qualia
@@ -892,6 +893,7 @@ void canSend(uint16_t id, const uint8_t *data);
 static int displayNumber = 1;				// which round display this is, 1 to ROUND_DISPLAYS (ScreenPage.ino)
 static uint32_t sameNumberAt = 0;			// another display with this number was heard then (0: never)
 static SettingsShare settingsShare(DEVICE_ROUND, canSend);
+static AlarmAck alarmAck(DEVICE_ROUND);				// an alarm acknowledged here, for the other displays (EngineData.ino)
 static LiveValues liveValues(DEVICE_ROUND);			// the pitch offset and the bugs as the other displays have them (Speeds.ino)
 static EngineTimes engineTimes(DEVICE_ROUND, 60);	// the engine hours, oil change and flight time (kept every minute, EngineData.ino)
 static Units units;							// what the engine pages show (EngineSettings.ino)

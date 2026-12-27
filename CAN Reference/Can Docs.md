@@ -2,7 +2,7 @@
 
 > **Generated file. Do not edit.** Edit `Protocol/can_messages.yaml` and run `Protocol/.venv/bin/python Protocol/generate_can_docs.py`.
 
-Version 0.5.7. 250 kbit/s, standard 11-bit IDs, numbers low byte first. The full description of each message is in `Protocol/CAN_PROTOCOL.md`, the engine unit's messages (MGL RDAC) are in `Protocol/MGL_CAN_PROTOCOL.md`, and the ID map and bus load are in `Protocol/CAN_BUS_MAP.md`.
+Version 0.5.8. 250 kbit/s, standard 11-bit IDs, numbers low byte first. The full description of each message is in `Protocol/CAN_PROTOCOL.md`, the engine unit's messages (MGL RDAC) are in `Protocol/MGL_CAN_PROTOCOL.md`, and the ID map and bus load are in `Protocol/CAN_BUS_MAP.md`.
 
 The old lists (the Numbers spreadsheets and `CAN Messages.txt`) are in the `Superseded` folder, kept as history. They are not up to date.
 
@@ -59,6 +59,12 @@ A field that cannot be trusted is sent as the largest value of its type (0x7FFF,
 | `0x4A4` | The engine hours, oil change and flight time from round display 2 | Round backup EFIS | Pi EFIS, Round backup EFIS | As 0x4A3 | `engine_time` bytes 0-2, uint24, min<br/>`set_number` byte 3, uint8<br/>`oil_changed_at` bytes 4-5, uint16, h (raw × 0.1)<br/>`flight_time` bytes 6-7, uint16, s |
 | `0x4A5` | The engine hours, oil change and flight time from round display 3 | Round backup EFIS | Pi EFIS, Round backup EFIS | As 0x4A3 | `engine_time` bytes 0-2, uint24, min<br/>`set_number` byte 3, uint8<br/>`oil_changed_at` bytes 4-5, uint16, h (raw × 0.1)<br/>`flight_time` bytes 6-7, uint16, s |
 | `0x4A6` | The engine hours, oil change and flight time from round display 4 | Round backup EFIS | Pi EFIS, Round backup EFIS | As 0x4A3 | `engine_time` bytes 0-2, uint24, min<br/>`set_number` byte 3, uint8<br/>`oil_changed_at` bytes 4-5, uint16, h (raw × 0.1)<br/>`flight_time` bytes 6-7, uint16, s |
+| `0x4A9` | The engine alarms acknowledged on the backup display | Backup display | Pi EFIS, Round backup EFIS | When a person acknowledges, and again 200 ms later in case one is lost | `alarms` bytes 0-1, uint16 |
+| `0x4AA` | The engine alarms acknowledged on the Pi EFIS | Pi EFIS | Backup display, Round backup EFIS | As 0x4A9 | `alarms` bytes 0-1, uint16 |
+| `0x4AB` | The engine alarms acknowledged on round display 1 | Round backup EFIS | Pi EFIS, Backup display, Round backup EFIS | As 0x4A9 | `alarms` bytes 0-1, uint16 |
+| `0x4AC` | The engine alarms acknowledged on round display 2 | Round backup EFIS | Pi EFIS, Backup display, Round backup EFIS | As 0x4A9 | `alarms` bytes 0-1, uint16 |
+| `0x4AD` | The engine alarms acknowledged on round display 3 | Round backup EFIS | Pi EFIS, Backup display, Round backup EFIS | As 0x4A9 | `alarms` bytes 0-1, uint16 |
+| `0x4AE` | The engine alarms acknowledged on round display 4 | Round backup EFIS | Pi EFIS, Backup display, Round backup EFIS | As 0x4A9 | `alarms` bytes 0-1, uint16 |
 | `0x700` | Pi EFIS heartbeat and view of the modules | Pi EFIS | Backup display, Round backup EFIS | 1 s | `module` byte 0, uint8<br/>`version_major` byte 1, uint8<br/>`version_minor` byte 2, uint8<br/>`version_patch` byte 3, uint8<br/>`state` byte 4, uint8<br/>`sensors` byte 5, uint8<br/>`uptime` bytes 6-7, uint16, s |
 | `0x701` | IMU / AHRS module heartbeat, version and health | IMU / AHRS module | Pi EFIS, Backup display, Round backup EFIS | 1 s | `module` byte 0, uint8<br/>`version_major` byte 1, uint8<br/>`version_minor` byte 2, uint8<br/>`version_patch` byte 3, uint8<br/>`state` byte 4, uint8<br/>`sensors` byte 5, uint8<br/>`uptime` bytes 6-7, uint16, s |
 | `0x702` | AIR module heartbeat, version and health | AIR module | Pi EFIS, Backup display, Round backup EFIS | 1 s | `module` byte 0, uint8<br/>`version_major` byte 1, uint8<br/>`version_minor` byte 2, uint8<br/>`version_patch` byte 3, uint8<br/>`state` byte 4, uint8<br/>`sensors` byte 5, uint8<br/>`uptime` bytes 6-7, uint16, s |

@@ -1,11 +1,10 @@
 'use strict';
 
-export const VERSION = '1.0.21';
+export const VERSION = '1.0.22';
 
 import { Container, Graphics, TextStyle, Text } from './pixi.mjs';
 import { FAILURE_LOOK } from './failureLook.mjs';
-import { FlashTimes } from './flashTimes.mjs';
-import { MAIN, CYLINDERS as CYLINDERS_PAGE, TIMERS as TIMERS_PAGE } from './enginePages.mjs';
+import { ALERTS_SHOWN, MAIN, CYLINDERS as CYLINDERS_PAGE, TIMERS as TIMERS_PAGE } from './enginePages.mjs';
 
 /*****************************************************************************
  * Engine display — the round backup display's engine pages
@@ -16,15 +15,14 @@ import { MAIN, CYLINDERS as CYLINDERS_PAGE, TIMERS as TIMERS_PAGE } from './engi
  * engine_data.py), turned into what is shown by engineView.mjs (in the
  * units chosen): dashes for a value that is missing, LO or HI for an oil value
  * past the end of its sender's range, a red X over a failed
- * sender, and the annunciations in the round display's order. A new alarm
- * annunciation flashes (filled) for a few seconds, then stays steady, like
- * the EFIS's annunciators; a caution that becomes an alarm flashes too
- * (flashTimes.mjs). With ?engine=1, alerts, top or off it shows fixed
+ * sender, and the annunciations in the round display's order. An alarm
+ * flashes until it is acknowledged (the annunciation filled, and the digits
+ * of the value), as on the round display. With ?engine=1, alerts, top or off it shows fixed
  * values instead (ENGINE_TEST_DATA, for looking at the layout).
  *
  * Three pages, as the round display: main, cylinders (with lean mode) and timers. Which one, and what the knob does on
  * them, is enginePages.mjs. The arcs, the annunciations and the page dots are on all of them; a touch on the dots shows
- * the next page.
+ * the next page, one on the annunciations acknowledges them. The alert list goes over the middle band of the main page.
  *
  * Layout of the main page, top to bottom: MAP and RPM arcs (MAP centred up and down in the top
  * band, on its own, which keeps its pointer clear of RPM's with the engine off), the
@@ -120,8 +118,8 @@ const DOTS_TOUCH = { halfWidth: 110, above: 24 };     // a touch this near the p
 const PILL_GAP = 26;
 const PILL_HEIGHT = 23;
 const WIDEST_PILL = 'OIL P SENDER';   // sets the columns, and the count of the hidden ones goes beside where it would end
-const PILLS_SHOWN = 4;                // two rows of two, then "+N"
 const PILL_COLUMN_GAP = 16;           // between the two columns
+const LIST_TITLE = 34;                // the alert list: from its top to the middle of the first line
 
 // ---- scales (the round display's, in the units shown) ---------------------
 // RPM's and the oil's come with the values (rpmScale(), engineSpeedPages.mjs, engineOilPages.mjs and mapScale(), engineElectricalPages.mjs); these are for none
@@ -182,7 +180,8 @@ export const ENGINE_TEST_DATA = {
         oilP: 8, oilPLevel: 2, oilT: 233, oilTLevel: 1,
         volts: 11.8, voltsLevel: 1, amps: 5, flightMinutes: 47, oat: 9,
         rpmLevel: 1,
-        alerts: [{ text: 'OIL PRESS', level: 2 }, { text: 'OIL TEMP', level: 1 },
+        flash: { oil_p: true },
+        alerts: [{ text: 'OIL PRESS', level: 2, flash: true }, { text: 'OIL TEMP', level: 1 },
                  { text: 'CHT 2', level: 1 }, { text: 'RPM', level: 1 }, { text: 'VOLTS', level: 1 }],
     },
 };
@@ -205,14 +204,23 @@ export class EngineDisplay {
         this.container.position.set(x, y);
         // it covers the HSI's canvas, so a touch must not reach the HSI or its Route button under it
         this.container.eventMode = 'static';
-        this.onTouchDots = null;    // optional function, set by the page
+        this.onTouchDots = null;    // optional functions, set by the page
+        this.onTouchAlerts = null;
         this.container.on('pointertap', (event) => {
             const at = this.container.toLocal(event.global);
-            if (this.onTouchDots && Math.abs(at.x - width / 2) <= DOTS_TOUCH.halfWidth && at.y >= this.layout.dotsY - DOTS_TOUCH.above) this.onTouchDots();
+            const L = this.layout;
+            const onAlerts = this._list ? at.y > L.ruleTop && at.y < L.ruleBottom
+                                        : this._alertsThere && at.y > L.pillY - 20 && at.y < L.dotsY - DOTS_TOUCH.above;
+            if (onAlerts) {
+                if (this.onTouchAlerts) this.onTouchAlerts();
+            } else if (this.onTouchDots && Math.abs(at.x - width / 2) <= DOTS_TOUCH.halfWidth && at.y >= L.dotsY - DOTS_TOUCH.above) {
+                this.onTouchDots();
+            }
         });
         app.stage.addChild(this.container);
         this._shown = null;         // what was drawn last (to draw again only on a change)
-        this._flashTimes = new FlashTimes();    // when each annunciation started flashing
+        this._alertsThere = false;  // for a touch: there are annunciations, and the alert list is open
+        this._list = false;
 
         // the panels across the middle band, with three equal gaps
         const gap = (width - CYL_PANEL_WIDTH - OIL_PANEL_WIDTH) / 3;
@@ -240,15 +248,12 @@ export class EngineDisplay {
      * @param {object} pages EnginePages.view(): the page and what is on it because of the knob
      ************************************************************************/
     update(engine, now = 0, pages = { page: MAIN }) {
-        // a new alarm flashes (filled) for a few seconds, then stays steady; so does a caution that becomes an alarm.
-        // One that was there at the start is steady
-        this._flashTimes.keepOnly(engine.alerts.map((alert) => alert.text));
-        const alerts = engine.alerts.map((alert) => {
-            const age = (now - this._flashTimes.seen(alert.text, alert.level, now, !!alert.steady)) / 1000;
-            const filled = alert.level == 2 && age < FAILURE_LOOK.flashSeconds &&
-                           Math.floor(age * FAILURE_LOOK.flashChangesPerSecond) % 2 == 0;
-            return { text: alert.text, level: alert.level, filled: filled };
-        });
+        // an alarm flashes until it is acknowledged: its line filled with its digits showing, then neither
+        const on = Math.floor(now / 1000 * FAILURE_LOOK.flashChangesPerSecond) % 2 == 0;
+        const alerts = engine.alerts.map((alert) => ({ text: alert.text, level: alert.level, flash: !!alert.flash, filled: !!alert.flash && on }));
+        this._off = on ? {} : engine.flash || {};       // the values whose digits are blanked now
+        this._alertsThere = alerts.length > 0;
+        this._list = !!pages.list && pages.page == MAIN;
         // (the RPM, manifold pressure and OAT as they are shown: they change a little with every message)
         const rounded = (value, step) => value == null ? null : Math.round(value / step);
         const key = JSON.stringify({ ...engine, pages: pages, alerts: alerts, rpm: rounded(engine.rpm, 10), oat: rounded(engine.oat, 1),
@@ -270,9 +275,9 @@ export class EngineDisplay {
 
         // ---- top band: MAP and RPM ------------------------------------------
         this._arcGauge(this.mapX, this.mapY, L.mapRadius, true, MAP_LOOK, engine.mapScale || MAP_SCALE, engine.map, 'MAP',
-                       engine.map == null ? DASHES : engine.mapText || engine.map.toFixed(1), engine.mapUnit ?? 'IN', engine.mapLevel || 0);
+                       this._off.map ? '' : engine.map == null ? DASHES : engine.mapText || engine.map.toFixed(1), engine.mapUnit ?? 'IN', engine.mapLevel || 0);
         this._arcGauge(this.rpmX, L.rpmArcY, L.rpmRadius, false, RPM_LOOK, engine.rpmScale || RPM_SCALE, engine.rpm, 'RPM',
-                       engine.rpm == null ? DASHES : String(Math.round(engine.rpm / 10) * 10), '', engine.rpmLevel);
+                       this._off.rpm ? '' : engine.rpm == null ? DASHES : String(Math.round(engine.rpm / 10) * 10), '', engine.rpmLevel);
         this._rule(L.ruleTop);
 
         // ---- the page: the middle band and the bottom row --------------------
@@ -285,6 +290,7 @@ export class EngineDisplay {
         } else {
             this._mainPage(engine);
             this._bottomRow(engine);
+            if (this._list) this._alertList(alerts);
         }
 
         // ---- annunciations, or what the knob does, or the OAT ----------------
@@ -318,10 +324,10 @@ export class EngineDisplay {
         const chtNames = engine.chtHeads ? HEADS : CYLINDERS;      // (one CHT probe on each head: its letter)
         const boxWidth = (CYL_PANEL_WIDTH - 5) / 2;
         this._smallBox(this.cylLeft, L.smallBoxTop, this.cylLeft + boxWidth, 'EGT', CYLINDERS[hottestEgt],
-                       hottestEgt < 0 ? DASHES : String(engine.egt[hottestEgt]),
+                       (this._off.egt || []).some(Boolean) ? '' : hottestEgt < 0 ? DASHES : String(engine.egt[hottestEgt]),
                        hottestEgt < 0 ? 0 : engine.egtLevel[hottestEgt]);
         this._smallBox(this.cylRight - boxWidth, L.smallBoxTop, this.cylRight, 'CHT', chtNames[hottestCht],
-                       hottestCht < 0 ? DASHES : String(engine.cht[hottestCht]),
+                       (this._off.cht || []).some(Boolean) ? '' : hottestCht < 0 ? DASHES : String(engine.cht[hottestCht]),
                        hottestCht < 0 ? 0 : engine.chtLevel[hottestCht]);
         const barsLeft = this.cylLeft + 12, barsRight = this.cylRight - 4;
         const places = this._barPlaces(barsLeft, barsRight, engine.chtHeads);
@@ -337,11 +343,11 @@ export class EngineDisplay {
         this.g.rect(ruleX, L.smallBoxTop, 1, L.cylNumberY + 12 - L.smallBoxTop).fill({ color: RULE_COLOUR });
 
         this._stripGauge(this.oilLeft, this.oilRight, L.oilPLineY, engine.oilPScale || OILP_SCALE, engine.oilP, 'OIL P',
-                         engine.oilP == null ? DASHES : engine.oilPOffScale || engine.oilPText || String(Math.round(engine.oilP)), engine.oilPUnit || 'PSI',
+                         this._off.oil_p ? '' : engine.oilP == null ? DASHES : engine.oilPOffScale || engine.oilPText || String(Math.round(engine.oilP)), engine.oilPUnit || 'PSI',
                          engine.oilPLevel,
                          engine.oilPFailed);
         this._stripGauge(this.oilLeft, this.oilRight, L.oilTLineY, engine.oilTScale || OILT_SCALE, engine.oilT, 'OIL T',
-                         engine.oilT == null ? DASHES : engine.oilTOffScale || String(Math.round(engine.oilT)), engine.tempUnit || '°F',
+                         this._off.oil_t ? '' : engine.oilT == null ? DASHES : engine.oilTOffScale || String(Math.round(engine.oilT)), engine.tempUnit || '°F',
                          engine.oilTLevel,
                          engine.oilTFailed);
     }
@@ -373,9 +379,9 @@ export class EngineDisplay {
             }
             this._text(text, 20, colour, x, y, 0.5, 0.5, bold);
         };
-        const temperature = (x, y, temp, notFitted, level, hottest, colour) => {
+        const temperature = (x, y, temp, notFitted, level, blank, hottest, colour) => {
             if (temp == null) value(x, y, notFitted ? 'OFF' : DASHES, notFitted ? GREY_TEXT : WHITE, false, null);
-            else if (level > 0) value(x, y, String(temp), this._levelDigits(level), true, this._levelFill(level));
+            else if (level > 0) value(x, y, blank ? '' : String(temp), this._levelDigits(level), true, this._levelFill(level));
             else if (hottest) value(x, y, String(temp), 0x000000, true, colour);
             else value(x, y, String(temp), WHITE, false, null);
         };
@@ -385,7 +391,7 @@ export class EngineDisplay {
         engine.egt.forEach((temp, i) => {
             const fall = lean ? lean.falls[i] : null;
             if (fall == null) {
-                temperature(egtX(i), egtY, temp, off(engine.egtOff, i), engine.egtLevel[i], i == hottestEgt && !lean, EGT_BAR_COLOUR);
+                temperature(egtX(i), egtY, temp, off(engine.egtOff, i), engine.egtLevel[i], off(this._off.egt, i), i == hottestEgt && !lean, EGT_BAR_COLOUR);
             } else if (!pages.flashOff) {
                 if (i == lean.first) value(egtX(i), egtY, fall, 0x000000, true, WHITE);
                 else if (i == lean.last) value(egtX(i), egtY, fall, WHITE, true, null, WHITE);
@@ -398,7 +404,7 @@ export class EngineDisplay {
         if (heads) ['LEFT', 'RIGHT'].forEach((name, i) => this._text(name, 13, GREY_TEXT, chtX(i), numberY, 0.5, 0.5));
 
         this._text('CHT', 16, GREY_TEXT, 16, chtY, 0, 0.5);
-        places.chtX.forEach((_, i) => temperature(chtX(i), chtY, engine.cht[i], off(engine.chtOff, i), engine.chtLevel[i], i == hottestCht, CHT_BAR_COLOUR));
+        places.chtX.forEach((_, i) => temperature(chtX(i), chtY, engine.cht[i], off(engine.chtOff, i), engine.chtLevel[i], off(this._off.cht, i), i == hottestCht, CHT_BAR_COLOUR));
 
         // the bottom row: the spreads, or how far lean mode is
         const midY = L.rowTop + BOX_HEIGHT / 2, midX = this.width / 2;
@@ -705,7 +711,7 @@ export class EngineDisplay {
         box(this.cylLeft, this.cylLeft + sideWidth, level);
         const unitColour = level ? this._levelDigits(level) : GREY_TEXT;
         const v = this._text('V', 13, unitColour, this.cylLeft + sideWidth - 6, midY + 7, 1, 1);
-        this._text(engine.volts == null ? DASHES : engine.volts.toFixed(1), 20, this._levelDigits(level), v.x - v.width - 3, midY, 1, 0.5);
+        this._text(this._off.volts ? '' : engine.volts == null ? DASHES : engine.volts.toFixed(1), 20, this._levelDigits(level), v.x - v.width - 3, midY, 1, 0.5);
 
         const fx = this.width / 2 - flightWidth / 2;
         box(fx, fx + flightWidth, 0);
@@ -716,46 +722,79 @@ export class EngineDisplay {
         const ampsLevel = engine.ampsLevel || 0;
         box(this.oilRight - sideWidth, this.oilRight, ampsLevel);
         const a = this._text('A', 13, ampsLevel ? this._levelDigits(ampsLevel) : GREY_TEXT, this.oilRight - 6, midY + 7, 1, 1);
-        this._text(engine.amps == null ? DASHES : (engine.amps >= 0 ? '+' : '') + engine.amps, 20, this._levelDigits(ampsLevel), a.x - a.width - 3, midY, 1, 0.5);
+        this._text(this._off.amps ? '' : engine.amps == null ? DASHES : (engine.amps >= 0 ? '+' : '') + engine.amps, 20, this._levelDigits(ampsLevel), a.x - a.width - 3, midY, 1, 0.5);
     }
 
     // ------------------------------------------------------------------------
     // The annunciations, most serious first, outlined in their colour (filled
-    // with black text while a new alarm flashes): one or
+    // with black text as an alarm flashes): one or
     // two in a column in the middle, three or four in two columns (down the
     // left column first), and "+N" beside the top right one when there are
-    // more (red if one of them is an alarm)
+    // more (red if one of them is an alarm, flashing if that is not acknowledged)
     // ------------------------------------------------------------------------
     _annunciations(alerts) {
-        const g = this.g;
-        const colourOf = (level) => level == 2 ? WARNING_COLOUR : CAUTION_COLOUR;
-        const widest = new Text({ text: WIDEST_PILL, style: new TextStyle({ fontFamily: 'Tahoma', fontSize: 19,
-                                                                              fontWeight: 'bold' }) });
-        const columnWidth = widest.width + 20;
-        widest.destroy();
+        const columnWidth = this._pillColumn();
         const twoColumns = alerts.length > 2;
         const columnX = twoColumns ? [this.width / 2 - (columnWidth + PILL_COLUMN_GAP) / 2,
                                       this.width / 2 + (columnWidth + PILL_COLUMN_GAP) / 2]
                                    : [this.width / 2];
-        alerts.slice(0, PILLS_SHOWN).forEach((alert, index) => {
+        alerts.slice(0, ALERTS_SHOWN).forEach((alert, index) => {
             const x = columnX[Math.floor(index / 2)];
             const y = this.layout.pillY + (index % 2) * PILL_GAP;
-            const colour = colourOf(alert.level);
-            const label = new Text({ text: alert.text, style: new TextStyle({ fontFamily: 'Tahoma', fontSize: 19,
-                fill: alert.filled ? 0x000000 : colour, fontWeight: 'bold' }) });
-            label.anchor.set(0.5, 0.5);
-            label.position.set(x, y);
-            const pillWidth = label.width + 20;
-            const pill = g.roundRect(x - pillWidth / 2, y - PILL_HEIGHT / 2, pillWidth, PILL_HEIGHT, 5);
-            if (alert.filled) pill.fill({ color: colour });
-            pill.stroke({ color: colour, width: 2 });
-            this.container.addChild(label);
+            this._pill(this.g, alert.text, alert.level, alert.filled, x, y);
         });
-        const hidden = alerts.slice(PILLS_SHOWN);
-        if (hidden.length > 0) {
+        const hidden = alerts.slice(ALERTS_SHOWN);
+        const blank = hidden.some((alert) => alert.flash) && !hidden.some((alert) => alert.filled);
+        if (hidden.length > 0 && !blank) {
             // beside where the widest would end in the right column, so it is always in the same place
             const level = Math.max(...hidden.map((alert) => alert.level));
-            this._text('+' + hidden.length, 18, colourOf(level), columnX[1] + columnWidth / 2 + 8, this.layout.pillY, 0, 0.5);
+            this._text('+' + hidden.length, 18, this._alertColour(level), columnX[1] + columnWidth / 2 + 8, this.layout.pillY, 0, 0.5);
         }
+    }
+
+    _alertColour(level) {
+        return level == 2 ? WARNING_COLOUR : CAUTION_COLOUR;
+    }
+
+    // the width of the widest annunciation
+    _pillColumn() {
+        const widest = new Text({ text: WIDEST_PILL, style: new TextStyle({ fontFamily: 'Tahoma', fontSize: 19, fontWeight: 'bold' }) });
+        const width = widest.width + 20;
+        widest.destroy();
+        return width;
+    }
+
+    // one annunciation with its middle at x, y
+    _pill(g, text, level, filled, x, y) {
+        const colour = this._alertColour(level);
+        const label = this._text(text, 19, filled ? 0x000000 : colour, x, y, 0.5, 0.5, true);
+        const pillWidth = label.width + 20;
+        const pill = g.roundRect(x - pillWidth / 2, y - PILL_HEIGHT / 2, pillWidth, PILL_HEIGHT, 5);
+        if (filled) pill.fill({ color: colour });
+        pill.stroke({ color: colour, width: 2 });
+    }
+
+    // ------------------------------------------------------------------------
+    // The alert list, over the middle band: every annunciation, down one
+    // column or two, and "+N MORE" in the last place if that is not enough
+    // ------------------------------------------------------------------------
+    _alertList(alerts) {
+        const L = this.layout, top = L.ruleTop + 5, bottom = L.ruleBottom - 5;
+        const rows = Math.floor((bottom - top - LIST_TITLE - PILL_HEIGHT / 2 - 4) / PILL_GAP) + 1;
+        const lines = alerts.slice(0, 2 * rows);
+        if (alerts.length > lines.length) {
+            const rest = alerts.slice(lines.length - 1);
+            lines[lines.length - 1] = { text: '+' + rest.length + ' MORE', level: Math.max(...rest.map((alert) => alert.level)) };
+        }
+        const columnWidth = this._pillColumn(), two = lines.length > rows;
+        const halfWidth = (two ? columnWidth + PILL_COLUMN_GAP / 2 : columnWidth / 2) + 14;
+        const g = new Graphics();       // (its own, over the page's text)
+        this.container.addChild(g);
+        g.roundRect(this.width / 2 - halfWidth, top, 2 * halfWidth, bottom - top, 8).fill({ color: 0x000000 }).stroke({ color: WHITE, width: 2 });
+        this._text('ALERTS', 13, GREY_TEXT, this.width / 2, top + 13, 0.5, 0.5);
+        lines.forEach((alert, i) => {
+            const x = this.width / 2 + (two ? (i < rows ? -1 : 1) * (columnWidth + PILL_COLUMN_GAP) / 2 : 0);
+            this._pill(g, alert.text, alert.level, false, x, top + LIST_TITLE + (i % rows) * PILL_GAP);
+        });
     }
 }

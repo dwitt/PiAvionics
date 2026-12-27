@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { engineView } from '../../support/engineView.mjs';
 import { useUnits } from '../../support/units.mjs';
 
-export const VERSION = '1.0.7';
+export const VERSION = '1.0.8';
 useUnits({ temperature: 'F', oil_pressure: 'psi', manifold_pressure: 'inHg' });       // these tests are in F (units.test.mjs has the others)
 
 // The server's facts (engine_data.py) for a healthy engine, in the server's units (bar, degrees C)
@@ -46,14 +46,17 @@ test('the alert list is in the round display order: alarms, failed senders, caut
                              '1 OIL TEMP', '1 CHT 2 3', '1 RPM', '1 VOLTS']);
 });
 
-test('an alarm from the start is steady; a group only when all its probes are', () => {
+test('an alarm flashes until acknowledged; a group while one of its probes does', () => {
     const f = facts();
     f.levels = { ...f.levels, oil_p: 2, volts: 1, cht: [0, 2, 2, 0], egt: [2, 0, 0, 0] };
-    f.from_start = { oil_p: true, volts: false, cht: [false, true, false, false], egt: [true, false, false, false] };
-    const list = () => engineView(f, 22).alerts.map((a) => a.text + (a.steady ? ' steady' : ''));
-    assert.deepEqual(list(), ['OIL PRESS steady', 'CHT 2 3', 'EGT 1 steady', 'VOLTS']);
-    f.from_start.cht = [false, true, true, false];
-    assert.deepEqual(list(), ['OIL PRESS steady', 'CHT 2 3 steady', 'EGT 1 steady', 'VOLTS']);
+    f.acked = { oil_p: true, volts: false, cht: [false, true, false, false], egt: [true, false, false, false] };
+    const list = () => engineView(f, 22).alerts.map((a) => a.text + (a.flash ? ' flash' : ''));
+    assert.deepEqual(list(), ['OIL PRESS', 'CHT 2 3 flash', 'EGT 1', 'VOLTS']);
+    assert.deepEqual(engineView(f, 22).flash.cht, [false, false, true, false]);
+    f.acked.cht = [false, true, true, false];
+    f.acked.oil_p = false;
+    assert.deepEqual(list(), ['OIL PRESS flash', 'CHT 2 3', 'EGT 1', 'VOLTS']);
+    assert.deepEqual([engineView(f, 22).flash.oil_p, engineView(f, 22).flash.volts], [true, false]);
 });
 
 test('the amps and the manifold pressure: alerts after the volts, levels, the gauge from the settings', () => {

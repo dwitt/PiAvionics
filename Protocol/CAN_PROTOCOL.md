@@ -2,7 +2,7 @@
 
 > **Generated file. Do not edit.** Edit `Protocol/can_messages.yaml` and run `Protocol/.venv/bin/python Protocol/generate_can_docs.py`.
 
-Version 0.5.7 · reviewed 2026-12-26
+Version 0.5.8 · reviewed 2026-12-27
 
 Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares the QNH with the AIR module and the other displays, and sends its own heartbeat (0x700). The only command to a module is the 0x24 from a round EFIS to the IMU: compass calibrations, and asking for its extra data; there is no general way to address a module yet (see ISSUES.md issue 9).
 
@@ -17,7 +17,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 | Termination | 120 ohm at each end of the bus |
 | Hardware | MCP2515 controller, 250 kbit/s (Pi uses can0 via SocketCAN) |
 
-- Lower IDs win bus arbitration. The PiAvionics data IDs (0x23 to 0x88) are lower than every MGL device ID (0x200 and up). The speeds (0x460 to 0x467), the shared settings (0x480 to 0x4A7) and the heartbeats (0x700 to 0x704) are not: they are sent rarely and can wait.
+- Lower IDs win bus arbitration. The PiAvionics data IDs (0x23 to 0x88) are lower than every MGL device ID (0x200 and up). The speeds (0x460 to 0x467), the shared settings (0x480 to 0x4AF) and the heartbeats (0x700 to 0x704) are not: they are sent rarely and can wait.
 - Device numbers (protocol 0.5.0). Everything the displays share has a block of eight IDs, one per display, so two never send the same ID: first ID + device number. 0 spare, 1 backup display, 2 Pi EFIS, 3 to 6 round displays 1 to 4, 7 not used (its IDs are free). The QNH block (0x2C) has the same numbers. DISPLAY NUMBER on a round display's SCREEN page (1 to 4) sets its number. A round display that hears a settings summary (0x480 block) with its own number says SAME DISPLAY NO. Until 0.4.6 the blocks had four IDs each, 0x468 to 0x47B, now free again.
 - Modules send each message on a timer (period_ms). Each interval varies by a flat +/- 20 ms about the period, drawn once per send (SendTimer library; AIR_Module 1.0.37, IMU_AHRS 1.0.17, GPS_Module 1.0.10, measured on the bus 2026-10-20: means within 1 ms of the period, minimum period - 20 ms; about 1.5% of frames are later than period + 25 ms because the module's loop was busy). Before that the random number was drawn again on every pass of loop(), so the jitter was only 1 to 3 ms and the mean 2 to 3 ms over the period. The jitter is not needed for collision handling, because CAN arbitration never drops a frame.
 - Invalid-data markers (protocol 0.2.0). A field that cannot be trusted is sent as the largest positive value of its type: 0x7FFF for a 16-bit field, 0x7FFFFFFF for a 32-bit field. No real value can reach it (see the Invalid marker column). A receiver must show such a field as failed and never as a number. The EFIS server understands the markers (1.6.0 onward); the module firmware sends them from AIR_Module 1.0.35 and IMU_AHRS 1.0.16 (2026-10-18); the GPS module sends none (its frames stop instead). A module's heartbeat (0x701 to 0x703) also says which sensor is lost.
@@ -96,6 +96,12 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 | `0x4A4` | [TIMES_ROUND_2](#0x4a4-times_round_2) | Round backup EFIS | Pi EFIS, Round backup EFIS | — | 8 | ✅ Active |
 | `0x4A5` | [TIMES_ROUND_3](#0x4a5-times_round_3) | Round backup EFIS | Pi EFIS, Round backup EFIS | — | 8 | ✅ Active |
 | `0x4A6` | [TIMES_ROUND_4](#0x4a6-times_round_4) | Round backup EFIS | Pi EFIS, Round backup EFIS | — | 8 | ✅ Active |
+| `0x4A9` | [ALARM_ACK_BACKUP](#0x4a9-alarm_ack_backup) | Backup display | Pi EFIS, Round backup EFIS | — | 8 | ✅ Active |
+| `0x4AA` | [ALARM_ACK_EFIS](#0x4aa-alarm_ack_efis) | Pi EFIS | Backup display, Round backup EFIS | — | 8 | ✅ Active |
+| `0x4AB` | [ALARM_ACK_ROUND](#0x4ab-alarm_ack_round) | Round backup EFIS | Pi EFIS, Backup display, Round backup EFIS | — | 8 | ✅ Active |
+| `0x4AC` | [ALARM_ACK_ROUND_2](#0x4ac-alarm_ack_round_2) | Round backup EFIS | Pi EFIS, Backup display, Round backup EFIS | — | 8 | ✅ Active |
+| `0x4AD` | [ALARM_ACK_ROUND_3](#0x4ad-alarm_ack_round_3) | Round backup EFIS | Pi EFIS, Backup display, Round backup EFIS | — | 8 | ✅ Active |
+| `0x4AE` | [ALARM_ACK_ROUND_4](#0x4ae-alarm_ack_round_4) | Round backup EFIS | Pi EFIS, Backup display, Round backup EFIS | — | 8 | ✅ Active |
 | `0x700` | [EFIS_HEARTBEAT](#0x700-efis_heartbeat) | Pi EFIS | Backup display, Round backup EFIS | 1 s | 8 | ✅ Active |
 | `0x701` | [IMU_HEARTBEAT](#0x701-imu_heartbeat) | IMU / AHRS module | Pi EFIS, Backup display, Round backup EFIS | 1 s | 8 | ✅ Active |
 | `0x702` | [AIR_HEARTBEAT](#0x702-air_heartbeat) | AIR module | Pi EFIS, Backup display, Round backup EFIS | 1 s | 8 | ✅ Active |
@@ -2009,6 +2015,173 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 **Notes**
 
 - The rules of 0x4A2.
+
+### 0x4A9 ALARM_ACK_BACKUP
+
+**The engine alarms acknowledged on the backup display**
+
+| | |
+|---|---|
+| Sent by | Backup display |
+| Received by | Pi EFIS, Round backup EFIS |
+| Rate | When a person acknowledges, and again 200 ms later in case one is lost |
+| Data length | 8 bytes |
+| Status | ✅ Active |
+
+| Bytes | Field | Type | Unit | Description |
+|:-----:|-------|------|------|-------------|
+| 0-1 | `alarms` | uint16 |  | The alarms that were on there, a bit each: 0 RPM, 1 oil pressure, 2 oil temperature, 3 volts, 4 amps, 5 manifold pressure, 6 to 9 EGT 1 to 4, 10 to 13 CHT 1 to 4 (with one probe on each head: 10 left, 11 right). A frame with bit 14 or 15 is not used |
+| 2-7 | `reserved` | uint8[6] |  | 0 |
+
+**Byte layout**
+
+| Byte | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+|------|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| Field | `alarms` (1/2) | `alarms` (2/2) | `reserved` (1/6) | `reserved` (2/6) | `reserved` (3/6) | `reserved` (4/6) | `reserved` (5/6) | `reserved` (6/6) |
+
+**Notes**
+
+- An alarm acknowledged on one display stops flashing on all of them (0x4A8 to 0x4AF, one ID per device as 0x480). A display takes it for the ones of these that are in alarm there too. One that only it has goes on flashing, and so does one that comes later or goes away and comes back. What was heard is not sent on. EFIS/alarm_ack.py and BackupEFIS AlarmAck.h (used by the Backup_Display too) hold the same rules.
+
+**Code**
+
+- Sender: BackupEFIS AlarmAck.h (Backup_Display 1.7.55, BackupEFIS 1.0.159), alarm_ack.py (server 1.7.40)
+- Receiver: The same
+
+### 0x4AA ALARM_ACK_EFIS
+
+**The engine alarms acknowledged on the Pi EFIS**
+
+| | |
+|---|---|
+| Sent by | Pi EFIS |
+| Received by | Backup display, Round backup EFIS |
+| Rate | As 0x4A9 |
+| Data length | 8 bytes |
+| Status | ✅ Active |
+
+| Bytes | Field | Type | Unit | Description |
+|:-----:|-------|------|------|-------------|
+| 0-1 | `alarms` | uint16 |  | The alarms that were on there, a bit each: 0 RPM, 1 oil pressure, 2 oil temperature, 3 volts, 4 amps, 5 manifold pressure, 6 to 9 EGT 1 to 4, 10 to 13 CHT 1 to 4 (with one probe on each head: 10 left, 11 right). A frame with bit 14 or 15 is not used |
+| 2-7 | `reserved` | uint8[6] |  | 0 |
+
+**Byte layout**
+
+| Byte | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+|------|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| Field | `alarms` (1/2) | `alarms` (2/2) | `reserved` (1/6) | `reserved` (2/6) | `reserved` (3/6) | `reserved` (4/6) | `reserved` (5/6) | `reserved` (6/6) |
+
+**Notes**
+
+- The rules of 0x4A9.
+
+### 0x4AB ALARM_ACK_ROUND
+
+**The engine alarms acknowledged on round display 1**
+
+| | |
+|---|---|
+| Sent by | Round backup EFIS |
+| Received by | Pi EFIS, Backup display, Round backup EFIS |
+| Rate | As 0x4A9 |
+| Data length | 8 bytes |
+| Status | ✅ Active |
+
+| Bytes | Field | Type | Unit | Description |
+|:-----:|-------|------|------|-------------|
+| 0-1 | `alarms` | uint16 |  | The alarms that were on there, a bit each: 0 RPM, 1 oil pressure, 2 oil temperature, 3 volts, 4 amps, 5 manifold pressure, 6 to 9 EGT 1 to 4, 10 to 13 CHT 1 to 4 (with one probe on each head: 10 left, 11 right). A frame with bit 14 or 15 is not used |
+| 2-7 | `reserved` | uint8[6] |  | 0 |
+
+**Byte layout**
+
+| Byte | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+|------|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| Field | `alarms` (1/2) | `alarms` (2/2) | `reserved` (1/6) | `reserved` (2/6) | `reserved` (3/6) | `reserved` (4/6) | `reserved` (5/6) | `reserved` (6/6) |
+
+**Notes**
+
+- The rules of 0x4A9.
+
+### 0x4AC ALARM_ACK_ROUND_2
+
+**The engine alarms acknowledged on round display 2**
+
+| | |
+|---|---|
+| Sent by | Round backup EFIS |
+| Received by | Pi EFIS, Backup display, Round backup EFIS |
+| Rate | As 0x4A9 |
+| Data length | 8 bytes |
+| Status | ✅ Active |
+
+| Bytes | Field | Type | Unit | Description |
+|:-----:|-------|------|------|-------------|
+| 0-1 | `alarms` | uint16 |  | The alarms that were on there, a bit each: 0 RPM, 1 oil pressure, 2 oil temperature, 3 volts, 4 amps, 5 manifold pressure, 6 to 9 EGT 1 to 4, 10 to 13 CHT 1 to 4 (with one probe on each head: 10 left, 11 right). A frame with bit 14 or 15 is not used |
+| 2-7 | `reserved` | uint8[6] |  | 0 |
+
+**Byte layout**
+
+| Byte | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+|------|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| Field | `alarms` (1/2) | `alarms` (2/2) | `reserved` (1/6) | `reserved` (2/6) | `reserved` (3/6) | `reserved` (4/6) | `reserved` (5/6) | `reserved` (6/6) |
+
+**Notes**
+
+- The rules of 0x4A9.
+
+### 0x4AD ALARM_ACK_ROUND_3
+
+**The engine alarms acknowledged on round display 3**
+
+| | |
+|---|---|
+| Sent by | Round backup EFIS |
+| Received by | Pi EFIS, Backup display, Round backup EFIS |
+| Rate | As 0x4A9 |
+| Data length | 8 bytes |
+| Status | ✅ Active |
+
+| Bytes | Field | Type | Unit | Description |
+|:-----:|-------|------|------|-------------|
+| 0-1 | `alarms` | uint16 |  | The alarms that were on there, a bit each: 0 RPM, 1 oil pressure, 2 oil temperature, 3 volts, 4 amps, 5 manifold pressure, 6 to 9 EGT 1 to 4, 10 to 13 CHT 1 to 4 (with one probe on each head: 10 left, 11 right). A frame with bit 14 or 15 is not used |
+| 2-7 | `reserved` | uint8[6] |  | 0 |
+
+**Byte layout**
+
+| Byte | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+|------|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| Field | `alarms` (1/2) | `alarms` (2/2) | `reserved` (1/6) | `reserved` (2/6) | `reserved` (3/6) | `reserved` (4/6) | `reserved` (5/6) | `reserved` (6/6) |
+
+**Notes**
+
+- The rules of 0x4A9.
+
+### 0x4AE ALARM_ACK_ROUND_4
+
+**The engine alarms acknowledged on round display 4**
+
+| | |
+|---|---|
+| Sent by | Round backup EFIS |
+| Received by | Pi EFIS, Backup display, Round backup EFIS |
+| Rate | As 0x4A9 |
+| Data length | 8 bytes |
+| Status | ✅ Active |
+
+| Bytes | Field | Type | Unit | Description |
+|:-----:|-------|------|------|-------------|
+| 0-1 | `alarms` | uint16 |  | The alarms that were on there, a bit each: 0 RPM, 1 oil pressure, 2 oil temperature, 3 volts, 4 amps, 5 manifold pressure, 6 to 9 EGT 1 to 4, 10 to 13 CHT 1 to 4 (with one probe on each head: 10 left, 11 right). A frame with bit 14 or 15 is not used |
+| 2-7 | `reserved` | uint8[6] |  | 0 |
+
+**Byte layout**
+
+| Byte | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+|------|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| Field | `alarms` (1/2) | `alarms` (2/2) | `reserved` (1/6) | `reserved` (2/6) | `reserved` (3/6) | `reserved` (4/6) | `reserved` (5/6) | `reserved` (6/6) |
+
+**Notes**
+
+- The rules of 0x4A9.
 
 ### 0x700 EFIS_HEARTBEAT
 

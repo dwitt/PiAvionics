@@ -25,7 +25,7 @@
  *      not a failure.
  *    - Alarms and cautions as the Backup_Display and the Blaze: none in the
  *      first 10 s after power-up, an alarm flashes until the knob push
- *      acknowledges it, a value that leaves the alarm and comes back is a new
+ *      acknowledges it, here or on another display (AlarmAck.h), a value that leaves the alarm and comes back is a new
  *      alarm. They work as warning lights (David, 2026-12-26): they count with
  *      the engine stopped too, and an alarm that is already there when the 10 s
  *      end counts as acknowledged, so it is steady red. Only the cautions for
@@ -215,10 +215,11 @@ void saveEngineHours() {
 #endif
 }
 
-// Once a frame: keep the times, and send them to the other displays
+// Once a frame: keep the times, and send them and an acknowledged alarm to the other displays
 void timesService() {
 	if (engineTimes.save) saveEngineHours();
 	uint8_t b[8];
+	if (alarmAck.due(millis(), b)) canSend(alarmAck.id(), b);
 	if (engineTimes.due(millis(), b)) canSend(engineTimes.id(), b);
 }
 
@@ -799,10 +800,23 @@ bool alarmUnacknowledged() {
 	return false;
 }
 
-void acknowledgeAlarms() {
+// The alarms of these channels (a bit each) that are on stop flashing. Returns
+// the ones it was for
+static_assert((int)ALARM_CHANNELS == ACK_CHANNELS && (int)ALARM_MAP == ACK_MAP && (int)ALARM_EGT == ACK_EGT && (int)ALARM_CHT == ACK_CHT, "AlarmAck.h has the same order");
+uint16_t acknowledgeAlarms(uint16_t channels) {
+	uint16_t taken = 0;
 	for (int i = 0; i < ALARM_CHANNELS; i++) {
-		if (alarmNow[i] == 2) alarmAcked[i] = true;
+		if (alarmNow[i] == 2 && (channels & (1 << i))) {
+			alarmAcked[i] = true;
+			taken |= 1 << i;
+		}
 	}
+	return taken;
+}
+
+// The knob: all that are on, here and on the other displays
+void acknowledgeAlarmsHere() {
+	alarmAck.press(acknowledgeAlarms(0xFFFF));
 }
 
 // The worst level of a group of channels (the four EGTs or CHTs)

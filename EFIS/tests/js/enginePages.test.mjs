@@ -7,19 +7,19 @@ import { EnginePages, MAIN, CYLINDERS, TIMERS } from '../../support/enginePages.
 import { LowerKnob } from '../../support/lowerKnob.mjs';
 import { useUnits } from '../../support/units.mjs';
 
-export const VERSION = '1.0.0';
+export const VERSION = '1.0.1';
 useUnits({ temperature: 'C', oil_pressure: 'psi', manifold_pressure: 'inHg' });
 const SETTINGS = { lean_rise: 5, lean_drop: 8.5 };
 
 // The real lower knob, turned and pushed by hand on the engine page
 function bench(sent = true) {
     const resets = [];
-    const pages = new EnginePages((name) => { resets.push(name); return sent; });
+    const pages = new EnginePages((name) => { resets.push(name); return sent; }, () => { b.acks++; });
     const knob = new LowerKnob({ callback() {}, canSync: () => true, sync: () => true });
     knob.enginePages = pages;
     knob.engineShown = true;
     const b = {
-        pages, knob, resets, now: 1000, position: 0, button: false, ok: true,
+        pages, knob, resets, acks: 0, now: 1000, position: 0, button: false, ok: true,
         facts: { rdac: true, egt_c: [600, 600, 600, 600], egt_off: [false, false, false, false], worse_count: 0 },
         step(ms = 50) {
             b.now += ms;
@@ -147,4 +147,63 @@ test('a touch on the dots shows the next page; while the lower knob stands in fo
     b.knob.standIn = { handle() {} };
     b.turn(1); b.push();
     assert.deepEqual([b.view.page, b.view.lean], [CYLINDERS, null]);
+});
+
+test('a push acknowledges a flashing alarm before anything else the page does', () => {
+    const b = bench();
+    b.turn(1);
+    b.facts.unacknowledged = true;
+    b.step();
+    b.push();
+    assert.deepEqual([b.acks, b.view.lean, b.view.list], [1, null, false]);
+    b.facts.unacknowledged = false;
+    b.step();
+    b.push();
+    assert.ok(b.view.lean);
+    assert.equal(b.acks, 1);
+});
+
+test('more alerts than fit: a push on the main page shows them all, a turn or a push only closes that, or 5 s', () => {
+    const b = bench();
+    b.pages.alertCount = 5;
+    b.facts.unacknowledged = true;
+    b.step();
+    b.push();
+    assert.deepEqual([b.acks, b.view.list], [1, true]);
+    b.facts.unacknowledged = false;
+    b.turn(1);
+    assert.deepEqual([b.view.page, b.view.list], [MAIN, false]);
+    b.push();                               // nothing flashing: only the list
+    assert.deepEqual([b.acks, b.view.list], [1, true]);
+    b.push();
+    assert.equal(b.view.list, false);
+    b.push();
+    b.wait(4500);
+    assert.equal(b.view.list, true);
+    b.wait(1000);
+    assert.equal(b.view.list, false);
+    b.push();
+    b.facts.worse_count++;                  // a new alert closes it
+    b.step();
+    assert.equal(b.view.list, false);
+    b.pages.alertCount = 4;
+    b.push();
+    assert.equal(b.view.list, false);
+});
+
+test('a touch on the annunciations does the same from any page, and no lean mode', () => {
+    const b = bench();
+    b.turn(1);
+    b.pages.alertCount = 2;
+    b.pages.touchAlerts(b.now);
+    assert.deepEqual([b.acks, b.view.page, b.view.lean], [0, CYLINDERS, null]);
+    b.facts.unacknowledged = true;
+    b.step();
+    b.pages.touchAlerts(b.now);
+    assert.deepEqual([b.acks, b.view.page], [1, CYLINDERS]);
+    b.pages.alertCount = 7;
+    b.pages.touchAlerts(b.now);
+    assert.deepEqual([b.acks, b.view.page, b.view.list], [2, MAIN, true]);
+    b.pages.touchAlerts(b.now);
+    assert.deepEqual([b.acks, b.view.list], [2, false]);
 });

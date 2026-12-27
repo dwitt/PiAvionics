@@ -1,16 +1,19 @@
 'use strict';
-import { Container, Graphics, TextStyle, Text } from './pixi.mjs';
+import { Container, Graphics, Rectangle, TextStyle, Text } from './pixi.mjs';
 import { FAILURE_LOOK } from './failureLook.mjs';
 import { WARNING } from './instrumentStatus.mjs';
 import { FlashTimes } from './flashTimes.mjs';
 
-export const VERSION = '1.1.2';
+export const VERSION = '1.1.3';
+
+const TOUCH_MARGIN = 30;            // a touch this far left or right of a line is on it
 
 /*****************************************************************************
  * The annunciator strip: short red warnings and amber cautions stacked
  * upward from just above the slip/skid ball, warnings at the top of the stack.
  * A new entry flashes for a few seconds and then stays steady; it flashes again
  * when a caution becomes a warning with the same text (flashTimes.mjs).
+ * An engine alarm says itself whether it flashes: until it is acknowledged. A touch on a line calls onTouch(text).
  * What to show comes from InstrumentStatus; this class only draws it.
  ****************************************************************************/
 export class Annunciators {
@@ -31,6 +34,7 @@ export class Annunciators {
         this.container.y = bottomY;
         app.stage.addChild(this.container);
 
+        this.onTouch = null;        // optional function, set by the page
         this._shown = '';           // text and level of the lines currently drawn, to spot a change
         this._lines = [];           // {text, pill, label, firstSeen}
         this._flashTimes = new FlashTimes();    // when each line started flashing
@@ -39,7 +43,7 @@ export class Annunciators {
 
     /**
      * Draw the current annunciations. Call every frame.
-     * @param {Array} annunciations List of {text, level} with warnings first (steady: do not flash it)
+     * @param {Array} annunciations List of {text, level} with warnings first (flash: true or false, not for a few seconds only)
      * @param {number} now The current time in milliseconds
      */
     update(annunciations, now) {
@@ -50,10 +54,11 @@ export class Annunciators {
         this._flashTimes.keepOnly(annunciations.map((item) => item.text));
         this._flashStart = {};
         for (const item of items) {
-            this._flashStart[item.text] = this._flashTimes.seen(item.text, item.level === WARNING ? 2 : 1, now, !!item.steady);
+            this._flashStart[item.text] = this._flashTimes.seen(item.text, item.level === WARNING ? 2 : 1, now);
         }
 
         // rebuild the lines only when the list changed
+        this._flash = Object.fromEntries(items.map((item) => [item.text, item.flash]));
         const key = items.map((item) => item.level + ':' + item.text).join('|');
         if (key !== this._shown) {
             this._shown = key;
@@ -63,7 +68,7 @@ export class Annunciators {
         // flashing: a new entry switches on and off for a few seconds, then stays on
         for (const line of this._lines) {
             const age = (now - this._flashStart[line.text]) / 1000;
-            const flashing = age < FAILURE_LOOK.flashSeconds;
+            const flashing = this._flash[line.text] ?? age < FAILURE_LOOK.flashSeconds;
             const on = !flashing || (Math.floor(age * FAILURE_LOOK.flashChangesPerSecond) % 2 === 0);
             line.label.visible = on;
             line.pill.alpha = on ? 1.0 : 0.3;
@@ -117,6 +122,10 @@ export class Annunciators {
             const pill = new Graphics();
             pill.roundRect(-pillWidth / 2, centreY - lineHeight / 2 + 1, pillWidth, lineHeight - 2, 5);
             pill.fill({ color: 0x000000, alpha: FAILURE_LOOK.annunciatorBackAlpha });
+
+            pill.eventMode = 'static';
+            pill.hitArea = new Rectangle(-pillWidth / 2 - TOUCH_MARGIN, centreY - lineHeight / 2, pillWidth + 2 * TOUCH_MARGIN, lineHeight);
+            pill.on('pointertap', () => { if (this.onTouch) this.onTouch(item.text); });
 
             this.container.addChild(pill);
             this.container.addChild(label);

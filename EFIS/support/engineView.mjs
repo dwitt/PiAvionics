@@ -8,7 +8,7 @@ import { fuelText } from './engineFuelPage.mjs';
 import { localTime } from './engineTimesPages.mjs';
 import { units, tempUnit, tempFrom, riseFrom, oilPFrom, oilPText, oilPUnit, mapFrom, mapText, mapUnit } from './units.mjs';
 
-export const VERSION = '1.0.8';
+export const VERSION = '1.0.9';
 
 /*****************************************************************************
  * What the page shows, in the units chosen (units.mjs), from the server's engine facts (engine_data.py) and the
@@ -17,8 +17,8 @@ export const VERSION = '1.0.8';
  * 'LO' or 'HI' to show in place of the number (oilPOffScale, oilTOffScale).
  * With one CHT probe on each head (chtHeads) cht has the left and the right head's, and then two nulls.
  * The annunciations are in the round display's order (EngineDisplay.ino):
- * alarms, failed senders, cautions. An alarm that was there at the start is
- * marked steady (it does not flash).
+ * alarms, failed senders, cautions. An alarm not acknowledged yet
+ * flashes: its annunciation (flash) and its digits (flash.rpm and so on; egt and cht: one for each probe).
  * @param {object} facts "engine" from the server (null or undefined: none yet)
  * @param {number} oat
  * @param {object} settings the aircraft settings (engine_speed, oil_pressure, oil_temperature, cylinders, electrical), for the gauges; one that
@@ -40,7 +40,7 @@ export function engineView(facts, oat, settings, utc = null) {
         return {
             rdac: false, map: null, mapLevel: 0, rpm: null, rpmLevel: 0, ...scales, ...shown,
             egt: none, maxEgt: none, cht: none, maxCht: none, egtLevel: [0, 0, 0, 0], chtLevel: [0, 0, 0, 0],
-            egtFailed: no, chtFailed: no, egtOff: no, chtOff: no, egtSpread: null, chtSpread: null,
+            egtFailed: no, chtFailed: no, egtOff: no, chtOff: no, flash: {}, egtSpread: null, chtSpread: null,
             oilP: null, oilPLevel: 0, oilPFailed: false, oilT: null, oilTLevel: 0, oilTFailed: false,
             oilPOffScale: null, oilTOffScale: null,
             volts: null, voltsLevel: 0, amps: null, ampsLevel: 0,
@@ -51,16 +51,20 @@ export function engineView(facts, oat, settings, utc = null) {
     const levels = facts.levels, failed = facts.failed;
     const offScale = (name) => facts.off_scale && facts.off_scale[name] ? facts.off_scale[name].toUpperCase() : null;
     const alerts = [];
-    const known = facts.from_start || {};
-    const add = (text, level, steady) => alerts.push(level == 2 && steady ? { text: text, level: level, steady: true } : { text: text, level: level });
-    const single = (key, name, wanted) => { if (levels[key] == wanted) add(name, wanted, known[key]); };
+    const acked = facts.acked || {};
+    const flash = {};           // an alarm, and not acknowledged
+    for (const [key, level] of Object.entries(levels)) {
+        flash[key] = Array.isArray(level) ? level.map((x, i) => x == 2 && !(acked[key] && acked[key][i])) : level == 2 && !acked[key];
+    }
+    const add = (text, level, flashing) => alerts.push(level == 2 && flashing ? { text: text, level: level, flash: true } : { text: text, level: level });
+    const single = (key, name, wanted) => { if (levels[key] == wanted) add(name, wanted, flash[key]); };
     // a group (EGT or CHT): the name and the cylinders at this level, "CHT 2 3"
     const group = (key, name, wanted) => {
         const probes = levels[key].flatMap((level, i) => level == wanted ? [i] : []);
         if (probes.length == 0) return;
         let which = probes.map((i) => i + 1).join(' ');
         if (key == 'cht' && facts.cht_heads) which = probes.length > 1 ? 'BOTH' : ['LEFT', 'RIGHT'][probes[0]];
-        add(name + ' ' + which, wanted, known[key] && probes.every((i) => known[key][i]));
+        add(name + ' ' + which, wanted, probes.some((i) => flash[key][i]));
     };
     single('oil_p', 'OIL PRESS', 2);
     single('oil_t', 'OIL TEMP', 2);
@@ -100,7 +104,7 @@ export function engineView(facts, oat, settings, utc = null) {
         volts: facts.volts == null ? null : Math.round(facts.volts * 10) / 10, voltsLevel: levels.volts,
         amps: facts.amps == null ? null : Math.round(facts.amps) + 0, ampsLevel: levels.amps,
         flightMinutes: Math.floor(facts.running_s / 60), oat: oat,
-        alerts: alerts,
+        alerts: alerts, flash: flash,
     };
 }
 

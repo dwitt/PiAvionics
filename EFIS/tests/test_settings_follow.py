@@ -2,7 +2,7 @@
 EngineSettings.h and EngineData.h): with the EFIS's settings_share.py on a made up bus, and its checks, values and alarms
 against the EFIS's (aircraft_settings.py, engine_data.py) with the same numbers.
 Run:  python3 -m unittest tests.test_settings_follow     (needs a C++ compiler, else it is skipped)"""
-VERSION = "1.0.1"
+VERSION = "1.0.2"
 
 import ctypes
 import math
@@ -66,7 +66,7 @@ class Feather:
     def changed(self): return bool(LIBRARY.followChanged(self.d))
     def good(self, name, data): return bool(LIBRARY.followGood(self.d, NUMBER[name], bytes(data)))
     def set(self, name, data): LIBRARY.followSet(self.d, NUMBER[name], bytes(data))
-    def acknowledge(self): LIBRARY.followAcknowledge(self.d)
+    def acknowledge(self, channels=0xFFFF): return LIBRARY.followAcknowledge(self.d, channels)
 
     def state(self, name):
         out, data = (ctypes.c_int * 3)(), (ctypes.c_uint8 * 24)()
@@ -263,7 +263,7 @@ class Engine(unittest.TestCase):
     """The same frames and settings to the Feather's rules and the EFIS's."""
 
     def both(self, seed, **changes):
-        r = random.Random(seed)
+        r, hand = random.Random(seed), random.Random(seed)
         settings = aircraft_settings.defaults()
         for name, change in changes.items():
             settings[name].update(change)
@@ -303,8 +303,11 @@ class Engine(unittest.TestCase):
             levels = [e._levels[k] for k in KEYS] + e._levels["egt"] + e._levels["cht"]
             order = [0, 1, 2, 3, 4, *range(5, 13)]
             self.assertEqual([level[i] for i in order], levels, f"step {step}: {expected}")
-            start = [e._from_start[k] for k in KEYS] + e._from_start["egt"] + e._from_start["cht"]
-            self.assertEqual(flashing, [x == 2 and not s for x, s in zip(levels, start)], f"step {step}")
+            acked = [e._acked[k] for k in KEYS] + e._acked["egt"] + e._acked["cht"]
+            self.assertEqual(flashing, [x == 2 and not s for x, s in zip(levels, acked)], f"step {step}")
+            if hand.random() < 0.1:         # acknowledged on another display: the same ones (no manifold pressure on the Feather)
+                channels = hand.randrange(1 << 14)
+                self.assertEqual(f.acknowledge(channels), e.acknowledge(channels) & ~(1 << 5), f"step {step}")
             seen.update((k, x) for k, x in enumerate(levels))
         return seen
 

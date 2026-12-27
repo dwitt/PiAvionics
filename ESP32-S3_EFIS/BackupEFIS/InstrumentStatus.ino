@@ -264,15 +264,11 @@ void updateStatus() {
 	active[ANN_SETTINGS_DIFFER] = anySpeedsDiffer() && !inFlight;
 
 	// Note when each one came on (it flashes for FLASH_SECONDS); one that went
-	// away flashes again if it comes back. ENGINE is steady for alarms already
-	// acknowledged, or there at the start, and flashes for a new one
-	static bool engineNew = false;
-	bool engineNewNow = alarmUnacknowledged();
-	if (engineNewNow && !engineNew) annunciationOn[ANN_ENGINE] = false;		// (new: it comes on now)
-	engineNew = engineNewNow;
+	// away flashes again if it comes back. (ENGINE for an alarm flashes until that is
+	// acknowledged, drawAnnunciations())
 	for (int i = 0; i < ANN_COUNT; i++) {
 		if (active[i] && !annunciationOn[i]) {
-			annunciationSince[i] = (i == ANN_ENGINE && !engineNewNow) ? now - FLASH_SECONDS * 1000UL : now;
+			annunciationSince[i] = now;
 		}
 #ifdef DEBUG
 		if (active[i] != annunciationOn[i]) {
@@ -314,9 +310,11 @@ void drawAnnunciations() {
 
 	for (int line = 0; line < count; line++) {
 		int id = shown[line];
-		// flashing: on and off for the first few seconds
+		// flashing: on and off for the first few seconds, the red ENGINE until
+		// its alarms are acknowledged (on any display)
 		uint32_t age = now - annunciationSince[id];
-		if (age < FLASH_SECONDS * 1000UL && (age * FLASH_CHANGES_PER_SECOND / 1000) % 2 == 1) {
+		bool flashing = id == ANN_ENGINE ? alarmUnacknowledged() : age < FLASH_SECONDS * 1000UL;
+		if (flashing && (age * FLASH_CHANGES_PER_SECOND / 1000) % 2 == 1) {
 			continue;
 		}
 		const char *text = ANNUNCIATION_TEXT[id];

@@ -21,8 +21,8 @@ two agree:
     once (the red X). For the ENGINE annunciation it must stay failed 1 s, and good again 10 s, so a loose one is
     not a new failure each time.
   - The limits work as warning lights (David, 2026-12-26): they count with the engine stopped too. An alarm that is
-    already there when the 10 s end counts as acknowledged ("from_start"): the page shows it steady red, without
-    flashing. Once it has gone out it is an alarm like any other. Only the cautions for cold oil and for the
+    already there when the 10 s end counts as acknowledged: the page shows it steady red. Any other flashes until
+    a person acknowledges it, here or on another display (acknowledge(), alarm_ack.py). Once it has gone out it is an alarm like any other. Only the cautions for cold oil and for the
     alternator need the engine turning.
   - Running: by RPM once it is known, until then by oil pressure.
 Units are those of the table: bar, degrees C, volts, amps, inHg, rpm. The page converts to psi and F.
@@ -47,10 +47,11 @@ import math
 import struct
 
 import aircraft_settings
+import alarm_ack
 import engine_times
 import settings_share
 
-VERSION = "1.0.11"
+VERSION = "1.0.12"
 
 # -----------------------------------------------------------------------------
 # The RDAC frames (address 32: ID = 0x200 + type, Protocol/mgl_can_messages.yaml)
@@ -263,7 +264,7 @@ class EngineData:
         self._count_part = 0.0            # part of a millisecond not counted yet
         self._last_now = None
         self._starting = True             # the first 10 s
-        self._from_start = {k: ([False] * 4 if isinstance(x, list) else False) for k, x in self._levels.items()}
+        self._acked = {k: ([False] * 4 if isinstance(x, list) else False) for k, x in self._levels.items()}
         self._worse = 0                   # counts the times something got worse (an alert arrived)
 
     def reset_extremes(self):
@@ -315,6 +316,31 @@ class EngineData:
         if probes != self._probes:
             self._probes = probes
             self._max_egt, self._max_cht = [None] * 4, [None] * 4
+
+    # --- acknowledging the alarms --------------------------------------------
+
+    def _alarms(self, flashing=False):
+        """The alarms that are on, a bit each (alarm_ack.CHANNELS); flashing: only those not acknowledged"""
+        channels = 0
+        for bit, (name, i) in enumerate(alarm_ack.CHANNELS):
+            level, acked = self._levels[name], self._acked[name]
+            if i is not None:
+                level, acked = level[i], acked[i]
+            if level == ALARM and not (flashing and acked):
+                channels |= 1 << bit
+        return channels
+
+    def acknowledge(self, channels=None):
+        """The alarms that are on stop flashing: all of them, or those of these channels (from another display).
+        Returns the ones it was for."""
+        channels = self._alarms() & (-1 if channels is None else channels)
+        for bit, (name, i) in enumerate(alarm_ack.CHANNELS):
+            if channels & (1 << bit):
+                if i is None:
+                    self._acked[name] = True
+                else:
+                    self._acked[name][i] = True
+        return channels
 
     # --- from the bus -------------------------------------------------------
 
@@ -549,16 +575,16 @@ class EngineData:
 
         worse = any(levels[k] > before[k] for k in ("rpm", "oil_p", "oil_t", "volts", "amps", "map")) or \
             any(levels[k][i] > before[k][i] for k in ("egt", "cht") for i in range(4))
-        # what is there when the first 10 s end is not new
+        # what is there when the first 10 s end is not new; an alarm that has gone is a new one if it comes back
         ending = self._starting and not inhibit
         self._starting = inhibit
         if ending:
             worse = False
         for k, level in levels.items():
             if isinstance(level, list):
-                self._from_start[k] = [x == ALARM and (ending or f) for x, f in zip(level, self._from_start[k])]
+                self._acked[k] = [x == ALARM and (ending or a) for x, a in zip(level, self._acked[k])]
             else:
-                self._from_start[k] = level == ALARM and (ending or self._from_start[k])
+                self._acked[k] = level == ALARM and (ending or self._acked[k])
         if self._update_senders(v["rdac"], bad, now):
             worse = True
         if worse:
@@ -607,12 +633,9 @@ class EngineData:
             "failed": {"oil_p": v["rdac"] and bad["oil_p"], "oil_t": v["rdac"] and bad["oil_t"],
                        "egt": [v["rdac"] and b for b in bad["egt"]], "cht": [v["rdac"] and b for b in bad["cht"]]},
             "levels": levels,                   # 0 normal, 1 caution, 2 alarm
-            "from_start": {k: list(x) if isinstance(x, list) else x for k, x in self._from_start.items()},      # an alarm that was there when the first 10 s ended
+            "acked": {k: list(x) if isinstance(x, list) else x for k, x in self._acked.items()},    # an alarm that does not flash
+            "unacknowledged": self._alarms(flashing=True) != 0,
             "alert_level": max(all_levels),     # the worst, for the ENGINE annunciation
-            # every alarm was there at the start: ENGINE is steady too
-            "alert_from_start": ALARM in all_levels and all(
-                f for k, x in levels.items() for level, f in (zip(x, self._from_start[k]) if isinstance(x, list) else
-                                                              [(x, self._from_start[k])]) if level == ALARM),
             # for the amber ENGINE: the RDAC lost or a sender failed for 1 s (not in the first 10 s)
             "data_fault": not inhibit and (not v["rdac"] or any_failed),
             "worse_count": self._worse,         # goes up each time something gets worse (a new alert)

@@ -1,4 +1,4 @@
-// The Feather display's settings and engine rules as a library for test_settings_follow.py. VERSION 1.0.0
+// The Feather display's settings and engine rules as a library for test_settings_follow.py. VERSION 1.0.1
 #include "../../Sensors/Backup_Display/EngineData.h"
 
 struct Display {
@@ -53,5 +53,5 @@ void followEngine(Display *d, const int *raw, uint32_t now, float *value, int *l
 	value[14] = v.hasOilT ? v.oilTOffScale : 0;
 	for (int i = 0; i < ALARM_CHANNELS; i++) { level[i] = d->alarms.level[i]; flashing[i] = d->alarms.unacknowledged(i, 1); }
 }
-void followAcknowledge(Display *d) { d->alarms.acknowledge(); }
+int followAcknowledge(Display *d, int channels) { return d->alarms.acknowledge(channels); }
 }

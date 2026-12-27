@@ -68,7 +68,7 @@ value) and an alarm also flashes the value (250 ms on, 250 ms off). A missing va
 after power-up; an alarm that is already there when they end is steady. The limits count with the engine stopped too; only the cautions
 for cold oil and for an alternator that does not charge need the engine turning. A caution or alarm clears once the value is a little
 way back inside its limit. A push on the Engine or Cylinders page, while an alarm is flashing, acknowledges it: the value stops
-flashing and stays on with its `!` (the push does its usual select/adjust toggle when nothing is flashing). A value that leaves the
+flashing and stays on with its `!`, here and on the other displays (`AlarmAck.h`; one acknowledged there stops flashing here) (the push does its usual select/adjust toggle when nothing is flashing). A value that leaves the
 alarm level and comes back, or another value that goes into alarm, flashes again. The Cylinders page shows it for each cylinder: `!` in
 the blank in front of its 3 digits, and an alarm flashes the digits (a value of 4 digits has no room for the `!`). The Engine page
 shows the worst of the four.

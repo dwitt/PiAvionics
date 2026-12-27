@@ -22,8 +22,8 @@ schema_version: 1
 
 protocol:
   name: PiAvionics CAN
-  version: 0.5.7
-  last_reviewed: 2026-12-26
+  version: 0.5.8
+  last_reviewed: 2026-12-27
   bitrate: 250000
   identifier: Standard 11-bit
   byte_order: Little-endian
@@ -38,7 +38,7 @@ protocol:
   notes:
     - >
       Lower IDs win bus arbitration. The PiAvionics data IDs (0x23 to 0x88) are lower
-      than every MGL device ID (0x200 and up). The speeds (0x460 to 0x467), the shared settings (0x480 to 0x4A7)
+      than every MGL device ID (0x200 and up). The speeds (0x460 to 0x467), the shared settings (0x480 to 0x4AF)
       and the heartbeats (0x700 to 0x704) are not: they are sent rarely and can wait.
     - >
       Device numbers (protocol 0.5.0). Everything the displays share has a block of eight IDs, one per display, so two
@@ -1517,6 +1517,100 @@ messages:
     fields: *times_fields
     notes:
       - The rules of 0x4A2.
+
+
+  # ---------------------------------------------------------------------------
+  - id: 0x4A9
+    name: ALARM_ACK_BACKUP
+    title: The engine alarms acknowledged on the backup display
+    sender: backup
+    receivers: [efis, round_efis]
+    period_ms: null
+    period_note: "When a person acknowledges, and again 200 ms later in case one is lost"
+    dlc: 8
+    status: active
+    fields: &ack_fields
+      - {bytes: "0-1", name: alarms, type: uint16, desc: "The alarms that were on there, a bit each: 0 RPM, 1 oil pressure, 2 oil temperature, 3 volts, 4 amps, 5 manifold pressure, 6 to 9 EGT 1 to 4, 10 to 13 CHT 1 to 4 (with one probe on each head: 10 left, 11 right). A frame with bit 14 or 15 is not used"}
+      - {bytes: "2-7", name: reserved, type: "uint8[6]", desc: "0"}
+    notes:
+      - >
+        An alarm acknowledged on one display stops flashing on all of them (0x4A8 to 0x4AF, one ID per device as 0x480). A
+        display takes it for the ones of these that are in alarm there too. One that only it has goes on flashing, and so
+        does one that comes later or goes away and comes back. What was heard is not sent on. EFIS/alarm_ack.py and
+        BackupEFIS AlarmAck.h (used by the Backup_Display too) hold the same rules.
+    code:
+      sender: "BackupEFIS AlarmAck.h (Backup_Display 1.7.55, BackupEFIS 1.0.159), alarm_ack.py (server 1.7.40)"
+      receiver: "The same"
+
+  # ---------------------------------------------------------------------------
+  - id: 0x4AA
+    name: ALARM_ACK_EFIS
+    title: The engine alarms acknowledged on the Pi EFIS
+    sender: efis
+    receivers: [backup, round_efis]
+    period_ms: null
+    period_note: "As 0x4A9"
+    dlc: 8
+    status: active
+    fields: *ack_fields
+    notes:
+      - The rules of 0x4A9.
+
+  # ---------------------------------------------------------------------------
+  - id: 0x4AB
+    name: ALARM_ACK_ROUND
+    title: The engine alarms acknowledged on round display 1
+    sender: round_efis
+    receivers: [efis, backup, round_efis]
+    period_ms: null
+    period_note: "As 0x4A9"
+    dlc: 8
+    status: active
+    fields: *ack_fields
+    notes:
+      - The rules of 0x4A9.
+
+  # ---------------------------------------------------------------------------
+  - id: 0x4AC
+    name: ALARM_ACK_ROUND_2
+    title: The engine alarms acknowledged on round display 2
+    sender: round_efis
+    receivers: [efis, backup, round_efis]
+    period_ms: null
+    period_note: "As 0x4A9"
+    dlc: 8
+    status: active
+    fields: *ack_fields
+    notes:
+      - The rules of 0x4A9.
+
+  # ---------------------------------------------------------------------------
+  - id: 0x4AD
+    name: ALARM_ACK_ROUND_3
+    title: The engine alarms acknowledged on round display 3
+    sender: round_efis
+    receivers: [efis, backup, round_efis]
+    period_ms: null
+    period_note: "As 0x4A9"
+    dlc: 8
+    status: active
+    fields: *ack_fields
+    notes:
+      - The rules of 0x4A9.
+
+  # ---------------------------------------------------------------------------
+  - id: 0x4AE
+    name: ALARM_ACK_ROUND_4
+    title: The engine alarms acknowledged on round display 4
+    sender: round_efis
+    receivers: [efis, backup, round_efis]
+    period_ms: null
+    period_note: "As 0x4A9"
+    dlc: 8
+    status: active
+    fields: *ack_fields
+    notes:
+      - The rules of 0x4A9.
 
 
 # IDs that code refers to but which carry no CAN traffic

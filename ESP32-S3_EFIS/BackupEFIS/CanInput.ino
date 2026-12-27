@@ -291,6 +291,9 @@ void handleCanFrame(uint16_t id, const uint8_t *b) {
 	} else if (id >= ID_TIMES && id <= ID_TIMES_LAST) {
 		if (!ownEcho(id, engineTimes.id())) engineTimes.heard(b, millis());	// the engine hours (EngineTimes.h)
 
+	} else if (id >= ID_ACK && id <= ID_ACK_LAST) {
+		if (!ownEcho(id, alarmAck.id())) acknowledgeAlarms(AlarmAck::heard(b));	// acknowledged on another display (AlarmAck.h)
+
 	} else if (id >= 0x201 && id <= 0x209) {
 		handleRdacFrame(id, b);					// the engine (MGL RDAC XF), see EngineData.ino
 	}

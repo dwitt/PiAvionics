@@ -1228,10 +1228,10 @@ void engineKnob(int event, int clicks) {
 			// (a long press with nothing to reset counts as a push)
 		case BUTTON_PUSH:
 			if (enginePage == PAGE_MAIN && engine.rdac && annunciationsHidden()) {
-				acknowledgeAlarms();			// more than two: show them all, and that is seeing them
+				acknowledgeAlarmsHere();			// more than two: show them all, and that is seeing them
 				openAlertList();
 			} else if (alarmUnacknowledged()) {
-				acknowledgeAlarms();
+				acknowledgeAlarmsHere();
 			} else if (enginePage == PAGE_CYLINDERS) {
 				if (lean.active) stopLean();
 				else startLean();

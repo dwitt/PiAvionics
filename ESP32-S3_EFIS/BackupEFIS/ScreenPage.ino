@@ -33,6 +33,7 @@ void setDisplayNumber(int number) {
 	settingsShare.setDevice(device);
 	liveValues.setDevice(device);
 	engineTimes.setDevice(device);
+	alarmAck.setDevice(device);
 	qnhIdSend = ID_QNH_FIRST + device;
 	sameNumberAt = 0;
 }

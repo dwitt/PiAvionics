@@ -128,7 +128,8 @@ Each kind starts on a multiple of 8, so a receiver catches all eight with one ha
 | 0x490 to 0x497 | **Request**: "send me these groups" | when a device is behind or empty |
 | 0x498 to 0x49F | **Live values**: pitch offset, selected altitude, heading bug | on a change, and after 1 s of silence |
 | 0x4A0 to 0x4A7 | **Timers**: engine time, oil change, flight time | every 10 s, and at start-up |
-| 0x4A8 and up | spare | |
+| 0x4A8 to 0x4AF | **Alarms acknowledged**: which engine alarms (not a setting; `alarm_ack.py`, `AlarmAck.h`) | when a person acknowledges, twice |
+| 0x4B0 and up | spare | |
 
 All of them are above the speeds (0x460 to 0x467) and above every MGL ID (0x200 and up), so they can never delay flight or engine data. QNH stays as it is (0x2C to 0x33).
 

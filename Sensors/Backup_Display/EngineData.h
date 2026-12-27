@@ -7,9 +7,11 @@
 //
 // The limits work as warning lights: they count with the engine stopped too. Only the cautions for cold oil and for an
 // alternator that does not charge need the engine turning. Nothing for the first 10 s after power-up, and an alarm that is
-// already there when they end counts as acknowledged: it does not flash.
+// already there when they end counts as acknowledged: it does not flash. One acknowledged on another display does not either
+// (AlarmAck.h).
 #pragma once
 #include "EngineSettings.h"
+#include "AlarmAck.h"
 
 const uint32_t ALARM_INHIBIT_MS = 10000;             // no caution or alarm for 10 s after power-up (the Blaze EMS-2 rule)
 const float RDAC_ADC_FULL_SCALE = 3908;              // an open input reads this
@@ -193,8 +195,16 @@ public:
     for (int i = first; i < first + count; i++) if (level[i] == 2 && !acked[i]) return true;
     return false;
   }
-  void acknowledge() {
-    for (int i = 0; i < ALARM_CHANNELS; i++) if (level[i] == 2) acked[i] = true;
+  // The alarms of these channels (AckChannel's bits) that are on stop flashing. Returns the ones it was for
+  uint16_t acknowledge(uint16_t channels = 0xFFFF) {
+    uint16_t taken = 0;
+    for (int i = 0; i < ALARM_CHANNELS; i++) {
+      const uint16_t bit = 1 << (i < ALARM_EGT ? i : i - ALARM_EGT + ACK_EGT);      // (no manifold pressure here)
+      if (level[i] != 2 || !(channels & bit)) continue;
+      acked[i] = true;
+      taken |= bit;
+    }
+    return taken;
   }
   // The worst level of a group of channels (the four cylinders of EGT or of CHT)
   int worst(int first, int count) const {

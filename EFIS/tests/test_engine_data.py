@@ -1,6 +1,6 @@
 """Tests for engine_data.py (standard library only; the table check needs PyYAML and is skipped without it):
     python3 -m unittest discover -s tests          (from the EFIS directory)"""
-VERSION = "1.0.13"
+VERSION = "1.0.14"
 
 import os
 import struct
@@ -211,17 +211,17 @@ class TestBenchFrames(unittest.TestCase):
         feed = Feed()
         f = feed.run(11)                                               # stopped, 7.9 psi: on, and known from the start
         self.assertEqual((f["levels"]["oil_p"], f["running_s"]), (ed.ALARM, 0))
-        self.assertTrue(f["from_start"]["oil_p"] and f["alert_from_start"])
+        self.assertTrue(f["acked"]["oil_p"] and not f["unacknowledged"])
         limits = feed.engine.oil_p
         feed.engine.oil_p = dict(limits, low_alarm=0.2, low_caution=0.3)
         feed.frames[0x208] = rpm_frame(2500)
         f = feed.run(5)                                                # started, good pressure: out
-        self.assertEqual((f["levels"]["oil_p"], f["from_start"]["oil_p"], f["alert_from_start"]), (ed.NORMAL, False, False))
+        self.assertEqual((f["levels"]["oil_p"], f["acked"]["oil_p"], f["unacknowledged"]), (ed.NORMAL, False, False))
         count = f["worse_count"]
         feed.engine.oil_p = limits
         feed.frames[0x208] = rpm_frame(0)
         f = feed.run(5)                                                # stopped: on again, a new alarm
-        self.assertEqual((f["levels"]["oil_p"], f["from_start"]["oil_p"], f["alert_from_start"]), (ed.ALARM, False, False))
+        self.assertEqual((f["levels"]["oil_p"], f["acked"]["oil_p"], f["unacknowledged"]), (ed.ALARM, False, True))
         self.assertEqual(f["worse_count"], count + 1)
 
     def test_a_new_alarm_beside_one_from_the_start(self):
@@ -229,7 +229,23 @@ class TestBenchFrames(unittest.TestCase):
         feed.run(11)
         feed.engine.speed = dict(SPEED, low_alarm=700)
         f = feed.run(1)
-        self.assertEqual((f["from_start"]["oil_p"], f["from_start"]["rpm"], f["alert_from_start"]), (True, False, False))
+        self.assertEqual((f["acked"]["oil_p"], f["acked"]["rpm"], f["unacknowledged"]), (True, False, True))
+
+    def test_acknowledged_until_it_goes_and_comes_back(self):
+        feed = Feed()
+        feed.run(11)
+        good = feed.engine.speed
+        feed.engine.speed = dict(SPEED, low_alarm=700)
+        feed.run(1)
+        self.assertEqual(feed.engine.acknowledge(0b1000), 0)           # another display's, for the volts: not in alarm here
+        self.assertTrue(feed.run(1)["unacknowledged"])
+        self.assertEqual(feed.engine.acknowledge(), 0b11)              # RPM, and the oil pressure from the start
+        f = feed.run(1)
+        self.assertEqual((f["levels"]["rpm"], f["acked"]["rpm"], f["unacknowledged"]), (ed.ALARM, True, False))
+        feed.engine.speed = good
+        feed.run(1)
+        feed.engine.speed = dict(SPEED, low_alarm=700)
+        self.assertTrue(feed.run(1)["unacknowledged"])
 
     def test_rpm_2_and_the_higher_of_the_two(self):
         feed = Feed()
