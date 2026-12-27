@@ -40,7 +40,7 @@ pressure altitude (the Flight page only).
 | Page | State | Contents |
 |---|---|---|
 | 1 Flight | built | IAS, ALT, VS, HDG, OAT, G, mini horizon and slip ball in the centre, module status letters, QNH |
-| 2 GPS | built | ground speed, GPS altitude, time, track, position, fix type, satellites, HDOP |
+| 2 GPS | built | ground speed, GPS altitude, time (UTC or local, chosen with the knob), track, position, fix type, satellites, HDOP |
 | 3 Engine | built | oil P, oil T, RPM, highest EGT and CHT with their cylinder numbers, volts, amps, in the units chosen on the other displays; "EMS" upper right |
 | 4 Cylinders | built | EGT and CHT of each cylinder (CHT: L and R with one probe on each head), cylinder numbers over the columns, `CYL` in the upper left |
 | 5 System | built | backlight field, display version, module states from the heartbeats, CAN frame rate, uptime |
@@ -114,10 +114,14 @@ GPS page:
 
 ```
 GS 105 [icon]PS ALT 4500
-14:32Z [icon]  TRK  262
+ 14:32Z[icon]  TRK  262
 N43.6532   W079.3832
 PG>2  3D 9sat HD1.1
 ```
+
+The time is a field for the knob: push, turn the marker to it (in column 0, before the time), push, and a turn changes between UTC (`Z`)
+and local time (`L`). The choice is this display's own and kept in the flash; the offset and daylight saving are the clock settings of the
+other displays (group 10).
 
 Track shows dashes below 2 kt (the GPS module holds it at 0 there). With no fix the status field shows `NOFIX`. HD is the HDOP; the
 GPS module's fix quality is not reliable for WAAS, so HDOP is the quality indicator. David checked this page on the display with

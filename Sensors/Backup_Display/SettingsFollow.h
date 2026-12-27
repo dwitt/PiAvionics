@@ -27,7 +27,7 @@ const uint8_t SUMMARY_HAS_COPY = 0x01, SUMMARY_DIFFERS = 0x02;
 const uint32_t FOLLOW_ASK_AGAIN_MS = 500;            // no answer: ask again
 const uint8_t FOLLOW_ASK_TIMES = 3;                  // (then not until the next summary)
 const uint32_t FOLLOW_OTHER_MS = 45000;              // longer than three rounds of the summaries (13 groups, one a second)
-const uint8_t FOLLOW_MAX_LENGTH = 24, FOLLOW_MAX_GROUPS = 8;
+const uint8_t FOLLOW_MAX_LENGTH = 24, FOLLOW_MAX_GROUPS = 9;
 
 inline int16_t bytesInt16(const uint8_t *b, int i) { return (int16_t)(b[i] | (b[i + 1] << 8)); }
 inline uint16_t bytesUint16(const uint8_t *b, int i) { return (uint16_t)(b[i] | (b[i + 1] << 8)); }

@@ -90,7 +90,7 @@
 #include "LiveValues.h"				// and the pitch offset and the bugs (Speeds.ino)
 #include "EngineTypes.h"			// types for the engine pages (EngineData.ino, EngineDisplay.ino)		// the rotary encoder (Adafruit seesaw encoder on the STEMMA QT port)
 
-#define VERSION "1.0.159"
+#define VERSION "1.0.160"
 
 /*****************************************************************************
  * The board: the Waveshare ESP32-S3-LCD-2.8C with this on, the Qualia
@@ -861,7 +861,7 @@ static bool encoderWasPressed = false;
 
 // Which bug the encoder changes
 // The items the knob sets, and what it is doing (see UserInput.ino)
-enum KnobItem { ITEM_QNH, ITEM_HEADING_BUG, ITEM_ALTITUDE_BOX, ITEM_ALTITUDE_BUG, ITEM_BRIGHTNESS, ITEM_PITCH_OFFSET };
+enum KnobItem { ITEM_QNH, ITEM_HEADING_BUG, ITEM_ALTITUDE_BOX, ITEM_ALTITUDE_BUG, ITEM_TIME, ITEM_BRIGHTNESS, ITEM_PITCH_OFFSET };
 static KnobItem knobItem = ITEM_QNH;	// the selected item
 static bool knobEditing = false;		// true while the knob changes it
 static bool syncPending = false;		// a long press is held: the item's value flashes
@@ -876,6 +876,11 @@ static float pitchOffset = 0.0;
 enum AltitudeSource { SOURCE_GPS, SOURCE_PRESSURE, SOURCE_DENSITY };
 static AltitudeSource altitudeSource = SOURCE_GPS;
 static uint32_t pitchOffsetChanged = 0;
+
+// What the time box shows: UTC, or the local time (localOffset). Chosen with the
+// knob and kept in the flash, on each display its own
+static bool timeIsLocal = false;
+static bool timeIsLocalSaved = false;
 static Preferences preferences;
 
 // What the display shows (switched by a hold of the knob, showScreen() in
@@ -1052,6 +1057,7 @@ void setup() {
 	// The pitch offset, as it was last set
 	preferences.begin("BackupEFIS", false);
 	pitchOffset = constrain(preferences.getFloat("pitchOffset", 0.0), -PITCH_OFFSET_MAX, PITCH_OFFSET_MAX);
+	timeIsLocal = timeIsLocalSaved = preferences.getBool("timeLocal", false);
 	liveValues.load(lroundf(pitchOffset * 10), preferences.getUChar("pitchNumber", 0));
 	// The display mode shown last, and the engine hours (EngineData.ino)
 	displayMode = preferences.getUChar("displayMode", MODE_EFIS) == MODE_ENGINE ? MODE_ENGINE : MODE_EFIS;
@@ -1141,6 +1147,7 @@ void loop() {
 	liveService();				// the pitch offset and the bugs shared with them (Speeds.ino)
 	updateAltitudeAlert();
 	savePitchOffset();
+	saveTimeChoice();
 	timesService();				// the engine hours shared with them (EngineData.ino)
 	updateEngine();				// in both modes: the EFIS shows ENGINE for an engine alert
 
@@ -2364,6 +2371,20 @@ void savePitchOffset() {
 		Serial.printf("%.1f s: pitch offset %.1f saved\n", millis() / 1000.0, pitchOffset);
 #endif
 	}
+}
+
+// Called once a frame: write what the time box shows to the flash, once the
+// knob has finished with it
+void saveTimeChoice() {
+	if (timeIsLocal != timeIsLocalSaved && !(knobEditing && knobItem == ITEM_TIME)) {
+		preferences.putBool("timeLocal", timeIsLocal);
+		timeIsLocalSaved = timeIsLocal;
+	}
+}
+
+// The local time, in minutes since midnight
+int localMinutes() {
+	return ((utcHour * 60 + utcMinute + localOffset) % 1440 + 1440) % 1440;
 }
 
 /*****************************************************************************
@@ -4083,7 +4104,7 @@ int textAdvance(const GFXfont *font, const char *text) {
 }
 
 /*****************************************************************************
- * Draw the OAT, track and UTC boxes in the bottom row
+ * Draw the OAT, track and time boxes in the bottom row
  *
  * The OAT box sits just right of the heading bug box and the UTC box just
  * left of the QNH box; the track box fills the space between them (BOTTOM_
@@ -4159,14 +4180,18 @@ void drawFields() {
 	canvas->print(text);
 	canvas->setTextColor(white);
 
-	// UTC: hours:minutes and a Z
+	// The time: hours:minutes and a Z (UTC) or an L (local time), chosen with the
+	// knob. The space for the Z is kept with the L, so the digits do not move
 	right = QNH_BOX_LEFT - BOTTOM_BOX_GAP;
 	left = right - UTC_BOX_WIDTH + 1;
-	canvas->fillRoundRect(left, QNH_BOX_TOP, UTC_BOX_WIDTH, QNH_BOX_HEIGHT, BUG_BOX_RADIUS, black);
-	canvas->drawRoundRect(left, QNH_BOX_TOP, UTC_BOX_WIDTH, QNH_BOX_HEIGHT, BUG_BOX_RADIUS, outline);
+	canvas->fillRoundRect(left, QNH_BOX_TOP, UTC_BOX_WIDTH, QNH_BOX_HEIGHT, BUG_BOX_RADIUS, fillColourFor(ITEM_TIME));
+	for (int i = 0; i < outlineWidthFor(ITEM_TIME); i++) {
+		canvas->drawRoundRect(left + i, QNH_BOX_TOP + i, UTC_BOX_WIDTH - 2 * i, QNH_BOX_HEIGHT - 2 * i, BUG_BOX_RADIUS - i, outlineColourFor(ITEM_TIME));
+	}
 	unitLeft = right - 5 - textAdvance(unitFont, "Z") + 1;
-	unitAt("Z", unitLeft);
-	snprintf(text, sizeof(text), "%02d:%02d", utcHour, utcMinute);
+	unitAt(timeIsLocal ? "L" : "Z", unitLeft);
+	const int minutes = timeIsLocal ? localMinutes() : utcHour * 60 + utcMinute;
+	snprintf(text, sizeof(text), "%02d:%02d", minutes / 60, minutes % 60);
 	if (!valid.utc) {
 		snprintf(text, sizeof(text), "--:--");
 	}

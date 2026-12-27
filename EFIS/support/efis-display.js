@@ -70,7 +70,7 @@ import { DisplaySettings, fetchSaved } from './displaySettings.mjs';
 
 // ----------------------------------------------------------------------------
 
-const VERSION = "0.8.80";
+const VERSION = "0.8.81";
 
 // The engine settings the displays share (aircraft_settings.py)
 const ENGINE_GROUPS = ['engine_speed', 'oil_pressure', 'oil_temperature', 'oil_pressure_points', 'oil_temperature_points', 'cylinders', 'electrical', 'times', 'units', 'fuel'];
@@ -688,7 +688,8 @@ function setup() {
         44, y-34,
         90, 25,
         8,
-        TIME, "LCL");
+        TIME, "LCL",
+        true);              // a box on its own: all four corners rounded
     localDisplay.container.visible = false;
 
     //-------------------------------------------------------------------------

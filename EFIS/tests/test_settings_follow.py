@@ -2,7 +2,7 @@
 EngineSettings.h and EngineData.h): with the EFIS's settings_share.py on a made up bus, and its checks, values and alarms
 against the EFIS's (aircraft_settings.py, engine_data.py) with the same numbers.
 Run:  python3 -m unittest tests.test_settings_follow     (needs a C++ compiler, else it is skipped)"""
-VERSION = "1.0.2"
+VERSION = "1.0.3"
 
 import ctypes
 import math
@@ -24,7 +24,7 @@ import speeds_can
 
 SENDER = ctypes.CFUNCTYPE(None, ctypes.c_uint16, ctypes.POINTER(ctypes.c_uint8))
 FOLLOWED = ("engine_speed", "oil_pressure", "cylinders", "electrical", "units", "oil_temperature",
-            "oil_pressure_points", "oil_temperature_points")
+            "oil_pressure_points", "oil_temperature_points", "clock")
 NUMBER = {name: speeds_can.GROUP_NUMBER[name] for name in FOLLOWED}
 LIBRARY = None
 
@@ -142,7 +142,8 @@ class Follow(unittest.TestCase):
                     "electrical": with_limits(name, amps_zero=2048, amps_scale=20.0), "units": with_limits(name, temperature="F"),
                     "oil_temperature": with_limits(name, high_alarm=120.0),
                     "oil_pressure_points": with_limits(name, ohms_1=12.0),
-                    "oil_temperature_points": with_limits(name, ohms_1=500.0)}[name]
+                    "oil_temperature_points": with_limits(name, ohms_1=500.0),
+                    "clock": with_limits(name, utc_offset=-5, daylight_saving="on")}[name]
             self.assertTrue(bus.nodes[2].edit(NUMBER[name], data), name)
         bus.run(40)
         for name in FOLLOWED:

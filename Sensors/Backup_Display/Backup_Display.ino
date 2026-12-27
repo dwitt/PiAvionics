@@ -14,7 +14,7 @@
   HHH is the mini horizon, 3 x 2 character cells (15 x 16 pixels, drawn as 17 x 17 with the gaps between the cells counted).
   The GPS page (fed by the GPS module) has the same layout, with a GPS satellite icon (five custom characters, 3 x 2 cells) where the horizon is:
       GS 105 [icon]PS ALT 4500
-      14:32Z [icon]  TRK  262
+       14:32Z[icon]  TRK  262     (Z: UTC, L: local time; the marker goes before it)
       N43.6532   W079.3832
       PG>2  3D 9sat HD1.1
   Custom characters: slot 6 is a vertical line on the right pixel column of the cell and slot 7 one on the left pixel column.
@@ -35,7 +35,7 @@
   Pages (PG, bottom left of every page; adjusting it changes the page): 1 Flight, 2 GPS, 3 Engine, 4 Cylinders, 5 System, 6 Versions.
   The fields on each page, in clockwise order from the lower right:
       Flight:  QNH (lower right, only on pages that show altitude), PG
-      GPS:     PG
+      GPS:     PG, the time (UTC or local, kept in the flash)
       Engine:  PG
       Cylinders: PG
       System:  PG, BL (backlight on/off, upper left)
@@ -54,7 +54,7 @@
   each set it has received. It does not show them yet. Until a set is received it holds none and answers nothing.
 
   Engine settings (SETTINGS.md, Protocol/can_messages.yaml 0x480 to 0x497): the limits, the pulses per revolution, the probes'
-  thermocouple inputs and type, the oil senders, the volts correction, the current sensor and the units are those of the Pi EFIS and the round displays
+  thermocouple inputs and type, the oil senders, the volts correction, the current sensor, the units and the local time's offset are those of the Pi EFIS and the round displays
   (SettingsFollow.h). Nothing is set here. The last copy of each group is kept in the flash; until one has come, the same
   built-in values as the others have are used.
 
@@ -101,7 +101,7 @@
 #include "src/Adafruit_MCP2515/src/Adafruit_MCP2515.h"   // patched copy, see Sensors/Libraries/README.md
 #include "EngineData.h"
 
-#define VERSION "1.7.56"
+#define VERSION "1.7.57"
 
 #define FAULT_INJECT 1    // test commands on USB serial (above). Set it to 0 for flight: then nothing on USB can start the simulation
 
@@ -167,11 +167,11 @@ const int ENCODER_MAX_CLICKS = 20;    // more than this in one read cannot be a 
 const unsigned long MARKER_FLASH_MS = 500;
 
 // fields, in clockwise order around the display
-enum Field : uint8_t { FIELD_QNH, FIELD_PAGE, FIELD_BACKLIGHT, FIELD_COUNT };
+enum Field : uint8_t { FIELD_QNH, FIELD_PAGE, FIELD_BACKLIGHT, FIELD_TIME, FIELD_COUNT };
 struct Position { uint8_t col, row; };
-const Position MARKER_POS[FIELD_COUNT] = { { 13, 3 }, { 2, 3 }, { 2, 0 } };   // the column between the label and the value
+const Position MARKER_POS[FIELD_COUNT] = { { 13, 3 }, { 2, 3 }, { 2, 0 }, { 0, 1 } };   // the column between the label and the value (the time has no label: before it)
 const Field FLIGHT_FIELDS[] = { FIELD_QNH, FIELD_PAGE };           // clockwise from the lower right
-const Field GPS_FIELDS[] = { FIELD_PAGE };
+const Field GPS_FIELDS[] = { FIELD_PAGE, FIELD_TIME };
 const Field ENGINE_FIELDS[] = { FIELD_PAGE };
 const Field CYLINDERS_FIELDS[] = { FIELD_PAGE };
 const Field SYSTEM_FIELDS[] = { FIELD_PAGE, FIELD_BACKLIGHT };
@@ -233,6 +233,7 @@ Field selectedField = FIELD_PAGE;           // a turn at power-up changes the pa
 bool adjusting = true;
 int page = PAGE_FLIGHT;
 bool backlightOn = true;
+volatile bool timeIsLocal = false;           // the time shown: UTC, or the local time. Core 1 changes it, core 0 keeps it in the flash
 
 // --- Data shared between the cores ------------------------------------------------------------------------------------
 // Core 0 writes, core 1 reads. Each signal is a value, whether the sender marked it valid, and the time it arrived.
@@ -615,6 +616,8 @@ void encoderTurned(int clicks) {
     } else if (selectedField == FIELD_BACKLIGHT) {
       if (clicks % 2 != 0) backlightOn = !backlightOn;   // each click in either direction changes the state
       lcd.setBacklight(backlightOn ? HIGH : LOW);
+    } else if (selectedField == FIELD_TIME) {
+      if (clicks % 2 != 0) timeIsLocal = !timeIsLocal;
     }
   } else {
     int count;
@@ -958,6 +961,23 @@ void engineSettingsService(uint32_t now) {
   engineSettingsPrint();
 }
 
+// The time shown, UTC or local, kept in the flash after the engine settings: 'L' is local, anything else UTC
+const int TIME_CHOICE_AT = 224;
+const uint32_t TIME_SAVE_DELAY_MS = 2000;            // after the last change
+
+void timeChoiceLoad() { timeIsLocal = EEPROM.read(TIME_CHOICE_AT) == 'L'; }
+
+// Call every pass of loop() on core 0
+void timeChoiceService(uint32_t now) {
+  static uint32_t sameSince = 0;
+  const bool local = timeIsLocal;
+  if (local == (EEPROM.read(TIME_CHOICE_AT) == 'L')) { sameSince = now; return; }
+  if (now - sameSince < TIME_SAVE_DELAY_MS) return;
+  EEPROM.write(TIME_CHOICE_AT, local ? 'L' : 'Z');
+  EEPROM.commit();                                   // (a flash sector: core 1 pauses for a moment)
+  Serial.printf("Saved. The time shown: %s\n", local ? "local" : "UTC");
+}
+
 // --- Core 0: CAN receive ----------------------------------------------------------------------------------------------
 
 void storeSignal(Signal &sig, int32_t value, bool valid, uint32_t now) {
@@ -1082,6 +1102,7 @@ void setup() {
 
   speedsLoad();
   engineSettingsLoad();
+  timeChoiceLoad();
   canUp = can.begin(CAN_BAUDRATE);
   Serial.println(canUp ? "CAN bus OK" : "CAN bus (MCP2515) NOT FOUND: no data, NO CAN on the display (M 1 for simulated data)");
   canTried = true;
@@ -1099,6 +1120,7 @@ void loop() {
   qnhService(now);
   speedsService(now);
   engineSettingsService(now);
+  timeChoiceService(now);
   ackService(now);
   heartbeatService(now);
   if (now - core1Beat < WATCHDOG_MS / 2) rp2040.wdt_reset();   // not fed when core 1 has stopped
@@ -1250,9 +1272,12 @@ void drawGpsText(const View &v, uint32_t now) {
   snprintf(buf, sizeof(buf), " ALT%s", b);
   printAt(11, 0, buf, 9);
 
-  if (v.hasTime) snprintf(a, sizeof(a), "%02d:%02dZ", v.hour, v.minute); else snprintf(a, sizeof(a), "--:--Z");
+  const char zone = timeIsLocal ? 'L' : 'Z';
+  const int minutes = (v.hour * 60 + v.minute + (timeIsLocal ? engineSet.localOffset : 0) + 1440) % 1440;
+  if (v.hasTime) snprintf(a, sizeof(a), "%02d:%02d%c", minutes / 60, minutes % 60, zone); else snprintf(a, sizeof(a), "--:--%c", zone);
   if (v.hasGpsTrack) snprintf(b, sizeof(b), "%03d", northIs360(v.gpsTrack)); else snprintf(b, sizeof(b), "---");
-  snprintf(buf, sizeof(buf), "%-6s", a);
+  snprintf(buf, sizeof(buf), " %-6s", a);
+  putMarker(buf, FIELD_TIME, now);
   printAt(0, 1, buf, 7);
   drawGpsIcon();
   snprintf(buf, sizeof(buf), "  TRK  %s", b);

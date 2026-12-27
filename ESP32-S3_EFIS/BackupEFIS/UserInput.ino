@@ -58,7 +58,7 @@
 // The ring of items, the brightness and the pitch offset last as on the Pi
 // EFIS. The Qualia's backlight can only be switched on or off, so it has no
 // brightness item.
-const KnobItem KNOB_RING[] = { ITEM_QNH, ITEM_HEADING_BUG, ITEM_ALTITUDE_BOX, ITEM_ALTITUDE_BUG,
+const KnobItem KNOB_RING[] = { ITEM_QNH, ITEM_HEADING_BUG, ITEM_ALTITUDE_BOX, ITEM_ALTITUDE_BUG, ITEM_TIME,
 #ifdef BOARD_WAVESHARE_2_8C
 	ITEM_BRIGHTNESS,
 #endif
@@ -110,6 +110,9 @@ void adjustItem(KnobItem item, int clicks, bool fast) {
 		case ITEM_ALTITUDE_BOX:
 			// each click to the next of GPS, pressure and density altitude
 			altitudeSource = (AltitudeSource)((((int)altitudeSource + clicks) % 3 + 3) % 3);
+			break;
+		case ITEM_TIME:
+			if (clicks % 2 != 0) timeIsLocal = !timeIsLocal;		// each click: UTC or the local time
 			break;
 		case ITEM_BRIGHTNESS:
 			setBrightness(brightness + clicks * BRIGHTNESS_STEP);

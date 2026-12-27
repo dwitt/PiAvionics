@@ -69,6 +69,7 @@ Turn to pick an item, push to edit it, turn to change it, push to finish. After 
 | 3 | Heading bug | 1 degree, 2 when turned fast | Sets it to the current heading | Keep | |
 | 4 | Altitude box | GPS, pressure or density altitude | Nothing | Keep | |
 | 5 | Altitude bug | 25 ft, 100 when turned fast | Sets it to the current altitude | Keep | |
+| 5a | Time box | UTC (`Z`) or local time (`L`), kept in the flash | Nothing | Between the altitude bug and the brightness. **Built** in 1.0.160 | **Yes** (2026-12-27) |
 | 6 | Pitch offset | 0.5 degree, up to 5 either way | Back to zero | Keep | |
 | 7 | Brightness | 2 percent, down to off | Nothing | **Add:** a small sun at the lower left, opposite the GPS box, chosen and changed like the other items. Between the altitude bug and the pitch offset, as on the Pi. What it looks like is decided later, from drawings | **Yes** (2026-12-24) |
 

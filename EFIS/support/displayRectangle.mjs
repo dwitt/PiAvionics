@@ -1,7 +1,7 @@
 // 1-June-2025 Update for PixiJS v8
 'use strict';
 
-export const VERSION = '1.0.8';
+export const VERSION = '1.0.9';
 
 // The fill of an item being edited, inside its bright cyan outline (David, 2026-12-20). Dark enough that the text
 // keeps its own colour. Also used by the heading bug box, the brightness and the pitch offset.
@@ -35,6 +35,7 @@ export class DisplayRectangle {
      * @param {boolean} radiusTop True if the radius is on the top
      * @param {boolean} rightAligned True if the origin is on the right
      * @param {boolean} legend True if a legend is to be included
+     * @param {boolean} allCorners True if all four corners have the radius (a box on its own)
      * 
      *************************************************************************/
     constructor (
@@ -44,9 +45,11 @@ export class DisplayRectangle {
         radius,
         radiusTop,
         rightAligned,
-        legend
+        legend,
+        allCorners = false
         ){
 
+        this.allCorners = allCorners;
         let yAnchor;                    // y position of anchor for legend and
                                         // unit text
         let valueTextX;
@@ -311,8 +314,8 @@ export class DisplayRectangle {
             x, y,
             width, height,
             radius,
-            top, top,
-            bottom, bottom
+            top || this.allCorners, top || this.allCorners,
+            bottom || this.allCorners, bottom || this.allCorners
         );
         rectangle.fill();
         rectangle.stroke();

@@ -1,7 +1,7 @@
 // 1-June-2025 Update for PixiJS v8
 'use strict';
 
-export const VERSION = '1.0.4';
+export const VERSION = '1.0.5';
 
 import { DisplayRectangle } from './displayRectangle.mjs';
 
@@ -25,8 +25,9 @@ export class TempTimeDisplay extends DisplayRectangle {
      * @param {number} radius The radius of the box's bottom corners (0 for square)
      * @param {number} displayItem TEMP or TIME
      * @param {string} unit The text after the value (null: ºC or UTC)
+     * @param {boolean} allCorners True to round the top corners too (the local time box, on its own)
      */
-    constructor(app, x , y, width, height, radius, displayItem = TEMP, unit = null){
+    constructor(app, x , y, width, height, radius, displayItem = TEMP, unit = null, allCorners = false){
         super(
             app,
             x, y,
@@ -34,7 +35,8 @@ export class TempTimeDisplay extends DisplayRectangle {
             radius,
             false,          // radius not at top
             false,          // not aligned from the right
-            false           // no legend
+            false,          // no legend
+            allCorners
         )
 
         this.screen_width = app.screen.width;

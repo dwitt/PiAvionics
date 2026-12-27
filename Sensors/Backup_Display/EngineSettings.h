@@ -11,7 +11,7 @@
 #include <stdlib.h>
 #include "SettingsFollow.h"
 
-const uint8_t GROUP_ENGINE_SPEED = 1, GROUP_OIL_PRESSURE = 2, GROUP_CYLINDERS = 3, GROUP_ELECTRICAL = 4, GROUP_UNITS = 8,
+const uint8_t GROUP_ENGINE_SPEED = 1, GROUP_OIL_PRESSURE = 2, GROUP_CYLINDERS = 3, GROUP_ELECTRICAL = 4, GROUP_UNITS = 8, GROUP_CLOCK = 10,
               GROUP_OIL_TEMPERATURE = 12, GROUP_OILP_POINTS = 13, GROUP_OILT_POINTS = 14;
 const uint8_t BYTE_OFF = 255;                        // an RPM or volts limit that is off
 const int SETTING_OFF = 0x7FFF;                      // a pressure or temperature limit that is off
@@ -32,6 +32,7 @@ const uint8_t BUILT_IN_ELECTRICAL[] = { 110, 120, 148, 155, 0, 130, 30, (uint8_t
 const uint8_t BUILT_IN_UNITS[] = { 0, 0, 0 };        // C, psi, inHg
 const uint8_t BUILT_IN_OIL_TEMPERATURE[] = { TWO_BYTES(220), TWO_BYTES(231), TWO_BYTES(53), TWO_BYTES(142),                // 230, 240, 80, 160 F
                                              TWO_BYTES(76), TWO_BYTES(253), 50, 10, OILT_VDO_150 };
+const uint8_t BUILT_IN_CLOCK[] = { 0, 0 };           // the local time less UTC in half hours, daylight saving: UTC
 // A custom sender's points, the resistance in 0.1 ohm and the reading: the VDO 5 bar and 150 C curves
 const uint8_t BUILT_IN_OILP_POINTS[] = { TWO_BYTES(106), TWO_BYTES(0), TWO_BYTES(603), TWO_BYTES(138), TWO_BYTES(1085), TWO_BYTES(276),
                                          TWO_BYTES(1553), TWO_BYTES(414), TWO_BYTES(1825), TWO_BYTES(496) };
@@ -142,6 +143,7 @@ inline bool oilPPointsGood(const uint8_t *b) { return pointsGood(b, 0, 1034); }
 inline bool oilTPointsGood(const uint8_t *b) { return pointsGood(b, -36, 353); }
 
 inline bool unitsGood(const uint8_t *b) { return b[0] <= 1 && b[1] <= 1 && b[2] <= 1; }
+inline bool clockGood(const uint8_t *b) { return (int8_t)b[0] >= -24 && (int8_t)b[0] <= 28 && b[1] <= 1; }     // -12 to +14 hours
 
 // --- In use -------------------------------------------------------------------------------------------------------------
 // In bar, degrees C, volts and amps. NAN is a limit that is off
@@ -162,6 +164,7 @@ struct EngineSettings {
   float voltsTrim, alternatorBelow, alternatorRpm;   // added to the volts; not charging below this with the RPM above that
   int ampsZero; float ampsPerCount;                  // the current sensor (0: not set)
   bool fahrenheit, bar;                              // the units shown
+  int localOffset;                                   // the local time less UTC, minutes
 };
 
 inline void addEngineGroups(SettingsFollow &follow) {
@@ -173,6 +176,7 @@ inline void addEngineGroups(SettingsFollow &follow) {
   follow.add(GROUP_OIL_TEMPERATURE, sizeof(BUILT_IN_OIL_TEMPERATURE), BUILT_IN_OIL_TEMPERATURE, oilTemperatureGood);
   follow.add(GROUP_OILP_POINTS, sizeof(BUILT_IN_OILP_POINTS), BUILT_IN_OILP_POINTS, oilPPointsGood);
   follow.add(GROUP_OILT_POINTS, sizeof(BUILT_IN_OILT_POINTS), BUILT_IN_OILT_POINTS, oilTPointsGood);
+  follow.add(GROUP_CLOCK, sizeof(BUILT_IN_CLOCK), BUILT_IN_CLOCK, clockGood);
 }
 
 inline float settingBar(const uint8_t *b, int i) { const int v = bytesInt16(b, i); return v == SETTING_OFF ? NAN : v / 100.0f; }
@@ -242,5 +246,8 @@ inline EngineSettings engineSettingsFrom(const SettingsFollow &follow) {
   b = follow.find(GROUP_UNITS)->data;
   s.fahrenheit = b[0] == 1;
   s.bar = b[1] == 1;
+
+  b = follow.find(GROUP_CLOCK)->data;
+  s.localOffset = (int8_t)b[0] * 30 + b[1] * 60;
   return s;
 }

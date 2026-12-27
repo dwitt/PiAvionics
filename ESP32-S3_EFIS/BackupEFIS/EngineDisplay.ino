@@ -1031,7 +1031,7 @@ void drawEngineTimers() {
 			case 4:
 				name = "LOCAL";
 				if (valid.utc) {
-					int local = ((utcHour * 60 + utcMinute + localOffset) % 1440 + 1440) % 1440;
+					int local = localMinutes();
 					snprintf(text, sizeof(text), "%02d:%02d", local / 60, local % 60);
 				} else {
 					snprintf(text, sizeof(text), "--:--");
