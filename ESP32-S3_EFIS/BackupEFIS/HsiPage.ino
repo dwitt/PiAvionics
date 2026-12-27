@@ -51,17 +51,22 @@ void updateWind() {
 
 //----------------------------------------------------------------------------
 // Drawing with smooth edges: the compass turns all the time, and plain lines
-// and letters would shimmer
+// and letters would shimmer. It is thousands of pixels a frame, so the sums for
+// each pixel are in whole numbers: 65536ths of a pixel (FIXED_ONE)
 //----------------------------------------------------------------------------
-// Mix a colour into a pixel: cover 0 (none of it) to 1
-static inline void blendPixel(uint16_t *frame, int x, int y, uint16_t colour, float cover) {
-	if (cover <= 0 || x < 0 || y < 0 || x >= SCREEN_SIZE || y >= SCREEN_SIZE) return;
-	uint16_t &pixel = frame[y * SCREEN_SIZE + x];
-	const int a = cover >= 1 ? 32 : (int)(cover * 32);
+#define FIXED_ONE		65536
+
+// Mix a colour into a pixel: cover 0 (none of it) to 32 (all)
+static inline void blendPixel(uint16_t &pixel, uint16_t colour, int cover) {
+	if (cover <= 0) return;
+	if (cover >= 32) {
+		pixel = colour;
+		return;
+	}
 	const int r = pixel >> 11, g = (pixel >> 5) & 0x3F, b = pixel & 0x1F;
-	pixel = (r + (((colour >> 11) - r) * a) / 32) << 11
-		| (g + ((((colour >> 5) & 0x3F) - g) * a) / 32) << 5
-		| (b + (((colour & 0x1F) - b) * a) / 32);
+	pixel = (r + (((colour >> 11) - r) * cover) / 32) << 11
+		| (g + ((((colour >> 5) & 0x3F) - g) * cover) / 32) << 5
+		| (b + (((colour & 0x1F) - b) * cover) / 32);
 }
 
 // A straight line with square ends
@@ -70,18 +75,24 @@ void drawSmoothLine(float x0, float y0, float x1, float y1, float width, uint16_
 	if (length == 0) return;
 	const float ux = (x1 - x0) / length, uy = (y1 - y0) / length;
 	const float margin = width / 2 + 1;
-	uint16_t *frame = canvas->getFramebuffer();
-	for (int y = floorf(min(y0, y1) - margin); y <= ceilf(max(y0, y1) + margin); y++) {
-		for (int x = floorf(min(x0, x1) - margin); x <= ceilf(max(x0, x1) + margin); x++) {
-			const float along = (x - x0) * ux + (y - y0) * uy, across = fabsf((y - y0) * ux - (x - x0) * uy);
-			const float side = constrain(width / 2 + 0.5f - across, 0.0f, 1.0f);
-			const float end = constrain(min(along, length - along) + 0.5f, 0.0f, 1.0f);
-			blendPixel(frame, x, y, colour, side * end);
+	const int left = max(0, (int)floorf(min(x0, x1) - margin)), right = min(SCREEN_SIZE - 1, (int)ceilf(max(x0, x1) + margin));
+	const int top = max(0, (int)floorf(min(y0, y1) - margin)), bottom = min(SCREEN_SIZE - 1, (int)ceilf(max(y0, y1) + margin));
+	const int stepAlong = ux * FIXED_ONE, stepAcross = -uy * FIXED_ONE;
+	const int halfWidth = (width / 2 + 0.5f) * FIXED_ONE, fixedLength = length * FIXED_ONE;
+	for (int y = top; y <= bottom; y++) {
+		uint16_t *row = canvas->getFramebuffer() + y * SCREEN_SIZE;
+		int along = ((left - x0) * ux + (y - y0) * uy) * FIXED_ONE, across = ((y - y0) * ux - (left - x0) * uy) * FIXED_ONE;
+		for (int x = left; x <= right; x++, along += stepAlong, across += stepAcross) {
+			const int side = halfWidth - abs(across);
+			const int end = min(along, fixedLength - along) + FIXED_ONE / 2;
+			if (side <= 0 || end <= 0) continue;
+			blendPixel(row[x], colour, ((min(side, FIXED_ONE) >> 11) * (min(end, FIXED_ONE) >> 11)) >> 5);
 		}
 	}
 }
 
-// The compass's numbers and letters, each drawn once into a small picture
+// The compass's numbers and letters, each drawn once into a small picture with an
+// empty border of a pixel
 static HsiLabel hsiLabels[12];			// every 30 degrees
 
 void prepareHsiLabels() {
@@ -93,11 +104,11 @@ void prepareHsiLabels() {
 		canvas->setFont(font);
 		canvas->getTextBounds(texts[i], 0, 0, &bx, &by, &bw, &bh);
 		HsiLabel &label = hsiLabels[i];
-		label.width = bw;
-		label.height = bh;
-		label.dots = (uint8_t *)calloc(bw * bh, 1);
+		label.width = bw + 2;
+		label.height = bh + 2;
+		label.dots = (uint8_t *)calloc(label.width * label.height, 1);
 		if (label.dots == NULL) continue;
-		forEachTextDot(texts[i], -bx, -by, font, [&](int x, int y) {
+		forEachTextDot(texts[i], 1 - bx, 1 - by, font, [&](int x, int y) {
 			if (x >= 0 && y >= 0 && x < label.width && y < label.height) label.dots[y * label.width + x] = 1;
 		});
 	}
@@ -106,20 +117,20 @@ void prepareHsiLabels() {
 // One of them, turned, with its middle at (cx, cy): for each pixel, what is there in the picture
 void drawTurnedLabel(const HsiLabel &label, float cx, float cy, float s, float c, uint16_t colour) {
 	if (label.dots == NULL) return;
-	auto dot = [&](int x, int y) -> float {
-		return x >= 0 && y >= 0 && x < label.width && y < label.height ? label.dots[y * label.width + x] : 0;
-	};
-	uint16_t *frame = canvas->getFramebuffer();
-	const int reach = ceilf(hypotf(label.width, label.height) / 2 * HSI_LABEL_SCALE) + 1;
-	for (int y = (int)cy - reach; y <= (int)cy + reach; y++) {
-		for (int x = (int)cx - reach; x <= (int)cx + reach; x++) {
-			const float dx = (x - cx) / HSI_LABEL_SCALE, dy = (y - cy) / HSI_LABEL_SCALE;
-			const float px = dx * c + dy * s + (label.width - 1) / 2.0f, py = dy * c - dx * s + (label.height - 1) / 2.0f;
-			if (px <= -1 || py <= -1 || px >= label.width || py >= label.height) continue;
-			const int ix = floorf(px), iy = floorf(py);
-			const float fx = px - ix, fy = py - iy;
-			blendPixel(frame, x, y, colour, (dot(ix, iy) * (1 - fx) + dot(ix + 1, iy) * fx) * (1 - fy)
-				+ (dot(ix, iy + 1) * (1 - fx) + dot(ix + 1, iy + 1) * fx) * fy);
+	const int reach = ceilf(hypotf(label.width, label.height) / 2 * HSI_LABEL_SCALE);
+	const int left = max(0, (int)cx - reach), right = min(SCREEN_SIZE - 1, (int)cx + reach);
+	const int top = max(0, (int)cy - reach), bottom = min(SCREEN_SIZE - 1, (int)cy + reach);
+	const int stepX = c / HSI_LABEL_SCALE * FIXED_ONE, stepY = -s / HSI_LABEL_SCALE * FIXED_ONE;
+	const unsigned lastX = (label.width - 1) * FIXED_ONE, lastY = (label.height - 1) * FIXED_ONE;
+	for (int y = top; y <= bottom; y++) {
+		uint16_t *row = canvas->getFramebuffer() + y * SCREEN_SIZE;
+		const float dx = (left - cx) / HSI_LABEL_SCALE, dy = (y - cy) / HSI_LABEL_SCALE;
+		int px = (dx * c + dy * s + (label.width - 1) / 2.0f) * FIXED_ONE, py = (dy * c - dx * s + (label.height - 1) / 2.0f) * FIXED_ONE;
+		for (int x = left; x <= right; x++, px += stepX, py += stepY) {
+			if ((unsigned)px >= lastX || (unsigned)py >= lastY) continue;		// outside the picture (below 0 is a large unsigned number)
+			const uint8_t *dot = label.dots + (py >> 16) * label.width + (px >> 16), *below = dot + label.width;
+			const int fx = (px >> 11) & 31, fy = (py >> 11) & 31;				// 32nds of a dot
+			blendPixel(row[x], colour, ((dot[0] * (32 - fx) + dot[1] * fx) * (32 - fy) + (below[0] * (32 - fx) + below[1] * fx) * fy) >> 5);
 		}
 	}
 }
