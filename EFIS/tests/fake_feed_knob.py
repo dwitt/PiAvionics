@@ -1,7 +1,7 @@
 """A fake EFIS server for trying the page without the aircraft or the real modules.
 
 fake_feed_knob.py: fake_feed.py extended for mockups (2026-11): the knobs (position, pressed:
-the lower one; qnh_position, qnh_pressed: the QNH one; knob_ok, qnh_knob_ok), a flight plan
+the lower one; qnh_position, qnh_pressed: the upper one; knob_ok, qnh_knob_ok), a flight plan
 (dtk, xtrack, bearing), the CDI scale (cdi_auto, and the page's cdi_scale command), heading and track (yaw,
 mag_track), the "imu_starting" scenario, and EFIS_DIR=<dir> to serve a scratch copy of the page. Use it with
 tests/states.py for screenshots. Run it on the Mac only.
@@ -21,7 +21,7 @@ screen orientation facts come from the real display_orientation.py with a preten
 
 tests/page_shots.py drives a headless Chrome through the scenarios and saves a screenshot of each.
 """
-VERSION = "1.9.1"
+VERSION = "1.9.2"
 import argparse
 import asyncio
 import copy

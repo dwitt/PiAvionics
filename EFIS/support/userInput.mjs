@@ -1,6 +1,6 @@
 'use strict';
 
-export const VERSION = '1.2.2';
+export const VERSION = '1.2.3';
 import { TextStyle, Text } from './pixi.mjs';
 import { KnobReader, SyncFlash } from './knobReader.mjs';
 
@@ -8,18 +8,21 @@ import { KnobReader, SyncFlash } from './knobReader.mjs';
 // created; DEBUG only says whether they show at start. The Menu's "Encoder Debug" row shows and hides them.
 const DEBUG = false;
 
-// The lower knob, beside the HSI (David, 2026-12-20; the QNH has its own knob, qnhKnob.mjs). Two modes, and a push
-// always goes from one to the other, on the same item:
+// The upper knob, beside the flight display: it works everything there (David, 2026-12-27; the lower knob, lowerKnob.mjs,
+// works the lower half). The same as the round display's knob (BackupEFIS UserInput.ino). Two modes, and a push always
+// goes from one to the other, on the same item:
 //   Select: turning chooses the item.
 //   Edit:   turning changes the item.
-// After REST_TIMEOUT_MS with no turn or press it rests: on the first item registered (the heading bug), in edit mode
-// but with no outline. At rest the first turn only highlights it, as the QNH knob, so a bump does not move it, nor a
-// turn meant for another item after the knob went to rest by itself. A push at rest selects it.
+// After REST_TIMEOUT_MS with no turn or press it rests: on the first item registered (the QNH), selected but not edited, so
+// a turn by mistake only moves the selection.
 //
 // Long press (edit mode), on an item that can sync: its value flashes, the cue to let go, and letting go runs its
-// sync() (heading bug to heading, altitude bug to current altitude, as the G5's push-and-hold) and stays in edit
-// mode. Held on past 3 s nothing is synced. Long hold: held on to 6 s, from anywhere, onLongHold runs (the page sets full brightness)
-// and the item it returns (brightness) is edited, so a screen left dark on the bench can be found again.
+// sync() (QNH from the GPS altitude, heading bug to heading, altitude bug to current altitude, as the G5's
+// push-and-hold) and stays in edit mode. Held on past 3 s nothing is synced. Long hold: held on to 6 s, from anywhere,
+// onLongHold runs (the page sets full brightness) and the item it returns (brightness) is edited, so a screen left dark
+// on the bench can be found again.
+//
+// While this knob is not answering, the lower one works these items in its place: it calls handle() with its own clicks.
 const REST_TIMEOUT_MS = 10000;
 
 const SELECT = 0;
@@ -38,18 +41,18 @@ export class UserInput {
  */
     constructor(app) {
 
-        this.reader = new KnobReader("knob");
+        this.reader = new KnobReader("Upper knob");
         this.flash = new SyncFlash();
         this.onLongHold = null;     // optional function(): run on a long hold, returns the item to edit (set by the page)
 
-        this.mode = EDIT;
-        this.atRest = true;         // on the first item, with no outline
+        this.mode = SELECT;
+        this.atRest = false;        // on the first item, selected (it goes there at the first processState())
+        this.failed = null;         // the knob is not answering (null: not known yet)
         this.lastActivity = 0;      // time of the last turn or press
 
         // the items, in the order registered (it rests on the first), and the encoder value each was last given
         this.callbackFunction = new Array();
         this.virtualEncoderValue = new Array();
-        this.available = new Array();   // optional function() per item: false: it cannot be selected
         this.currentSelection = 0;      // currently selected callback
         
         // Encoder debug numbers, hidden unless DEBUG or the Menu turns them on
@@ -112,63 +115,69 @@ export class UserInput {
      * @param {number} position The encoders position
      * @param {boolean} button The state of the encoder push button. True is 
      *     depressed. False is released.
-     * @param {boolean} ok False when the knob is not answering
+     * @param {boolean} ok False when the knob is not answering (the lower knob then calls handle())
      */
     processState(position, button, ok, now = performance.now()) {
         if (this.callbackFunction.length === 0) return;
 
-        if (ok === false) {
+        // This knob stopped answering or came back: what was being changed is left, so a turn of the other knob
+        // cannot go on changing it
+        if ((ok === false) !== this.failed) {
+            this.failed = ok === false;
             this.rebaseEncoder();
-        } else {
-            const { clicks, event } = this.reader.read(position, button, now);
-            if (event || clicks !== 0) this.lastActivity = now;
-
-            /******************************************************************
-             * The push button first                                          *
-             ******************************************************************/
-            if (event === 'long' && this.mode === EDIT) {
-                this.flash.start(this.callbackFunction[this.currentSelection]);
-            } else if (event === 'longRelease' && this.flash.item) {
-                // released after a long press: sync the item, stay in the same mode
-                const item = this.flash.stop();
-                item.sync();
-                this.wake();
-            } else if (event === 'press' || event === 'longRelease') {
-                this.push();
-            } else if (event === 'tooLong' || event === 'forgotten') {
-                this.flash.stop();
-            } else if (event === 'hold') {
-                const index = this.onLongHold ? this.callbackFunction.indexOf(this.onLongHold()) : -1;
-                if (index >= 0) this.goTo(index, EDIT);
-            }
-
-            /******************************************************************
-             * Then the turns                                                 *
-             ******************************************************************/
-            if (clicks !== 0) {
-                if (this.mode === SELECT) {
-                    this.goTo(this.nextItem(this.currentSelection, clicks), SELECT);
-                } else if (this.atRest) {
-                    this.wake();            // the first turn only highlights it
-                } else {
-                    this.virtualEncoderValue[this.currentSelection] += clicks;
-                    this.callbackFunction[this.currentSelection].callback(
-                        true,   // item is selected
-                        true,   // item can be adjusted
-                        this.virtualEncoderValue[this.currentSelection]
-                    );
-                }
-                this.showDebug();
-            }
-            this.flash.update(now);
-        }
-
-        // Rest: left alone, or on an item that is no longer available (the QNH, when its own knob answers again)
-        const held = ok !== false && button;
-        const idle = held ? 0 : now - this.lastActivity;
-        if (!this.atRest && (idle >= REST_TIMEOUT_MS || !this.isAvailable(this.currentSelection))) {
             this.rest();
         }
+        if (this.failed) return;
+        const { clicks, event } = this.reader.read(position, button, now);
+        this.handle(clicks, event, !!button, now);
+    }
+
+    /**
+     * Acts on a knob's clicks and presses (KnobReader.read())
+     * @param {number} clicks
+     * @param {string|null} event
+     * @param {boolean} held True while the knob is pushed
+     * @param {number} now Time in ms
+     */
+    handle(clicks, event, held, now) {
+        if (event || clicks !== 0) this.lastActivity = now;
+
+        /******************************************************************
+         * The push button first                                          *
+         ******************************************************************/
+        if (event === 'long' && this.mode === EDIT) {
+            this.flash.start(this.callbackFunction[this.currentSelection]);
+        } else if (event === 'longRelease' && this.flash.item) {
+            // released after a long press: sync the item, stay in the same mode
+            this.flash.stop().sync();
+        } else if (event === 'press' || event === 'longRelease') {
+            this.push();
+        } else if (event === 'tooLong' || event === 'forgotten') {
+            this.flash.stop();
+        } else if (event === 'hold') {
+            const index = this.onLongHold ? this.callbackFunction.indexOf(this.onLongHold()) : -1;
+            if (index >= 0) this.goTo(index, EDIT);
+        }
+
+        /******************************************************************
+         * Then the turns                                                 *
+         ******************************************************************/
+        if (clicks !== 0) {
+            if (this.mode === SELECT) {
+                this.goTo(this.nextItem(this.currentSelection, clicks), SELECT);
+            } else {
+                this.virtualEncoderValue[this.currentSelection] += clicks;
+                this.callbackFunction[this.currentSelection].callback(
+                    true,   // item is selected
+                    true,   // item can be adjusted
+                    this.virtualEncoderValue[this.currentSelection]
+                );
+            }
+            this.showDebug();
+        }
+        this.flash.update(now);
+
+        if (!this.atRest && !held && now - this.lastActivity >= REST_TIMEOUT_MS) this.rest();
     }
 
     /** A short push: the other mode, on the same item. */
@@ -176,36 +185,20 @@ export class UserInput {
         this.goTo(this.currentSelection, this.mode === EDIT ? SELECT : EDIT);
     }
 
-    isAvailable(index) {
-        return !this.available[index] || this.available[index]();
-    }
-
     /**
-     * The item a number of clicks from another, going round the ones available.
+     * The item a number of clicks from another, going round.
      * @param {number} from The item to start from
      * @param {number} clicks
      */
     nextItem(from, clicks) {
-        const list = [];
-        for (let i = 0; i < this.callbackFunction.length; i++) {
-            if (this.isAvailable(i)) list.push(i);
-        }
-        const place = list.indexOf(from) + clicks;
-        return list[((place % list.length) + list.length) % list.length];
+        const count = this.callbackFunction.length;
+        return (((from + clicks) % count) + count) % count;
     }
 
-    /** Go to rest: the first item, ready to edit, with no outline until the first turn. */
+    /** Go to rest: the first item, selected. */
     rest() {
-        this.callbackFunction[this.currentSelection].callback(false, false, 0);
-        this.currentSelection = 0;
-        this.mode = EDIT;
+        this.goTo(0, SELECT);
         this.atRest = true;
-        this.showDebug();
-    }
-
-    /** Leave rest: the item shows its editing outline, and a turn changes it. */
-    wake() {
-        if (this.atRest) this.goTo(this.currentSelection, EDIT);
     }
 
     /**
@@ -225,7 +218,7 @@ export class UserInput {
         this.showDebug();
     }
 
-    /** Edit an item (the QNH knob's long hold goes to the brightness). */
+    /** Edit an item (the lower knob's long hold goes to the brightness). */
     edit(item) {
         this.flash.stop();
         this.lastActivity = performance.now();
@@ -241,13 +234,11 @@ export class UserInput {
      * 
      * @param {function} callbackFunction That is called when user input needs to 
      *     be directed to the element
-     * @param {function} available Optional: returns false while the item cannot be selected
      */
 
-    registerCallback(callbackClass, available = null){
+    registerCallback(callbackClass){
         this.callbackFunction.push(callbackClass);
         this.virtualEncoderValue.push(0);
-        this.available.push(available);
     }
 
     showDebug() {

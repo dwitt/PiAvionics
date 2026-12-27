@@ -31,7 +31,8 @@ import { SelectedAltitudeDisplay } from './selectedAltitudeDisplay.mjs';
 import { TempTimeDisplay, TEMP, TIME } from './tempTimeDisplay.mjs';
 // import { calculateCharacterVerticalCentre } from './utilityFunctions.mjs';
 import { UserInput } from './userInput.mjs';
-import { QnhKnob } from './qnhKnob.mjs';
+import { HoldMessage } from './holdMessage.mjs';
+import { LowerKnob, SharedItem } from './lowerKnob.mjs';
 import { PitchOffset } from './pitchOffset.mjs';
 import { SharedBug } from './sharedBug.mjs';
 import { AirspeedWheel } from './airSpeedWheel.mjs';
@@ -68,7 +69,7 @@ import { DisplaySettings, fetchSaved } from './displaySettings.mjs';
 
 // ----------------------------------------------------------------------------
 
-const VERSION = "0.8.76";
+const VERSION = "0.8.77";
 
 // The engine settings the displays share (aircraft_settings.py)
 const ENGINE_GROUPS = ['engine_speed', 'oil_pressure', 'oil_temperature', 'oil_pressure_points', 'oil_temperature_points', 'cylinders', 'electrical', 'times', 'units', 'fuel'];
@@ -380,6 +381,16 @@ function showLowerDisplay() {
     if (engineShown) routeOverlay.hide();
 }
 
+// Change between the two: the Menu's "Lower Display" row, and the lower knob held 3 s
+function changeLowerDisplay() {
+    engineShown = !engineShown;
+    displaySettings.set('lower_display', engineShown ? 'engine' : 'hsi');
+    showLowerDisplay();
+}
+
+// The lower knob is held long enough to change them, and not let go yet: say so, over either (as the round display)
+const holdMessage = new HoldMessage(app2);
+
 // ----------------------------------------------------------------------------
 // --- Create a new object to hold the data object coming from the websocket---
 // ----------------------------------------------------------------------------
@@ -461,7 +472,8 @@ var attitudeIndicator,
     egtGraph,
     chtGraph,
     userInput,
-    qnhKnob,
+    lowerKnob,
+    headingBugItem,
     softButtons,
     menuOverlay,
     orientationPanel,
@@ -516,7 +528,7 @@ function RecieveWebSocketMessage(event) {
     if (encoderRebasePending) {
         encoderRebasePending = false;
         if (typeof userInput !== 'undefined' && userInput) userInput.rebaseEncoder();
-        if (typeof qnhKnob !== 'undefined' && qnhKnob) qnhKnob.rebaseEncoder();
+        if (typeof lowerKnob !== 'undefined' && lowerKnob) lowerKnob.rebaseEncoder();
     }
     instrumentStatus.messageReceived(Date.now());
 }
@@ -703,12 +715,14 @@ function setup() {
     // //chtGraph = new TemperatureGraph(app2, 240, 200, "CHT", 100, 500, 200, 400, 450);
     //-------------------------------------------------------------------------
 
-    // Two knobs (David, 2026-12-20): the top one is the QNH only, the lower one everything else
+    // Two knobs (David, 2026-12-27): the upper one works the flight display, the lower one what is shown below it (the HSI or
+    // the engine page). Both can set the heading bug, which is on the HSI too.
     userInput = new UserInput(app);
-    qnhKnob = new QnhKnob(qnhDisplay);
+    headingBugItem = new SharedItem(headingIndicator);
+    lowerKnob = new LowerKnob(headingBugItem.handle());
     userInput.reader.report = (text) => sendCommand({ log: text });     // knob jumps go to the Pi's log
-    qnhKnob.reader.report = userInput.reader.report;
-    // Either knob held 6 s, from anywhere: full brightness, left in edit mode on the lower knob so it can be turned down
+    lowerKnob.reader.report = userInput.reader.report;
+    // Either knob held 6 s, from anywhere: full brightness, left in edit mode on the upper knob so it can be turned down
     const fullBrightness = (knob) => {
         // logged on the Pi, to find what turns the brightness to full when nobody is at the knob (2026-11-14)
         const age = Date.now() - lastMessageAt;
@@ -716,8 +730,10 @@ function setup() {
         brightness.value = 100;
         return brightness;
     };
-    userInput.onLongHold = () => fullBrightness("knob");
-    qnhKnob.onLongHold = () => userInput.edit(fullBrightness("QNH knob"));
+    userInput.onLongHold = () => fullBrightness("Upper knob");
+    lowerKnob.onLongHold = () => userInput.edit(fullBrightness("Lower knob"));
+    lowerKnob.onChangeScreen = changeLowerDisplay;
+    lowerKnob.onHoldMessage = (shown) => holdMessage.show(shown);
 
     // Frame rate readout, bottom left of the HSI canvas (above the VIEW ONLY tag on a viewer), shown by the
     // Maintenance page "Frame Rate" row (kept in this browser's storage, so it survives a reload). Both canvases are drawn
@@ -821,11 +837,7 @@ function setup() {
         label: "Lower Display",
         getValue: () => engineShown ? "Engine" : "HSI",
         keepOpen: true,
-        action: () => {
-            engineShown = !engineShown;
-            displaySettings.set('lower_display', engineShown ? 'engine' : 'hsi');
-            showLowerDisplay();
-        },
+        action: changeLowerDisplay,
     }, {
         label: "Slip Cue",
         getValue: () => SLIP_CUES[slipCue],
@@ -1046,13 +1058,13 @@ function setup() {
     // New speeds from the round display (speeds_can.py)
     settingsNotice = new SettingsNotice(app, x / 2, y / 2 + 60);
 
-    // The lower knob: it rests on the heading bug
-    userInput.registerCallback(headingIndicator);
-    userInput.registerCallback(selectedAltitudeDisplay);  // the altitude bug (was the tape and its pop-up box)
+    // The upper knob's items, in the round display's order. It rests on the QNH
+    userInput.registerCallback(qnhDisplay);
+    userInput.registerCallback(headingBugItem.handle());
     userInput.registerCallback(altitudeDisplay);
+    userInput.registerCallback(selectedAltitudeDisplay);  // the altitude bug (was the tape and its pop-up box)
     userInput.registerCallback(brightness);
     userInput.registerCallback(pitchOffset);              // the aircraft symbol's pitch offset
-    userInput.registerCallback(qnhDisplay, () => dataObject.qnh_knob_ok === false);   // only when its own knob has failed
 
     app.ticker.add(delta => DisplayUpdateLoop(delta));
 }
@@ -1324,16 +1336,19 @@ function DisplayUpdateLoop(delta) {
         return;
     }
 
-    // QNH sync (long press on the QNH knob): only on the ground, where GPS altitude stands in for
+    // QNH sync (long press while the QNH is being changed): only on the ground, where GPS altitude stands in for
     // field elevation; in the air the temperature error makes a GPS-matched setting differ from the area's QNH.
     qnhDisplay.syncTarget = groundQnhFromGps(valid);
 
     // // Process any change in the user input encoder
-    // (the lower knob first: it lets go of the QNH when the QNH knob answers again)
+    // (the upper knob's values are the qnh_ ones: it was the QNH's only. It first: when it stops answering it leaves
+    // what was being changed, and the lower one then works its items)
     const pushKnown = !knobGap && Date.now() - lastMessageAt < KNOB_MESSAGE_GAP_MS;
     knobGap = false;
-    userInput.processState(dataObject.position, pushKnown ? dataObject.pressed : null, dataObject.knob_ok);
-    qnhKnob.processState(dataObject.qnh_position, pushKnown ? dataObject.qnh_pressed : null, dataObject.qnh_knob_ok);
+    userInput.processState(dataObject.qnh_position, pushKnown ? dataObject.qnh_pressed : null, dataObject.qnh_knob_ok);
+    lowerKnob.engineShown = engineShown;
+    lowerKnob.standIn = dataObject.qnh_knob_ok === false ? userInput : null;
+    lowerKnob.processState(dataObject.position, pushKnown ? dataObject.pressed : null, dataObject.knob_ok);
 
     current_time_millis = Date.now();
 

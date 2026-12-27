@@ -1,6 +1,6 @@
 'use strict';
 
-export const VERSION = '1.0.2';
+export const VERSION = '1.0.3';
 
 // A change of more than this many clicks in one update (the page gets about 20 a second) cannot be a hand on the
 // knob: it is a bad encoder read (the server re-baselines after 5 far-off reads). It is taken as a new starting
@@ -13,7 +13,7 @@ const SYNC_FLASH_PERIOD_MS = 250;   // one on/off cycle of the flash while a lon
 
 /**
  * Turns one knob's position and button, as the server sends them, into clicks and presses. Each knob has its own
- * (userInput.mjs: the lower, multifunction knob; qnhKnob.mjs: the top, QNH knob).
+ * (userInput.mjs: the upper knob; lowerKnob.mjs: the lower one).
  */
 export class KnobReader {
 

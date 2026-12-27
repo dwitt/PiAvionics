@@ -1,7 +1,7 @@
 """The two knobs' reading threads (aio_server.read_input) with pretend encoders, one good and one failing.
 Needs the server's own libraries, so it is skipped on the Mac and run on the Pi:
 python3 -m unittest discover -s tests -v"""
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 
 import contextlib
 import io
@@ -47,7 +47,7 @@ class Knobs(unittest.TestCase):
         self.assertEqual((data.knob_ok, data.qnh_knob_ok), (False, False))
         qnh, lower = Encoder(-5), Encoder(-9)
         with contextlib.redirect_stdout(io.StringIO()) as log:
-            srv.start_knob_thread(qnh, Button(), data, srv.QNH_KNOB)
+            srv.start_knob_thread(qnh, Button(), data, srv.UPPER_KNOB)
             srv.start_knob_thread(lower, Button(), data, srv.LOWER_KNOB)
             time.sleep(0.2)
             self.assertEqual((data.qnh_position, data.position), (5, 9))
@@ -59,7 +59,7 @@ class Knobs(unittest.TestCase):
             qnh.fail = False
             time.sleep(0.2)
             self.assertTrue(data.qnh_knob_ok)
-        self.assertIn("QNH knob not answering", log.getvalue())
+        self.assertIn("Upper knob not answering", log.getvalue())
         self.assertNotIn("Lower knob not answering", log.getvalue())
 
 

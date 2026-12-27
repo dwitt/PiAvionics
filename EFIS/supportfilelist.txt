@@ -14,7 +14,8 @@ speedDisplay.mjs
 tempTimeDisplay.mjs
 vsi-indicator.mjs
 userInput.mjs
-qnhKnob.mjs
+lowerKnob.mjs
+holdMessage.mjs
 knobReader.mjs
 utilityFunctions.mjs
 specialRectangle.mjs

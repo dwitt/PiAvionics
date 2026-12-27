@@ -1,7 +1,7 @@
 """ Asynchronous I/O based webserver to handle page and websocket"""
 # pyright: reportMissingImports=false
 
-VERSION = "1.7.37"
+VERSION = "1.7.38"
 
 import asyncio
 import ipaddress
@@ -138,10 +138,11 @@ def find_backlight_path(backlight_dir=BACKLIGHT_DIR, names=BACKLIGHT_NAMES):
 # Encoder configuration
 ENCODER_I2C_BUS = 1  # I2C bus number for rotary encoder
 
-# The two knobs (David, 2026-12-20), both on the same I2C bus: the top one, beside the PFD, sets the QNH only; the
-# lower one, beside the HSI, does everything else. Each stores its readings in its own attributes of AvionicsData.
+# The two knobs, both on the same I2C bus: the upper one works the flight display, the lower one the HSI or the engine
+# page (David, 2026-12-27). Each stores its readings in its own attributes of AvionicsData. The upper one's are still
+# named qnh_, from when it set the QNH only (2026-12-20).
 Knob = collections.namedtuple("Knob", "name address position pressed ok")
-QNH_KNOB = Knob("QNH knob", 0x36, "qnh_position", "qnh_pressed", "qnh_knob_ok")
+UPPER_KNOB = Knob("Upper knob", 0x36, "qnh_position", "qnh_pressed", "qnh_knob_ok")
 LOWER_KNOB = Knob("Lower knob", 0x37, "position", "pressed", "knob_ok")     # A0 bridged on the board
 ENCODER_THRESHOLD = 100  # Minimum change in encoder position to register
 ENCODER_MAX_PLAUSIBLE = 2**30  # Reads near +/-2^31 are corrupted I2C transfers (sign-bit glitch)
@@ -345,9 +346,9 @@ class AvionicsData:
         self.position = None        # the lower knob
         self.pressed = None
         self.knob_ok = False        # it is answering (False until its first good read)
-        self.qnh_position = None    # the QNH knob
+        self.qnh_position = None    # the upper knob
         self.qnh_pressed = None
-        self.qnh_knob_ok = False    # while False the page puts the QNH in the lower knob's list
+        self.qnh_knob_ok = False    # while False the lower knob works the flight display's items
         # Module health and data validity (module_status.py, evaluated about every 0.1 s)
         self.modules = None         # per module: present, missing, state, version, uptime, age, restarted_age, sensors
         self.valid = None           # per instrument: True if the value can be trusted
@@ -1883,7 +1884,7 @@ async def send_json(web_socket_response, data):
             if data.valid is not None:
                 apply_markers_to_valid(data, data.valid)
             d = {k: v for k, v in data.__dict__.items() if not k.startswith('_')}
-            for knob in (QNH_KNOB, LOWER_KNOB):         # null: not known, the page forgets the push
+            for knob in (UPPER_KNOB, LOWER_KNOB):         # null: not known, the page forgets the push
                 if d[knob.pressed] and time.monotonic() - data._button_read[knob.pressed] >= KNOB_BUTTON_STALE_S:
                     d[knob.pressed] = None
             text = json.dumps(d)
@@ -1992,7 +1993,7 @@ def read_input(encoder, button, data, knob):
     encoder -- an adafruit rotaryio object
     button -- an adafruit digitalio object
     data -- an object in which the data can be stored
-    knob -- QNH_KNOB or LOWER_KNOB: its name in the log and the attributes of data to store in
+    knob -- UPPER_KNOB or LOWER_KNOB: its name in the log and the attributes of data to store in
     """
     last_encoder_position = None
     consecutive_rejects = 0
@@ -2108,7 +2109,7 @@ def connect_to_rotary_encoder(knob):
     and the button. Returns (None, None) if the encoder is not connected.
     
     Args:
-        knob (Knob): QNH_KNOB or LOWER_KNOB
+        knob (Knob): UPPER_KNOB or LOWER_KNOB
         
     Returns:
         tuple: (encoder, button) or (None, None) if connection fails
@@ -2246,7 +2247,7 @@ async def main():
     # --- Create the instances of the encoder and button of each knob (one missing does not stop the other)
     if not DEBUG_DISABLE_ENCODER:
         # if DEBUG_DISABLE_ENCODER is False
-        for knob in (QNH_KNOB, LOWER_KNOB):
+        for knob in (UPPER_KNOB, LOWER_KNOB):
             (encoder, button) = connect_to_rotary_encoder(knob)
             if encoder is not None and button is not None:
                 knobs.append((encoder, button, knob))
