@@ -169,23 +169,24 @@ struct TurnedFrame {
 };
 
 // The heading bug, at the edge of the display with its V open outwards, so that the arrow fits in it when they are
-// aligned (as on the Pi's HSI): a black rectangle, then the cyan smaller
+// aligned (as on the Pi's HSI): black, then the cyan smaller. The V is clear, the compass shows through it
 void drawHsiBug(float brightness) {
 	const TurnedFrame f(headingBug - heading);
 	auto triangle = [&](float x0, float r0, float x1, float r1, float x2, float r2, uint16_t colour) {
 		canvas->fillTriangle(f.x(x0, r0), f.y(x0, r0), f.x(x1, r1), f.y(x1, r1), f.x(x2, r2), f.y(x2, r2), colour);
 	};
-	const uint16_t black = rgb565(OUTLINE_COLOUR), cyan = dimmed(SETTING_COLOUR, brightness);
-	const float outer = HSI_RADIUS, border = HSI_RADIUS - HSI_BUG_DEPTH, inner = border + BUG_BORDER, tip = HSI_RADIUS - HSI_BUG_NOTCH;
-	triangle(-HSI_BUG_HALF_WIDTH, outer, HSI_BUG_HALF_WIDTH, outer, HSI_BUG_HALF_WIDTH, border, black);
-	triangle(-HSI_BUG_HALF_WIDTH, outer, HSI_BUG_HALF_WIDTH, border, -HSI_BUG_HALF_WIDTH, border, black);
-	for (int side = -1; side <= 1; side += 2) {
-		// the half on this side of the V, as a fan from its inner corner
-		const float corner = side * (HSI_BUG_HALF_WIDTH - BUG_BORDER), notch = side * HSI_BUG_NOTCH;
-		triangle(corner, inner, corner, outer, notch, outer, cyan);
-		triangle(corner, inner, notch, outer, 0, tip, cyan);
-		triangle(corner, inner, 0, tip, 0, inner, cyan);
-	}
+	auto shape = [&](float in, uint16_t colour) {
+		const float outer = HSI_RADIUS, inner = HSI_RADIUS - HSI_BUG_DEPTH + in, tip = HSI_RADIUS - HSI_BUG_NOTCH;
+		for (int side = -1; side <= 1; side += 2) {
+			// the half on this side of the V, as a fan from its inner corner
+			const float corner = side * (HSI_BUG_HALF_WIDTH - in), notch = side * HSI_BUG_NOTCH;
+			triangle(corner, inner, corner, outer, notch, outer, colour);
+			triangle(corner, inner, notch, outer, 0, tip, colour);
+			triangle(corner, inner, 0, tip, 0, inner, colour);
+		}
+	};
+	shape(0, rgb565(OUTLINE_COLOUR));
+	shape(BUG_BORDER, dimmed(SETTING_COLOUR, brightness));
 }
 
 // The arrow at the top edge of the display: the heading is under its point
