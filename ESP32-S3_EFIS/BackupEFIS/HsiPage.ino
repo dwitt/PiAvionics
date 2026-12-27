@@ -26,9 +26,11 @@
 #define HSI_MINOR_TICK		8		// every 5 degrees
 #define HSI_LABEL_RADIUS	208		// the middle of the numbers and letters
 #define HSI_LABEL_SCALE		0.8f	// of the 18 point fonts they are drawn from
-#define HSI_BUG_HALF_WIDTH	18
-#define HSI_BUG_DEPTH		14
-#define HSI_BUG_NOTCH		9		// how deep the V is, and half its opening
+#define HSI_ARROW_HALF_WIDTH	10	// the arrow at the top edge, pointing down at the heading
+#define HSI_ARROW_DEPTH		11
+#define HSI_BUG_HALF_WIDTH	20
+#define HSI_BUG_DEPTH		18
+#define HSI_BUG_NOTCH		12		// how deep the V is, and half its opening: the arrow fits in it with a black gap
 #define HSI_BOX_TOP			60		// the heading box (HDG_BOX_HEIGHT, HDG_BOX_HALF_WIDTH)
 #define HSI_VALUE_OFFSET	113		// the values' middles, left and right of the middle of the display
 #define HSI_UPPER_Y			150
@@ -166,23 +168,31 @@ struct TurnedFrame {
 	int y(float px, float r) const { return lroundf(CENTRE_Y + px * s - r * c); }
 };
 
-// The heading bug, at the edge of the display with its V open towards the middle; black, then the cyan smaller, as the EFIS's
+// The heading bug, at the edge of the display with its V open outwards, so that the arrow fits in it when they are
+// aligned (as on the Pi's HSI): a black rectangle, then the cyan smaller
 void drawHsiBug(float brightness) {
 	const TurnedFrame f(headingBug - heading);
-	auto shape = [&](float in, uint16_t colour) {
-		const float half = HSI_BUG_HALF_WIDTH - in, inner = HSI_RADIUS - HSI_BUG_DEPTH + in, tip = inner + HSI_BUG_NOTCH;
-		for (int side = -1; side <= 1; side += 2) {
-			// the half on this side of the V, as a fan from its outer corner
-			const float px[4] = { 0, (float)side * HSI_BUG_NOTCH, side * half, side * half };
-			const float r[4] = { tip, inner, inner, HSI_RADIUS };
-			const float topR = HSI_RADIUS;
-			canvas->fillTriangle(f.x(0, topR), f.y(0, topR), f.x(px[0], r[0]), f.y(px[0], r[0]), f.x(px[1], r[1]), f.y(px[1], r[1]), colour);
-			canvas->fillTriangle(f.x(0, topR), f.y(0, topR), f.x(px[1], r[1]), f.y(px[1], r[1]), f.x(px[2], r[2]), f.y(px[2], r[2]), colour);
-			canvas->fillTriangle(f.x(0, topR), f.y(0, topR), f.x(px[2], r[2]), f.y(px[2], r[2]), f.x(px[3], r[3]), f.y(px[3], r[3]), colour);
-		}
+	auto triangle = [&](float x0, float r0, float x1, float r1, float x2, float r2, uint16_t colour) {
+		canvas->fillTriangle(f.x(x0, r0), f.y(x0, r0), f.x(x1, r1), f.y(x1, r1), f.x(x2, r2), f.y(x2, r2), colour);
 	};
-	shape(0, rgb565(OUTLINE_COLOUR));
-	shape(BUG_BORDER, dimmed(SETTING_COLOUR, brightness));
+	const uint16_t black = rgb565(OUTLINE_COLOUR), cyan = dimmed(SETTING_COLOUR, brightness);
+	const float outer = HSI_RADIUS, border = HSI_RADIUS - HSI_BUG_DEPTH, inner = border + BUG_BORDER, tip = HSI_RADIUS - HSI_BUG_NOTCH;
+	triangle(-HSI_BUG_HALF_WIDTH, outer, HSI_BUG_HALF_WIDTH, outer, HSI_BUG_HALF_WIDTH, border, black);
+	triangle(-HSI_BUG_HALF_WIDTH, outer, HSI_BUG_HALF_WIDTH, border, -HSI_BUG_HALF_WIDTH, border, black);
+	for (int side = -1; side <= 1; side += 2) {
+		// the half on this side of the V, as a fan from its inner corner
+		const float corner = side * (HSI_BUG_HALF_WIDTH - BUG_BORDER), notch = side * HSI_BUG_NOTCH;
+		triangle(corner, inner, corner, outer, notch, outer, cyan);
+		triangle(corner, inner, notch, outer, 0, tip, cyan);
+		triangle(corner, inner, 0, tip, 0, inner, cyan);
+	}
+}
+
+// The arrow at the top edge of the display: the heading is under its point
+void drawHsiArrow() {
+	const int half = HSI_ARROW_HALF_WIDTH, tip = CENTRE_Y - HSI_RADIUS - 2 + HSI_ARROW_DEPTH;
+	canvas->fillTriangle(CENTRE_X - half - 2, 0, CENTRE_X + half + 2, 0, CENTRE_X, tip + 2, rgb565(OUTLINE_COLOUR));
+	canvas->fillTriangle(CENTRE_X - half, 0, CENTRE_X + half, 0, CENTRE_X, tip, rgb565(LINE_COLOUR));
 }
 
 // The GPS track: the EFIS's magenta diamond
@@ -276,7 +286,10 @@ void drawHsiBugBox() {
 		textAt(&FreeSans12pt7b, textLeft, y + 8, text, cyan);
 		if (headingBugSet) degreeAt(textLeft + textAdvance(&FreeSans12pt7b, text) + 3, y - 6, cyan);
 	}
-	drawDownBug(symbolX, y - 2, y + 4, 6, 3, cyan);
+	for (int column = -6; column <= 6; column++) {		// the bug's shape, with its V at the top
+		const int cut = max(0, 4 - abs(column));
+		canvas->drawFastVLine(symbolX + column, y - 3 + cut, 7 - cut, cyan);
+	}
 }
 
 /*****************************************************************************
@@ -291,8 +304,9 @@ void drawHsiPage() {
 	if (headingStatus.show) {
 		drawCompassRose(brightness);
 		if (headingBugSet) drawHsiBug(brightness);
-		if (trackValid()) drawHsiTrack(brightness);
 	}
+	drawHsiArrow();
+	if (headingStatus.show && trackValid()) drawHsiTrack(brightness);
 	if (headingStatus.flag) {
 		drawFailureFlag(90, 110, 300, 260, "HDG");
 	} else if (!headingStatus.show) {
@@ -301,9 +315,8 @@ void drawHsiPage() {
 		drawHsiAircraft();
 	}
 
-	// The heading, with a white triangle up to the compass
+	// The heading
 	const int half = HDG_BOX_HALF_WIDTH, bottom = HSI_BOX_TOP + HDG_BOX_HEIGHT;
-	canvas->fillTriangle(CENTRE_X, HSI_BOX_TOP - 12, CENTRE_X - 9, HSI_BOX_TOP, CENTRE_X + 9, HSI_BOX_TOP, white);
 	canvas->fillRect(CENTRE_X - half, HSI_BOX_TOP, 2 * half + 1, HDG_BOX_HEIGHT + 1, rgb565(POINTER_BOX_COLOUR));
 	canvas->drawRect(CENTRE_X - half, HSI_BOX_TOP, 2 * half + 1, bottom - HSI_BOX_TOP + 1, white);
 	drawHeadingNumber(HSI_BOX_TOP, headingStatus.show, dimmed(LINE_COLOUR, brightness));
