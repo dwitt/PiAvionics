@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 
-export const VERSION = '1.1.4';
+export const VERSION = '1.1.5';
 
 globalThis.location = { search: '' };
 registerHooks({
@@ -114,6 +114,25 @@ test('upper knob: a long press syncs the item being changed; past 3 s nothing; a
     assert.deepEqual([items.qnh.synced, items.qnh.state, items.qnh.syncFlashTarget.visible], [1, 'edit', true]);
     hand.push(6500);
     assert.deepEqual([items.qnh.synced, items.qnh.state, items.bright.state], [1, '-', 'edit']);
+});
+
+test('upper knob: an item that is not available is not in the list, and is left when it goes', () => {
+    const items = ITEMS.map((n) => new Item(n)), input = new UserInput(app);
+    let engine = false;
+    items.forEach((item, i) => input.registerCallback(item, i === 1 ? () => engine : null));
+    const hand = new Hand(input);
+    hand.turn(1);
+    assert.deepEqual([items[1].state, items[2].state], ['-', 'selected']);
+    hand.turn(-1);
+    assert.equal(items[0].state, 'selected');
+    engine = true;
+    hand.turn(1); hand.push(); hand.turn(2);
+    assert.deepEqual([items[1].state, items[1].value], ['edit', 2]);
+    engine = false;                             // the HSI is back
+    hand.turn(1);
+    assert.deepEqual([items[1].state, items[0].state], ['-', 'selected']);
+    hand.turn(5);
+    assert.deepEqual([items[0].state, items[1].value <= 3], ['selected', true]);
 });
 
 test('upper knob: a bad read, a reconnection or a dead knob never changes the QNH', () => {

@@ -1,6 +1,6 @@
 'use strict';
 
-export const VERSION = '1.2.3';
+export const VERSION = '1.2.4';
 import { TextStyle, Text } from './pixi.mjs';
 import { KnobReader, SyncFlash } from './knobReader.mjs';
 
@@ -53,6 +53,7 @@ export class UserInput {
         // the items, in the order registered (it rests on the first), and the encoder value each was last given
         this.callbackFunction = new Array();
         this.virtualEncoderValue = new Array();
+        this.available = new Array();   // optional function() per item: false: it is not in the list now
         this.currentSelection = 0;      // currently selected callback
         
         // Encoder debug numbers, hidden unless DEBUG or the Menu turns them on
@@ -177,6 +178,10 @@ export class UserInput {
         }
         this.flash.update(now);
 
+        if (!this.isAvailable(this.currentSelection)) {
+            this.flash.stop();
+            this.rest();
+        }
         if (!this.atRest && !held && now - this.lastActivity >= REST_TIMEOUT_MS) this.rest();
     }
 
@@ -186,13 +191,18 @@ export class UserInput {
     }
 
     /**
-     * The item a number of clicks from another, going round.
+     * The item a number of clicks from another, going round the ones available.
      * @param {number} from The item to start from
      * @param {number} clicks
      */
     nextItem(from, clicks) {
-        const count = this.callbackFunction.length;
-        return (((from + clicks) % count) + count) % count;
+        const list = [...this.callbackFunction.keys()].filter((i) => i === from || this.isAvailable(i));
+        const place = list.indexOf(from) + clicks;
+        return list[((place % list.length) + list.length) % list.length];
+    }
+
+    isAvailable(index) {
+        return !this.available[index] || this.available[index]();
     }
 
     /** Go to rest: the first item, selected. */
@@ -234,11 +244,13 @@ export class UserInput {
      * 
      * @param {function} callbackFunction That is called when user input needs to 
      *     be directed to the element
+     * @param {function} available Optional: returns false while the item is not in the list (not for the first one)
      */
 
-    registerCallback(callbackClass){
+    registerCallback(callbackClass, available = null){
         this.callbackFunction.push(callbackClass);
         this.virtualEncoderValue.push(0);
+        this.available.push(available);
     }
 
     showDebug() {

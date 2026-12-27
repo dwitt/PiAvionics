@@ -69,7 +69,7 @@ import { DisplaySettings, fetchSaved } from './displaySettings.mjs';
 
 // ----------------------------------------------------------------------------
 
-const VERSION = "0.8.77";
+const VERSION = "0.8.78";
 
 // The engine settings the displays share (aircraft_settings.py)
 const ENGINE_GROUPS = ['engine_speed', 'oil_pressure', 'oil_temperature', 'oil_pressure_points', 'oil_temperature_points', 'cylinders', 'electrical', 'times', 'units', 'fuel'];
@@ -716,7 +716,8 @@ function setup() {
     //-------------------------------------------------------------------------
 
     // Two knobs (David, 2026-12-27): the upper one works the flight display, the lower one what is shown below it (the HSI or
-    // the engine page). Both can set the heading bug, which is on the HSI too.
+    // the engine page). The heading bug is the lower one's while the HSI is showing,
+    // else the upper one's.
     userInput = new UserInput(app);
     headingBugItem = new SharedItem(headingIndicator);
     lowerKnob = new LowerKnob(headingBugItem.handle());
@@ -1060,7 +1061,9 @@ function setup() {
 
     // The upper knob's items, in the round display's order. It rests on the QNH
     userInput.registerCallback(qnhDisplay);
-    userInput.registerCallback(headingBugItem.handle());
+    // (the heading bug only while the lower knob cannot set it: the engine page is showing, or a knob has failed)
+    userInput.registerCallback(headingBugItem.handle(),
+        () => engineShown || dataObject.knob_ok === false || dataObject.qnh_knob_ok === false);
     userInput.registerCallback(altitudeDisplay);
     userInput.registerCallback(selectedAltitudeDisplay);  // the altitude bug (was the tape and its pop-up box)
     userInput.registerCallback(brightness);
