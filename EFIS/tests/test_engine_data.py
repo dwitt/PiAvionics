@@ -1,6 +1,6 @@
 """Tests for engine_data.py (standard library only; the table check needs PyYAML and is skipped without it):
     python3 -m unittest discover -s tests          (from the EFIS directory)"""
-VERSION = "1.0.11"
+VERSION = "1.0.12"
 
 import os
 import struct
@@ -91,7 +91,7 @@ class TestConversions(unittest.TestCase):
             self.skipTest("Protocol/engine_conversions.yaml not here (the Pi has no Protocol folder)")
         with open(TABLE) as f:
             t = yaml.safe_load(f)
-        self.assertEqual(t["version"], "1.1.11", "the table changed: check the constants in engine_data.py")
+        self.assertEqual(t["version"], "1.1.12", "the table changed: check the constants in engine_data.py")
         self.assertEqual(t["resistive_input"]["full_scale"], ed.ADC_FULL_SCALE)
         self.assertEqual(t["resistive_input"]["pullup_ohm"]["oil_pressure"], ed.OILP_PULLUP_OHM)
         self.assertEqual(t["resistive_input"]["pullup_ohm"]["oil_temp"], ed.OILT_PULLUP_OHM)

@@ -9,7 +9,7 @@
 #         to be checked on the engine; pending = needs a decision or a calibration before it gives a number.
 # =============================================================================
 
-version: "1.1.11"
+version: "1.1.12"
 
 timeouts:
   # The RDAC sends no heartbeat, status or version (MGL CAN protocol), so a lost RDAC shows only as frames that stop.
@@ -61,12 +61,12 @@ oil_temp:
   sender: >
     VDO 150 degC (300 F) NTC thermistor. David's sender is VDO 323-055 (Sonex ACV-P01-77), marked 300F. The 300 F senders
     (323-055 and 323-057, which differ in thread) are listed at 18 to 322 ohm. VDO curve type 2, 36.5 ohm at 120 degC.
-  # Steinhart-Hart through (322.8 ohm, 50 degC), (36.5, 120) and (18.6, 150):
+  # An earlier fit, no longer used by any display: Steinhart-Hart through (322.8 ohm, 50 degC), (36.5, 120) and (18.6, 150):
   #   1/T = A + B*ln(R) + C*ln(R)^3   (T in kelvin)
   steinhart_hart: {A: 0.0015525513345798962, B: 0.00028091203795547765, C: -4.1934592032947954e-07}
   points: [[322.8, 50], [36.5, 120], [18.6, 150]]
-  # The Pi EFIS and the round display use VDO's own curve table 2 (92-027-006) instead since 2026-12-24, ohm and degC every 10 degC,
-  # straight lines in 1/T against ln(R) between them. The formula above is the Feather backup display's (40 to 160 degC).
+  # All displays use VDO's own curve table 2 (92-027-006), ohm and degC every 10 degC, straight lines in 1/T against ln(R)
+  # between them (Pi EFIS and round display since 2026-12-24, Feather backup display since 1.7.53).
   table: [[15.11, 160], [18.59, 150], [23.0, 140], [28.81, 130], [36.51, 120],
           [47.24, 110], [61.92, 100], [82.96, 90], [112.08, 80], [155.29, 70], [221.17, 60], [322.17, 50],
           [481.53, 40], [739.98, 30], [1168.64, 20], [1905.87, 10], [3240.18, 0], [5720.88, -10], [10540.68, -20],
@@ -78,7 +78,7 @@ oil_temp:
     The 120 degC point is from the VDO datasheet (TU00-0770-5104620). The 50 and 150 degC points are from a
     seller listing (322.8 to 18.6 ohm) and agree with Auber's guide. Compared 2026-12-24 with VDO's own table (curve type
     2, 92-027-006): within 0.5 degC from 40 to 160 degC. That table goes on down to -40 degC, and so do the
-    two displays that use it; the Feather backup display shows LO below 40 degC. Check in hot water with a thermometer. 120 ohm reads 77.6 degC.
+    displays. Check in hot water with a thermometer. 120 ohm reads 77.6 degC.
   # The other sender that can be chosen (SETTINGS.md): VDO 120 degC, curve table 1 (92-027-004), as the table above.
   # Not checked with a sender.
   other_senders:
@@ -91,9 +91,9 @@ thresholds:
   # Four levels per item, any of them null (off). alarm = red / flashing, caution = amber. Values are in the display units.
   # Source: AeroVee 2.1 manual (Rev AG, Operating Limitations) for the alarms. The cautions are proposed, not from the manual.
   # The rpm, oil_pressure and oil_temp limits are settings on the Pi EFIS and the round display (SETTINGS.md); the values here are
-  # the built-in ones. The Feather backup display always uses its own: 0.7 and 1.4 bar, 116 degC, and no cold oil caution.
+  # the built-in ones. The Feather backup display follows the settings of the others (since 1.7.53).
   # The limits work as warning lights (David, 2026-12-26): they count with the engine stopped too. Only the cold oil and
-  # alternator cautions need the engine turning. Nothing for 10 s after power-up (the Blaze rule); on the Pi EFIS and the round
+  # alternator cautions need the engine turning. Nothing for 10 s after power-up (the Blaze rule); on every
   # display an alarm already there when they end counts as acknowledged (steady red). Alarms are acknowledged with the knob push, a
   # repeat alarm counts as new.
   power_up_inhibit_s: 10
@@ -191,5 +191,5 @@ rpm:
     900) or a hand tachometer on the first engine run. RPM 2 (the Littelfuse Hall sensor on the ring gear, one pulse a
     tooth) is not used yet: the tooth count is unknown. Since 2026-12-24 the pulses per revolution of both, which is
     shown, and the RPM limits are settings on the Pi EFIS and the round display (SETTINGS.md); the values here are the
-    built-in ones, which the Feather backup display still always uses. The most the RDAC can send, 205350 pulses a
+    built-in ones. The Feather backup display follows the settings. The most the RDAC can send, 205350 pulses a
     minute, is reached at 205350 / teeth RPM: about 1580 RPM with 130 teeth.

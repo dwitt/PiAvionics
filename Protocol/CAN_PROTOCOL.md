@@ -2,7 +2,7 @@
 
 > **Generated file. Do not edit.** Edit `Protocol/can_messages.yaml` and run `Protocol/.venv/bin/python Protocol/generate_can_docs.py`.
 
-Version 0.5.3 · reviewed 2026-12-26
+Version 0.5.4 · reviewed 2026-12-26
 
 Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares the QNH with the AIR module and the other displays, and sends its own heartbeat (0x700). The only command to a module is the 0x24 from a round EFIS to the IMU: compass calibrations, and asking for its extra data; there is no general way to address a module yet (see ISSUES.md issue 9).
 
@@ -70,16 +70,17 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 | `0x462` | [SPEEDS_REQUEST](#0x462-speeds_request) | Pi EFIS | Backup display | 5 s | 8 | ✅ Active |
 | `0x466` | [SPEEDS_LIMITS_BACKUP](#0x466-speeds_limits_backup) | Backup display | Pi EFIS | — | 8 | ✅ Active |
 | `0x467` | [SPEEDS_VSPEEDS_BACKUP](#0x467-speeds_vspeeds_backup) | Backup display | Pi EFIS | — | 8 | ✅ Active |
-| `0x482` | [SETTINGS_SUMMARY_EFIS](#0x482-settings_summary_efis) | Pi EFIS | Round backup EFIS | 1 s | 8 | ✅ Active |
-| `0x483` | [SETTINGS_SUMMARY_ROUND](#0x483-settings_summary_round) | Round backup EFIS | Pi EFIS, Round backup EFIS | 1 s | 8 | ✅ Active |
-| `0x484` | [SETTINGS_SUMMARY_ROUND_2](#0x484-settings_summary_round_2) | Round backup EFIS | Pi EFIS, Round backup EFIS | — | 8 | ✅ Active |
-| `0x485` | [SETTINGS_SUMMARY_ROUND_3](#0x485-settings_summary_round_3) | Round backup EFIS | Pi EFIS, Round backup EFIS | — | 8 | ✅ Active |
-| `0x486` | [SETTINGS_SUMMARY_ROUND_4](#0x486-settings_summary_round_4) | Round backup EFIS | Pi EFIS, Round backup EFIS | — | 8 | ✅ Active |
-| `0x48A` | [SETTINGS_DATA_EFIS](#0x48a-settings_data_efis) | Pi EFIS | Round backup EFIS | — | 8 | ✅ Active |
-| `0x48B` | [SETTINGS_DATA_ROUND](#0x48b-settings_data_round) | Round backup EFIS | Pi EFIS, Round backup EFIS | — | 8 | ✅ Active |
-| `0x48C` | [SETTINGS_DATA_ROUND_2](#0x48c-settings_data_round_2) | Round backup EFIS | Pi EFIS, Round backup EFIS | — | 8 | ✅ Active |
-| `0x48D` | [SETTINGS_DATA_ROUND_3](#0x48d-settings_data_round_3) | Round backup EFIS | Pi EFIS, Round backup EFIS | — | 8 | ✅ Active |
-| `0x48E` | [SETTINGS_DATA_ROUND_4](#0x48e-settings_data_round_4) | Round backup EFIS | Pi EFIS, Round backup EFIS | — | 8 | ✅ Active |
+| `0x482` | [SETTINGS_SUMMARY_EFIS](#0x482-settings_summary_efis) | Pi EFIS | Round backup EFIS, Backup display | 1 s | 8 | ✅ Active |
+| `0x483` | [SETTINGS_SUMMARY_ROUND](#0x483-settings_summary_round) | Round backup EFIS | Pi EFIS, Round backup EFIS, Backup display | 1 s | 8 | ✅ Active |
+| `0x484` | [SETTINGS_SUMMARY_ROUND_2](#0x484-settings_summary_round_2) | Round backup EFIS | Pi EFIS, Round backup EFIS, Backup display | — | 8 | ✅ Active |
+| `0x485` | [SETTINGS_SUMMARY_ROUND_3](#0x485-settings_summary_round_3) | Round backup EFIS | Pi EFIS, Round backup EFIS, Backup display | — | 8 | ✅ Active |
+| `0x486` | [SETTINGS_SUMMARY_ROUND_4](#0x486-settings_summary_round_4) | Round backup EFIS | Pi EFIS, Round backup EFIS, Backup display | — | 8 | ✅ Active |
+| `0x48A` | [SETTINGS_DATA_EFIS](#0x48a-settings_data_efis) | Pi EFIS | Round backup EFIS, Backup display | — | 8 | ✅ Active |
+| `0x48B` | [SETTINGS_DATA_ROUND](#0x48b-settings_data_round) | Round backup EFIS | Pi EFIS, Round backup EFIS, Backup display | — | 8 | ✅ Active |
+| `0x48C` | [SETTINGS_DATA_ROUND_2](#0x48c-settings_data_round_2) | Round backup EFIS | Pi EFIS, Round backup EFIS, Backup display | — | 8 | ✅ Active |
+| `0x48D` | [SETTINGS_DATA_ROUND_3](#0x48d-settings_data_round_3) | Round backup EFIS | Pi EFIS, Round backup EFIS, Backup display | — | 8 | ✅ Active |
+| `0x48E` | [SETTINGS_DATA_ROUND_4](#0x48e-settings_data_round_4) | Round backup EFIS | Pi EFIS, Round backup EFIS, Backup display | — | 8 | ✅ Active |
+| `0x491` | [SETTINGS_REQUEST_BACKUP](#0x491-settings_request_backup) | Backup display | Pi EFIS, Round backup EFIS | — | 8 | ✅ Active |
 | `0x492` | [SETTINGS_REQUEST_EFIS](#0x492-settings_request_efis) | Pi EFIS | Round backup EFIS | — | 8 | ✅ Active |
 | `0x493` | [SETTINGS_REQUEST_ROUND](#0x493-settings_request_round) | Round backup EFIS | Pi EFIS, Round backup EFIS | — | 8 | ✅ Active |
 | `0x494` | [SETTINGS_REQUEST_ROUND_2](#0x494-settings_request_round_2) | Round backup EFIS | Pi EFIS, Round backup EFIS | — | 8 | ✅ Active |
@@ -1215,7 +1216,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 | | |
 |---|---|
 | Sent by | Pi EFIS |
-| Received by | Round backup EFIS |
+| Received by | Round backup EFIS, Backup display |
 | Rate | 1 s (One group a second in turn, and at once on a change) |
 | Data length | 8 bytes |
 | Status | ✅ Active |
@@ -1238,6 +1239,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 
 - The aircraft settings that every display shares, 0x480 to 0x497: eight IDs for each kind of message, one per device (see Device numbers), so two never send the same ID. Any display can change a group, on the ground (the Pi also changes the clock in the air). EFIS/settings_share.py and BackupEFIS SettingsShare.h hold the same rules.
 - Rules. (1) A version above its base was changed there since the displays last agreed. (2) Same checksum: in step, both take the higher version as version and base. (3) No copy, or not changed here and the other's is newer and made from this one: ask for it (0x490 block) and use it. (4) Changed on both: nothing is overwritten, both say they differ, and the pilot chooses (with several, one at a time); the copy chosen gets a new version, and for 30 s its summary says which copy it replaces. A display that is asked for a copy that will be taken counts that version as agreed. (5) Built-in values are never sent.
+- The backup display only follows (Backup_Display 1.7.53, SettingsFollow.h; groups 1 to 4, 8 and 12): it sends no summary and no group, asks (0x491) for a higher version or for its first copy, and takes any other copy only when nobody has had its own for 45 s. While two displays differ it keeps what it has.
 
 **Code**
 
@@ -1251,7 +1253,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 | | |
 |---|---|
 | Sent by | Round backup EFIS |
-| Received by | Pi EFIS, Round backup EFIS |
+| Received by | Pi EFIS, Round backup EFIS, Backup display |
 | Rate | 1 s (One group a second in turn, and at once on a change) |
 | Data length | 8 bytes |
 | Status | ✅ Active |
@@ -1281,7 +1283,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 | | |
 |---|---|
 | Sent by | Round backup EFIS |
-| Received by | Pi EFIS, Round backup EFIS |
+| Received by | Pi EFIS, Round backup EFIS, Backup display |
 | Rate | As 0x483 |
 | Data length | 8 bytes |
 | Status | ✅ Active |
@@ -1311,7 +1313,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 | | |
 |---|---|
 | Sent by | Round backup EFIS |
-| Received by | Pi EFIS, Round backup EFIS |
+| Received by | Pi EFIS, Round backup EFIS, Backup display |
 | Rate | As 0x483 |
 | Data length | 8 bytes |
 | Status | ✅ Active |
@@ -1341,7 +1343,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 | | |
 |---|---|
 | Sent by | Round backup EFIS |
-| Received by | Pi EFIS, Round backup EFIS |
+| Received by | Pi EFIS, Round backup EFIS, Backup display |
 | Rate | As 0x483 |
 | Data length | 8 bytes |
 | Status | ✅ Active |
@@ -1371,7 +1373,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 | | |
 |---|---|
 | Sent by | Pi EFIS |
-| Received by | Round backup EFIS |
+| Received by | Round backup EFIS, Backup display |
 | Rate | Only when asked (0x493) |
 | Data length | 8 bytes |
 | Status | ✅ Active |
@@ -1409,7 +1411,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 | | |
 |---|---|
 | Sent by | Round backup EFIS |
-| Received by | Pi EFIS, Round backup EFIS |
+| Received by | Pi EFIS, Round backup EFIS, Backup display |
 | Rate | Only when asked (0x492) |
 | Data length | 8 bytes |
 | Status | ✅ Active |
@@ -1437,7 +1439,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 | | |
 |---|---|
 | Sent by | Round backup EFIS |
-| Received by | Pi EFIS, Round backup EFIS |
+| Received by | Pi EFIS, Round backup EFIS, Backup display |
 | Rate | As 0x48B |
 | Data length | 8 bytes |
 | Status | ✅ Active |
@@ -1465,7 +1467,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 | | |
 |---|---|
 | Sent by | Round backup EFIS |
-| Received by | Pi EFIS, Round backup EFIS |
+| Received by | Pi EFIS, Round backup EFIS, Backup display |
 | Rate | As 0x48B |
 | Data length | 8 bytes |
 | Status | ✅ Active |
@@ -1493,7 +1495,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 | | |
 |---|---|
 | Sent by | Round backup EFIS |
-| Received by | Pi EFIS, Round backup EFIS |
+| Received by | Pi EFIS, Round backup EFIS, Backup display |
 | Rate | As 0x48B |
 | Data length | 8 bytes |
 | Status | ✅ Active |
@@ -1513,6 +1515,40 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 **Notes**
 
 - The rules of 0x48A.
+
+### 0x491 SETTINGS_REQUEST_BACKUP
+
+**The backup display asks a display for its shared settings**
+
+| | |
+|---|---|
+| Sent by | Backup display |
+| Received by | Pi EFIS, Round backup EFIS |
+| Rate | When its own are older or missing: up to 3 times, 0.5 s apart |
+| Data length | 8 bytes |
+| Status | ✅ Active |
+
+| Bytes | Field | Type | Unit | Description |
+|:-----:|-------|------|------|-------------|
+| 0-1 | `wanted` | uint16 |  | A bit for each group: bit 1 the engine speed settings, bit 2 oil pressure, bit 3 the cylinders, bit 4 the volts, amps and manifold pressure, bit 5 the times, bit 6 the airspeed limits, bit 7 the V-speeds, bit 8 the units, bit 9 the fuel, bit 10 the clock, bit 12 oil temperature, bits 13 and 14 the custom oil senders' points |
+| 2 | `device` | uint8 |  | Who is asked: 1 backup display, 2 Pi EFIS, 3 to 6 round displays 1 to 4. Only it answers |
+| 3 | `taking` | uint8 |  | 1: the copy will be taken, so the one asked counts it as agreed. 0: only to show how the two differ (always 0 before server 1.7.35 and BackupEFIS 1.0.155) |
+| 4-5 | `version` | uint16 |  | The version asked for, from the other's summary |
+| 6-7 | `reserved` | uint8 |  | Always 0 |
+
+**Byte layout**
+
+| Byte | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+|------|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| Field | `wanted` (1/2) | `wanted` (2/2) | `device` | `taking` | `version` (1/2) | `version` (2/2) | `reserved` (1/2) | `reserved` (2/2) |
+
+**Notes**
+
+- Answered at once on the 0x488 block. Byte 3 is always 0, so its copy never counts as agreed between the displays that can change it.
+
+**Code**
+
+- Sender: Backup_Display SettingsFollow.h (1.7.53); tested on the Mac with settings_share.py, not on the bus yet
 
 ### 0x492 SETTINGS_REQUEST_EFIS
 
@@ -2182,7 +2218,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 | IMU / AHRS module | Attitude, heading, acceleration | `Sensors/IMU_AHRS/IMU_AHRS.ino` |
 | GPS module | Position, speed, track, time | `Sensors/GPS_Module/GPS_Module.ino` |
 | Pi EFIS | Display computer (Raspberry Pi). Listens to everything, shares the QNH. | `EFIS/aio_server.py` |
-| Backup display | Feather RP2040 with a 20x4 LCD and rotary encoder; shows the flight, GPS and system pages from the bus alone and sets the QNH | `Sensors/Backup_Display/Backup_Display.ino` |
+| Backup display | Feather RP2040 with a 20x4 LCD and rotary encoder; shows the flight, GPS, engine and system pages from the bus alone, sets the QNH, and follows the speeds and engine settings of the other displays | `Sensors/Backup_Display/Backup_Display.ino` |
 | Round backup EFIS | Up to four on the bus, each with its own DISPLAY NUMBER. ESP32-S3 with a round display (Qualia with a 2.1" one, Waveshare with a 2.8" one; GI 275 style attitude indicator); shows the flight and engine data from the bus, sets the QNH, and calibrates the IMU's compass | `ESP32-S3_EFIS/BackupEFIS/BackupEFIS.ino` |
 | Future panel | Spare sender for the QNH ID 0x2C | — |
 | CAN display feather | The old KS0108 display design, superseded by the backup display (kept for reference) | `Legacy/CAN_Display_v1/CAN_Feather/CAN_Feather.ino` |

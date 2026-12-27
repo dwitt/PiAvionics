@@ -52,6 +52,12 @@
   sector), written only when a set differs from the one kept, and answers the EFIS's request (0x462) on 0x466 / 0x467 with
   each set it has received. It does not show them yet. Until a set is received it holds none and answers nothing.
 
+  Engine settings (SETTINGS.md, Protocol/can_messages.yaml 0x480 to 0x497): the limits, the pulses per revolution, the probes'
+  thermocouple inputs, the volts correction, the current sensor and the units are those of the Pi EFIS and the round displays
+  (SettingsFollow.h). Nothing is set here. The last copy of each group is kept in the flash; until one has come, the same
+  built-in values as the others have are used. Another oil sender or type J probes chosen there: this display does not know
+  them and shows dashes.
+
   Watchdog: the chip restarts if either core stops for WATCHDOG_MS. Core 0 feeds the watchdog, but only while core 1 is
   still looping, and an I2C transaction that gets no answer gives up after 25 ms instead of waiting for ever. A restart
   takes about 2 s; the QNH is taken again from the bus.
@@ -93,8 +99,9 @@
 #include <Adafruit_seesaw.h>
 #include <EEPROM.h>
 #include "src/Adafruit_MCP2515/src/Adafruit_MCP2515.h"   // patched copy, see Sensors/Libraries/README.md
+#include "EngineData.h"
 
-#define VERSION "1.7.52"
+#define VERSION "1.7.53"
 
 #define FAULT_INJECT 1    // test commands on USB serial (above). Set it to 0 for flight: then nothing on USB can start the simulation
 
@@ -143,15 +150,7 @@ const uint32_t MAX_AGE_HEARTBEAT_MS = 3000;
 const uint32_t MAX_AGE_RDAC_FAST_MS = 1000;          // 0x208 (every 200 ms): older than this and the RDAC is lost, all engine values fail
 const uint32_t MAX_AGE_RDAC_MS = 1500;               // the other RDAC frames (every 500 ms); Protocol/engine_conversions.yaml timeouts
 
-// Engine limits, in bar and degrees C as in Protocol/engine_conversions.yaml (thresholds); NAN is a limit that is off
-const uint32_t ALARM_INHIBIT_MS = 10000;             // no caution or alarm for 10 s after power-up (the Blaze EMS-2 rule)
 const uint32_t ALARM_FLASH_MS = 250;                 // an alarm blanks its value for this long, then shows it for this long
-const float RPM_HIGH_CAUTION = 3800, RPM_HIGH_ALARM = 4000;
-const float OILP_LOW_ALARM_BAR = 0.7f, OILP_LOW_CAUTION_BAR = 1.4f;
-const float OILT_HIGH_CAUTION_C = 110, OILT_HIGH_ALARM_C = 116;
-const float CHT_HIGH_CAUTION_C = 216, CHT_HIGH_ALARM_C = 232;
-const float EGT_HIGH_ALARM_C = 760;
-const float VOLTS_LOW_ALARM = 11.0f, VOLTS_LOW_CAUTION = 12.0f, VOLTS_HIGH_CAUTION = 14.8f, VOLTS_HIGH_ALARM = 15.5f;   // 12 V system; keep the high alarm below the crowbar trip
 const int GPS_TRACK_MIN_SPEED_KT = 2;                // the module holds the track at 0 below this ground speed
 const uint32_t STATUS_WARNING_MS = 5000;             // a module that has just failed flashes quickly for this long...
 const uint32_t STATUS_WARNING_FLASH_MS = 500;        // (letter, then dash, each for this long)
@@ -253,7 +252,7 @@ Signal sigGpsFixType, sigGpsSats, sigGpsHdop;        // fix type 1 none / 2 2D /
 Signal sigTc[8];                                     // RDAC thermocouples 1 to 8, deg C before the cold junction is added (1 to 4 EGT, 5 to 8 CHT)
 Signal sigRdacColdJunction, sigRdacSupply;           // deg C; volts x 57.3758 (raw)
 Signal sigRdacOilT, sigRdacOilP;                     // raw ADC counts
-Signal sigRdacRpm, sigRdacCurrent;                   // 0x208: raw rpm1 (pulses), raw current ADC counts. sigRdacRpm also times the RDAC itself
+Signal sigRdacRpm, sigRdacRpm2, sigRdacCurrent;      // 0x208: raw rpm1 and rpm2 (pulses), raw current ADC counts. sigRdacRpm also times the RDAC itself
 struct Heartbeat {
   volatile uint8_t state = 0;
   volatile uint8_t version[3] = { 0, 0, 0 };         // major, minor, patch
@@ -267,8 +266,8 @@ volatile int qnhValue = 2992;                        // inHg x 100; core 0 write
 volatile bool qnhIsSet = false;                      // false: 29.92 "not set", never sent
 volatile bool qnhMismatch = false;
 
-// What the page shows: a value and whether it may be shown
-struct View {
+// What the page shows: a value and whether it may be shown. With the engine's (EngineData.h)
+struct View : EngineValues {
   bool hasAirspeed = false, hasAltitude = false, hasVerticalSpeed = false, hasHeading = false;
   bool hasAttitude = false, hasOat = false, hasG = false, hasSlip = false;
   int airspeed = 0, altitude = 0, verticalSpeed = 0, heading = 0, oat = 0;
@@ -276,11 +275,6 @@ struct View {
   bool hasPosition = false, hasGpsSpeed = false, hasGpsTrack = false, hasGpsAlt = false, hasTime = false, hasFixStatus = false;
   double lat = 0, lon = 0;
   int gpsSpeed = 0, gpsTrack = 0, gpsAlt = 0, hour = 0, minute = 0, fixType = 1, sats = 0, hdop100 = 0;
-  // engine (RDAC XF), converted as in Protocol/engine_conversions.yaml
-  bool hasRpm = false, hasOilP = false, hasOilT = false, hasVolts = false, hasAmps = false;
-  bool hasEgt[4] = { false, false, false, false }, hasCht[4] = { false, false, false, false };
-  int rpm = 0, oilT = 0, egt[4] = { 0, 0, 0, 0 }, cht[4] = { 0, 0, 0, 0 };
-  float oilP = 0, volts = 0, amps = 0;
 };
 
 // Core 0 can store a time a moment later than the 'now' core 1 read, so the age can be negative: use a signed difference
@@ -295,60 +289,26 @@ bool fresh(const Signal &sig, uint32_t maxAgeMs, uint32_t now) {
 // Headings and tracks are shown as 001 to 360, as on the other displays
 int northIs360(int degrees) { return degrees == 0 ? 360 : degrees; }
 
-// --- RDAC XF conversions: keep in step with Protocol/engine_conversions.yaml (reference: Protocol/engine_convert.py) ---------
-const float RDAC_ADC_FULL_SCALE = 3908;              // an open input reads this
-const float OILP_PULLUP_OHM = 1000, OILT_PULLUP_OHM = 1500;
-const float RDAC_SUPPLY_COUNTS_PER_VOLT = 57.3758f;
-const float RPM_PULSES_PER_REV = 6;                  // RPM 1, the alternator stator (AeroVee manual); 0 = no RPM (dashes)
-const int AMPS_ZERO_RAW = -1;                        // -1 = the current sensor is not calibrated yet, so amps shows as dashes
-const float AMPS_PER_COUNT = 0;
-
-// Sender resistance from the raw divider reading, -1 when the input is open or shorted
-float senderOhms(int raw, float pullupOhm) {
-  if (raw <= 0 || raw >= RDAC_ADC_FULL_SCALE - 20) return -1;
-  return pullupOhm * raw / (RDAC_ADC_FULL_SCALE - raw);
-}
-
-// VDO 5 bar (80 psi) sender: R = a p^2 + b p + c. Returns NAN when open, shorted or beyond the sender's range
-float oilPressureBar(float ohms) {
-  if (ohms < 0) return NAN;
-  const float a = -0.3682f, b = 36.465f, c = 10.648f;
-  if (ohms <= c) return 0;
-  const float disc = b * b - 4 * a * (c - ohms);
-  if (disc < 0) return NAN;
-  const float p = (-b + sqrtf(disc)) / (2 * a);
-  return (p > 5.3f) ? NAN : p;
-}
-
-// VDO 150 degC (300 F) sender: Steinhart-Hart through 322.8 ohm at 50 C, 36.5 at 120 and 18.6 at 150. NAN outside 40 to 160 C
-float oilTempC(float ohms) {
-  if (ohms < 0) return NAN;
-  const double ln = log((double)ohms);
-  const double t = 1.0 / (0.0015525513345798962 + 0.00028091203795547765 * ln - 4.1934592032947954e-07 * ln * ln * ln) - 273.15;
-  return (t < 40 || t > 160) ? NAN : (float)t;
-}
+// --- The engine --------------------------------------------------------------------------------------------------------
+EngineSettings engineSet;                            // in use on core 1 (engineSettingsTake)
+EngineAlarms alarms;
 
 void engineViewFromCan(View &v, uint32_t now) {
-  if (!ageWithin(sigRdacRpm.time, MAX_AGE_RDAC_FAST_MS, now)) return;        // the RDAC is lost: everything stays missing
-  const bool tcOk = fresh(sigRdacColdJunction, MAX_AGE_RDAC_MS, now);
-  for (int i = 0; i < 4; i++) {
-    v.hasEgt[i] = tcOk && fresh(sigTc[i], MAX_AGE_RDAC_MS, now);
-    v.egt[i] = sigTc[i].value + sigRdacColdJunction.value;
-    v.hasCht[i] = tcOk && fresh(sigTc[4 + i], MAX_AGE_RDAC_MS, now);
-    v.cht[i] = sigTc[4 + i].value + sigRdacColdJunction.value;
-  }
-  const float tempC = oilTempC(senderOhms(sigRdacOilT.value, OILT_PULLUP_OHM));
-  v.hasOilT = fresh(sigRdacOilT, MAX_AGE_RDAC_MS, now) && !isnan(tempC);
-  v.oilT = lroundf(tempC);
-  const float bar = oilPressureBar(senderOhms(sigRdacOilP.value, OILP_PULLUP_OHM));
-  v.hasOilP = fresh(sigRdacOilP, MAX_AGE_RDAC_MS, now) && !isnan(bar);
-  v.oilP = bar;
-  v.hasVolts = fresh(sigRdacSupply, MAX_AGE_RDAC_MS, now);
-  v.volts = sigRdacSupply.value / RDAC_SUPPLY_COUNTS_PER_VOLT;
-  v.hasRpm = RPM_PULSES_PER_REV > 0;
-  v.rpm = lroundf(sigRdacRpm.value / (RPM_PULSES_PER_REV > 0 ? RPM_PULSES_PER_REV : 1));
-  v.hasAmps = AMPS_ZERO_RAW >= 0 && fresh(sigRdacCurrent, MAX_AGE_RDAC_FAST_MS, now);
-  v.amps = (sigRdacCurrent.value - AMPS_ZERO_RAW) * AMPS_PER_COUNT;
+  RdacRaw raw;
+  raw.heard = ageWithin(sigRdacRpm.time, MAX_AGE_RDAC_FAST_MS, now);
+  raw.tcOk[0] = fresh(sigTc[0], MAX_AGE_RDAC_MS, now);
+  raw.tcOk[1] = fresh(sigTc[4], MAX_AGE_RDAC_MS, now);
+  raw.analogOk = fresh(sigRdacOilT, MAX_AGE_RDAC_MS, now);
+  raw.supplyOk = fresh(sigRdacColdJunction, MAX_AGE_RDAC_MS, now);
+  for (int i = 0; i < 8; i++) raw.tc[i] = sigTc[i].value;
+  raw.coldJunction = sigRdacColdJunction.value;
+  raw.oilT = sigRdacOilT.value;
+  raw.oilP = sigRdacOilP.value;
+  raw.supply = sigRdacSupply.value;
+  raw.rpm[0] = sigRdacRpm.value;
+  raw.rpm[1] = sigRdacRpm2.value;
+  raw.current = sigRdacCurrent.value;
+  engineFromRdac(v, raw, engineSet);
 }
 
 void viewFromCan(View &v, uint32_t now) {
@@ -424,14 +384,15 @@ void viewFromSimulation(View &v, uint32_t now) {
   v.verticalSpeed = (int)(500 * cos(t * 0.1f));
   v.heading = ((int)(t * 6) + 270) % 360;
   v.oat = 12;
-  v.hasRpm = v.hasOilP = v.hasOilT = v.hasVolts = v.hasAmps = true;
+  v.rdac = v.hasRpm = v.hasOilP = v.hasOilT = v.hasVolts = v.hasAmps = true;
   v.rpm = 2450 + (int)(50 * sin(t * 0.5f));
   v.oilP = 3.4f + 0.2f * sin(t * 0.3f);
   v.oilT = 95;
   v.volts = 13.9f;
   v.amps = -3.5f;
   for (int i = 0; i < 4; i++) {
-    v.hasEgt[i] = v.hasCht[i] = true;
+    v.hasEgt[i] = true;
+    v.hasCht[i] = !engineSet.heads || i < 2;
     v.egt[i] = 690 + 10 * i + (int)(8 * sin(t * 0.4f + i));
     v.cht[i] = 170 + 4 * i + (int)(3 * sin(t * 0.3f + i));
   }
@@ -667,8 +628,6 @@ void encoderTurned(int clicks) {
                 qnhValue % 100, page, backlightOn);
 }
 
-bool alarmUnacknowledged();                  // defined with the engine alarms
-void alarmAcknowledge();
 
 void encoderPoll() {
   static unsigned long lastPoll = 0;
@@ -686,8 +645,8 @@ void encoderPoll() {
   bool pressed = wasPressed;                 // a read that failed leaves the button as it was at the last good read
   if (!encoder.readPressed(SEESAW_SWITCH_PIN, pressed)) { pressed = wasPressed; encoderBadReads++; }
   if (wasPressed && !pressed) {              // toggled on release, as on the EFIS
-    if ((page == PAGE_ENGINE || page == PAGE_CYLINDERS) && alarmUnacknowledged()) {   // a flashing alarm: the push acknowledges it instead
-      alarmAcknowledge();
+    if ((page == PAGE_ENGINE || page == PAGE_CYLINDERS) && alarms.unacknowledged()) {   // a flashing alarm: the push acknowledges it instead
+      alarms.acknowledge();
       Serial.println("alarm acknowledged");
     } else {
       adjusting = !adjusting;
@@ -893,6 +852,88 @@ void speedsService(uint32_t now) {
   speedsWanted = 0;
 }
 
+// --- The engine settings of the other displays, owned by core 0 ---------------------------------------------------------
+// Kept in the flash after the speeds: a mark, the groups (SettingsFollow::pack) and a checksum
+const int ENGINE_RECORD_AT = 64;
+const uint16_t ENGINE_RECORD_MARK = 0x4531;          // "1E"
+const uint8_t ENGINE_RECORD_MOST = 160;
+const uint32_t ENGINE_SAVE_DELAY_MS = 2000;          // after the last new group: they come together, and are one write
+auto_init_mutex(engineSettingsMutex);
+EngineSettings engineSettingsNew;                    // from core 0 to core 1, with the mutex
+bool engineSettingsWaiting = false;
+
+void settingsSend(uint16_t id, const uint8_t *b) {
+  if (!canUp) return;
+  can.beginPacket(id);
+  can.write(b, 8);
+  can.endPacket();
+}
+SettingsFollow follow(settingsSend);
+
+// Hand the settings to core 1
+void engineSettingsUse() {
+  const EngineSettings s = engineSettingsFrom(follow);
+  mutex_enter_blocking(&engineSettingsMutex);
+  engineSettingsNew = s;
+  engineSettingsWaiting = true;
+  mutex_exit(&engineSettingsMutex);
+}
+
+// Core 1, at the start of a pass
+void engineSettingsTake() {
+  mutex_enter_blocking(&engineSettingsMutex);
+  if (engineSettingsWaiting) engineSet = engineSettingsNew;
+  engineSettingsWaiting = false;
+  mutex_exit(&engineSettingsMutex);
+}
+
+void engineSettingsPrint() {
+  Serial.print("Engine settings:");
+  for (int i = 0; i < follow.count; i++) {
+    if (follow.groups[i].has) Serial.printf(" group %u version %u", follow.groups[i].number, follow.groups[i].version);
+    else Serial.printf(" group %u built in", follow.groups[i].number);
+  }
+  Serial.println();
+}
+
+// At start up, after speedsLoad() has opened the flash
+void engineSettingsLoad() {
+  addEngineGroups(follow);
+  uint8_t b[ENGINE_RECORD_MOST];
+  const int length = 2 + follow.packedLength();
+  for (int i = 0; i < length + 2; i++) b[i] = EEPROM.read(ENGINE_RECORD_AT + i);
+  if (uint16At(b, 0) == ENGINE_RECORD_MARK && uint16At(b, length) == settingsChecksum(b, length)) follow.unpack(b + 2);
+  engineSettingsUse();
+  engineSettingsPrint();
+}
+
+// Call every pass of loop() on core 0
+void engineSettingsService(uint32_t now) {
+  static bool unsaved = false;
+  static uint32_t changedAt = 0;
+  follow.service(now);
+  if (follow.changed) {
+    follow.changed = false;
+    engineSettingsUse();
+    unsaved = true;
+    changedAt = now;
+  }
+  if (!unsaved || follow.asking() || now - changedAt < ENGINE_SAVE_DELAY_MS) return;
+  unsaved = false;
+  uint8_t b[ENGINE_RECORD_MOST];
+  const int length = 2 + follow.packedLength();
+  b[0] = ENGINE_RECORD_MARK & 0xFF;
+  b[1] = ENGINE_RECORD_MARK >> 8;
+  follow.pack(b + 2);
+  const uint16_t checksum = settingsChecksum(b, length);
+  b[length] = checksum & 0xFF;
+  b[length + 1] = checksum >> 8;
+  for (int i = 0; i < length + 2; i++) EEPROM.write(ENGINE_RECORD_AT + i, b[i]);
+  EEPROM.commit();                                   // (a flash sector: core 1 pauses for a moment)
+  Serial.print("Saved. ");
+  engineSettingsPrint();
+}
+
 // --- Core 0: CAN receive ----------------------------------------------------------------------------------------------
 
 void storeSignal(Signal &sig, int32_t value, bool valid, uint32_t now) {
@@ -944,6 +985,8 @@ void canHandleFrame(uint16_t id, const uint8_t *b, uint32_t now) {
     qnhHeard(b, now);
   } else if (id >= ID_SPEEDS_LIMITS && id <= ID_SPEEDS_REQUEST) {
     speedsHeard(id, b, now);
+  } else if (id >= ID_SETTINGS_FIRST && id <= ID_SETTINGS_LAST) {
+    follow.heard(id, b, now);
   } else if (id == ID_RDAC_TC_1_4 || id == ID_RDAC_TC_5_8) {
     const int first = (id == ID_RDAC_TC_1_4) ? 0 : 4;
     for (int i = 0; i < 4; i++) storeSignal(sigTc[first + i], int16At(b, 2 * i), true, now);
@@ -954,6 +997,7 @@ void canHandleFrame(uint16_t id, const uint8_t *b, uint32_t now) {
     storeSignal(sigRdacColdJunction, int16At(b, 0), true, now);
     storeSignal(sigRdacSupply, uint16At(b, 2), true, now);
   } else if (id == ID_RDAC_RPM_MAP) {
+    storeSignal(sigRdacRpm2, uint16At(b, 2), true, now);
     storeSignal(sigRdacRpm, uint16At(b, 0), true, now);
     storeSignal(sigRdacCurrent, uint16At(b, 6), true, now);
   } else if (id >= ID_HEARTBEAT_FIRST && id < ID_HEARTBEAT_FIRST + 4) {
@@ -1010,6 +1054,7 @@ void setup() {
   if (rp2040.getResetReason() == RP2040::WDT_RESET) Serial.println("Restarted by the watchdog");
 
   speedsLoad();
+  engineSettingsLoad();
   canUp = can.begin(CAN_BAUDRATE);
   Serial.println(canUp ? "CAN bus OK" : "CAN bus (MCP2515) NOT FOUND: no data, NO CAN on the display (M 1 for simulated data)");
   canTried = true;
@@ -1026,6 +1071,7 @@ void loop() {
   if (canUp) canPoll();
   qnhService(now);
   speedsService(now);
+  engineSettingsService(now);
   heartbeatService(now);
   if (now - core1Beat < WATCHDOG_MS / 2) rp2040.wdt_reset();   // not fed when core 1 has stopped
 }
@@ -1224,55 +1270,14 @@ int highestOf(const bool has[4], const int value[4]) {
   return best;
 }
 
-// The engine values arrive in bar and degrees C; the page shows psi and degrees F
-float barToPsi(float bar) { return bar * 14.5038f; }
-float celsiusToFahrenheit(float c) { return c * 1.8f + 32.0f; }
+// The engine values are in bar and degrees C; the pages show the units chosen on the other displays
+float pressureShown(float bar) { return engineSet.bar ? bar : bar * 14.5038f; }
+float tempShown(float c) { return engineSet.fahrenheit ? c * 1.8f + 32.0f : c; }
 
-// 0 normal, 1 caution, 2 alarm. A missing value never alarms, and neither does anything in the first 10 s after power-up
-int alarmLevel(bool has, float value, float lowAlarm, float lowCaution, float highCaution, float highAlarm, uint32_t now) {
-  if (!has || now < ALARM_INHIBIT_MS) return 0;
-  if (value < lowAlarm || value > highAlarm) return 2;        // a comparison with NAN is false, so an off limit never trips
-  if (value < lowCaution || value > highCaution) return 1;
-  return 0;
-}
-
-// The engine alarm levels, worked out on every pass whatever the page. A push on the Engine page acknowledges the alarms that are
-// flashing: they stay on, steady. A value that leaves the alarm level and comes back is a new alarm and flashes again.
-// EGT and CHT have a channel for each cylinder (EGT 1 to 4, then CHT 1 to 4); the Engine page shows the worst of the four.
-enum AlarmChannel : uint8_t { ALARM_RPM, ALARM_OILP, ALARM_OILT, ALARM_VOLTS, ALARM_EGT, ALARM_CHT = ALARM_EGT + 4, ALARM_CHANNELS = ALARM_CHT + 4 };
-int alarmNow[ALARM_CHANNELS];
-bool alarmAcked[ALARM_CHANNELS];
-
-void engineAlarmsUpdate(const View &v, uint32_t now) {
-  alarmNow[ALARM_RPM] = alarmLevel(v.hasRpm, v.rpm, NAN, NAN, RPM_HIGH_CAUTION, RPM_HIGH_ALARM, now);
-  alarmNow[ALARM_OILP] = alarmLevel(v.hasOilP, v.oilP, OILP_LOW_ALARM_BAR, OILP_LOW_CAUTION_BAR, NAN, NAN, now);
-  alarmNow[ALARM_OILT] = alarmLevel(v.hasOilT, v.oilT, NAN, NAN, OILT_HIGH_CAUTION_C, OILT_HIGH_ALARM_C, now);
-  alarmNow[ALARM_VOLTS] = alarmLevel(v.hasVolts, v.volts, VOLTS_LOW_ALARM, VOLTS_LOW_CAUTION, VOLTS_HIGH_CAUTION, VOLTS_HIGH_ALARM, now);
-  for (int i = 0; i < 4; i++) {
-    alarmNow[ALARM_EGT + i] = alarmLevel(v.hasEgt[i], v.egt[i], NAN, NAN, NAN, EGT_HIGH_ALARM_C, now);
-    alarmNow[ALARM_CHT + i] = alarmLevel(v.hasCht[i], v.cht[i], NAN, NAN, CHT_HIGH_CAUTION_C, CHT_HIGH_ALARM_C, now);
-  }
-  for (int i = 0; i < ALARM_CHANNELS; i++) if (alarmNow[i] < 2) alarmAcked[i] = false;
-}
-
-bool alarmUnacknowledged() {
-  for (int i = 0; i < ALARM_CHANNELS; i++) if (alarmNow[i] == 2 && !alarmAcked[i]) return true;
-  return false;
-}
-
-void alarmAcknowledge() {
-  for (int i = 0; i < ALARM_CHANNELS; i++) if (alarmNow[i] == 2) alarmAcked[i] = true;
-}
-
-// The worst level of a group of channels (the four cylinders of EGT or of CHT), and whether one of them is flashing
-int groupLevel(int first, int count) {
-  int level = 0;
-  for (int i = first; i < first + count; i++) level = max(level, alarmNow[i]);
-  return level;
-}
-
-bool channelFlashing(int channel, uint32_t now) {
-  return alarmNow[channel] == 2 && !alarmAcked[channel] && (now / ALARM_FLASH_MS) % 2 == 1;
+// The alarms (EngineData.h). A push on the Engine page acknowledges those that are flashing: they stay on, steady. One of these
+// channels is in alarm, not acknowledged, and blanked now
+bool channelsFlashing(int first, int count, uint32_t now) {
+  return (now / ALARM_FLASH_MS) % 2 == 1 && alarms.unacknowledged(first, count);
 }
 
 // The mark that goes after a label: ! for a caution or an alarm
@@ -1280,38 +1285,48 @@ char alarmMark(int level) { return level > 0 ? '!' : ' '; }
 
 // An alarm that has not been acknowledged blanks its value half of the time (a group: when any of its channels is flashing)
 void flashIfAlarm(char *value, int first, int count, uint32_t now) {
-  for (int i = first; i < first + count; i++) if (channelFlashing(i, now)) { memset(value, ' ', strlen(value)); return; }
+  if (channelsFlashing(first, count, now)) memset(value, ' ', strlen(value));
+}
+
+// A sender past the end of its range: LO or HI in place of the number
+void offScaleText(char *value, bool has, int offScale) {
+  if (has && offScale != 0) strcpy(value, offScale < 0 ? " LO" : " HI");
 }
 
 void drawEngineText(const View &v, uint32_t now) {
   char buf[LCD_COLS + 1], rpm[8], oilP[8], oilT[8], egt[8], cht[8], volts[8], amps[8];
   const int e = highestOf(v.hasEgt, v.egt);
   const int c = highestOf(v.hasCht, v.cht);
+  const char chtName = c == 0 ? '-' : engineSet.heads ? (c == 1 ? 'L' : 'R') : '0' + c;      // one probe on each head: left, right
 
   numberOrDashes(rpm, sizeof(rpm), v.hasRpm, "%.0f", v.rpm, 4);
-  numberOrDashes(oilP, sizeof(oilP), v.hasOilP, "%.0f", barToPsi(v.oilP), 3);
-  numberOrDashes(oilT, sizeof(oilT), v.hasOilT, "%.0f", celsiusToFahrenheit(v.oilT), 3);
-  numberOrDashes(egt, sizeof(egt), e > 0, "%.0f", e > 0 ? celsiusToFahrenheit(v.egt[e - 1]) : 0, 4);
-  numberOrDashes(cht, sizeof(cht), c > 0, "%.0f", c > 0 ? celsiusToFahrenheit(v.cht[c - 1]) : 0, 4);
+  numberOrDashes(oilP, sizeof(oilP), v.hasOilP, engineSet.bar ? "%.1f" : "%.0f", pressureShown(v.oilP), 3);
+  numberOrDashes(oilT, sizeof(oilT), v.hasOilT, "%.0f", tempShown(v.oilT), 3);
+  offScaleText(oilP, v.hasOilP, v.oilPOffScale);
+  offScaleText(oilT, v.hasOilT, v.oilTOffScale);
+  numberOrDashes(egt, sizeof(egt), e > 0, "%.0f", e > 0 ? tempShown(v.egt[e - 1]) : 0, 4);
+  numberOrDashes(cht, sizeof(cht), c > 0, "%.0f", c > 0 ? tempShown(v.cht[c - 1]) : 0, 4);
   flashIfAlarm(rpm, ALARM_RPM, 1, now);
   flashIfAlarm(oilP, ALARM_OILP, 1, now);
   flashIfAlarm(oilT, ALARM_OILT, 1, now);
   flashIfAlarm(egt, ALARM_EGT, 4, now);
   flashIfAlarm(cht, ALARM_CHT, 4, now);
 
-  snprintf(buf, sizeof(buf), "OilP%c%s psi%8s", alarmMark(alarmNow[ALARM_OILP]), oilP, "EMS");
+  snprintf(buf, sizeof(buf), "OilP%c%s %s%8s", alarmMark(alarms.level[ALARM_OILP]), oilP, engineSet.bar ? "bar" : "psi", "EMS");
   printAt(0, 0, buf, 20);
 
-  snprintf(buf, sizeof(buf), "OilT%c%s F EGT%c%c%s", alarmMark(alarmNow[ALARM_OILT]), oilT, e > 0 ? '0' + e : '-', alarmMark(groupLevel(ALARM_EGT, 4)), egt);
+  snprintf(buf, sizeof(buf), "OilT%c%s %c EGT%c%c%s", alarmMark(alarms.level[ALARM_OILT]), oilT, engineSet.fahrenheit ? 'F' : 'C',
+           e > 0 ? '0' + e : '-', alarmMark(alarms.worst(ALARM_EGT, 4)), egt);
   printAt(0, 1, buf, 20);
 
-  snprintf(buf, sizeof(buf), "RPM%c%s   CHT%c%c%s", alarmMark(alarmNow[ALARM_RPM]), rpm, c > 0 ? '0' + c : '-', alarmMark(groupLevel(ALARM_CHT, 4)), cht);
+  snprintf(buf, sizeof(buf), "RPM%c%s   CHT%c%c%s", alarmMark(alarms.level[ALARM_RPM]), rpm, chtName, alarmMark(alarms.worst(ALARM_CHT, 4)), cht);
   printAt(0, 2, buf, 20);
 
   numberOrDashes(volts, sizeof(volts), v.hasVolts, "%.1f", v.volts, 4);
   flashIfAlarm(volts, ALARM_VOLTS, 1, now);
   numberOrDashes(amps, sizeof(amps), v.hasAmps, "%+.1f", v.amps, 5);
-  snprintf(buf, sizeof(buf), "PG %d   %c%sV %sA", page, alarmMark(alarmNow[ALARM_VOLTS]), volts, amps);
+  flashIfAlarm(amps, ALARM_AMPS, 1, now);
+  snprintf(buf, sizeof(buf), "PG %d  %c%sV %c%sA", page, alarmMark(alarms.level[ALARM_VOLTS]), volts, alarmMark(alarms.level[ALARM_AMPS]), amps);
   putMarker(buf, FIELD_PAGE, now);
   printAt(0, 3, buf, 20);
 }
@@ -1320,11 +1335,12 @@ void drawEngineText(const View &v, uint32_t now) {
 void cylinderRow(char *buf, size_t size, char label, const bool has[4], const int value[4], int firstChannel, uint32_t now) {
   char col[4][8];
   for (int i = 0; i < 4; i++) {
-    numberOrDashes(col[i], sizeof(col[i]), has[i], "%.0f", celsiusToFahrenheit(value[i]), 4);
-    if (alarmNow[firstChannel + i] > 0 && col[i][0] == ' ') col[i][0] = '!';        // a 3 digit value has a blank to hold the mark
-    if (channelFlashing(firstChannel + i, now)) memset(col[i] + (col[i][0] == '!' ? 1 : 0), ' ', strlen(col[i]) - (col[i][0] == '!' ? 1 : 0));
+    numberOrDashes(col[i], sizeof(col[i]), has[i], "%.0f", tempShown(value[i]), 4);
+    if (alarms.level[firstChannel + i] > 0 && col[i][0] == ' ') col[i][0] = '!';        // a 3 digit value has a blank to hold the mark
+    if (channelsFlashing(firstChannel + i, 1, now)) memset(col[i] + (col[i][0] == '!' ? 1 : 0), ' ', strlen(col[i]) - (col[i][0] == '!' ? 1 : 0));
   }
-  snprintf(buf, size, "%c%s %s %s %s", label, col[0], col[1], col[2], col[3]);
+  if (firstChannel == ALARM_CHT && engineSet.heads) snprintf(buf, size, "%c L%s     R%s", label, col[0], col[1]);     // one on each head
+  else snprintf(buf, size, "%c%s %s %s %s", label, col[0], col[1], col[2], col[3]);
 }
 
 void drawCylindersText(const View &v, uint32_t now) {
@@ -1405,10 +1421,11 @@ void loop1() {
   serialCommands();
   encoderPoll();
 
+  engineSettingsTake();
   View v;
   if (simulate) viewFromSimulation(v, now);
   else viewFromCan(v, now);
-  engineAlarmsUpdate(v, now);
+  alarms.update(v, engineSet, now);
 
   if (page != drawnPage) {                     // a new page: start from a clean screen
     lcd.clear();

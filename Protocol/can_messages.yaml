@@ -22,7 +22,7 @@ schema_version: 1
 
 protocol:
   name: PiAvionics CAN
-  version: 0.5.3
+  version: 0.5.4
   last_reviewed: 2026-12-26
   bitrate: 250000
   identifier: Standard 11-bit
@@ -89,7 +89,7 @@ nodes:
     code: EFIS/aio_server.py
   backup:
     name: Backup display
-    description: Feather RP2040 with a 20x4 LCD and rotary encoder; shows the flight, GPS and system pages from the bus alone and sets the QNH
+    description: Feather RP2040 with a 20x4 LCD and rotary encoder; shows the flight, GPS, engine and system pages from the bus alone, sets the QNH, and follows the speeds and engine settings of the other displays
     code: Sensors/Backup_Display/Backup_Display.ino
   round_efis:
     name: Round backup EFIS
@@ -1050,7 +1050,7 @@ messages:
     name: SETTINGS_SUMMARY_EFIS
     title: The Pi EFIS's copy of the shared settings, in short
     sender: efis
-    receivers: [round_efis]
+    receivers: [round_efis, backup]
     period_ms: 1000
     period_note: "One group a second in turn, and at once on a change"
     dlc: 8
@@ -1072,6 +1072,10 @@ messages:
         newer and made from this one: ask for it (0x490 block) and use it. (4) Changed on both: nothing is overwritten,
         both say they differ, and the pilot chooses (with several, one at a time); the copy chosen gets a new version, and for 30 s its summary
         says which copy it replaces. A display that is asked for a copy that will be taken counts that version as agreed. (5) Built-in values are never sent.
+      - >
+        The backup display only follows (Backup_Display 1.7.53, SettingsFollow.h; groups 1 to 4, 8 and 12): it sends no summary and no
+        group, asks (0x491) for a higher version or for its first copy, and takes any other copy only when nobody has had its own
+        for 45 s. While two displays differ it keeps what it has.
     code:
       sender: "speeds_can.py SpeedsShare (server 1.7.20, the engine speed settings 1.7.21, oil 1.7.22, cylinders 1.7.25, electrical 1.7.28, times, units, fuel and clock 1.7.29); BackupEFIS Speeds.ino (1.0.140, 1.0.144, 1.0.145, 1.0.148 to 1.0.150); checked on the bus 2026-12-24"
       receiver: the same
@@ -1081,7 +1085,7 @@ messages:
     name: SETTINGS_SUMMARY_ROUND
     title: Round display 1's copy of the shared settings, in short
     sender: round_efis
-    receivers: [efis, round_efis]
+    receivers: [efis, round_efis, backup]
     period_ms: 1000
     period_note: "One group a second in turn, and at once on a change"
     dlc: 8
@@ -1095,7 +1099,7 @@ messages:
     name: SETTINGS_SUMMARY_ROUND_2
     title: Round display 2's copy of the shared settings, in short
     sender: round_efis
-    receivers: [efis, round_efis]
+    receivers: [efis, round_efis, backup]
     period_ms: null
     period_note: "As 0x483"
     dlc: 8
@@ -1109,7 +1113,7 @@ messages:
     name: SETTINGS_SUMMARY_ROUND_3
     title: Round display 3's copy of the shared settings, in short
     sender: round_efis
-    receivers: [efis, round_efis]
+    receivers: [efis, round_efis, backup]
     period_ms: null
     period_note: "As 0x483"
     dlc: 8
@@ -1123,7 +1127,7 @@ messages:
     name: SETTINGS_SUMMARY_ROUND_4
     title: Round display 4's copy of the shared settings, in short
     sender: round_efis
-    receivers: [efis, round_efis]
+    receivers: [efis, round_efis, backup]
     period_ms: null
     period_note: "As 0x483"
     dlc: 8
@@ -1137,7 +1141,7 @@ messages:
     name: SETTINGS_DATA_EFIS
     title: A group of shared settings from the Pi EFIS
     sender: efis
-    receivers: [round_efis]
+    receivers: [round_efis, backup]
     period_ms: null
     period_note: "Only when asked (0x493)"
     dlc: 8
@@ -1207,7 +1211,7 @@ messages:
     name: SETTINGS_DATA_ROUND
     title: A group of shared settings from round display 1
     sender: round_efis
-    receivers: [efis, round_efis]
+    receivers: [efis, round_efis, backup]
     period_ms: null
     period_note: "Only when asked (0x492)"
     dlc: 8
@@ -1221,7 +1225,7 @@ messages:
     name: SETTINGS_DATA_ROUND_2
     title: A group of shared settings from round display 2
     sender: round_efis
-    receivers: [efis, round_efis]
+    receivers: [efis, round_efis, backup]
     period_ms: null
     period_note: "As 0x48B"
     dlc: 8
@@ -1235,7 +1239,7 @@ messages:
     name: SETTINGS_DATA_ROUND_3
     title: A group of shared settings from round display 3
     sender: round_efis
-    receivers: [efis, round_efis]
+    receivers: [efis, round_efis, backup]
     period_ms: null
     period_note: "As 0x48B"
     dlc: 8
@@ -1249,7 +1253,7 @@ messages:
     name: SETTINGS_DATA_ROUND_4
     title: A group of shared settings from round display 4
     sender: round_efis
-    receivers: [efis, round_efis]
+    receivers: [efis, round_efis, backup]
     period_ms: null
     period_note: "As 0x48B"
     dlc: 8
@@ -1257,6 +1261,27 @@ messages:
     fields: *settings_data_fields
     notes:
       - The rules of 0x48A.
+
+  # ---------------------------------------------------------------------------
+  - id: 0x491
+    name: SETTINGS_REQUEST_BACKUP
+    title: The backup display asks a display for its shared settings
+    sender: backup
+    receivers: [efis, round_efis]
+    period_ms: null
+    period_note: "When its own are older or missing: up to 3 times, 0.5 s apart"
+    dlc: 8
+    status: active
+    fields: &settings_request_fields
+      - {bytes: "0-1", name: wanted, type: uint16, desc: "A bit for each group: bit 1 the engine speed settings, bit 2 oil pressure, bit 3 the cylinders, bit 4 the volts, amps and manifold pressure, bit 5 the times, bit 6 the airspeed limits, bit 7 the V-speeds, bit 8 the units, bit 9 the fuel, bit 10 the clock, bit 12 oil temperature, bits 13 and 14 the custom oil senders' points"}
+      - {bytes: "2", name: device, type: uint8, desc: "Who is asked: 1 backup display, 2 Pi EFIS, 3 to 6 round displays 1 to 4. Only it answers"}
+      - {bytes: "3", name: taking, type: uint8, desc: "1: the copy will be taken, so the one asked counts it as agreed. 0: only to show how the two differ (always 0 before server 1.7.35 and BackupEFIS 1.0.155)"}
+      - {bytes: "4-5", name: version, type: uint16, desc: "The version asked for, from the other's summary"}
+      - {bytes: "6-7", name: reserved, type: uint8, desc: "Always 0"}
+    notes:
+      - Answered at once on the 0x488 block. Byte 3 is always 0, so its copy never counts as agreed between the displays that can change it.
+    code:
+      sender: "Backup_Display SettingsFollow.h (1.7.53); tested on the Mac with settings_share.py, not on the bus yet"
 
   # ---------------------------------------------------------------------------
   - id: 0x492
@@ -1268,12 +1293,7 @@ messages:
     period_note: "When its own are older or missing: up to 3 times, 0.5 s apart"
     dlc: 8
     status: active
-    fields: &settings_request_fields
-      - {bytes: "0-1", name: wanted, type: uint16, desc: "A bit for each group: bit 1 the engine speed settings, bit 2 oil pressure, bit 3 the cylinders, bit 4 the volts, amps and manifold pressure, bit 5 the times, bit 6 the airspeed limits, bit 7 the V-speeds, bit 8 the units, bit 9 the fuel, bit 10 the clock, bit 12 oil temperature, bits 13 and 14 the custom oil senders' points"}
-      - {bytes: "2", name: device, type: uint8, desc: "Who is asked: 1 backup display, 2 Pi EFIS, 3 to 6 round displays 1 to 4. Only it answers"}
-      - {bytes: "3", name: taking, type: uint8, desc: "1: the copy will be taken, so the one asked counts it as agreed. 0: only to show how the two differ (always 0 before server 1.7.35 and BackupEFIS 1.0.155)"}
-      - {bytes: "4-5", name: version, type: uint16, desc: "The version asked for, from the other's summary"}
-      - {bytes: "6-7", name: reserved, type: uint8, desc: "Always 0"}
+    fields: *settings_request_fields
     notes:
       - Answered at once on the 0x488 block.
 

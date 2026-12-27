@@ -41,31 +41,38 @@ pressure altitude (the Flight page only).
 |---|---|---|
 | 1 Flight | built | IAS, ALT, VS, HDG, OAT, G, mini horizon and slip ball in the centre, module status letters, QNH |
 | 2 GPS | built | ground speed, GPS altitude, time, track, position, fix type, satellites, HDOP |
-| 3 Engine | built | oil P (psi), oil T (F), RPM, highest EGT and CHT with their cylinder numbers (F), volts, amps; "EMS" upper right |
-| 4 Cylinders | built | EGT and CHT of each cylinder in F, cylinder numbers over the columns, `CYL` in the upper left |
+| 3 Engine | built | oil P, oil T, RPM, highest EGT and CHT with their cylinder numbers, volts, amps, in the units chosen on the other displays; "EMS" upper right |
+| 4 Cylinders | built | EGT and CHT of each cylinder (CHT: L and R with one probe on each head), cylinder numbers over the columns, `CYL` in the upper left |
 | 5 System | built | backlight field, display version, module states from the heartbeats, CAN frame rate, uptime |
 | 6 Versions | built | firmware versions from the heartbeats: I IMU, A AIR, G GPS, E EFIS (`--` if silent), D this display |
 
 The Engine and Cylinders pages read the MGL RDAC XF frames 0x202, 0x203, 0x205, 0x207 and 0x208 and convert them as in
-`Protocol/engine_conversions.yaml` (values stay in bar and C; only the drawing converts to psi and F). The Engine page layout:
+`Protocol/engine_conversions.yaml` (values stay in bar and C; only the drawing converts). The Engine page layout:
 
 ```
-OilP --- psi   EMS
-OilT 171 F EGT3   63
-RPM ----   CHT2   63
-PG>3     12.0V  ---A
+OilP  41 psi     EMS
+OilT 101 C EGT2  690
+RPM 2450   CHT2  195
+PG>3   13.8V  -----A
 ```
 
-RPM and amps show dashes until the RPM source and the current sensor calibration are chosen (`RPM_PULSES_PER_REV`,
-`AMPS_ZERO_RAW`). Alarms (Engine page only so far): a caution puts `!` after the label and an alarm also flashes the value (250 ms on, 250 ms off).
-The limits are in the sketch in bar and C, copied from `thresholds` in the yaml (an off limit is NAN). A missing value never alarms and
-nothing alarms in the first 10 s after power-up. A push on the Engine or Cylinders page, while an alarm is flashing, acknowledges it: the value stops flashing and stays on with its `!` (the push
-does its usual select/adjust toggle when nothing is flashing). A value that leaves the alarm level and comes back, or another value
-that goes into alarm, flashes again. The Cylinders page shows the alarm for each cylinder: a CHT caution or alarm puts `!` in the blank in front of its 3 digits, and an
-alarm flashes the digits (an EGT is only an alarm, 4 digits when it is 1000 F or more, so it only flashes). The Engine page shows the
-worst of the four. Volts alarm (1.7.42): low alarm 11.0, low caution 12.0, high caution 14.8, high alarm 15.5 V; the mark sits in the
-blank in front of the volts value on the last row. Not built yet: RPM
-gating of the low oil pressure alarm, a units setting.
+Limits and settings (since 1.7.53): this display follows the engine settings that the Pi EFIS and the round displays share
+(`SETTINGS.md`; `SettingsFollow.h`, `EngineSettings.h`): the RPM pulses per revolution and which RPM is shown, every limit, the
+thermocouple input of each probe, the volts correction, the current sensor and the units. Nothing is set here. It listens to the
+others' summaries, asks for a group that is not the copy it has (0x491) and keeps the last copy in the flash, written only on a
+change. It sends no copy of its own, and while two displays do not match it keeps what it has. Until a copy has come it uses the
+same built-in values as the others. It knows the VDO 5 bar and 150 C oil senders and type K probes; with another one chosen that value
+is dashes. An oil sender past the end of its range shows LO or HI.
+
+Alarms (`EngineData.h`, the rules of the other displays): a caution puts `!` after the label (volts and amps: in front of the
+value) and an alarm also flashes the value (250 ms on, 250 ms off). A missing value never alarms and nothing alarms in the first 10 s
+after power-up; an alarm that is already there when they end is steady. The limits count with the engine stopped too; only the cautions
+for cold oil and for an alternator that does not charge need the engine turning. A caution or alarm clears once the value is a little
+way back inside its limit. A push on the Engine or Cylinders page, while an alarm is flashing, acknowledges it: the value stops
+flashing and stays on with its `!` (the push does its usual select/adjust toggle when nothing is flashing). A value that leaves the
+alarm level and comes back, or another value that goes into alarm, flashes again. The Cylinders page shows it for each cylinder: `!` in
+the blank in front of its 3 digits, and an alarm flashes the digits (a value of 4 digits has no room for the `!`). The Engine page
+shows the worst of the four.
 
 The Flight and GPS pages share one layout: values left and right, the centre block (columns 8 to 10) for the horizon on the Flight
 page and for a GPS satellite icon on the GPS page (3 x 2 cells, columns 7 to 9 of rows 0 and 1, five custom characters taken from the free slots while the GPS page is shown; the glyphs are in `drawGpsIcon`; the top middle cell also carries a small G above the satellite body, and the letters P and S follow it in columns 9 and 10 of row 0, so the row reads GPS; they are custom characters in the two edge line slots, 6 and 7, which the GPS page borrows and which are loaded again when the page changes).

@@ -622,13 +622,14 @@ tools and the calibration scripts' screens were only skimmed.
   - Fix idea: the settings check refuses limits closer than twice the dead band.
   - **Decided 2026-12-26 (David):** left as it is; no sensible limits are that close.
 
-- [ ] **61. Character display: RPM pulses and engine limits are fixed in the code**
+- [x] **61. Character display: RPM pulses and engine limits are fixed in the code**
   - Where: `Sensors/Backup_Display/Backup_Display.ino:137` and `:261`
   - What: they will differ from the other displays when the shared settings are changed.
   - Sure: Reported. Known: the Feather's engine settings were dropped earlier.
   - Fix idea: to talk over.
   - Correction 2026-12-26: David had not dropped this. On 2026-12-24 David said the Feather is display only, a listener except for the QNH; that was wrongly noted here as its engine settings being dropped.
   - **Decided 2026-12-26 (David, not started):** the Feather follows the others: it takes the engine limits and the RPM pulses per revolution from the bus, as it does the speeds; nothing is set on it. New work, not a fix: after this review (SETTINGS.md section 9, the Feather's line). Another sender or probe type still needs a change in its code.
+  - **Built 2026-12-26 (not loaded):** Feather display 1.7.53. It follows the engine speed, oil, cylinder, electrical and units groups and keeps them in its flash. With them come the cold oil and alternator cautions, amps limits, the dead bands, and LO and HI past the end of an oil sender's range, as on the other displays; an alarm already there when the first 10 s end is steady (item 62). An oil sender or probe type it does not know shows dashes. Tested on the Mac against the EFIS's own rules (`EFIS/tests/test_settings_follow.py`): the same values, cautions and alarms.
 
 - [x] **62. A failed RPM pickup switches off the low oil pressure alarm**
   - Where: both displays' "running" rule
@@ -958,6 +959,7 @@ flight) and the clock needs GPS 1.0.13.
 - [x] 73, 2026-12-26: both hung on purpose, both come back by themselves. Round display (3 times): first picture 6.9 s after the hang
   (5 s frozen, about 2 s dark). Pi (2 times, page process stopped): browser restarted after 5 to 6 s, page back after about 11.5 s.
   The Pi's sharing, clock and settings go on meanwhile, as only the browser is restarted.
+- [ ] 61: Feather display 1.7.53 on the bus: it takes the settings of the Pi, a limit changed on the Pi reaches it, and it still has them after a power cycle with the Pi off the bus.
 - [ ] 57, 62: a real engine run: the lowest values leave out the start and stop, and the warnings before and after it.
 
 **Changes for the Word manuals** (David's files, `Manuals/`; not touched)
