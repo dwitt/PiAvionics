@@ -4,7 +4,7 @@ import { Container, Graphics, TextStyle, Text } from './pixi.mjs';
 import { unitsText } from './units.mjs';
 import { menuPages, KnobFocus } from './menuPages.mjs';
 
-export const VERSION = '1.1.9';
+export const VERSION = '1.1.10';
 
 /*****************************************************************************
  * Speed pages in the Menu: Airspeed Limits (the speeds that colour the speed tape) and V-Speeds (its tags), in
@@ -645,7 +645,9 @@ export class AirspeedLimitsPanel {
             more = Math.max(fields.length - DIFFER_LINES, 0);
             fields = fields.slice(0, DIFFER_LINES);
         }
-        const lineHeight = this.groupFields.length > 6 ? 25 : 32;
+        // (228: the titles and the buttons; 12: a margin top and bottom)
+        const lineHeight = Math.min(this.groupFields.length > 6 ? 25 : 32,
+            Math.floor((this.app.screen.height - 12 - 228) / (fields.length + (more > 0 ? 1 : 0) + 1)));
         const size = this.groupFields.length > 6 ? 18 : 22;
         const other = (this.sharing && this.sharing.other) || 'OTHER DISPLAY';
         const x1 = boxWidth * 0.50, x2 = boxWidth * 0.80;

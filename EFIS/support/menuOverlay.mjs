@@ -1,6 +1,6 @@
 'use strict';
 
-export const VERSION = '1.0.3';
+export const VERSION = '1.0.4';
 
 import { Container, Graphics, TextStyle, Text } from './pixi.mjs';
 import { menuPages, KnobFocus } from './menuPages.mjs';
@@ -35,10 +35,10 @@ export class MenuOverlay {
         const screenH = app.screen.height;
 
         const boxWidth = Math.min(400, screenW - 20);   // keeps a margin on a narrow canvas
-        const rowHeight = 50;
         const padding = 10;
         const rowCount = toggleDefs.length + actionDefs.length + 2; // title + toggles + actions + close
-        const boxHeight = rowCount * rowHeight + 2 * padding;
+        const rowHeight = Math.min(50, Math.floor((screenH - 12 - 2 * padding) / rowCount));    // (12: a margin top and bottom)
+        const boxHeight = this.boxHeight = rowCount * rowHeight + 2 * padding;
         const boxX = (screenW - boxWidth) / 2;
         const boxY = (screenH - boxHeight) / 2;
 
