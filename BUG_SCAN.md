@@ -966,7 +966,7 @@ flight) and the clock needs GPS 1.0.13.
 - [x] 61: Feather display 1.7.54 on the bus: a limit and a sender changed on the Pi reach it, and it still has them after a restart (2026-12-27).
 - [ ] 57, 62: a real engine run: the lowest values leave out the start and stop, and the warnings before and after it.
 
-**Changes for the Word manuals** (David's files, `Manuals/`; not touched)
+**Changes for the Word manuals** (done 2026-12-27: all three manuals are version 1.0.3)
 
 Both user manuals:
 
