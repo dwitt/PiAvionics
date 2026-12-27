@@ -27,6 +27,7 @@ menuOverlay.mjs
 hsi.mjs
 engineDisplay.mjs
 engineView.mjs
+enginePages.mjs
 flashTimes.mjs
 displaySettings.mjs
 routeOverlay.mjs

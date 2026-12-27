@@ -1,6 +1,6 @@
 """Tests for engine_data.py (standard library only; the table check needs PyYAML and is skipped without it):
     python3 -m unittest discover -s tests          (from the EFIS directory)"""
-VERSION = "1.0.12"
+VERSION = "1.0.13"
 
 import os
 import struct
@@ -270,6 +270,33 @@ class TestBenchFrames(unittest.TestCase):
         self.assertTrue(f["running"])                                  # 0.54 bar >= 0.35
         self.assertAlmostEqual(f["running_s"], 4.9, delta=0.11)
 
+
+    def test_highest_and_lowest_of_the_flight(self):
+        # the lowest without the start and the stop, as the round display (lowestValues())
+        e = ed.EngineData(0.0)
+        def run(start, end, oil, volts, running=True):
+            for i in range(round((end - start) * 10)):
+                e._lowest_values({"oil_p": oil, "volts": volts}, running, start + i / 10)
+        lows = lambda: (e._extremes["min_oil_p_bar"], e._extremes["min_volts"])
+        run(0, 29, 0.5, 11.0)                   # the first 30 s do not count
+        run(29, 40, 3.0, 14.0)
+        self.assertEqual(lows(), (3.0, 14.0))
+        run(40, 41, 2.0, None)
+        self.assertEqual(lows(), (3.0, 14.0))   # not yet
+        run(41, 47, 3.0, 14.0)
+        self.assertEqual(lows(), (2.0, 14.0))
+        run(47, 50, 0.4, 12.0)                  # stopping
+        run(50, 60, 0.0, 12.0, False)
+        run(60, 100, 2.5, 13.0)
+        self.assertEqual(lows(), (2.0, 13.0))
+        feed = Feed()
+        feed.frames[0x208] = rpm_frame(3000)
+        f = feed.run(2)
+        self.assertAlmostEqual(f["max_rpm"], 3000, delta=10)
+        self.assertEqual(f["max_oil_t_c"], f["oil_t_c"])
+        feed.engine.reset_extremes()
+        feed.frames[0x208] = rpm_frame(1000)
+        self.assertAlmostEqual(feed.run(1)["max_rpm"], 1000, delta=10)
 
     def test_a_short_frame_is_not_read(self):
         feed = Feed()

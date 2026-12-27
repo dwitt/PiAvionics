@@ -1,6 +1,6 @@
 'use strict';
 
-export const VERSION = '1.0.0';
+export const VERSION = '1.0.1';
 
 /*****************************************************************************
  * The times, the units and the clock in the Menu, for airspeedLimitsPanel.mjs, the same as the round display's
@@ -10,7 +10,7 @@ export const VERSION = '1.0.0';
  *                 is not in the aircraft settings: main hands show() the hours now. The hours to the oil change stay
  *   UNITS         what the engine pages show (units.mjs): the group "units"
  *   CLOCK         the local time's offset from UTC, and daylight saving: the group "clock". Also in the air
- * An oil change is entered on the round display's timers page. No drawing in here, so it can be tested alone.
+ * An oil change is entered on the engine's Timers page. No drawing in here, so it can be tested alone.
  ****************************************************************************/
 const HOURS_MAX = 6500;         // as engine_times.py
 
@@ -34,7 +34,7 @@ export const TIMES = {
     group: 'times',
     title: 'Times',
     savedTitle: 'Times',
-    checkText: 'The oil change is entered on the round display.',
+    checkText: 'The oil change is entered on the Timers page.',
     doneText: 'The engine hours now use them.',
     fields: [
         { name: 'count_above', label: 'Hours count from', longLabel: 'Hours count from', lowest: 0, highest: 2000, step: 50, maxDigits: 4, suffix: ' RPM' },

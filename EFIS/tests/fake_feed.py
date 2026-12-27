@@ -16,7 +16,7 @@ screen orientation facts come from the real display_orientation.py with a preten
                                               (display_settings.py, kept in a temp file; /settings lists them)
 
 tests/page_shots.py drives a headless Chrome through the scenarios and saves a screenshot of each.
-VERSION 1.8.6"""
+VERSION 1.8.7"""
 import argparse
 import asyncio
 import copy
@@ -240,6 +240,8 @@ def engine_facts(values, cylinders=None, electrical=None, fuel=None, hours=86.4)
             engine.on_frame(can_id, data, t)
         facts = engine.evaluate(t, 992.3)
     facts["running_s"] = 47 * 60.0
+    if values is not None:
+        facts.update(max_rpm=3420, min_oil_p_bar=2.62, max_oil_t_c=97.5, min_volts=13.6)
     return facts
 
 

@@ -1,7 +1,7 @@
 """ Asynchronous I/O based webserver to handle page and websocket"""
 # pyright: reportMissingImports=false
 
-VERSION = "1.7.38"
+VERSION = "1.7.39"
 
 import asyncio
 import ipaddress
@@ -723,6 +723,10 @@ class MyWebSocketResponse:
                         self._schedule_pitch_offset_save()
                         self.service_live()
 
+                # A timer reset with the knob on the engine's Timers page: {"engine_reset": "flight", "oil_change" or "extremes"}
+                if 'engine_reset' in dict_object and self.data is not None:
+                    self.engine_reset(dict_object['engine_reset'])
+
                 # The bugs from the knob: {"altitude_bug": feet} or {"heading_bug": degrees}
                 for name, item in (("altitude_bug", live_values.ALTITUDE), ("heading_bug", live_values.HEADING)):
                     bug = dict_object.get(name, None)
@@ -855,6 +859,17 @@ class MyWebSocketResponse:
         times.set_hours(round(hours * 10))
         print(f"Engine hours set on the page: {before:.1f} -> {times.hours:.1f}", flush=True)
         return True, None
+
+    def engine_reset(self, what):
+        """From the engine's Timers page: the flight time or the oil change (for every display, engine_times.py), or this
+        flight's highest and lowest values (this display's)."""
+        engine = self.data._engine
+        resets = {"flight": engine.times.reset_flight, "oil_change": engine.times.oil_changed, "extremes": engine.reset_extremes}
+        if not isinstance(what, str) or what not in resets:
+            return
+        print(f"Engine page reset: {what} (flight {engine.times.flight_ms / 60000:.0f} min, "
+              f"engine {engine.times.hours:.1f} h)", flush=True)
+        resets[what]()
 
     def choose_aircraft_settings(self, group, use, request_id):
         """Keep this display's speeds or the other's, for both, and answer the page"""

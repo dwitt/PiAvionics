@@ -1,13 +1,14 @@
 'use strict';
 
-export const VERSION = '1.0.20';
+export const VERSION = '1.0.21';
 
 import { Container, Graphics, TextStyle, Text } from './pixi.mjs';
 import { FAILURE_LOOK } from './failureLook.mjs';
 import { FlashTimes } from './flashTimes.mjs';
+import { MAIN, CYLINDERS as CYLINDERS_PAGE, TIMERS as TIMERS_PAGE } from './enginePages.mjs';
 
 /*****************************************************************************
- * Engine display — the round backup display's main engine page
+ * Engine display — the round backup display's engine pages
  * (ESP32-S3_EFIS/BackupEFIS, EngineDisplay.ino) redrawn for the EFIS's
  * second canvas, in place of the HSI (PLAN.md item 26).
  *
@@ -21,7 +22,11 @@ import { FlashTimes } from './flashTimes.mjs';
  * (flashTimes.mjs). With ?engine=1, alerts, top or off it shows fixed
  * values instead (ENGINE_TEST_DATA, for looking at the layout).
  *
- * Layout, top to bottom: MAP and RPM arcs (MAP centred up and down in the top
+ * Three pages, as the round display: main, cylinders (with lean mode) and timers. Which one, and what the knob does on
+ * them, is enginePages.mjs. The arcs, the annunciations and the page dots are on all of them; a touch on the dots shows
+ * the next page.
+ *
+ * Layout of the main page, top to bottom: MAP and RPM arcs (MAP centred up and down in the top
  * band, on its own, which keeps its pointer clear of RPM's with the engine off), the
  * middle band (EGT and CHT bars on the left, oil pressure and oil
  * temperature on the right, the spare width split into three equal gaps),
@@ -37,6 +42,7 @@ import { FlashTimes } from './flashTimes.mjs';
 
 // ---- colours (the EFIS's tape colours and grey text) ----------------------
 const WHITE = 0xffffff;
+const CYAN = 0x00ffff;                // what the pilot sets, and lean mode
 const GREY_TEXT = 0xbbbbbb;           // the tape labels
 const BOX_OUTLINE = 0x666666;         // stand-alone boxes (the HSI's DTK box)
 const RULE_COLOUR = 0x46464a;         // the lines between the bands
@@ -110,6 +116,7 @@ const BOX_HEIGHT = 26;                // the EFIS's stand-alone box
 const BOX_RADIUS = 8;
 const CYL_PANEL_WIDTH = 257;          // the EGT and CHT boxes and the bars under them
 const OIL_PANEL_WIDTH = 170;
+const DOTS_TOUCH = { halfWidth: 110, above: 24 };     // a touch this near the page dots shows the next page
 const PILL_GAP = 26;
 const PILL_HEIGHT = 23;
 const WIDEST_PILL = 'OIL P SENDER';   // sets the columns, and the count of the hidden ones goes beside where it would end
@@ -198,6 +205,11 @@ export class EngineDisplay {
         this.container.position.set(x, y);
         // it covers the HSI's canvas, so a touch must not reach the HSI or its Route button under it
         this.container.eventMode = 'static';
+        this.onTouchDots = null;    // optional function, set by the page
+        this.container.on('pointertap', (event) => {
+            const at = this.container.toLocal(event.global);
+            if (this.onTouchDots && Math.abs(at.x - width / 2) <= DOTS_TOUCH.halfWidth && at.y >= this.layout.dotsY - DOTS_TOUCH.above) this.onTouchDots();
+        });
         app.stage.addChild(this.container);
         this._shown = null;         // what was drawn last (to draw again only on a change)
         this._flashTimes = new FlashTimes();    // when each annunciation started flashing
@@ -225,8 +237,9 @@ export class EngineDisplay {
      * frame: it draws again only when something shown has changed.
      * @param {object} engine
      * @param {number} now The current time in milliseconds (for the flashing)
+     * @param {object} pages EnginePages.view(): the page and what is on it because of the knob
      ************************************************************************/
-    update(engine, now = 0) {
+    update(engine, now = 0, pages = { page: MAIN }) {
         // a new alarm flashes (filled) for a few seconds, then stays steady; so does a caution that becomes an alarm.
         // One that was there at the start is steady
         this._flashTimes.keepOnly(engine.alerts.map((alert) => alert.text));
@@ -238,14 +251,14 @@ export class EngineDisplay {
         });
         // (the RPM, manifold pressure and OAT as they are shown: they change a little with every message)
         const rounded = (value, step) => value == null ? null : Math.round(value / step);
-        const key = JSON.stringify({ ...engine, alerts: alerts, rpm: rounded(engine.rpm, 10), oat: rounded(engine.oat, 1),
+        const key = JSON.stringify({ ...engine, pages: pages, alerts: alerts, rpm: rounded(engine.rpm, 10), oat: rounded(engine.oat, 1),
                                      map: engine.map == null ? null : engine.mapText || engine.map.toFixed(1) });
         if (key === this._shown) return;
         this._shown = key;
-        this._draw(engine, alerts);
+        this._draw(engine, alerts, pages);
     }
 
-    _draw(engine, alerts) {
+    _draw(engine, alerts, pages) {
         for (const child of this.container.removeChildren()) child.destroy();
         this.g = new Graphics();
         this.container.addChild(this.g);
@@ -262,7 +275,44 @@ export class EngineDisplay {
                        engine.rpm == null ? DASHES : String(Math.round(engine.rpm / 10) * 10), '', engine.rpmLevel);
         this._rule(L.ruleTop);
 
-        // ---- middle band: cylinders, oil ------------------------------------
+        // ---- the page: the middle band and the bottom row --------------------
+        this._rule(L.ruleBottom);
+        if (pages.page == CYLINDERS_PAGE) {
+            this._cylindersPage(engine, pages);
+        } else if (pages.page == TIMERS_PAGE) {
+            this._timersPage(engine, pages);
+            this._bottomRow(engine);
+        } else {
+            this._mainPage(engine);
+            this._bottomRow(engine);
+        }
+
+        // ---- annunciations, or what the knob does, or the OAT ----------------
+        if (alerts.length > 0) {
+            this._annunciations(alerts);
+        } else if (pages.hint) {
+            this._text(pages.hint.text, 16, pages.hint.active ? CYAN : pages.hint.message ? WHITE : GREY_TEXT, this.width / 2, L.pillY, 0.5, 0.5);
+        } else {
+            this._text('OAT ' + (engine.oat == null ? DASHES : Math.round(engine.oat)) + '°C' + (engine.fuel ? '      ' + engine.fuel : ''), 18, GREY_TEXT,
+                       this.width / 2, L.pillY, 0.5, 0.5);
+        }
+
+        // ---- page dots -----------------------------------------------------
+        for (let i = 0; i < 3; i++) {
+            const dx = this.width / 2 + (i - 1) * 16;
+            if (i == pages.page) {
+                this.g.circle(dx, L.dotsY, 4).fill({ color: WHITE });
+            } else {
+                this.g.circle(dx, L.dotsY, 4).stroke({ color: GREY_TEXT, width: 1 });
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------------
+    // Page 1: the EGTs and CHTs as bars, the oil
+    // ------------------------------------------------------------------------
+    _mainPage(engine) {
+        const L = this.layout;
         const hottestEgt = this._hottest(engine.egt);
         const hottestCht = this._hottest(engine.cht);
         const chtNames = engine.chtHeads ? HEADS : CYLINDERS;      // (one CHT probe on each head: its letter)
@@ -275,7 +325,7 @@ export class EngineDisplay {
                        hottestCht < 0 ? 0 : engine.chtLevel[hottestCht]);
         const barsLeft = this.cylLeft + 12, barsRight = this.cylRight - 4;
         const places = this._barPlaces(barsLeft, barsRight, engine.chtHeads);
-        this._cylinderBars(engine, barsLeft, barsRight, places);
+        this._cylinderBars(engine, barsLeft, barsRight, places, L.barsTop, L.barsBottom);
         if (engine.chtHeads) {          // the EGTs' numbers under their bars, the heads' letters between them
             places.egtX.forEach((x, i) => this._cylinderName(CYLINDERS[i], x + places.egtWidth / 2, i == hottestEgt, engine.egtLevel[i], EGT_BAR_COLOUR));
         }
@@ -294,28 +344,113 @@ export class EngineDisplay {
                          engine.oilT == null ? DASHES : engine.oilTOffScale || String(Math.round(engine.oilT)), engine.tempUnit || '°F',
                          engine.oilTLevel,
                          engine.oilTFailed);
-        this._rule(L.ruleBottom);
+    }
 
-        // ---- bottom row: volts, flight time, amps ---------------------------
-        this._bottomRow(engine);
+    // ------------------------------------------------------------------------
+    // Page 2: every EGT above its bar and every CHT under it, the spreads, and
+    // lean mode. The hottest is black on its bar's colour. In lean mode an EGT
+    // that has peaked is the difference from its peak: the first to peak black
+    // on white, and once all have, the last outlined.
+    // ------------------------------------------------------------------------
+    _cylindersPage(engine, pages) {
+        const L = this.layout, lean = pages.lean, heads = engine.chtHeads;
+        const x0 = 76, x1 = this.width - 32;
+        const egtY = L.ruleTop + 21, barsTop = L.ruleTop + 40, barsBottom = L.ruleBottom - 65;
+        const numberY = L.ruleBottom - 48, chtY = L.ruleBottom - 19;
+        const places = this._barPlaces(x0, x1, heads, 28, 6, 40);
+        const middle = (i) => x0 + (x1 - x0) / 4 * (i + 0.5);
+        const egtBar = (i) => heads ? places.egtX[i] + places.egtWidth / 2 : middle(i);
+        const egtX = (i) => egtBar(i) + (heads ? (i % 2 ? 12 : -12) : 0);        // (a little apart, over their bars)
+        const chtX = (i) => heads ? places.chtX[i] + places.chtWidth / 2 : middle(i);
+        const off = (list, i) => list && list[i];
 
-        // ---- annunciations, or the OAT --------------------------------------
-        if (alerts.length == 0) {
-            this._text('OAT ' + (engine.oat == null ? DASHES : Math.round(engine.oat)) + '°C' + (engine.fuel ? '      ' + engine.fuel : ''), 18, GREY_TEXT,
-                       this.width / 2, L.pillY, 0.5, 0.5);
-        } else {
-            this._annunciations(alerts);
-        }
-
-        // ---- page dots (this is the first of three) -------------------------
-        for (let i = 0; i < 3; i++) {
-            const dx = this.width / 2 + (i - 1) * 16;
-            if (i == 0) {
-                this.g.circle(dx, L.dotsY, 4).fill({ color: WHITE });
-            } else {
-                this.g.circle(dx, L.dotsY, 4).stroke({ color: GREY_TEXT, width: 1 });
+        // a value, on a filled or outlined box (null: none)
+        const value = (x, y, text, colour, bold, fill, outline = null) => {
+            if (fill != null || outline != null) {
+                const box = this.g.roundRect(x - 32, y - 13, 64, 26, 4);
+                if (fill != null) box.fill({ color: fill });
+                if (outline != null) box.stroke({ color: outline, width: 1 });
             }
+            this._text(text, 20, colour, x, y, 0.5, 0.5, bold);
+        };
+        const temperature = (x, y, temp, notFitted, level, hottest, colour) => {
+            if (temp == null) value(x, y, notFitted ? 'OFF' : DASHES, notFitted ? GREY_TEXT : WHITE, false, null);
+            else if (level > 0) value(x, y, String(temp), this._levelDigits(level), true, this._levelFill(level));
+            else if (hottest) value(x, y, String(temp), 0x000000, true, colour);
+            else value(x, y, String(temp), WHITE, false, null);
+        };
+
+        this._text('EGT', 16, GREY_TEXT, 16, egtY, 0, 0.5);
+        const hottestEgt = this._hottest(engine.egt), hottestCht = this._hottest(engine.cht);
+        engine.egt.forEach((temp, i) => {
+            const fall = lean ? lean.falls[i] : null;
+            if (fall == null) {
+                temperature(egtX(i), egtY, temp, off(engine.egtOff, i), engine.egtLevel[i], i == hottestEgt && !lean, EGT_BAR_COLOUR);
+            } else if (!pages.flashOff) {
+                if (i == lean.first) value(egtX(i), egtY, fall, 0x000000, true, WHITE);
+                else if (i == lean.last) value(egtX(i), egtY, fall, WHITE, true, null, WHITE);
+                else value(egtX(i), egtY, fall, WHITE, false, null);
+            }
+        });
+
+        this._cylinderBars(engine, x0, x1, places, barsTop, barsBottom);
+        CYLINDERS.forEach((name, i) => this._text(name, 18, GREY_TEXT, egtBar(i), numberY, 0.5, 0.5));
+        if (heads) ['LEFT', 'RIGHT'].forEach((name, i) => this._text(name, 13, GREY_TEXT, chtX(i), numberY, 0.5, 0.5));
+
+        this._text('CHT', 16, GREY_TEXT, 16, chtY, 0, 0.5);
+        places.chtX.forEach((_, i) => temperature(chtX(i), chtY, engine.cht[i], off(engine.chtOff, i), engine.chtLevel[i], i == hottestCht, CHT_BAR_COLOUR));
+
+        // the bottom row: the spreads, or how far lean mode is
+        const midY = L.rowTop + BOX_HEIGHT / 2, midX = this.width / 2;
+        const row = (half, outline) => this.g.roundRect(midX - half, L.rowTop, 2 * half, BOX_HEIGHT, BOX_RADIUS)
+            .fill({ color: 0x000000 }).stroke({ color: outline, width: 2 });
+        if (!lean) {
+            row(160, BOX_OUTLINE);
+            this._text('SPREAD', 13, GREY_TEXT, midX - 150, midY, 0, 0.5);
+            [['EGT', engine.egtSpread, -70], ['CHT', engine.chtSpread, 50]].forEach(([name, spread, x]) => {
+                this._text(name, 13, GREY_TEXT, midX + x, midY, 0, 0.5);
+                this._text(spread == null ? DASHES : String(spread), 20, WHITE, midX + x + 96, midY, 1, 0.5);
+            });
+        } else if (lean.all) {
+            row(130, CYAN);
+            this._text('LAST PEAK', 13, CYAN, midX - 120, midY, 0, 0.5);
+            if (!pages.flashOff) this._text(lean.lastFall, 20, CYAN, midX + 120, midY, 1, 0.5, true);
+        } else {
+            row(130, CYAN);
+            if (!pages.flashOff) this._text(lean.status, 18, CYAN, midX, midY, 0.5, 0.5, true);
         }
+    }
+
+    // ------------------------------------------------------------------------
+    // Page 3: the times on the left, this flight's highest and lowest on the
+    // right. The one chosen to reset is outlined in cyan.
+    // ------------------------------------------------------------------------
+    _timersPage(engine, pages) {
+        const g = this.g, L = this.layout;
+        const left = 20, leftEnd = Math.round(this.width * 0.44), right = leftEnd + 22, rightEnd = this.width - 20;
+        const pitch = Math.floor((L.ruleBottom - L.ruleTop - 10 - BOX_HEIGHT - 5) / 4);
+        (engine.timers || []).forEach((timer, i) => {
+            const y = L.ruleTop + 10 + i * pitch, chosen = timer.reset != null && timer.reset == pages.chosen;
+            g.roundRect(left, y, leftEnd - left, BOX_HEIGHT, BOX_RADIUS).fill({ color: 0x000000 })
+                .stroke({ color: chosen ? CYAN : BOX_OUTLINE, width: chosen ? 3 : 2 });
+            this._text(timer.name, 16, GREY_TEXT, left + 9, y + BOX_HEIGHT / 2, 0, 0.5);
+            // (the oil change is a setting the pilot resets: cyan, amber once it is due)
+            const colour = timer.late ? CAUTION_COLOUR : timer.reset == 'oil_change' ? CYAN : WHITE;
+            if (!(chosen && pages.flashOff)) this._text(timer.text, 20, colour, leftEnd - 9, y + BOX_HEIGHT / 2, 1, 0.5);
+        });
+
+        const chosen = pages.chosen == 'extremes';
+        const top = L.ruleTop + 10, bottom = L.ruleTop + 10 + 4 * pitch + BOX_HEIGHT;
+        g.roundRect(right, top, rightEnd - right, bottom - top, BOX_RADIUS).stroke({ color: chosen ? CYAN : BOX_OUTLINE, width: chosen ? 3 : 2 });
+        this._text('THIS FLIGHT', 13, chosen ? CYAN : GREY_TEXT, right + 10, top + 13, 0, 0.5);
+        const rowPitch = (bottom - top - 24) / 6;
+        (engine.flight || []).forEach((row, i) => {
+            const y = top + 24 + rowPitch * (i + 0.5);
+            g.rect(right + 10, Math.round(top + 24 + rowPitch * i), rightEnd - right - 20, 1).fill({ color: RULE_COLOUR });
+            this._text(row.name, 16, GREY_TEXT, right + 10, y, 0, 0.5);
+            this._text(row.kind, 13, GREY_TEXT, right + 92, y, 0, 0.5);
+            if (!(chosen && pages.flashOff)) this._text(row.text, 20, WHITE, rightEnd - 10, y, 1, 0.5);
+        });
     }
 
     // ------------------------------------------------------------------------
@@ -469,9 +604,8 @@ export class EngineDisplay {
     // bar and a CHT bar, or with one CHT probe on each head (heads), for each
     // head a wide CHT bar between the EGT bars of its two cylinders
     // ------------------------------------------------------------------------
-    _barPlaces(x0, x1, heads) {
-        const width = 18, gap = heads ? 6 : 4;
-        const places = { egtX: [], chtX: [], egtWidth: width, chtWidth: heads ? 27 : width };
+    _barPlaces(x0, x1, heads, width = 18, gap = heads ? 6 : 4, headWidth = 27) {
+        const places = { egtX: [], chtX: [], egtWidth: width, chtWidth: heads ? headWidth : width };
         const part = (x1 - x0) / (heads ? 2 : 4);
         for (let i = 0; i < (heads ? 2 : 4); i++) {
             if (heads) {
@@ -495,10 +629,10 @@ export class EngineDisplay {
     // alarms on, only at its bars) and a dashed yellow line at the CHT
     // caution. A probe that is not fitted has no value: no bar.
     // ------------------------------------------------------------------------
-    _cylinderBars(engine, x0, x1, places) {
+    _cylinderBars(engine, x0, x1, places, top, bottom) {
         const g = this.g;
         const { egt, cht } = engine.cylinderScales || CYLINDER_SCALES;
-        const top = this.layout.barsTop, bottom = this.layout.barsBottom, redY = top + 10;
+        const redY = top + 10;
         const yOf = (f, scale) => {
             const y = bottom - (bottom - redY) * (f - scale.low) / (scale.red - scale.low);
             return Math.round(Math.min(Math.max(y, top), bottom + 1));

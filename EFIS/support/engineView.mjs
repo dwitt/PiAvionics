@@ -5,9 +5,10 @@ import { oilPScale, oilTScale } from './engineOilPages.mjs';
 import { cylinderScales } from './engineCylinderPages.mjs';
 import { mapScale } from './engineElectricalPages.mjs';
 import { fuelText } from './engineFuelPage.mjs';
-import { units, tempUnit, tempFrom, oilPFrom, oilPText, oilPUnit, mapFrom, mapText, mapUnit } from './units.mjs';
+import { localTime } from './engineTimesPages.mjs';
+import { units, tempUnit, tempFrom, riseFrom, oilPFrom, oilPText, oilPUnit, mapFrom, mapText, mapUnit } from './units.mjs';
 
-export const VERSION = '1.0.7';
+export const VERSION = '1.0.8';
 
 /*****************************************************************************
  * What the page shows, in the units chosen (units.mjs), from the server's engine facts (engine_data.py) and the
@@ -22,23 +23,24 @@ export const VERSION = '1.0.7';
  * @param {number} oat
  * @param {object} settings the aircraft settings (engine_speed, oil_pressure, oil_temperature, cylinders, electrical), for the gauges; one that
  *                 is missing: the gauge's built-in scale
+ * @param {object} utc {hour, minute}, null when not known, for the Timers page
  ****************************************************************************/
-export function engineView(facts, oat, settings) {
-    const { engine_speed: speed, oil_pressure: oilP, oil_temperature: oilT, cylinders, electrical, fuel } = settings || {};
+export function engineView(facts, oat, settings, utc = null) {
+    const { engine_speed: speed, oil_pressure: oilP, oil_temperature: oilT, cylinders, electrical, fuel, clock } = settings || {};
     const scales = { rpmScale: speed ? rpmScale(speed) : null, oilPScale: oilP ? oilPScale(oilP) : null, oilTScale: oilT ? oilTScale(oilT) : null,
                      mapScale: electrical ? mapScale(electrical) : null,
                      cylinderScales: cylinders ? cylinderScales(cylinders) : null,
                      chtHeads: cylinders ? cylinders.cht_probes === 'one_per_head' : false };
     const f = (c) => c == null ? null : tempFrom(c);
     const shown = { tempUnit: '°' + tempUnit(), oilPUnit: oilPUnit().toUpperCase(), mapUnit: units.hpa ? '' : mapUnit().toUpperCase(),    // (no room for HPA)
-                    fuel: fuelText(facts, fuel) };
+                    fuel: fuelText(facts, fuel), timers: timers(facts, utc, clock), flight: thisFlight(facts) };
     const none = [null, null, null, null];
     const no = [false, false, false, false];
     if (!facts || !facts.rdac) {
         return {
             rdac: false, map: null, mapLevel: 0, rpm: null, rpmLevel: 0, ...scales, ...shown,
             egt: none, maxEgt: none, cht: none, maxCht: none, egtLevel: [0, 0, 0, 0], chtLevel: [0, 0, 0, 0],
-            egtFailed: no, chtFailed: no,
+            egtFailed: no, chtFailed: no, egtOff: no, chtOff: no, egtSpread: null, chtSpread: null,
             oilP: null, oilPLevel: 0, oilPFailed: false, oilT: null, oilTLevel: 0, oilTFailed: false,
             oilPOffScale: null, oilTOffScale: null,
             volts: null, voltsLevel: 0, amps: null, ampsLevel: 0,
@@ -89,6 +91,7 @@ export function engineView(facts, oat, settings) {
         egt: facts.egt_c.map(f), maxEgt: facts.max_egt_c.map(f),
         cht: facts.cht_c.map(f), maxCht: facts.max_cht_c.map(f),
         egtLevel: levels.egt, chtLevel: levels.cht, egtFailed: failed.egt, chtFailed: failed.cht,
+        egtOff: facts.egt_off || no, chtOff: facts.cht_off || no, egtSpread: spread(facts.egt_c), chtSpread: spread(facts.cht_c),
         oilP: facts.oil_p_bar == null ? null : oilPFrom(facts.oil_p_bar), oilPText: facts.oil_p_bar == null ? null : oilPText(facts.oil_p_bar),
         oilPLevel: levels.oil_p,
         oilPFailed: failed.oil_p,
@@ -99,4 +102,43 @@ export function engineView(facts, oat, settings) {
         flightMinutes: Math.floor(facts.running_s / 60), oat: oat,
         alerts: alerts,
     };
+}
+
+// The hottest minus the coolest of the ones with a value, null with fewer than two
+function spread(celsius) {
+    const known = celsius.filter((c) => c != null);
+    return known.length < 2 ? null : riseFrom(Math.max(...known) - Math.min(...known));
+}
+
+// The Timers page's left side, in the round display's order. reset: the name of the one the knob can reset (TIMER_CHOICES)
+function timers(facts, utc, clock) {
+    const two = (n) => String(n).padStart(2, '0');
+    const time = (t) => t && t.hour != null && t.minute != null ? two(t.hour) + ':' + two(t.minute) : '--:--';
+    const minutes = facts ? Math.floor(facts.running_s / 60) : null;
+    const left = facts ? facts.oil_change_in : null;
+    return [
+        { name: 'FLIGHT', text: minutes == null ? '-:--' : Math.floor(minutes / 60) + ':' + two(minutes % 60), reset: 'flight' },
+        // (rounded down, as on the settings pages)
+        { name: 'ENGINE', text: facts && facts.hours != null ? (Math.floor(facts.hours * 10 + 1e-6) / 10).toFixed(1) : '---' },
+        { name: 'OIL CHG', text: left == null ? '---' : left.toFixed(1), reset: 'oil_change', late: left != null && left <= 0 },
+        { name: 'UTC', text: time(utc) },
+        { name: 'LOCAL', text: time(localTime(utc, clock || {})) },
+    ];
+}
+
+// And its right side: this flight's highest and lowest
+function thisFlight(facts) {
+    const f = facts || {};
+    const row = (name, kind, value, text) => ({ name, kind, text: value == null ? '---' : text(value) });
+    const highest = (values) => (values || []).reduce((best, v, i) => v != null && (best < 0 || v > values[best]) ? i : best, -1);
+    const temp = (c) => String(tempFrom(c));
+    const e = highest(f.max_egt_c), c = highest(f.max_cht_c);
+    return [
+        row('RPM', 'MAX', f.max_rpm || null, (v) => String(Math.round(v / 10) * 10)),
+        row('OIL P', 'MIN', f.min_oil_p_bar, oilPText),
+        row('OIL T', 'MAX', f.max_oil_t_c, temp),
+        row('CHT' + (c < 0 ? '' : ' ' + (f.cht_heads ? 'LR'[c] : c + 1)), 'MAX', c < 0 ? null : f.max_cht_c[c], temp),
+        row('EGT' + (e < 0 ? '' : ' ' + (e + 1)), 'MAX', e < 0 ? null : f.max_egt_c[e], temp),
+        row('VOLTS', 'MIN', f.min_volts, (v) => v.toFixed(1)),
+    ];
 }

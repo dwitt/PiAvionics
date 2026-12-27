@@ -2,17 +2,18 @@
 usage: states.py OUT_DIR step step ...   (tests/fake_feed_knob.py must be running on port 8097)
 steps: a control query for the feed (pressed=1, position=6, yaw=90, mag_track=102, gs=90, ...), shot:NAME,
        scen:NAME (feed scenario), tap:X,Y (CSS pixels), key:NAME, js:EXPRESSION, sleep:SECONDS, reload.
-The page opens at 576 x 1024 CSS px, scale 1.25 (as the Pi). PAGE_QUERY=?... adds to the address."""
+The page opens at 576 x 1024 CSS px, scale 1.25 (as the Pi). PAGE_QUERY=?... adds to the address; PAGE_SIZE=1024x576 for the turned screen (with ?pi=landscape)."""
 
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 import asyncio, base64, json, os, subprocess, sys, tempfile, urllib.request, aiohttp
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from page_shots import Cdp, CHROME
 OUT, STEPS = sys.argv[1], sys.argv[2:]
+WIDTH, HEIGHT = (int(n) for n in os.environ.get("PAGE_SIZE", "576x1024").split("x"))
 os.makedirs(OUT, exist_ok=True)
 async def main():
     chrome = subprocess.Popen([CHROME, "--headless=new", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--no-sandbox",
-        "--window-size=576,1024", "--remote-debugging-port=9335", "--user-data-dir=" + tempfile.mkdtemp(), "about:blank"],
+        f"--window-size={WIDTH},{HEIGHT}", "--remote-debugging-port=9335", "--user-data-dir=" + tempfile.mkdtemp(), "about:blank"],
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         for _ in range(60):
@@ -21,7 +22,7 @@ async def main():
             except Exception: await asyncio.sleep(0.3)
         async with aiohttp.ClientSession() as s, s.ws_connect(page["webSocketDebuggerUrl"], max_msg_size=0) as ws:
             cdp = Cdp(ws)
-            await cdp.call("Emulation.setDeviceMetricsOverride", width=576, height=1024, deviceScaleFactor=1.25, mobile=False)
+            await cdp.call("Emulation.setDeviceMetricsOverride", width=WIDTH, height=HEIGHT, deviceScaleFactor=1.25, mobile=False)
             urllib.request.urlopen("http://localhost:8097/control?position=0&pressed=0").read()
             await cdp.call("Page.enable")
             await cdp.call("Page.navigate", url="http://localhost:8097/" + os.environ.get("PAGE_QUERY", ""))

@@ -1,7 +1,7 @@
 """Runs the real aio_server handlers and receive loop with a fake CAN reader.
 Needs the server's own libraries (aiohttp, python-can, ...), so it is skipped where they are not
 installed (for example on the Mac) and is run on the Pi:  python3 -m unittest discover -s tests -v"""
-VERSION = "1.7.13"
+VERSION = "1.7.14"
 
 import asyncio
 import contextlib
@@ -690,6 +690,23 @@ class TestShareSpeeds(unittest.TestCase):
         self.run_task(FakeBus(), settings)                          # a new start: from the file
         self.assertEqual(times.set_number, 1)
         self.assertGreaterEqual(times.seconds, 311040)
+
+    def test_resets_from_the_timers_page(self):
+        engine, times = self.data._engine, self.data._engine.times
+        response = srv.MyWebSocketResponse.__new__(srv.MyWebSocketResponse)
+        response.data = self.data
+        times.load(36000, 1, 50)
+        times.flight_ms = 60000
+        engine._extremes["max_rpm"], engine._max_egt[0] = 3000, 700
+        for wrong in ("hours", None, 5, ["flight"]):
+            response.engine_reset(wrong)
+        self.assertEqual((times.flight_ms, times.oil_changed_at, engine._extremes["max_rpm"]), (60000, 50, 3000))
+        response.engine_reset("flight")
+        self.assertEqual((times.flight_ms, times.oil_changed_at, times.due(0)[6:8]), (0, 50, b"\xff\xff"))      # and the others are told
+        response.engine_reset("oil_change")
+        self.assertEqual((times.oil_changed_at, engine._extremes["max_rpm"], times.save), (100, 3000, True))
+        response.engine_reset("extremes")
+        self.assertEqual((engine._extremes["max_rpm"], engine._max_egt[0]), (None, None))
 
     def run_task(self, bus, settings, seconds=0.12):
         saved = srv.SPEEDS_SERVICE_PERIOD

@@ -1,6 +1,6 @@
 'use strict';
 
-export const VERSION = '1.0.0';
+export const VERSION = '1.0.1';
 
 import { KnobReader, SyncFlash } from './knobReader.mjs';
 
@@ -13,7 +13,7 @@ const HIGHLIGHT_MS = 4000;      // the heading bug stays highlighted (live) this
  *   HSI:    the heading bug. The first turn only highlights it, so a bump cannot move it; the turns after it do,
  *           until HIGHLIGHT_MS after the last one. A long press sets it to the present heading: the value flashes while
  *           the knob is held, the cue to let go. A push does nothing.
- *   Engine: nothing yet (the engine page has one page).
+ *   Engine: its pages (enginePages.mjs).
  *   Both:   held 3 s, onHoldMessage(true) says that letting go changes between the two (onChangeScreen), as the round
  *           display's hold. Held on to 6 s the message goes and onLongHold runs (the page sets full brightness).
  *
@@ -32,6 +32,7 @@ export class LowerKnob {
         this.onLongHold = null;         // optional functions, set by the page
         this.onChangeScreen = null;
         this.onHoldMessage = null;
+        this.enginePages = null;        // set by the page: the engine's pages (enginePages.mjs)
         this.engineShown = false;       // set by the page: the engine page is showing, not the HSI
         this.standIn = null;            // set by the page: the upper knob's UserInput while that knob is not answering
         this.changing = false;          // held 3 s: letting go changes the screen
@@ -71,6 +72,7 @@ export class LowerKnob {
         if (this.standIn) {
             this.flash.stop();
             this.setLive(false);
+            if (this.enginePages) this.enginePages.knob(0, 'forgotten', false, now);
             this.standIn.handle(clicks, event, ok !== false && !!button, now);
             return;
         }
@@ -85,6 +87,10 @@ export class LowerKnob {
         if (ok === false || this.engineShown) {
             this.flash.stop();
             this.setLive(false);
+            if (this.enginePages) {
+                if (ok === false) this.enginePages.knob(0, 'forgotten', false, now);
+                else this.enginePages.knob(clicks, event, !!button, now);
+            }
             return;
         }
 

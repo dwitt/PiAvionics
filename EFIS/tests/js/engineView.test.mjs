@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { engineView } from '../../support/engineView.mjs';
 import { useUnits } from '../../support/units.mjs';
 
-export const VERSION = '1.0.6';
+export const VERSION = '1.0.7';
 useUnits({ temperature: 'F', oil_pressure: 'psi', manifold_pressure: 'inHg' });       // these tests are in F (units.test.mjs has the others)
 
 // The server's facts (engine_data.py) for a healthy engine, in the server's units (bar, degrees C)
@@ -115,4 +115,18 @@ test('an oil value past its sender\'s range: LO or HI, not failed; an older serv
     assert.deepEqual(v.alerts, []);
     assert.equal(engineView(facts(), 22).oilTOffScale, null);
     assert.equal(engineView(null, 22).oilPOffScale, null);
+});
+
+test('the Timers page and the spreads', () => {
+    const f = { ...facts(), hours: 86.49, oil_change_in: -0.4, max_rpm: 3424, min_oil_p_bar: 2.62, max_oil_t_c: null, min_volts: 13.55,
+                cht_heads: true, cht_c: [180, 190, null, null], max_cht_c: [183, 195, null, null] };
+    const v = engineView(f, 22, { clock: { utc_offset: -5, daylight_saving: 'on' } }, { hour: 2, minute: 5 });
+    assert.deepEqual(v.timers.map((t) => t.name + ' ' + t.text), ['FLIGHT 0:47', 'ENGINE 86.4', 'OIL CHG -0.4', 'UTC 02:05', 'LOCAL 22:05']);
+    assert.equal(v.timers[2].late, true);
+    assert.deepEqual(v.flight.map((r) => [r.name, r.kind, r.text].join(' ')),
+                     ['RPM MAX 3420', 'OIL P MIN 38', 'OIL T MAX ---', 'CHT R MAX 383', 'EGT 2 MAX 1335', 'VOLTS MIN 13.6']);
+    assert.deepEqual([v.egtSpread, v.chtSpread], [52, 18]);
+    const lost = engineView({ ...f, rdac: false }, 22);         // the times stay
+    assert.deepEqual([lost.timers[1].text, lost.timers[3].text, lost.egtSpread], ['86.4', '--:--', null]);
+    assert.equal(engineView(null, 22).timers[0].text, '-:--');
 });

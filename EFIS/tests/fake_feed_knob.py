@@ -21,7 +21,7 @@ screen orientation facts come from the real display_orientation.py with a preten
 
 tests/page_shots.py drives a headless Chrome through the scenarios and saves a screenshot of each.
 """
-VERSION = "1.9.2"
+VERSION = "1.9.3"
 import argparse
 import asyncio
 import copy
@@ -41,6 +41,8 @@ SERVE = os.environ.get("EFIS_DIR", EFIS)   # page files to serve (a scratch copy
 sys.path.insert(0, EFIS)
 import display_orientation as display_orientation        # noqa: E402
 import aircraft_settings        # noqa: E402
+sys.path.insert(0, HERE)
+import fake_feed        # noqa: E402  (its engine facts: /control?engine=cruise, cyl_heads, engine_alerts, ... and egt=1290,1323,1310,1270)
 
 
 def good_facts():
@@ -224,6 +226,10 @@ def main():
             "qnh_position": state["qnh_position"], "qnh_pressed": state["qnh_pressed"], "qnh_knob_ok": state["qnh_knob_ok"],
         }
         data.update(facts)
+        name = state.get("engine", "cruise")
+        engine = data["engine"] = copy.deepcopy(fake_feed.ENGINE_FACTS[name])
+        engine.update(state.get("engine_change", {}))
+        data["aircraft"] = {**copy.deepcopy(fake_feed.SCENARIO_DATA.get(name, {}).get("aircraft", fake_feed._SPEEDS)), **data["aircraft"]}
         data["efis"] = efis_facts(facts, state["scenario"])
         data.update(SCENARIO_DATA.get(state["scenario"], {}))
         if not state["plan"]:
@@ -251,6 +257,8 @@ def main():
                 if "cdi_scale" in command:
                     state["cdi_scale"] = command["cdi_scale"]
                     print("CDI scale ->", command["cdi_scale"], flush=True)
+                if "engine_reset" in command:
+                    print("engine reset:", command["engine_reset"], flush=True)
                 if "pitch_offset" in command:
                     print("pitch offset ->", settings.set_pitch_offset(command["pitch_offset"]), flush=True)
                 if isinstance(command.get("log"), str):
@@ -294,6 +302,14 @@ def main():
         for k in ("vso", "vs1", "vfe", "vno", "vne"):
             if k in request.query:
                 state["limits"][k] = float(request.query[k])
+        if "engine" in request.query:
+            state["engine"] = request.query["engine"]
+            state["engine_change"] = {}
+        change = state.setdefault("engine_change", {})
+        if "egt" in request.query:          # degrees F
+            change["egt_c"] = [(float(f) - 32) / 1.8 for f in request.query["egt"].split(",")]
+        if "worse" in request.query:
+            change["worse_count"] = int(request.query["worse"])
         if "plan" in request.query:
             state["plan"] = request.query["plan"] == "1"
         if "qnh_position" in request.query:

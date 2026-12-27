@@ -63,13 +63,14 @@ import { Annunciators } from './annunciators.mjs';
 import { FAILURE_LOOK } from './failureLook.mjs';
 import { EngineDisplay, ENGINE_TEST_DATA } from './engineDisplay.mjs';
 import { engineView } from './engineView.mjs';
+import { EnginePages } from './enginePages.mjs';
 import { DisplaySettings, fetchSaved } from './displaySettings.mjs';
 
 
 
 // ----------------------------------------------------------------------------
 
-const VERSION = "0.8.78";
+const VERSION = "0.8.79";
 
 // The engine settings the displays share (aircraft_settings.py)
 const ENGINE_GROUPS = ['engine_speed', 'oil_pressure', 'oil_temperature', 'oil_pressure_points', 'oil_temperature_points', 'cylinders', 'electrical', 'times', 'units', 'fuel'];
@@ -339,10 +340,12 @@ const hsiFlag = new FailureFlag(app2, app2.screen.width / 2 - hsiDiameter / 2,
 
 // --- Route overlay and button ---
 function sendCommand(cmd) {
-    if (VIEW_ONLY) return;
+    if (VIEW_ONLY) return false;
     if (myWebSocket && myWebSocket.readyState == 1) {
         myWebSocket.send("json" + JSON.stringify(cmd));
+        return true;
     }
+    return false;
 }
 let routeOverlay = new RouteOverlay(app2, sendCommand);
 // the pilot's CDI scale choice (the HSI's scale box) goes to the server, which keeps it for reloads and viewers
@@ -371,6 +374,9 @@ let _lastActiveLeg = undefined;
 // fixed values, to look at the layout) ---
 const engineParam = pageParams.get('engine');
 const engineDisplay = new EngineDisplay(app2, 0, 0, app2.screen.width, app2.screen.height);
+// its three pages, worked by the lower knob; a touch on the page dots shows the next one
+const enginePages = new EnginePages((name) => sendCommand({ engine_reset: name }));
+engineDisplay.onTouchDots = () => enginePages.touchDots(performance.now());
 if (engineParam) engineShown = true;
 showLowerDisplay();
 
@@ -384,6 +390,7 @@ function showLowerDisplay() {
 // Change between the two: the Menu's "Lower Display" row, and the lower knob held 3 s
 function changeLowerDisplay() {
     engineShown = !engineShown;
+    enginePages.toMain();
     displaySettings.set('lower_display', engineShown ? 'engine' : 'hsi');
     showLowerDisplay();
 }
@@ -733,6 +740,7 @@ function setup() {
     };
     userInput.onLongHold = () => fullBrightness("Upper knob");
     lowerKnob.onLongHold = () => userInput.edit(fullBrightness("Lower knob"));
+    lowerKnob.enginePages = enginePages;
     lowerKnob.onChangeScreen = changeLowerDisplay;
     lowerKnob.onHoldMessage = (shown) => holdMessage.show(shown);
 
@@ -1087,11 +1095,6 @@ function DisplayUpdateLoop(delta) {
     updateFailureDisplay(instrumentStatus);
 
     useUnits(dataObject.aircraft && dataObject.aircraft.units);
-    if (engineShown) {
-        const testData = engineParam && engineParam !== 'live';
-        engineDisplay.update(testData ? (ENGINE_TEST_DATA[engineParam] || ENGINE_TEST_DATA.cruise)
-                                      : engineView(dataObject.engine, valid.oat ? dataObject.oat : null, dataObject.aircraft), Date.now());
-    }
 
     // Data arrives in NED frame from Arduino, no corrections needed here
     if (valid.attitude) {
@@ -1275,6 +1278,15 @@ function DisplayUpdateLoop(delta) {
         localDisplay.timeHour = local ? local.hour : null;
         localDisplay.timeMinute = local ? local.minute : null;
         localDisplay.update();
+    }
+
+    // (lean mode goes on while the HSI is showing)
+    enginePages.update(dataObject.engine, dataObject.aircraft && dataObject.aircraft.cylinders, performance.now());
+    if (engineShown) {
+        const testData = engineParam && engineParam !== 'live';
+        engineDisplay.update(testData ? (ENGINE_TEST_DATA[engineParam] || ENGINE_TEST_DATA.cruise)
+                                      : engineView(dataObject.engine, valid.oat ? dataObject.oat : null, dataObject.aircraft, utc), Date.now(),
+                             enginePages.view(performance.now()));
     }
 
     altitudeDisplay.gpsAltitude = dataObject.gps_altitude;

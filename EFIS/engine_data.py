@@ -50,7 +50,7 @@ import aircraft_settings
 import engine_times
 import settings_share
 
-VERSION = "1.0.10"
+VERSION = "1.0.11"
 
 # -----------------------------------------------------------------------------
 # The RDAC frames (address 32: ID = 0x200 + type, Protocol/mgl_can_messages.yaml)
@@ -126,6 +126,8 @@ SENDER_FAILED_S = 1.0       # failed this long before it counts (longer than the
 SENDER_GOOD_S = 10.0        # and good this long before it is working again
 RUNNING_RPM = 500
 RUNNING_OILP_BAR = 0.35     # 5 psi: "running" until the RPM is known
+LOWEST_AFTER_S = 30.0       # the lowest oil pressure and volts of this flight: from this long after the start,
+LOWEST_WAIT_S = 5           # and only if the engine still runs this much later
 
 # (the limits are settings: aircraft_settings.py)
 VOLTS_DEAD_BAND = 0.1
@@ -243,6 +245,8 @@ class EngineData:
         """now: time.monotonic() at start (the 10 s inhibit runs from here)."""
         self._max_egt = [None] * 4        # the highest this flight (since start), degrees C
         self._max_cht = [None] * 4
+        self._waiting = None              # the lowest values of each second, until they count (_lowest_values())
+        self.reset_extremes()
         self._probes = None               # which thermocouples they are from
         self.use(aircraft_settings.defaults())
         self._running_since = None        # when the engine started, None while it is stopped
@@ -261,6 +265,39 @@ class EngineData:
         self._starting = True             # the first 10 s
         self._from_start = {k: ([False] * 4 if isinstance(x, list) else False) for k, x in self._levels.items()}
         self._worse = 0                   # counts the times something got worse (an alert arrived)
+
+    def reset_extremes(self):
+        """Start this flight's highest and lowest values again."""
+        self._max_egt, self._max_cht = [None] * 4, [None] * 4
+        self._extremes = {"max_rpm": None, "max_oil_t_c": None, "min_oil_p_bar": None, "min_volts": None}
+
+    def _extreme(self, name, value):
+        before = self._extremes[name]
+        if value is not None:
+            self._extremes[name] = value if before is None else (max if name.startswith("max") else min)(before, value)
+
+    def _lowest_values(self, v, running, now):
+        """The lowest oil pressure and volts of this flight, without the start and the stop: from LOWEST_AFTER_S after the
+        engine started running, and a value only counts once the engine has run on for another LOWEST_WAIT_S. So the
+        values of each second wait their turn, and are forgotten when the engine stops."""
+        if not running:
+            self._waiting = None
+            return
+        if self._waiting is None:
+            self._waiting, self._lowest_from = [], now + LOWEST_AFTER_S
+        second = int(now)
+        while self._waiting and self._waiting[0][0] < second - LOWEST_WAIT_S:
+            _, oil_p, volts = self._waiting.pop(0)
+            self._extreme("min_oil_p_bar", oil_p)
+            self._extreme("min_volts", volts)
+        if now < self._lowest_from:
+            return
+        if not self._waiting or self._waiting[-1][0] != second:
+            self._waiting.append([second, None, None])
+        for i, value in ((1, v["oil_p"]), (2, v["volts"])):
+            if value is not None:
+                before = self._waiting[-1][i]
+                self._waiting[-1][i] = value if before is None else min(before, value)
 
     def use(self, settings):
         """The settings to use (the server keeps them the same as the aircraft settings): the RPM sensors and limits,
@@ -527,6 +564,9 @@ class EngineData:
         if worse:
             self._worse += 1
 
+        self._extreme("max_rpm", v["rpm"])
+        self._extreme("max_oil_t_c", v["oil_t"])
+        self._lowest_values(v, running, now)
         for i in range(4):
             if v["egt"][i] is not None:
                 self._max_egt[i] = v["egt"][i] if self._max_egt[i] is None else max(self._max_egt[i], v["egt"][i])
@@ -562,6 +602,7 @@ class EngineData:
             "tc_j_c": v["tc_j_c"],              # the same as type J probes
             "max_egt_c": list(self._max_egt),   # the highest this flight
             "max_cht_c": list(self._max_cht),
+            **self._extremes,                   # and the others of this flight, for the Timers page
             # the sender has no value because it is open or shorted (the red X); only with the RDAC heard
             "failed": {"oil_p": v["rdac"] and bad["oil_p"], "oil_t": v["rdac"] and bad["oil_t"],
                        "egt": [v["rdac"] and b for b in bad["egt"]], "cht": [v["rdac"] and b for b in bad["cht"]]},
