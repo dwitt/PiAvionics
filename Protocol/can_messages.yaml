@@ -22,7 +22,7 @@ schema_version: 1
 
 protocol:
   name: PiAvionics CAN
-  version: 0.5.5
+  version: 0.5.6
   last_reviewed: 2026-12-26
   bitrate: 250000
   identifier: Standard 11-bit
@@ -1073,7 +1073,7 @@ messages:
         both say they differ, and the pilot chooses (with several, one at a time); the copy chosen gets a new version, and for 30 s its summary
         says which copy it replaces. A display that is asked for a copy that will be taken counts that version as agreed. (5) Built-in values are never sent.
       - >
-        The backup display only follows (Backup_Display 1.7.53, SettingsFollow.h; groups 1 to 4, 8 and 12): it sends no summary and no
+        The backup display only follows (Backup_Display 1.7.54, SettingsFollow.h; groups 1 to 4, 8 and 12 to 14): it sends no summary and no
         group, asks (0x491) for a higher version or for its first copy, and takes any other copy only when nobody has had its own
         for 45 s. While two displays differ it keeps what it has.
     code:

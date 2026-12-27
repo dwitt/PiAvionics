@@ -2,7 +2,7 @@
 
 > **Generated file. Do not edit.** Edit `Protocol/can_messages.yaml` and run `Protocol/.venv/bin/python Protocol/generate_can_docs.py`.
 
-Version 0.5.5 · reviewed 2026-12-26
+Version 0.5.6 · reviewed 2026-12-26
 
 Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares the QNH with the AIR module and the other displays, and sends its own heartbeat (0x700). The only command to a module is the 0x24 from a round EFIS to the IMU: compass calibrations, and asking for its extra data; there is no general way to address a module yet (see ISSUES.md issue 9).
 
@@ -1239,7 +1239,7 @@ Sensor modules broadcast their data on fixed IDs. The Pi EFIS listens, shares th
 
 - The aircraft settings that every display shares, 0x480 to 0x497: eight IDs for each kind of message, one per device (see Device numbers), so two never send the same ID. Any display can change a group, on the ground (the Pi also changes the clock in the air). EFIS/settings_share.py and BackupEFIS SettingsShare.h hold the same rules.
 - Rules. (1) A version above its base was changed there since the displays last agreed. (2) Same checksum: in step, both take the higher version as version and base. (3) No copy, or not changed here and the other's is newer and made from this one: ask for it (0x490 block) and use it. (4) Changed on both: nothing is overwritten, both say they differ, and the pilot chooses (with several, one at a time); the copy chosen gets a new version, and for 30 s its summary says which copy it replaces. A display that is asked for a copy that will be taken counts that version as agreed. (5) Built-in values are never sent.
-- The backup display only follows (Backup_Display 1.7.53, SettingsFollow.h; groups 1 to 4, 8 and 12): it sends no summary and no group, asks (0x491) for a higher version or for its first copy, and takes any other copy only when nobody has had its own for 45 s. While two displays differ it keeps what it has.
+- The backup display only follows (Backup_Display 1.7.54, SettingsFollow.h; groups 1 to 4, 8 and 12 to 14): it sends no summary and no group, asks (0x491) for a higher version or for its first copy, and takes any other copy only when nobody has had its own for 45 s. While two displays differ it keeps what it has.
 
 **Code**
 
