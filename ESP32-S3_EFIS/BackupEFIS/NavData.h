@@ -16,6 +16,7 @@
 
 const uint16_t ID_NAV_WAYPOINT = 0x4B0;		// the name
 const uint16_t ID_NAV_COURSE = 0x4B1;		// the distance, course and distance off it
+const uint16_t ID_NAV_BEARING = 0x4B2;
 #define NAV_TIMEOUT_MS		3500
 
 class NavData {
@@ -23,6 +24,7 @@ public:
 	char waypoint[9] = "";
 	float distance = 0;			// NM
 	float course = 0;			// of the leg, degrees magnetic
+	float bearing = 0;			// to the waypoint from here, degrees magnetic
 	float crossTrack = 0;		// NM, positive: right of the course
 	float fullScale = 5;		// of the CDI, NM
 	bool to = true;				// TO the waypoint, or FROM
@@ -34,6 +36,10 @@ public:
 			for (char *c = waypoint; *c; c++) {
 				if (*c < ' ' || *c > '~') *c = '?';
 			}
+			return;
+		}
+		if (id == ID_NAV_BEARING) {
+			bearing = (int16_t)(b[0] | b[1] << 8) / 10.0f;
 			return;
 		}
 		const int16_t tenths = b[2] | b[3] << 8;

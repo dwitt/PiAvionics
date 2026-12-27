@@ -1,7 +1,7 @@
 """ Asynchronous I/O based webserver to handle page and websocket"""
 # pyright: reportMissingImports=false
 
-VERSION = "1.7.41"
+VERSION = "1.7.42"
 
 import asyncio
 import ipaddress
@@ -1810,7 +1810,8 @@ def navigation_frames(data):
     scale = data.controller_state.get('cdi_scale', 'auto')      # the pilot's, or the automatic one, as the page
     if scale == 'auto':
         scale = data.cdi_auto_nm or 5.0
-    return nav_can.frames(data.wpt_id, data.dist, to_magnetic(data._dtk_true, data.gps_declination), data.xtrack, scale, data.to_from)
+    return nav_can.frames(data.wpt_id, data.dist, to_magnetic(data._dtk_true, data.gps_declination),
+                          to_magnetic(data._bearing_true, data.gps_declination), data.xtrack, scale, data.to_from)
 
 
 async def send_navigation(data, bus):

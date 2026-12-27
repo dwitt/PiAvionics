@@ -297,7 +297,7 @@ void handleCanFrame(uint16_t id, const uint8_t *b) {
 	} else if (id >= ID_ACK && id <= ID_ACK_LAST) {
 		if (!ownEcho(id, alarmAck.id())) acknowledgeAlarms(AlarmAck::heard(b));	// acknowledged on another display (AlarmAck.h)
 
-	} else if (id == ID_NAV_WAYPOINT || id == ID_NAV_COURSE) {
+	} else if (id >= ID_NAV_WAYPOINT && id <= ID_NAV_BEARING) {
 		navData.heard(id, b, millis());			// the active waypoint (NavData.h)
 
 	} else if (id >= 0x201 && id <= 0x209) {

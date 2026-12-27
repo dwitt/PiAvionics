@@ -22,7 +22,7 @@ schema_version: 1
 
 protocol:
   name: PiAvionics CAN
-  version: 0.5.10
+  version: 0.5.11
   last_reviewed: 2026-12-27
   bitrate: 250000
   identifier: Standard 11-bit
@@ -1619,7 +1619,7 @@ messages:
     sender: efis
     receivers: [round_efis]
     period_ms: 1000
-    period_note: "While a flight plan is flown, just before 0x4B1; also when something in the two changes"
+    period_note: "While a flight plan is flown, before 0x4B2 and 0x4B1; also when something in the three changes"
     dlc: 8
     timeout_ms: 3500
     status: active
@@ -1656,6 +1656,26 @@ messages:
     code:
       sender: "nav_can.py, aio_server.py send_navigation() (server 1.7.41)"
       receiver: "BackupEFIS NavData.h (1.0.165)"
+
+  # ---------------------------------------------------------------------------
+  - id: 0x4B2
+    name: NAV_BEARING
+    title: The bearing to the active waypoint
+    sender: efis
+    receivers: [round_efis]
+    period_ms: 1000
+    period_note: "While a flight plan is flown, between 0x4B0 and 0x4B1"
+    dlc: 8
+    timeout_ms: 3500
+    status: active
+    fields:
+      - {bytes: "0-1", name: bearing, type: int16, unit: deg, scale: 0.1, desc: "From here straight to the waypoint, magnetic"}
+      - {bytes: "2-7", name: spare, type: uint8, desc: "0"}
+    notes:
+      - Goes with 0x4B1, which has the rules.
+    code:
+      sender: "nav_can.py, aio_server.py send_navigation() (server 1.7.42)"
+      receiver: "BackupEFIS NavData.h (1.0.166)"
 
 
 # IDs that code refers to but which carry no CAN traffic

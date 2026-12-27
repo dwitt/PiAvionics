@@ -11,16 +11,16 @@ import unittest
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 import nav_can
 
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 HERE = os.path.dirname(os.path.abspath(__file__))
 COMPILER = shutil.which("c++") or shutil.which("g++")
-GOOD = ("CYFD", 12.3, 92.4, -0.55, 5.0, "TO")
+GOOD = ("CYFD", 12.3, 92.4, 95.1, -0.55, 5.0, "TO")
 
 
 class SenderTest(unittest.TestCase):
     def test_nothing_without_all_of_it(self):
-        self.assertEqual(len(nav_can.frames(*GOOD)), 2)
-        for i in range(6):
+        self.assertEqual(len(nav_can.frames(*GOOD)), 3)
+        for i in range(7):
             self.assertIsNone(nav_can.frames(*[None if n == i else v for n, v in enumerate(GOOD)]))
 
     def test_when(self):
@@ -59,16 +59,16 @@ class RoundDisplayTest(unittest.TestCase):
             self.lib.navHeard(self.nav, can_id, data, now)
 
     def get(self, now):
-        name, out = ctypes.create_string_buffer(9), (ctypes.c_float * 6)()
+        name, out = ctypes.create_string_buffer(9), (ctypes.c_float * 7)()
         return bool(self.lib.navGet(self.nav, now, name, out)), name.value.decode(), [round(v, 3) for v in out]
 
     def test_the_same_comes_out(self):
         self.assertFalse(self.get(0)[0])
         self.hear(nav_can.frames(*GOOD), 1000)
-        self.assertEqual(self.get(1000), (True, "CYFD", [12.3, 92.4, -0.55, 5.0, 0.11, 1.0]))      # left of course: the bar right
-        self.hear(nav_can.frames("a long name", 700, 359.97, 900, 0.25, "FROM"), 2000)
-        self.assertEqual(self.get(2000), (True, "A LONG N", [700, 0, 327.66, 0.25, -1, 0]))
-        self.hear(nav_can.frames("Čé", 1, 5, 0, 1.25, "TO"), 3000)
+        self.assertEqual(self.get(1000), (True, "CYFD", [12.3, 92.4, -0.55, 5.0, 0.11, 1.0, 95.1]))      # left of course: the bar right
+        self.hear(nav_can.frames("a long name", 700, 359.97, 359.96, 900, 0.25, "FROM"), 2000)
+        self.assertEqual(self.get(2000), (True, "A LONG N", [700, 0, 327.66, 0.25, -1, 0, 0]))
+        self.hear(nav_can.frames("Čé", 1, 5, 7, 0, 1.25, "TO"), 3000)
         self.assertEqual(self.get(3000)[1], "??")
 
     def test_back_to_a_heading_indicator(self):
@@ -80,7 +80,7 @@ class RoundDisplayTest(unittest.TestCase):
         self.assertFalse(self.get(9200)[0])
 
     def test_a_course_without_a_name_yet(self):
-        self.hear(nav_can.frames(*GOOD)[1:], 1000)
+        self.hear(nav_can.frames(*GOOD)[2:], 1000)
         self.assertFalse(self.get(1000)[0])
 
 

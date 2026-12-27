@@ -1,7 +1,7 @@
 """Runs the real aio_server handlers and receive loop with a fake CAN reader.
 Needs the server's own libraries (aiohttp, python-can, ...), so it is skipped where they are not
 installed (for example on the Mac) and is run on the Pi:  python3 -m unittest discover -s tests -v"""
-VERSION = "1.7.16"
+VERSION = "1.7.17"
 
 import asyncio
 import contextlib
@@ -1165,11 +1165,12 @@ class FlightPlanMonitorTests(unittest.TestCase):
         self.watch(self.fly)
         d = self.data
         d.valid, d.gps_declination, d.controller_state = {"gps_position": True}, -10, {"cdi_scale": 1.25}
-        (name_id, name), (course_id, course) = srv.navigation_frames(d)
+        (name_id, name), (bearing_id, bearing), (course_id, course) = srv.navigation_frames(d)
         self.assertEqual((name_id, name, course_id), (0x4B0, b"B" + bytes(7), 0x4B1))
+        self.assertEqual((bearing_id, struct.unpack("<h6x", bearing)[0]), (0x4B2, round((d._bearing_true + 10) % 360 * 10)))
         self.assertEqual(struct.unpack("<HhhBB", course), (round(d.dist * 10), 100, round(d.xtrack * 100), 25, 1))
         d.controller_state = {"cdi_scale": "auto"}
-        self.assertEqual(srv.navigation_frames(d)[1][1][6], round(d.cdi_auto_nm / 0.05))
+        self.assertEqual(srv.navigation_frames(d)[2][1][6], round(d.cdi_auto_nm / 0.05))
         for lose in (lambda: setattr(d, "gps_declination", None), lambda: d.valid.update(gps_position=False)):
             lose()
             self.assertIsNone(srv.navigation_frames(d))

@@ -1,4 +1,4 @@
-// The round display's NavData.h as a library for test_nav_can.py. VERSION 1.0.0
+// The round display's NavData.h as a library for test_nav_can.py. VERSION 1.0.1
 #include "../../ESP32-S3_EFIS/BackupEFIS/NavData.h"
 
 extern "C" {
@@ -13,6 +13,7 @@ int navGet(void *p, uint32_t now, char *name, float *out) {
 	out[3] = n->fullScale;
 	out[4] = n->deflection();
 	out[5] = n->to;
+	out[6] = n->bearing;
 	return n->valid(now);
 }
 }
