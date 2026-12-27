@@ -42,6 +42,7 @@ import { TurnRateIndicator } from './turnRateIndicator.mjs';
 
 import { SoftButtons } from './softButtons.mjs';
 import { MenuOverlay } from './menuOverlay.mjs';
+import { menuPages } from './menuPages.mjs';
 import { HSI } from './hsi.mjs';
 import { WindEstimate } from './windEstimate.mjs';
 import { RouteOverlay } from './routeOverlay.mjs';
@@ -70,7 +71,7 @@ import { DisplaySettings, fetchSaved } from './displaySettings.mjs';
 
 // ----------------------------------------------------------------------------
 
-const VERSION = "0.8.81";
+const VERSION = "0.8.82";
 
 // The engine settings the displays share (aircraft_settings.py)
 const ENGINE_GROUPS = ['engine_speed', 'oil_pressure', 'oil_temperature', 'oil_pressure_points', 'oil_temperature_points', 'cylinders', 'electrical', 'times', 'units', 'fuel'];
@@ -729,6 +730,8 @@ function setup() {
     // the engine page). The heading bug is the lower one's while the HSI is showing,
     // else the upper one's.
     userInput = new UserInput(app);
+    userInput.menu = menuPages;     // while a page of the Menu is open the upper knob works it
+    menuPages.highlight = !VIEW_ONLY;
     headingBugItem = new SharedItem(headingIndicator);
     lowerKnob = new LowerKnob(headingBugItem.handle());
     userInput.reader.report = (text) => sendCommand({ log: text });     // knob jumps go to the Pi's log
@@ -848,12 +851,10 @@ function setup() {
     const displayDefs = [{
         label: "Lower Display",
         getValue: () => engineShown ? "Engine" : "HSI",
-        keepOpen: true,
         action: changeLowerDisplay,
     }, {
         label: "Slip Cue",
         getValue: () => SLIP_CUES[slipCue],
-        keepOpen: true,
         action: () => {
             const names = Object.keys(SLIP_CUES);
             slipCue = names[(names.indexOf(slipCue) + 1) % names.length];
@@ -862,7 +863,6 @@ function setup() {
     }, {
         label: "V-Speed Tags",
         getValue: () => vspeedTagsShown ? "On" : "Off",
-        keepOpen: true,
         action: () => {
             vspeedTagsShown = !vspeedTagsShown;
             displaySettings.set('vspeed_tags', vspeedTagsShown);
@@ -870,7 +870,6 @@ function setup() {
     }, {
         label: "Std Rate Marks",
         getValue: () => stdRateMarksShown ? "On" : "Off",
-        keepOpen: true,
         action: () => {
             stdRateMarksShown = !stdRateMarksShown;
             displaySettings.set('std_rate_marks', stdRateMarksShown);
@@ -918,7 +917,6 @@ function setup() {
             return {
                 label: row.label,
                 getValue: () => used() ? row.getValue() : "Not used",
-                get keepOpen() { return !used(); },
                 action: () => { if (used()) row.action(); },
             };
         };
@@ -1007,7 +1005,7 @@ function setup() {
         action: () => maintenanceOverlay.show(),
     });
 
-    menuOverlay = new MenuOverlay(app, [], actionDefs);
+    menuOverlay = new MenuOverlay(app, [], actionDefs, 'Menu', 'Close');
 
     const menuCallback = {
         addContainer() {
@@ -1085,6 +1083,7 @@ function setup() {
     userInput.registerCallback(selectedAltitudeDisplay);  // the altitude bug (was the tape and its pop-up box)
     userInput.registerCallback(brightness);
     userInput.registerCallback(pitchOffset);              // the aircraft symbol's pitch offset
+    userInput.registerCallback(softButtons);              // the Menu button: a push opens it (one click back from the QNH)
 
     app.ticker.add(delta => DisplayUpdateLoop(delta));
 }

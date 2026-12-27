@@ -2,8 +2,9 @@
 
 import { Container, Graphics, TextStyle, Text } from './pixi.mjs';
 import { describeModule, describeEfis, WARNING, CAUTION } from './instrumentStatus.mjs';
+import { menuPages, KnobFocus } from './menuPages.mjs';
 
-export const VERSION = '1.1.1';
+export const VERSION = '1.1.2';
 
 /*****************************************************************************
  * Module status page: one block per sensor module (IMU, AIR, GPS) and one for the backup display, showing its
@@ -99,7 +100,7 @@ export class ModulePanel {
         closeBg.roundRect(0, 0, boxWidth - 20, closeHeight - 6, 4);
         closeBg.fill();
         closeRow.addChild(closeBg);
-        closeRow.addChild(this.createText('Close', (boxWidth - 20) / 2, (closeHeight - 6) / 2, 20, 0xbbbbbb, false, 0.5));
+        closeRow.addChild(this.createText('Back', (boxWidth - 20) / 2, (closeHeight - 6) / 2, 20, 0xbbbbbb, false, 0.5));
         closeRow.eventMode = 'static';
         closeRow.cursor = 'pointer';
         closeRow.on('pointerdown', (e) => {
@@ -107,7 +108,13 @@ export class ModulePanel {
             this.hide();
         });
         box.addChild(closeRow);
+        this.focus = new KnobFocus();       // the upper knob: only Back
+        this.focus.add('back', () => this.hide(), closeRow, boxWidth - 20, closeHeight - 6);
+        this.focus.end();
     }
+
+    knobTurn() {}
+    knobPush() { this.focus.push(); }
 
     /**
      * Build the block for one module and return the Text objects that change
@@ -207,6 +214,7 @@ export class ModulePanel {
 
     show() {
         if (this.visible) return;
+        menuPages.enter(this);
         this.app.stage.addChild(this.overlay);
         this.visible = true;
     }
@@ -215,5 +223,6 @@ export class ModulePanel {
         if (!this.visible) return;
         this.app.stage.removeChild(this.overlay);
         this.visible = false;
+        menuPages.back(this);
     }
 }

@@ -1,8 +1,9 @@
 'use strict';
 
 import { Container, Graphics, TextStyle, Text } from './pixi.mjs';
+import { menuPages, KnobFocus } from './menuPages.mjs';
 
-export const VERSION = '1.0.1';
+export const VERSION = '1.0.2';
 
 /*****************************************************************************
  * Screen orientation panels (EFIS/docs/ORIENTATION_PLAN.md).
@@ -10,7 +11,7 @@ export const VERSION = '1.0.1';
  * The page never rotates anything itself. It asks the server (sendCommand) and
  * shows what the server reports in dataObject.display:
  *   choose    pick an orientation (opened from the Menu)
- *   confirm   "Switch to X?" [Switch] [Cancel]
+ *   confirm   "Switch to X?" [Switch] [Cancel] (back to choose)
  *   switching waiting for the server to start the trial
  *   trial     "Keep X?" [Keep] [Revert] with the server's countdown. Shown whenever
  *             the server reports a trial, also after the page reloads because the
@@ -51,12 +52,13 @@ export class OrientationPanel {
         this.message = '';
         this.countdownText = null;
         this.overlay = new Container();
+        this.focus = new KnobFocus();   // the upper knob: the buttons
         this.onClosed = null;           // called when the panel closes
     }
 
     /** Open the choose panel (from the Menu). */
-    show() {
-        if (this.state !== 'idle') return;
+    show(again = false) {
+        if (this.state !== 'idle' && !again) return;
         this.state = 'choose';
         this.render();
     }
@@ -125,8 +127,12 @@ export class OrientationPanel {
         this.countdownText = null;
         if (this.overlay.parent) this.overlay.parent.removeChild(this.overlay);
         this.clear();
+        menuPages.back(this);
         if (this.onClosed) this.onClosed();
     }
+
+    knobTurn(clicks) { this.focus.turn(clicks); }
+    knobPush() { this.focus.push(); }
 
     // ------------------------------------------------------------------ drawing
     clear() {
@@ -138,6 +144,8 @@ export class OrientationPanel {
     render() {
         this.countdownText = null;
         this.clear();
+        menuPages.enter(this);
+        this.focus.begin();
         const w = this.app.screen.width;
         const h = this.app.screen.height;
 
@@ -187,6 +195,10 @@ export class OrientationPanel {
             }
         });
 
+        // (a trial starts on Revert: a push by habit must not keep it)
+        this.focus.key = null;
+        this.focus.end(this.state === 'trial' ? 'Revert' : null);
+
         this.app.stage.addChild(this.overlay);      // (re)adding brings it to the front
     }
 
@@ -206,7 +218,7 @@ export class OrientationPanel {
                     onTap: () => this.choose(name),
                 });
             }
-            rows.push({ type: 'button', text: 'Cancel', onTap: () => this.close() });
+            rows.push({ type: 'button', text: 'Back', onTap: () => this.close() });
             return rows;
         }
         if (state === 'confirm') {
@@ -216,7 +228,7 @@ export class OrientationPanel {
                 { type: 'text', text: 'You will then be asked to keep it.' },
                 { type: 'buttons', buttons: [
                     { text: 'Switch', accent: 0x00ffff, onTap: () => this.confirmSwitch() },
-                    { text: 'Cancel', onTap: () => this.close() },
+                    { text: 'Cancel', onTap: () => this.show(true) },
                 ] },
             ];
         }
@@ -284,6 +296,7 @@ export class OrientationPanel {
                 e.stopPropagation();
                 b.onTap();
             });
+            this.focus.add(b.text, b.onTap, button, width, height);
         }
         return button;
     }

@@ -13,7 +13,7 @@ import { engineView } from '../../support/engineView.mjs';
 import { TIMES, ENGINE_HOURS, hoursSetting, UNITS, CLOCK, localTime, hasLocalTime } from '../../support/engineTimesPages.mjs';
 import { FUEL, fuelText } from '../../support/engineFuelPage.mjs';
 
-export const VERSION = '1.0.1';
+export const VERSION = '1.0.2';
 
 const OTHER = { temperature: 'C', oil_pressure: 'bar', manifold_pressure: 'hPa' };
 beforeEach(() => useUnits(OTHER));
@@ -35,7 +35,7 @@ const NOW = { rdac: true, running: false, rpm: 0, map_measured_inhg: 29.231, out
 
 globalThis.window = { addEventListener: () => {} };
 registerHooks({
-    resolve: (name, context, next) => name === './pixi.mjs' ? { url: 'data:text/javascript,export class Container{};export class Graphics{};export class TextStyle{};export class Text{}', shortCircuit: true } : next(name, context),
+    resolve: (name, context, next) => name === './pixi.mjs' ? { url: 'data:text/javascript,export class Container{};export class Graphics{};export class TextStyle{};export class Text{};export class CanvasTextMetrics{}', shortCircuit: true } : next(name, context),
 });
 const { AirspeedLimitsPanel } = await import('../../support/airspeedLimitsPanel.mjs');
 function open(page, settings, engine = NOW) {

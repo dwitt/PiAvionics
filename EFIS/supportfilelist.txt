@@ -24,6 +24,7 @@ slipBall.mjs
 turnRateIndicator.mjs
 softButtons.mjs
 menuOverlay.mjs
+menuPages.mjs
 hsi.mjs
 engineDisplay.mjs
 engineView.mjs

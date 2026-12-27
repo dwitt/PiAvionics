@@ -1,12 +1,14 @@
 'use strict';
 
-export const VERSION = '1.0.2';
+export const VERSION = '1.0.3';
 
 import { Container, Graphics, TextStyle, Text } from './pixi.mjs';
+import { menuPages, KnobFocus } from './menuPages.mjs';
 
 /*****************************************************************************
  * Simple toggle menu overlay for the EFIS display.
- * Shows a list of on/off toggles over a dimmed background.
+ * Shows a list of on/off toggles over a dimmed background. By touch or with the upper knob (menuPages.mjs). The last row,
+ * or a touch beside the box, goes back to the menu it was opened from.
  ****************************************************************************/
 export class MenuOverlay {
 
@@ -14,15 +16,18 @@ export class MenuOverlay {
      * @param {object} app - PixiJS Application
      * @param {Array} toggleDefs - Array of {label, getState(), setState(val)}
      * @param {Array} actionDefs - Optional array of {label, getValue(), action()}: rows that show
-     *     a value and run an action when pressed (the menu is closed first, unless keepOpen is
-     *     true: then the menu stays up and the row shows the new value, e.g. a setting that steps)
+     *     a value and run an action when pressed (one that opens a page takes this menu's place until it closes;
+     *     else the menu stays up and the row shows the new value, e.g. a setting that steps)
      * @param {string} title - Title shown at the top of the box
+     * @param {string} closeText - The last row
      *************************************************************************/
-    constructor(app, toggleDefs, actionDefs = [], title = 'Menu') {
+    constructor(app, toggleDefs, actionDefs = [], title = 'Menu', closeText = 'Back') {
         this.app = app;
         this.toggleDefs = toggleDefs;
         this.actionDefs = actionDefs;
         this.visible = false;
+        this.closeText = closeText;
+        this.focus = new KnobFocus();
         this.stateTexts = [];
         this.actionTexts = [];
 
@@ -149,16 +154,11 @@ export class MenuOverlay {
 
         this.stateTexts[index] = { text: stateText, def: def };
 
-        // Touch handler
-        row.eventMode = 'static';
-        row.cursor = 'pointer';
-        row.on('pointerdown', (e) => {
-            e.stopPropagation();
+        this.onPress(row, 'toggle' + index, width, height, () => {
             const newState = !def.getState();
             def.setState(newState);
             this.updateStateText(index);
         });
-
         return row;
     }
 
@@ -189,20 +189,27 @@ export class MenuOverlay {
         row.addChild(valueText);
         this.actionTexts[index] = { text: valueText, def: def };
 
+        this.onPress(row, 'action' + index, width, height, () => {
+            def.action();
+            valueText.text = def.getValue() + '  >';
+        });
+        return row;
+    }
+
+    /** A touch on the row, or a push of the knob with the highlight on it */
+    onPress(row, key, width, height, action) {
         row.eventMode = 'static';
         row.cursor = 'pointer';
         row.on('pointerdown', (e) => {
             e.stopPropagation();
-            if (def.keepOpen) {
-                def.action();
-                valueText.text = def.getValue() + '  >';
-                return;
-            }
-            this.hide();
-            def.action();
+            this.focus.go(key);
+            action();
         });
-        return row;
+        this.focus.add(key, action, row, width, height);
     }
+
+    knobTurn(clicks) { this.focus.turn(clicks); }
+    knobPush() { this.focus.push(); }
 
     createCloseRow(x, y, width, height) {
         const row = new Container();
@@ -219,18 +226,12 @@ export class MenuOverlay {
             fontSize: 20,
             fill: 0xbbbbbb,
         });
-        const closeText = new Text({ text: 'Close', style: closeStyle });
+        const closeText = new Text({ text: this.closeText, style: closeStyle });
         closeText.anchor.set(0.5, 0.5);
         closeText.position.set(width / 2, height / 2);
         row.addChild(closeText);
 
-        row.eventMode = 'static';
-        row.cursor = 'pointer';
-        row.on('pointerdown', (e) => {
-            e.stopPropagation();
-            this.hide();
-        });
-
+        this.onPress(row, 'close', width, height, () => this.hide());
         return row;
     }
 
@@ -243,6 +244,27 @@ export class MenuOverlay {
 
     show() {
         if (this.visible) return;
+        this.focus.end();
+        this.focus.go(this.focus.stops[0].key);
+        menuPages.enter(this);
+        this.uncover();
+    }
+
+    /** Back to the menu it was opened from, if any */
+    hide() {
+        if (!this.visible) return;
+        this.cover();
+        menuPages.back(this);
+    }
+
+    /** Step aside for a page opened from this menu */
+    cover() {
+        this.app.stage.removeChild(this.overlay);
+        this.visible = false;
+    }
+
+    /** Shown (again), the highlight where it was */
+    uncover() {
         // Refresh all toggle states
         for (let i = 0; i < this.stateTexts.length; i++) {
             this.updateStateText(i);
@@ -252,12 +274,6 @@ export class MenuOverlay {
         }
         this.app.stage.addChild(this.overlay);
         this.visible = true;
-    }
-
-    hide() {
-        if (!this.visible) return;
-        this.app.stage.removeChild(this.overlay);
-        this.visible = false;
     }
 
     toggle() {

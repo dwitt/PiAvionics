@@ -2,8 +2,9 @@
 
 import { Container, Graphics, TextStyle, Text } from './pixi.mjs';
 import { unitsText } from './units.mjs';
+import { menuPages, KnobFocus } from './menuPages.mjs';
 
-export const VERSION = '1.1.8';
+export const VERSION = '1.1.9';
 
 /*****************************************************************************
  * Speed pages in the Menu: Airspeed Limits (the speeds that colour the speed tape) and V-Speeds (its tags), in
@@ -25,7 +26,10 @@ export const VERSION = '1.1.8';
  *   saving    waiting for the server's answer (it checks the speeds and the ground rule again, then saves)
  *   message   saved, or why not
  *   differ    the speeds were changed here and on the round display while they were apart: both sets side by side,
- *             [Use this display's] [Use the round display's] [Close]. The choice is used on all.
+ *             [Use this display's] [Use the round display's] [Back]. The choice is used on all.
+ *
+ * The upper knob (menuPages.mjs) goes through the lines, Save and Cancel. A push on a line with a few choices, or one that
+ * takes a reading, does what a tap does; numbers are typed on the screen. Closing goes back to the menu it was opened from.
  *
  * The same checks as the server (aircraft_settings.py), so the page says what is wrong before Save.
  ****************************************************************************/
@@ -125,6 +129,7 @@ export class AirspeedLimitsPanel {
         this.heard = null;          // the engine's facts when a meter's number was typed
         this.before = {};           // the values when the line was chosen (a trade starts from them)
         this.overlay = new Container();
+        this.focus = new KnobFocus();   // the upper knob: the lines ('line0' ...) and the buttons
         window.addEventListener('keydown', (e) => this.onKey(e));
     }
 
@@ -141,7 +146,9 @@ export class AirspeedLimitsPanel {
         this.unitsShown = unitsText();
         this.selected = 0;
         this.fresh = true;
+        this.focus.key = null;
         this.state = this.sharing ? 'differ' : 'edit';
+        menuPages.enter(this);
         this.render();
     }
 
@@ -263,6 +270,7 @@ export class AirspeedLimitsPanel {
     // ------------------------------------------------------------------ actions
     select(index) {
         this.selected = (index + this.fields.length) % this.fields.length;
+        this.toLine();
         this.before = { ...this.values };
         this.fresh = true;
         this.minus = false;
@@ -282,6 +290,18 @@ export class AirspeedLimitsPanel {
         this.select(index);
     }
 
+    /** The highlight on the chosen line */
+    toLine() { this.focus.key = 'line' + this.selected; }
+
+    knobTurn(clicks) {
+        this.focus.turn(clicks);
+        const line = this.fields.findIndex((f, i) => this.focus.key === 'line' + i);
+        if (this.state !== 'edit') return;
+        if (line >= 0) this.select(line);
+        else this.render();
+    }
+    knobPush() { this.focus.push(); }
+
     /** True if the key can be used on the chosen line */
     keyFits(key) {
         const f = this.fields[this.selected];
@@ -297,6 +317,7 @@ export class AirspeedLimitsPanel {
     /** Give the chosen line's probe this input; the probe that had it gets this one's */
     trade(input) {
         const { name } = this.fields[this.selected];
+        this.toLine();
         this.values = { ...this.before };
         const other = this.kept.find(f => f.trades && f.name !== name && this.values[f.name] === input);
         if (other) this.values[other.name] = this.values[name];
@@ -317,6 +338,7 @@ export class AirspeedLimitsPanel {
 
     off() {
         if (!this.keyFits('Off')) return;
+        this.toLine();
         this.values = { ...this.before, ...(this.fields[this.selected].trades ? {} : this.values) };     // (no trade)
         this.values[this.fields[this.selected].name] = 'OFF';
         this.fresh = true;
@@ -325,6 +347,7 @@ export class AirspeedLimitsPanel {
 
     digit(d) {
         if (!this.keyFits(d)) return;
+        this.toLine();
         if (this.fields[this.selected].trades) {
             this.trade(d);
             return;
@@ -341,6 +364,7 @@ export class AirspeedLimitsPanel {
     /** The +/- key: the sign of the number, or the start of a negative one */
     sign() {
         if (!this.keyFits('+/-')) return;
+        this.toLine();
         const name = this.fields[this.selected].name;
         const current = this.values[name] === 'OFF' ? '' : this.values[name];
         if (current === '') this.fresh = false;
@@ -351,6 +375,7 @@ export class AirspeedLimitsPanel {
 
     deleteDigit() {
         if (!this.keyFits('Del')) return;
+        this.toLine();
         const name = this.fields[this.selected].name;
         this.values[name] = this.fresh ? '' : this.values[name].slice(0, -1);
         this.fresh = false;
@@ -392,6 +417,7 @@ export class AirspeedLimitsPanel {
 
     back() {
         this.state = 'edit';
+        this.focus.key = 'Save';
         this.render();
     }
 
@@ -405,6 +431,7 @@ export class AirspeedLimitsPanel {
         this.state = 'idle';
         if (this.overlay.parent) this.overlay.parent.removeChild(this.overlay);
         this.clear();
+        menuPages.back(this);
     }
 
     /** A USB keyboard: digits, Backspace, Tab / arrows / Enter to move, Enter on the last speed to review, Escape */
@@ -450,6 +477,8 @@ export class AirspeedLimitsPanel {
 
     render() {
         this.clear();
+        this.focus.begin();
+        if (this.state === 'edit' && this.focus.key === null) this.toLine();
         const w = this.app.screen.width;
         const h = this.app.screen.height;
 
@@ -477,6 +506,8 @@ export class AirspeedLimitsPanel {
         boxBg.stroke();
         box.addChildAt(boxBg, 0);
         this.overlay.addChild(box);
+
+        this.focus.end(this.state === 'edit' ? 'line' + this.selected : this.state === 'differ' ? 'Back' : null);
 
         this.app.stage.addChild(this.overlay);      // (re)adding brings it to the front
     }
@@ -511,7 +542,7 @@ export class AirspeedLimitsPanel {
         this.fields.forEach((f, i) => {
             const row = new Container();
             row.position.set(padding + lineNumber + (i % columns) * (cellWidth + cellGap), top + Math.floor(i / columns) * rowHeight);
-            const selected = editable && i === this.selected;
+            const selected = editable && this.focus.key === 'line' + i;
             const rowBg = new Graphics();
             rowBg.fillStyle = { color: 0x333333, alpha: 0.95 };
             if (selected) rowBg.strokeStyle = { color: CYAN, width: 2, alpha: 1.0, alignment: 1 };
@@ -543,6 +574,7 @@ export class AirspeedLimitsPanel {
                 row.eventMode = 'static';
                 row.cursor = 'pointer';
                 row.on('pointerdown', (e) => { e.stopPropagation(); this.tap(i); });
+                this.focus.add('line' + i, () => { if (f.choices || f.tap) this.tap(i); });
             }
             box.addChild(row);
         });
@@ -560,12 +592,12 @@ export class AirspeedLimitsPanel {
             const onTap = (k === 'Del') ? () => this.deleteDigit()
                         : (k === 'Next') ? () => this.select(this.selected + 1)
                         : () => this.digit(k);
-            box.addChild(this.makeButton({ text: k, enabled: editable && this.keyFits(k), onTap: onTap, size: k.length > 1 ? 18 : 24 },
+            box.addChild(this.makeButton({ text: k, enabled: editable && this.keyFits(k), keypad: true, onTap: onTap, size: k.length > 1 ? 18 : 24 },
                 x, y, keyWidth, keyHeight));
         });
         const extraWidth = (keypadWidth - (extra.length - 1) * gap) / extra.length;
         extra.forEach((k, j) => {
-            box.addChild(this.makeButton({ text: k, enabled: editable && this.keyFits(k), size: k.length > 1 ? 18 : 24,
+            box.addChild(this.makeButton({ text: k, enabled: editable && this.keyFits(k), keypad: true, size: k.length > 1 ? 18 : 24,
                                            onTap: () => k === 'Off' ? this.off() : k === '+/-' ? this.sign() : this.digit(k) },
                 keypadX + j * (extraWidth + gap), top + 4 * (keyHeight + gap), extraWidth, keyHeight));
         });
@@ -596,7 +628,7 @@ export class AirspeedLimitsPanel {
         const bw = (inner - 10) / 2;
         box.addChild(this.makeButton({ text: 'Save', accent: CYAN, enabled: this.canSave(), onTap: () => this.review() },
             padding, buttonsY, bw, rowHeight - 6));
-        box.addChild(this.makeButton({ text: editable ? 'Cancel' : 'Close', onTap: () => this.close() },
+        box.addChild(this.makeButton({ text: editable ? 'Cancel' : 'Back', onTap: () => this.close() },
             padding + bw + 10, buttonsY, bw, rowHeight - 6));
 
         return { box: box, height: buttonsY + rowHeight - 6 + padding };
@@ -640,7 +672,7 @@ export class AirspeedLimitsPanel {
         const buttons = [
             { text: "Use the Pi's on all", accent: CYAN, enabled: enabled, onTap: () => this.choose('this') },
             { text: "Use " + other.toLowerCase() + "'s on all", accent: CYAN, enabled: enabled, onTap: () => this.choose('theirs') },
-            { text: 'Close', onTap: () => this.close() },
+            { text: 'Back', onTap: () => this.close() },
         ];
         for (const b of buttons) {
             box.addChild(this.makeButton(b, padding, y, bw, 40));
@@ -737,6 +769,7 @@ export class AirspeedLimitsPanel {
                 e.stopPropagation();
                 b.onTap();
             });
+            if (!b.keypad) this.focus.add(b.text, b.onTap, button, width, height);
         }
         return button;
     }

@@ -1,6 +1,6 @@
 'use strict';
 
-export const VERSION = '1.0.0';
+export const VERSION = '1.0.1';
 
 import { Container, Graphics, TextStyle, Text, CanvasTextMetrics } from './pixi.mjs';
 
@@ -43,10 +43,20 @@ export class SoftButtons {
         this._dot.circle(width - 8, 8, 5);
         this._dot.fill();
         this._dot.visible = false;
+        // The upper knob is on it (callback())
+        this._selected = new Graphics();
+        this._selected.roundRect(3, 3, width - 6, height - 6, 4);
+        this._selected.stroke({ color: 0x00ffff, width: 2, alignment: 1 });
+        this._selected.visible = false;
         softButtonContainer.addChild(buttonContainer);
+        softButtonContainer.addChild(this._selected);
         softButtonContainer.addChild(this._dot);
         app.stage.addChild(softButtonContainer);
         }
+
+    /** As an item of a knob (userInput.mjs): a push of the knob presses it, there is nothing to change */
+    callback(selected) { this._selected.visible = selected; }
+    push() { this.callBackClass.addContainer(); }
 
     showNotification() { this._dot.visible = true; }
     clearNotification() { this._dot.visible = false; }

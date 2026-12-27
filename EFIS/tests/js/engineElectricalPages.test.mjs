@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import { electricalProblem, mapScale, matchProblem, VOLTS, ALTERNATOR, AMPS, AMPS_SENSOR, MANIFOLD } from '../../support/engineElectricalPages.mjs';
 
-export const VERSION = '1.0.1';
+export const VERSION = '1.0.2';
 
 // the built-in settings (aircraft_settings.py)
 const E = { volts_low_alarm: 11, volts_low_caution: 12, volts_high_caution: 14.8, volts_high_alarm: 15.5, volts_correction: 0,
@@ -20,7 +20,7 @@ const NOW = { rdac: true, running: false, rpm: 0, volts: 12.13, volts_measured: 
 // the panel without a browser
 globalThis.window = { addEventListener: () => {} };
 registerHooks({
-    resolve: (name, context, next) => name === './pixi.mjs' ? { url: 'data:text/javascript,export class Container{};export class Graphics{};export class TextStyle{};export class Text{}', shortCircuit: true } : next(name, context),
+    resolve: (name, context, next) => name === './pixi.mjs' ? { url: 'data:text/javascript,export class Container{};export class Graphics{};export class TextStyle{};export class Text{};export class CanvasTextMetrics{}', shortCircuit: true } : next(name, context),
 });
 const { AirspeedLimitsPanel } = await import('../../support/airspeedLimitsPanel.mjs');
 function open(page, engine = NOW, settings = E) {

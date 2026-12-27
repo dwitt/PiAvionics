@@ -8,7 +8,7 @@ import { registerHooks } from 'node:module';
 import { cylindersProblem, cylinderScales, CYLINDER_LIMITS, EGT_PROBES, CHT_PROBES, LEAN_MODE } from '../../support/engineCylinderPages.mjs';
 import { useUnits, tempFrom, tempTo } from '../../support/units.mjs';
 
-export const VERSION = '1.0.1';
+export const VERSION = '1.0.2';
 useUnits({ temperature: 'F', oil_pressure: 'psi', manifold_pressure: 'inHg' });       // these tests are in F (units.test.mjs has the others)
 
 // the built-in settings (aircraft_settings.py)
@@ -19,7 +19,7 @@ const C = { egt_high_caution: null, egt_high_alarm: 760, cht_high_caution: 215.5
 // the panel without a browser
 globalThis.window = { addEventListener: () => {} };
 registerHooks({
-    resolve: (name, context, next) => name === './pixi.mjs' ? { url: 'data:text/javascript,export class Container{};export class Graphics{};export class TextStyle{};export class Text{}', shortCircuit: true } : next(name, context),
+    resolve: (name, context, next) => name === './pixi.mjs' ? { url: 'data:text/javascript,export class Container{};export class Graphics{};export class TextStyle{};export class Text{};export class CanvasTextMetrics{}', shortCircuit: true } : next(name, context),
 });
 const { AirspeedLimitsPanel } = await import('../../support/airspeedLimitsPanel.mjs');
 function open(page, settings = C) {

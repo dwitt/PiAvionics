@@ -1,6 +1,6 @@
 'use strict';
 
-export const VERSION = '1.2.4';
+export const VERSION = '1.2.5';
 import { TextStyle, Text } from './pixi.mjs';
 import { KnobReader, SyncFlash } from './knobReader.mjs';
 
@@ -21,6 +21,9 @@ const DEBUG = false;
 // push-and-hold) and stays in edit mode. Held on past 3 s nothing is synced. Long hold: held on to 6 s, from anywhere,
 // onLongHold runs (the page sets full brightness) and the item it returns (brightness) is edited, so a screen left dark
 // on the bench can be found again.
+//
+// An item with a push() (the Menu button) has nothing to change: a push runs it. While a page of the Menu is open
+// (this.menu, menuPages.mjs) the knob works that page: a turn moves its highlight and a push presses what is highlighted.
 //
 // While this knob is not answering, the lower one works these items in its place: it calls handle() with its own clicks.
 const REST_TIMEOUT_MS = 10000;
@@ -44,6 +47,8 @@ export class UserInput {
         this.reader = new KnobReader("Upper knob");
         this.flash = new SyncFlash();
         this.onLongHold = null;     // optional function(): run on a long hold, returns the item to edit (set by the page)
+
+        this.menu = null;           // set by the page: menuPages
 
         this.mode = SELECT;
         this.atRest = false;        // on the first item, selected (it goes there at the first processState())
@@ -143,6 +148,15 @@ export class UserInput {
     handle(clicks, event, held, now) {
         if (event || clicks !== 0) this.lastActivity = now;
 
+        if (this.menu && this.menu.showing) {
+            this.flash.stop();
+            if (this.mode === EDIT) this.push();        // (left as it is when the menu was opened by a touch)
+            if (event === 'hold' && this.onLongHold) this.onLongHold();
+            if (clicks !== 0) this.menu.showing.knobTurn(clicks);
+            if (event === 'press' || event === 'longRelease') this.menu.showing.knobPush();
+            return;
+        }
+
         /******************************************************************
          * The push button first                                          *
          ******************************************************************/
@@ -187,6 +201,11 @@ export class UserInput {
 
     /** A short push: the other mode, on the same item. */
     push() {
+        const item = this.callbackFunction[this.currentSelection];
+        if (item.push) {
+            item.push();
+            return;
+        }
         this.goTo(this.currentSelection, this.mode === EDIT ? SELECT : EDIT);
     }
 
