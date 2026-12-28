@@ -294,13 +294,21 @@ void directionText(char *text, size_t size, float degrees, bool known) {
 	else snprintf(text, size, "---");
 }
 
+// The black behind a block of values, which covers the compass and the needles
+void clearHsiBlock(int x, int y, int width, int height) {
+	canvas->fillRect(x, y, width, height, rgb565(OUTLINE_COLOUR));
+#ifdef HSI_BLOCKS_TEST
+	canvas->drawRect(x, y, width, height, rgb565(CAUTION_COLOUR));
+#endif
+}
+
 // A small label over a value, on black (the red X, and later the course needle, pass behind it)
 void drawHsiValue(int x, int y, const char *label, const char *value, const char *unit, bool degree) {
 	const uint16_t magenta = rgb565(GPS_TEXT_COLOUR);
 	const int valueWidth = textAdvance(&FreeSans14pt7b, value);
 	const int unitWidth = degree ? 8 : textAdvance(&FreeSans7pt7b, unit) + 3;
 	const int left = x - (valueWidth + unitWidth) / 2, baseline = y + 15;
-	canvas->fillRect(left - 5, y - 22, valueWidth + unitWidth + 10, 42, rgb565(OUTLINE_COLOUR));
+	clearHsiBlock(left - 5, y - 22, valueWidth + unitWidth + 10, 42);
 	textMidAt(&FreeSans7pt7b, x, y - 14, label, rgb565(TAPE_TEXT_COLOUR));
 	textAt(&FreeSans14pt7b, left, baseline, value, magenta);
 	if (degree && value[0] != '-') degreeAt(left + valueWidth + 4, baseline - 17, magenta);
@@ -310,7 +318,7 @@ void drawHsiValue(int x, int y, const char *label, const char *value, const char
 void drawHsiWind(int x, int y) {
 	const uint16_t white = rgb565(LINE_COLOUR);
 	char text[8];
-	canvas->fillRect(x - 43, y - 22, 88, 44, rgb565(OUTLINE_COLOUR));
+	clearHsiBlock(x - 43, y - 22, 88, 44);
 	const int knots = lroundf(wind.speed);
 	const bool blowing = wind.known && knots >= 1;		// the direction of a calm wind means nothing
 	directionText(text, sizeof(text), wind.from, blowing);
@@ -394,7 +402,7 @@ void drawHsiPage() {
 		drawHsiValue(CENTRE_X - HSI_VALUE_OFFSET, HSI_LOWER_Y, navData.waypoint, text, "NM", false);
 		char scale[16];
 		snprintf(scale, sizeof(scale), "CDI %.2f NM", navData.fullScale);
-		canvas->fillRect(CENTRE_X - 44, HSI_SCALE_Y - 8, 88, 16, rgb565(OUTLINE_COLOUR));
+		clearHsiBlock(CENTRE_X - 44, HSI_SCALE_Y - 8, 88, 16);
 		textMidAt(&FreeSans7pt7b, CENTRE_X, HSI_SCALE_Y, scale, rgb565(TAPE_TEXT_COLOUR));
 	} else {
 		directionText(text, sizeof(text), track, trackValid());
@@ -404,7 +412,7 @@ void drawHsiPage() {
 
 	uint32_t fixColour;
 	const char *fix = gpsFixText(fixColour);
-	canvas->fillRect(CENTRE_X - 32, HSI_FIX_Y - 8, 64, 15, rgb565(OUTLINE_COLOUR));
+	clearHsiBlock(CENTRE_X - 32, HSI_FIX_Y - 8, 64, 15);
 	textMidAt(&FreeSans7pt7b, CENTRE_X, HSI_FIX_Y, fix, rgb565(fixColour));
 	drawHsiBugBox();
 	drawAnnunciations();		// on top of everything
