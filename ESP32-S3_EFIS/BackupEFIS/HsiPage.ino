@@ -8,7 +8,8 @@
  *    upper right   GPS track
  *    lower right   the wind: where it blows from and its speed, with an arrow the
  *                  way it blows, seen from the aircraft (WindEstimate.h)
- *    bottom        the GPS fix, and the heading bug
+ *    bottom        the GPS fix
+ *    under the heading   the heading bug, only while the knob sets it
  * The magenta diamond on the compass is the GPS track, the cyan bug the heading
  * bug.
  *
@@ -21,8 +22,8 @@
  *                  pointer, straight at the waypoint
  * When it stops they all go, and this is a plain heading indicator again.
  *
- * The knob has one item here, the heading bug, so it is always the one chosen: a
- * push starts and stops changing it, as on the EFIS (UserInput.ino).
+ * The knob has one item here, the heading bug, so a turn sets it with no push first
+ * (UserInput.ino).
  *
  * Without a heading there is no compass, only a red X; with the heading from the
  * gyro alone it is dimmed under the X, and with the IMU aligning it says so.
@@ -44,8 +45,9 @@
 #define HSI_LOWER_Y			322
 #define HSI_SCALE_Y			338		// the CDI's scale
 #define HSI_FIX_Y			358
-#define HSI_BUG_BOX_TOP		371
-#define HSI_BUG_BOX_HALF	42
+#define HSI_BUG_NUMBER_TOP	110		// the heading bug's number, under the heading box
+#define HSI_BUG_NUMBER_HEIGHT	26
+#define HSI_BUG_NUMBER_HALF	32
 #define HSI_CDI_RADIUS		80		// the needle's middle is inside this, its head and tail outside
 #define HSI_NEEDLE_TIP		190		// its head and its tail end inside the numbers, as the Pi's (David)
 #define HSI_NEEDLE_WIDTH	5
@@ -347,24 +349,18 @@ void drawHsiWind(int x, int y) {
 	}
 }
 
-void drawHsiBugBox() {
+// The heading bug's number, under the heading, only while the knob sets it (UserInput.ino)
+void drawHsiBugNumber() {
+	if (!knobEditing) return;
 	const uint16_t cyan = rgb565(SETTING_COLOUR);
-	const int left = CENTRE_X - HSI_BUG_BOX_HALF, width = 2 * HSI_BUG_BOX_HALF, y = HSI_BUG_BOX_TOP + BUG_BOX_HEIGHT / 2;
-	canvas->fillRoundRect(left, HSI_BUG_BOX_TOP, width, BUG_BOX_HEIGHT, BUG_BOX_RADIUS, fillColourFor(ITEM_HEADING_BUG));
-	for (int i = 0; i < outlineWidthFor(ITEM_HEADING_BUG); i++) {
-		canvas->drawRoundRect(left + i, HSI_BUG_BOX_TOP + i, width - 2 * i, BUG_BOX_HEIGHT - 2 * i, BUG_BOX_RADIUS - i, outlineColourFor(ITEM_HEADING_BUG));
-	}
+	const int y = HSI_BUG_NUMBER_TOP + HSI_BUG_NUMBER_HEIGHT / 2;
+	clearHsiBlock(CENTRE_X - HSI_BUG_NUMBER_HALF, HSI_BUG_NUMBER_TOP, 2 * HSI_BUG_NUMBER_HALF + 1, HSI_BUG_NUMBER_HEIGHT);
+	if (valueFlashedOff(ITEM_HEADING_BUG)) return;		// (it flashes while a long press is held)
 	char text[4];
 	directionText(text, sizeof(text), headingBug, headingBugSet);
-	const int textLeft = left + 9, symbolX = left + width - 16;
-	if (!valueFlashedOff(ITEM_HEADING_BUG)) {			// (it flashes while a long press is held)
-		textAt(&FreeSans12pt7b, textLeft, y + 8, text, cyan);
-		if (headingBugSet) degreeAt(textLeft + textAdvance(&FreeSans12pt7b, text) + 3, y - 6, cyan);
-	}
-	for (int column = -6; column <= 6; column++) {		// the bug's shape, with its V at the top
-		const int cut = max(0, 4 - abs(column));
-		canvas->drawFastVLine(symbolX + column, y - 3 + cut, 7 - cut, cyan);
-	}
+	const int width = textAdvance(&FreeSans12pt7b, text), left = CENTRE_X - (width + (headingBugSet ? 8 : 0)) / 2;
+	textAt(&FreeSans12pt7b, left, y + 8, text, cyan);
+	if (headingBugSet) degreeAt(left + width + 3, y - 6, cyan);
 }
 
 /*****************************************************************************
@@ -426,6 +422,6 @@ void drawHsiPage() {
 	const char *fix = gpsFixText(fixColour);
 	clearHsiBlock(CENTRE_X - 32, HSI_FIX_Y - 8, 64, 15);
 	textMidAt(&FreeSans7pt7b, CENTRE_X, HSI_FIX_Y, fix, rgb565(fixColour));
-	drawHsiBugBox();
+	drawHsiBugNumber();
 	drawAnnunciations();		// on top of everything
 }

@@ -95,7 +95,7 @@
 #include "NavData.h"				// the Pi EFIS's active waypoint (HsiPage.ino)
 #include "EngineTypes.h"			// types for the engine pages (EngineData.ino, EngineDisplay.ino)		// the rotary encoder (Adafruit seesaw encoder on the STEMMA QT port)
 
-#define VERSION "1.0.169"
+#define VERSION "1.0.170"
 
 /*****************************************************************************
  * The board: the Waveshare ESP32-S3-LCD-2.8C with this on, the Qualia
@@ -189,7 +189,7 @@ static const uint8_t right_way_up_operations[] = {
 
 #define BENCH_MARK_TOP			6		// the BENCH box at the top of the screen
 #define BENCH_MARK_HEIGHT		17
-#define BENCH_MARK_TOP_HSI		98		// on the HSI: under the heading box, clear of the compass
+#define BENCH_MARK_TOP_HSI		371		// on the HSI: under the GPS fix, clear of the compass
 
 /*****************************************************************************
  * Create the display objects

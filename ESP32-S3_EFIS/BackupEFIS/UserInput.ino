@@ -27,8 +27,10 @@
  *      the same, and letting go does nothing. On the EFIS the brightness is
  *      then being changed.
  *
- * The HSI has one item, the heading bug: always the one chosen, and changed as on
- * the EFIS.
+ * The HSI has one item, the heading bug, so it needs no push first. Its number is
+ * only there while it is being set (knobEditing): the first click only shows it,
+ * the next ones change it, and it goes HSI_NUMBER_MS after the last one. A push
+ * shows it or takes it away, and a long press syncs it at any time.
  *
  * On every screen a turn chooses the next item, page or line, or changes the
  * one being changed; a push goes into the one chosen, or finishes; and the holds
@@ -50,6 +52,7 @@
  *****************************************************************************/
 
 #define HOME_TIMEOUT_MS			10000	// back to the QNH, selected, after this long untouched
+#define HSI_NUMBER_MS			3000	// on the HSI, the heading bug's number goes after this long untouched
 #define LONG_PRESS_MS			1000	// held this long while editing: the value flashes, let go to sync
 #define LONG_HOLD_MS			3000	// held this long: nothing is synced, let go for the next screen
 #define FULL_HOLD_MS			6000	// held this long: full brightness (as the Pi EFIS)
@@ -435,7 +438,8 @@ void readKnob() {
 	// The button
 	//------------------------------------------------------------------------
 	if (event == BUTTON_LONG_START) {
-		if (knobEditing && canSync(item)) {
+		if ((knobEditing || displayMode == MODE_HSI) && canSync(item)) {
+			knobEditing = true;				// (the HSI: its number shows)
 			syncPending = true;				// the value flashes until it is let go
 		}
 #ifdef DEBUG
@@ -456,7 +460,9 @@ void readKnob() {
 	// Turns: move the selection, or change the item being edited
 	//------------------------------------------------------------------------
 	if (clicks != 0) {
-		if (knobEditing) {
+		if (displayMode == MODE_HSI && !knobEditing) {
+			knobEditing = true;				// only shows the number, so that a knock on the knob does not move the bug
+		} else if (knobEditing) {
 			adjustItem(item, clicks, abs(clicks) >= FAST_CLICKS);
 		} else {
 			ringIndex = ((ringIndex + clicks) % ringSize() + ringSize()) % ringSize();
@@ -468,10 +474,10 @@ void readKnob() {
 	}
 
 	//------------------------------------------------------------------------
-	// Home: left alone anywhere but the QNH selected (on the HSI, the heading bug), go back there
+	// Home: left alone anywhere but the QNH selected (on the HSI, the heading bug with its number gone), go back there
 	//------------------------------------------------------------------------
 	bool atHome = (ringIndex == 0 && !knobEditing);
-	if (!atHome && !pressed && now - lastActivity >= HOME_TIMEOUT_MS) {
+	if (!atHome && !pressed && now - lastActivity >= (displayMode == MODE_HSI ? HSI_NUMBER_MS : HOME_TIMEOUT_MS)) {
 		ringIndex = 0;
 		knobEditing = false;
 		syncPending = false;

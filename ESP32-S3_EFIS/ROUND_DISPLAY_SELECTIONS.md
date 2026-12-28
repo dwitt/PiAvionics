@@ -51,7 +51,9 @@ Now: EFIS, Engine, Compass (only while compass data arrives), then EFIS again.
 | 1a | On the ground | EFIS, Engine, Settings, EFIS | **Yes** (2026-12-24) |
 
 Since 1.0.161 (2026-12-27) the HSI comes after the EFIS: EFIS, HSI, Engine, and on the ground Settings. On the HSI the heading bug is
-the only item, so it is always the one chosen; a push starts and stops changing it.
+the only item, so it is always the one chosen. Since 1.0.170 (2026-12-28) it needs no push first: its number is not shown until the
+knob is used, the first click shows it (under the heading), the next ones change it, and it goes 3 seconds after the last one. A push
+shows it or takes it away; held 1 second and let go, the bug goes to the current heading.
 
 Agreed with it (2026-12-24):
 
