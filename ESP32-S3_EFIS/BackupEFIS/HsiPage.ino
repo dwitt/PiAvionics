@@ -39,7 +39,7 @@
 #define HSI_BUG_DEPTH		18
 #define HSI_BUG_NOTCH		12		// how deep the V is, and half its opening: the arrow fits in it with a black gap
 #define HSI_BOX_TOP			74		// the heading box (HDG_BOX_HEIGHT, HDG_BOX_HALF_WIDTH)
-#define HSI_VALUE_OFFSET	113		// the values' middles, left and right of the middle of the display
+#define HSI_VALUE_OFFSET	88		// the values' middles, left and right of the middle of the display: inside the needles' heads (David)
 #define HSI_UPPER_Y			150
 #define HSI_LOWER_Y			322
 #define HSI_SCALE_Y			338		// the CDI's scale
@@ -50,6 +50,7 @@
 #define HSI_NEEDLE_TIP		190		// its head and its tail end inside the numbers, as the Pi's (David)
 #define HSI_NEEDLE_WIDTH	5
 #define HSI_BEARING_COLOUR	0x00FFFF	// as the Pi's
+#define HSI_CDI_BAR			71		// half the length of the bar, which stays inside the ring as it moves sideways
 #define HSI_CDI_DOT			32		// from dot to dot: two are the full scale
 #define HSI_DIM				0.38f	// a gyro only heading (as the Pi EFIS)
 
@@ -224,16 +225,15 @@ void drawHsiTrack(float brightness) {
 	diamond(0, dimmed(TREND_COLOUR, brightness));
 }
 
-// The bearing pointer and the ring around the CDI (hsi.mjs _createBearingPointer):
+// The bearing pointer (hsi.mjs _createBearingPointer):
 // its lines run just outside the course needle, so that both show when they are in line
 void drawHsiBearing(float brightness) {
 	const TurnedFrame f(navData.bearing - heading);
-	const uint16_t cyan = dimmed(HSI_BEARING_COLOUR, brightness), grey = dimmed(TAPE_TICK_COLOUR, brightness);
+	const uint16_t cyan = dimmed(HSI_BEARING_COLOUR, brightness);
 	auto line = [&](float x0, float r0, float x1, float r1) {
 		drawSmoothLine(CENTRE_X + x0 * f.c + r0 * f.s, CENTRE_Y + x0 * f.s - r0 * f.c, CENTRE_X + x1 * f.c + r1 * f.s, CENTRE_Y + x1 * f.s - r1 * f.c,
 			2, cyan);
 	};
-	canvas->drawCircle(CENTRE_X, CENTRE_Y, HSI_CDI_RADIUS, grey);
 	const float x = HSI_NEEDLE_WIDTH / 2.0f + 1, start = HSI_CDI_RADIUS + 5, tail = -HSI_NEEDLE_TIP - 1;
 	const float tip = HSI_NEEDLE_TIP + 2, back = HSI_NEEDLE_TIP - 19, half = 14;
 	for (int side = -1; side <= 1; side += 2) {
@@ -244,8 +244,9 @@ void drawHsiBearing(float brightness) {
 	line(-x, tail, x, tail);
 }
 
-// The course needle with the CDI (hsi.mjs _createCoursePointer)
-void drawHsiNeedle(float brightness) {
+// The course needle, "part" 0: its head and tail, outside the ring; 1: the ring with the CDI, which goes in front of
+// the values (hsi.mjs _createCoursePointer)
+void drawHsiNeedle(float brightness, int part) {
 	const TurnedFrame f(navData.course - heading);
 	const uint16_t magenta = dimmed(TREND_COLOUR, brightness), grey = dimmed(TAPE_TICK_COLOUR, brightness);
 	auto line = [&](float x, float r0, float r1) {
@@ -255,15 +256,21 @@ void drawHsiNeedle(float brightness) {
 	auto arrow = [&](float tip, float base, float half) {
 		canvas->fillTriangle(f.x(0, tip), f.y(0, tip), f.x(-half, base), f.y(-half, base), f.x(half, base), f.y(half, base), magenta);
 	};
-	line(0, HSI_CDI_RADIUS + 5, HSI_NEEDLE_TIP - 17);
-	arrow(HSI_NEEDLE_TIP, HSI_NEEDLE_TIP - 18, 12);
-	line(0, -HSI_CDI_RADIUS - 5, -HSI_NEEDLE_TIP);
+	if (part == 0) {
+		line(0, HSI_CDI_RADIUS + 5, HSI_NEEDLE_TIP - 17);
+		arrow(HSI_NEEDLE_TIP, HSI_NEEDLE_TIP - 18, 12);
+		line(0, -HSI_CDI_RADIUS - 5, -HSI_NEEDLE_TIP);
+		return;
+	}
+	canvas->drawCircle(CENTRE_X, CENTRE_Y, HSI_CDI_RADIUS, grey);
 	for (int dot = -2; dot <= 2; dot++) {
 		if (dot == 0) continue;							// (the aircraft)
 		canvas->drawCircle(f.x(dot * HSI_CDI_DOT, 0), f.y(dot * HSI_CDI_DOT, 0), 5, grey);
 		canvas->drawCircle(f.x(dot * HSI_CDI_DOT, 0), f.y(dot * HSI_CDI_DOT, 0), 4, grey);
 	}
-	line(navData.deflection() * 2 * HSI_CDI_DOT, -HSI_CDI_RADIUS + 9, HSI_CDI_RADIUS - 9);
+	const float x = navData.deflection() * 2 * HSI_CDI_DOT, corner = fabsf(x) + HSI_NEEDLE_WIDTH / 2.0f, inside = HSI_CDI_RADIUS - 2;
+	const float half = min((float)HSI_CDI_BAR, sqrtf(inside * inside - corner * corner));
+	line(x, -half, half);
 	if (navData.to) arrow(50, 34, 9);
 	else arrow(-50, -34, 9);
 }
@@ -302,17 +309,14 @@ void clearHsiBlock(int x, int y, int width, int height) {
 #endif
 }
 
-// A small label over a value, on black (the red X, and later the course needle, pass behind it)
-void drawHsiValue(int x, int y, const char *label, const char *value, const char *unit, bool degree) {
+// A small label over a value, on black (the red X and the needles pass behind it). The black is always wide enough for
+// "widest", so that it does not change with the value
+void drawHsiValue(int x, int y, const char *label, const char *value, const char *widest, const char *unit, bool degree) {
 	const uint16_t magenta = rgb565(GPS_TEXT_COLOUR);
 	const int valueWidth = textAdvance(&FreeSans14pt7b, value);
 	const int unitWidth = degree ? 8 : textAdvance(&FreeSans7pt7b, unit) + 3;
 	const int left = x - (valueWidth + unitWidth) / 2, baseline = y + 15;
-#ifdef HSI_BLOCKS_TEST
-	const int boxWidth = textAdvance(&FreeSans14pt7b, strcmp(unit, "NM") == 0 ? "99.9" : "888") + unitWidth + 10;	// the widest value
-#else
-	const int boxWidth = valueWidth + unitWidth + 10;
-#endif
+	const int boxWidth = max(valueWidth, textAdvance(&FreeSans14pt7b, widest)) + unitWidth + 10;
 	clearHsiBlock(x - boxWidth / 2, y - 22, boxWidth, 42);
 	textMidAt(&FreeSans7pt7b, x, y - 14, label, rgb565(TAPE_TEXT_COLOUR));
 	textAt(&FreeSans14pt7b, left, baseline, value, magenta);
@@ -376,7 +380,8 @@ void drawHsiPage() {
 	if (headingStatus.show) {
 		if (navigating) {									// (under the numbers)
 			drawHsiBearing(brightness);
-			drawHsiNeedle(brightness);
+			drawHsiNeedle(brightness, 0);
+			if (headingStatus.flag) drawHsiNeedle(brightness, 1);	// (under the red X)
 		}
 		drawCompassRose(brightness);
 		if (headingBugSet) drawHsiBug(brightness);
@@ -387,8 +392,6 @@ void drawHsiPage() {
 		drawFailureFlag(90, 110, 300, 260, "HDG");
 	} else if (!headingStatus.show) {
 		drawFlagLabel(90, 110, 300, 260, "ALIGNING", CAUTION_COLOUR);
-	} else {
-		drawHsiAircraft();
 	}
 
 	// The heading
@@ -399,21 +402,25 @@ void drawHsiPage() {
 
 	if (valid.gps) snprintf(text, sizeof(text), "%d", (int)lroundf(groundSpeed));
 	else snprintf(text, sizeof(text), "---");
-	drawHsiValue(CENTRE_X - HSI_VALUE_OFFSET, HSI_UPPER_Y, "GS", text, "KT", false);
+	drawHsiValue(CENTRE_X - HSI_VALUE_OFFSET, HSI_UPPER_Y, "GS", text, "888", "KT", false);
 	if (navigating) {
 		directionText(text, sizeof(text), navData.course, true);
-		drawHsiValue(CENTRE_X + HSI_VALUE_OFFSET, HSI_UPPER_Y, "DTK", text, "", true);
+		drawHsiValue(CENTRE_X + HSI_VALUE_OFFSET, HSI_UPPER_Y, "DTK", text, "888", "", true);
 		snprintf(text, sizeof(text), "%.*f", navData.distance < 99.95f ? 1 : 0, navData.distance);
-		drawHsiValue(CENTRE_X - HSI_VALUE_OFFSET, HSI_LOWER_Y, navData.waypoint, text, "NM", false);
+		drawHsiValue(CENTRE_X - HSI_VALUE_OFFSET, HSI_LOWER_Y, navData.waypoint, text, "99.9", "NM", false);
 		char scale[16];
 		snprintf(scale, sizeof(scale), "CDI %.2f NM", navData.fullScale);
 		clearHsiBlock(CENTRE_X - 44, HSI_SCALE_Y - 8, 88, 16);
 		textMidAt(&FreeSans7pt7b, CENTRE_X, HSI_SCALE_Y, scale, rgb565(TAPE_TEXT_COLOUR));
 	} else {
 		directionText(text, sizeof(text), track, trackValid());
-		drawHsiValue(CENTRE_X + HSI_VALUE_OFFSET, HSI_UPPER_Y, "TRK", text, "", true);
+		drawHsiValue(CENTRE_X + HSI_VALUE_OFFSET, HSI_UPPER_Y, "TRK", text, "888", "", true);
 	}
 	drawHsiWind(CENTRE_X + HSI_VALUE_OFFSET, HSI_LOWER_Y);
+	if (headingStatus.show && !headingStatus.flag) {
+		if (navigating) drawHsiNeedle(brightness, 1);
+		drawHsiAircraft();
+	}
 
 	uint32_t fixColour;
 	const char *fix = gpsFixText(fixColour);
