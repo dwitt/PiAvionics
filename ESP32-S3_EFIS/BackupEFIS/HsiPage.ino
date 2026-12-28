@@ -308,7 +308,12 @@ void drawHsiValue(int x, int y, const char *label, const char *value, const char
 	const int valueWidth = textAdvance(&FreeSans14pt7b, value);
 	const int unitWidth = degree ? 8 : textAdvance(&FreeSans7pt7b, unit) + 3;
 	const int left = x - (valueWidth + unitWidth) / 2, baseline = y + 15;
-	clearHsiBlock(left - 5, y - 22, valueWidth + unitWidth + 10, 42);
+#ifdef HSI_BLOCKS_TEST
+	const int boxWidth = textAdvance(&FreeSans14pt7b, strcmp(unit, "NM") == 0 ? "99.9" : "888") + unitWidth + 10;	// the widest value
+#else
+	const int boxWidth = valueWidth + unitWidth + 10;
+#endif
+	clearHsiBlock(x - boxWidth / 2, y - 22, boxWidth, 42);
 	textMidAt(&FreeSans7pt7b, x, y - 14, label, rgb565(TAPE_TEXT_COLOUR));
 	textAt(&FreeSans14pt7b, left, baseline, value, magenta);
 	if (degree && value[0] != '-') degreeAt(left + valueWidth + 4, baseline - 17, magenta);

@@ -95,7 +95,7 @@
 #include "NavData.h"				// the Pi EFIS's active waypoint (HsiPage.ino)
 #include "EngineTypes.h"			// types for the engine pages (EngineData.ino, EngineDisplay.ino)		// the rotary encoder (Adafruit seesaw encoder on the STEMMA QT port)
 
-#define VERSION "1.0.167"
+#define VERSION "1.0.168"
 
 /*****************************************************************************
  * The board: the Waveshare ESP32-S3-LCD-2.8C with this on, the Qualia
@@ -141,7 +141,7 @@
 //#define MEMORY_SPEED_TEST		// One-off timing of memory writes and the sky at start up (to plan the frame rate work)
 //#define SKY_CHECK_TEST		// At start up, draw the sky and ground at fixed attitudes: a checksum of each picture and the time (to check a faster drawSkyAndGround() draws the same pixels)
 //#define GSL_5_DIGIT_TEST		// Hold the GPS altitude at 12500 feet (to see the GSL box with 5 digits)
-//#define HSI_BLOCKS_TEST		// An amber border around what each block of values on the HSI covers (to decide where they go)
+//#define HSI_BLOCKS_TEST		// An amber border around what each block of values on the HSI covers, at its largest (to decide where they go)
 
 //#define CAN_LOGGER			// Record every CAN frame on the microSD card (the Waveshare board only, without SIMULATE; CanLogger.ino)
 
