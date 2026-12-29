@@ -406,12 +406,21 @@ void drawHsiBugNumber() {
 	if (headingBugSet) degreeAt(left + width + 3, y - 6, cyan);
 }
 
+// Everything black, a row at a time and only the circle that shows (with a few pixels to spare): fillScreen() goes pixel
+// by pixel over the whole square, which was half the time of a frame (21 ms)
+void blankHsi() {
+	for (int y = 0; y < SCREEN_SIZE; y++) {
+		const int half = min(rowHalfWidth[y] + 4, SCREEN_SIZE / 2);
+		memset(canvas->getFramebuffer() + y * SCREEN_SIZE + CENTRE_X - half, 0, 2 * half * sizeof(uint16_t));		// (0 is black)
+	}
+}
+
 /*****************************************************************************
  * Draw the HSI into the canvas, back to front
  *****************************************************************************/
 void drawHsiPage() {
 	char text[8];
-	canvas->fillScreen(rgb565(OUTLINE_COLOUR));
+	blankHsi();
 
 	const float brightness = headingStatus.dim ? HSI_DIM : 1;
 	const bool navigating = navData.valid(millis());
