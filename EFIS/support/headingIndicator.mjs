@@ -1,6 +1,6 @@
 'use strict';
 
-export const VERSION = '1.0.15';
+export const VERSION = '1.0.16';
 
 import { Container, Graphics, TextStyle, Text, CanvasTextMetrics } from './pixi.mjs';
 import { EDITING_FILL } from './displayRectangle.mjs';
@@ -614,8 +614,9 @@ export class HeadingIndicator {
      *     until it is set).
      *************************************************************************/
     showBug() {
-        this.bugText.text = (this._bugValue === null)
-            ? "---°" : directionText(this._bugValue) + '°';   // 025°, as the G5's selected heading; north is 360°
+        const shown = (this._syncShown && this.headingValid) ? this._value : this._bugValue;
+        this.bugText.text = (shown === null)
+            ? "---°" : directionText(shown) + '°';   // 025°, as the G5's selected heading; north is 360°
         this.positionHeadingBugOnRibbon();
     }
 
@@ -661,6 +662,12 @@ export class HeadingIndicator {
         this._bugValue = Math.round(this._value) % 360;
         this.showBug();
         return true;
+    }
+
+    /** While a sync is held (knobReader.mjs) the box shows the heading that letting go sets, then the bug again. */
+    showSync(on) {
+        this._syncShown = on;
+        this.showBug();
     }
 
     /** The text that flashes while a sync is held (userInput). */

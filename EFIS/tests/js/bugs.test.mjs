@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 
-export const VERSION = '1.0.1';
+export const VERSION = '1.0.2';
 
 globalThis.location = { search: '' };
 registerHooks({
@@ -60,6 +60,28 @@ test('the heading bug the same', () => {
     d._bugValue = 90;
     d.callback(false, true, 2);
     assert.equal(d._bugValue, 91);
+});
+
+test('while a sync is held the heading bug box shows the present heading, and then the bug again', () => {
+    const d = headingBug(47.6, true);
+    delete d.showBug;
+    Object.assign(d, { bugText: {}, positionHeadingBugOnRibbon() {} });
+    for (const [bug, text] of [[null, '---°'], [200, '200°']]) {
+        d._bugValue = bug;
+        d.showSync(true);
+        assert.equal(d.bugText.text, '048°');
+        d._value = 359.7;                       // (it follows the heading)
+        d.showSync(true);
+        assert.equal(d.bugText.text, '360°');
+        d.headingValid = false;                 // no heading: letting go would set nothing
+        d.showSync(true);
+        assert.equal(d.bugText.text, text);
+        d.headingValid = true;
+        d.showSync(false);                      // held too long
+        assert.equal(d.bugText.text, text);
+        assert.equal(d._bugValue, bug);
+        d._value = 47.6;
+    }
 });
 
 test('a heading bug off the tape parks at its edge, on the shorter way round', () => {

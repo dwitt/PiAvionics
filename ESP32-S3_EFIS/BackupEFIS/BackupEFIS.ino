@@ -95,7 +95,7 @@
 #include "NavData.h"				// the Pi EFIS's active waypoint (HsiPage.ino)
 #include "EngineTypes.h"			// types for the engine pages (EngineData.ino, EngineDisplay.ino)		// the rotary encoder (Adafruit seesaw encoder on the STEMMA QT port)
 
-#define VERSION "1.0.177"
+#define VERSION "1.0.178"
 
 /*****************************************************************************
  * The board: the Waveshare ESP32-S3-LCD-2.8C with this on, the Qualia
@@ -3948,12 +3948,13 @@ void drawBugBoxes() {
 	drawEdgeBoxFilled(true, QNH_BOX_TOP, QNH_BOX_HEIGHT, right, fillColourFor(ITEM_HEADING_BUG),
 		outlineColourFor(ITEM_HEADING_BUG), outlineWidthFor(ITEM_HEADING_BUG));
 	const int left = CENTRE_X - rowHalfWidth[QNH_BOX_TOP + QNH_BOX_HEIGHT / 2] + 4;	// the visible part
-	int whole = (int)lroundf(headingBug) % 360;
+	const bool syncShown = headingSyncShown();				// a long press is held: the heading it will be set to
+	int whole = (int)lroundf(syncShown ? heading : headingBug) % 360;
 	if (whole == 0) {
 		whole = 360;
 	}
 	snprintf(text, sizeof(text), "%03d", whole);
-	if (!headingBugSet) {
+	if (!headingBugSet && !syncShown) {
 		snprintf(text, sizeof(text), "---");		// not set yet
 	}
 	if (valueFlashedOff(ITEM_HEADING_BUG)) {
@@ -3970,7 +3971,7 @@ void drawBugBoxes() {
 	const int degreeSpace = 6;
 	symbolLeft = valueAndSymbolRight(text, right - 5, 2 * headingSymbolHalf + 1, y, degreeSpace);
 	int degreeX = symbolLeft - BUG_SYMBOL_GAP - degreeSpace + 3;
-	if (headingBugSet && text[0] != 0) {
+	if ((headingBugSet || syncShown) && text[0] != 0) {
 		canvas->drawCircle(degreeX, y - 6, 2, cyan);
 	}
 	drawDownBug(symbolLeft + headingSymbolHalf, y - headingSymbolHeight / 2, y + headingSymbolHeight / 2,

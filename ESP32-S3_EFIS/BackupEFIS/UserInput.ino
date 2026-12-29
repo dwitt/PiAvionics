@@ -17,7 +17,8 @@
  *    - Long press: held LONG_PRESS_MS while editing an item that can sync,
  *      its value flashes; let go before LONG_HOLD_MS and it syncs (the
  *      altitude bug to the current altitude, the heading bug to the current
- *      heading, ...) and editing carries on.
+ *      heading, ...) and editing carries on. The heading bug's number shows
+ *      the heading it will be set to while it flashes.
  *    - Hold: held LONG_HOLD_MS, nothing is synced and RELEASE TO CHANGE
  *      SCREENS shows; letting go then goes to the next screen: the EFIS, the HSI (HsiPage.ino), the engine pages (EngineDisplay.ino) and, on
  *      the ground only, the settings (Settings.ino). (On the Pi EFIS nothing
@@ -450,7 +451,7 @@ void readKnob() {
 	} else if (event == BUTTON_LONG_RELEASE && syncPending) {
 		// let go after a long press: sync, and carry on editing
 		syncPending = false;
-		syncItem(item);
+		if (canSync(item)) syncItem(item);		// (not from a value lost while it was held)
 #ifdef DEBUG
 		Serial.printf("%.1f s: synced: altitude bug %.0f, heading bug %.0f\n", now / 1000.0, altitudeBug, headingBug);
 #endif
@@ -512,6 +513,11 @@ uint16_t fillColourFor(KnobItem item) {
 // True while an item's value is in the "off" half of the long press flash
 bool valueFlashedOff(KnobItem item) {
 	return syncPending && item == knobItem && (millis() % SYNC_FLASH_PERIOD_MS) >= SYNC_FLASH_PERIOD_MS / 2;
+}
+
+// True while a long press on the heading bug is held: its number is then the heading that letting go sets
+bool headingSyncShown() {
+	return syncPending && knobItem == ITEM_HEADING_BUG && valid.heading;
 }
 
 #ifdef DEBUG

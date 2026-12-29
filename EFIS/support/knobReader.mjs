@@ -1,6 +1,6 @@
 'use strict';
 
-export const VERSION = '1.0.3';
+export const VERSION = '1.0.4';
 
 // A change of more than this many clicks in one update (the page gets about 20 a second) cannot be a hand on the
 // knob: it is a bad encoder read (the server re-baselines after 5 far-off reads). It is taken as a new starting
@@ -113,7 +113,8 @@ export class KnobReader {
 }
 
 /**
- * The flash of an item's value while a long press is held: the cue to let go, which syncs the item.
+ * The flash of an item's value while a long press is held: the cue to let go, which syncs the item. An item with a
+ * showSync() shows the value it will be set to meanwhile.
  */
 export class SyncFlash {
     constructor() {
@@ -127,6 +128,7 @@ export class SyncFlash {
     }
 
     update(now) {
+        if (this.item && this.item.showSync) this.item.showSync(true);
         if (this.item && this.item.syncFlashTarget) {
             this.item.syncFlashTarget.visible = Math.floor(now / (SYNC_FLASH_PERIOD_MS / 2)) % 2 === 0;
         }
@@ -136,6 +138,7 @@ export class SyncFlash {
     stop() {
         const item = this.item;
         this.item = null;
+        if (item && item.showSync) item.showSync(false);
         if (item && item.syncFlashTarget) item.syncFlashTarget.visible = true;
         return item;
     }

@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 
-export const VERSION = '1.1.6';
+export const VERSION = '1.1.7';
 
 globalThis.location = { search: '' };
 registerHooks({
@@ -27,6 +27,7 @@ class Item {
         this.syncFlashTarget = { visible: true };
     }
     canSync() { return this.canSyncNow; }
+    showSync(on) { this.syncShown = on; }
     sync() { this.synced++; return true; }
     callback(selected, changable, value) {
         const editing = selected && changable;
@@ -195,6 +196,27 @@ test('lower knob, HSI: the first turn only highlights the heading bug, the next 
     assert.equal(hdg.state, '-');
     hand.push(1500);
     assert.deepEqual([hdg.synced, hdg.state], [1, 'edit']);
+});
+
+test('both knobs: the heading bug shows its new value only while a long press is held, not past 3 s', () => {
+    const low = lower(), up = upper();
+    up.hand.turn(2);
+    up.hand.push();
+    assert.equal(up.items.hdg.state, 'edit');
+    for (const [hdg, hand] of [[low.hdg, low.hand], [up.items.hdg, up.hand]]) {
+        hand.button = true;
+        hand.wait(900);
+        assert.ok(!hdg.syncShown);
+        hand.wait(300);
+        assert.deepEqual([hdg.syncShown, hdg.synced], [true, 0]);
+        hand.button = false; hand.step();
+        assert.deepEqual([hdg.syncShown, hdg.synced], [false, 1]);
+        hand.button = true;
+        hand.wait(3200);
+        assert.equal(hdg.syncShown, false);
+        hand.button = false; hand.step();
+        assert.equal(hdg.synced, 1);
+    }
 });
 
 test('lower knob: held 3 s, letting go changes the screen; held on to 6 s it is full brightness and does not', () => {

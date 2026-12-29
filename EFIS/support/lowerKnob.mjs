@@ -1,6 +1,6 @@
 'use strict';
 
-export const VERSION = '1.0.1';
+export const VERSION = '1.0.2';
 
 import { KnobReader, SyncFlash } from './knobReader.mjs';
 
@@ -161,6 +161,7 @@ export class SharedItem {
             },
             canSync: () => (typeof item.canSync === 'function') ? item.canSync() : true,
             sync: () => item.sync(),
+            showSync: (on) => { if (item.showSync) item.showSync(on); },
             get syncFlashTarget() { return item.syncFlashTarget; },
         };
         this.handles.push(handle);
