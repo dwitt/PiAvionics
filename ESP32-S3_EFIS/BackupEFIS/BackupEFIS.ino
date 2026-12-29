@@ -95,7 +95,7 @@
 #include "NavData.h"				// the Pi EFIS's active waypoint (HsiPage.ino)
 #include "EngineTypes.h"			// types for the engine pages (EngineData.ino, EngineDisplay.ino)		// the rotary encoder (Adafruit seesaw encoder on the STEMMA QT port)
 
-#define VERSION "1.0.176"
+#define VERSION "1.0.177"
 
 /*****************************************************************************
  * The board: the Waveshare ESP32-S3-LCD-2.8C with this on, the Qualia
@@ -3200,17 +3200,13 @@ void drawHeadingTape() {
 	float trackOffset = fmodf(track - heading + 540.0, 360.0) - 180.0;	// -180 to 180 degrees
 	int trackX = (int)lroundf(CENTRE_X + trackOffset * HDG_PIXELS_PER_DEGREE);
 	if (trackValid() && trackX - TRACK_DIAMOND_HALF_WIDTH >= visibleLeft && trackX + TRACK_DIAMOND_HALF_WIDTH <= visibleRight) {
-		int16_t topY = TRACK_DIAMOND_Y - TRACK_DIAMOND_HALF_HEIGHT;
-		int16_t bottomY = TRACK_DIAMOND_Y + TRACK_DIAMOND_HALF_HEIGHT;
-		int16_t leftX = trackX - TRACK_DIAMOND_HALF_WIDTH;
-		int16_t rightX = trackX + TRACK_DIAMOND_HALF_WIDTH;
-		uint16_t magenta = rgb565(TREND_COLOUR);
-		canvas->fillTriangle(trackX, topY, rightX, TRACK_DIAMOND_Y, leftX, TRACK_DIAMOND_Y, magenta);
-		canvas->fillTriangle(trackX, bottomY, rightX, TRACK_DIAMOND_Y, leftX, TRACK_DIAMOND_Y, magenta);
-		canvas->drawLine(trackX, topY, rightX, TRACK_DIAMOND_Y, black);
-		canvas->drawLine(rightX, TRACK_DIAMOND_Y, trackX, bottomY, black);
-		canvas->drawLine(trackX, bottomY, leftX, TRACK_DIAMOND_Y, black);
-		canvas->drawLine(leftX, TRACK_DIAMOND_Y, trackX, topY, black);
+		// the black one, then the magenta inside it (as the HSI's: an outline drawn over it leaves a fringe of dots)
+		auto diamond = [&](int half, int tall, uint16_t colour) {
+			canvas->fillTriangle(trackX, TRACK_DIAMOND_Y - tall, trackX + half, TRACK_DIAMOND_Y, trackX - half, TRACK_DIAMOND_Y, colour);
+			canvas->fillTriangle(trackX, TRACK_DIAMOND_Y + tall, trackX + half, TRACK_DIAMOND_Y, trackX - half, TRACK_DIAMOND_Y, colour);
+		};
+		diamond(TRACK_DIAMOND_HALF_WIDTH, TRACK_DIAMOND_HALF_HEIGHT, black);
+		diamond(TRACK_DIAMOND_HALF_WIDTH - 1, TRACK_DIAMOND_HALF_HEIGHT - 2, rgb565(TREND_COLOUR));
 	}
 
 
