@@ -8,7 +8,8 @@
  *    upper right   GPS track
  *    lower right   the wind: where it blows from and its speed, with an arrow the
  *                  way it blows, seen from the aircraft (WindEstimate.h)
- *    bottom        the GPS fix
+ *    between the ground speed and the track   the GPS fix
+ *    bottom        the warnings and cautions (InstrumentStatus.ino)
  *    under the heading   the heading bug, only while the knob sets it
  * The magenta diamond on the compass is the GPS track, the cyan bug the heading
  * bug.
@@ -44,7 +45,8 @@
 #define HSI_UPPER_Y			150
 #define HSI_LOWER_Y			322
 #define HSI_SCALE_Y			338		// the CDI's scale
-#define HSI_FIX_Y			358
+#define HSI_FIX_Y			HSI_UPPER_Y		// the GPS fix, between the ground speed and the track (David)
+#define HSI_WARNINGS_TOP	350		// the first warning, under the CDI's scale; the others go under it (David)
 #define HSI_BUG_NUMBER_TOP	110		// the heading bug's number, under the heading box
 #define HSI_BUG_NUMBER_HEIGHT	26
 #define HSI_BUG_NUMBER_HALF	32

@@ -95,7 +95,7 @@
 #include "NavData.h"				// the Pi EFIS's active waypoint (HsiPage.ino)
 #include "EngineTypes.h"			// types for the engine pages (EngineData.ino, EngineDisplay.ino)		// the rotary encoder (Adafruit seesaw encoder on the STEMMA QT port)
 
-#define VERSION "1.0.170"
+#define VERSION "1.0.171"
 
 /*****************************************************************************
  * The board: the Waveshare ESP32-S3-LCD-2.8C with this on, the Qualia
@@ -189,7 +189,7 @@ static const uint8_t right_way_up_operations[] = {
 
 #define BENCH_MARK_TOP			6		// the BENCH box at the top of the screen
 #define BENCH_MARK_HEIGHT		17
-#define BENCH_MARK_TOP_HSI		371		// on the HSI: under the GPS fix, clear of the compass
+#define BENCH_MARK_TOP_HSI		110		// on the HSI: under the heading box (David)
 
 /*****************************************************************************
  * Create the display objects
@@ -4111,6 +4111,7 @@ void drawTopMark() {
 	if (text[0] == 0) {
 		return;
 	}
+	if (displayMode == MODE_HSI && knobEditing) return;		// (the heading bug's number is there while the knob sets it)
 	const int top = displayMode == MODE_HSI ? BENCH_MARK_TOP_HSI : BENCH_MARK_TOP;
 	int halfWidth = (textAdvance(&FreeSans7pt7b, text) + 14) / 2;
 	canvas->fillRoundRect(CENTRE_X - halfWidth, top, 2 * halfWidth, BENCH_MARK_HEIGHT, 4, rgb565(OUTLINE_COLOUR));

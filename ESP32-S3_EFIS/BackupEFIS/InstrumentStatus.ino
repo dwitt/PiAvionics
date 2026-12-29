@@ -290,7 +290,8 @@ void updateStatus() {
  * Draw the annunciations: up to ANNUNCIATION_MAX_LINES, centred at the bottom
  * of the attitude area just above the bottom row of boxes, the stack growing
  * upwards with the warnings at the top (as the Pi EFIS, decision 4). Each is
- * a line of bold text, red or amber, in a black pill.
+ * a line of bold text, red or amber, in a black pill. On the HSI the stack starts
+ * under the CDI's scale and grows downwards, so that it never covers a value.
  *****************************************************************************/
 void drawAnnunciations() {
 	// The ones to show, in stacking order (warnings first)
@@ -322,7 +323,8 @@ void drawAnnunciations() {
 		uint16_t bw, bh;
 		canvas->getTextBounds(text, 0, 0, &bx, &by, &bw, &bh);
 		int pillWidth = bw + 20;
-		int pillTop = bottom - (count - line) * (lineHeight + lineGap) + lineGap;
+		int pillTop = displayMode == MODE_HSI ? HSI_WARNINGS_TOP + line * (lineHeight + lineGap)
+			: bottom - (count - line) * (lineHeight + lineGap) + lineGap;
 		int pillLeft = CENTRE_X - pillWidth / 2;
 		canvas->fillRoundRect(pillLeft, pillTop, pillWidth, lineHeight, 6, rgb565(OUTLINE_COLOUR));
 		canvas->setTextColor(rgb565(id < FIRST_CAUTION ? WARNING_COLOUR : CAUTION_COLOUR));
