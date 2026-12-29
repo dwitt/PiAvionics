@@ -14,7 +14,7 @@ Usage (on the Pi):  ~/EFIS/venv/bin/python bench_sim.py [--lat 43.25 --lon -80.3
 While it runs, type a command and Enter:  ias 90 | alt 4500 | wind 300/25 | hdg 45 | hdg imu | vs 500 | q
 """
 
-VERSION = "1.0.2"
+VERSION = "1.0.3"
 
 import argparse
 import math
@@ -245,7 +245,7 @@ def main():
                 frames = {
                     ID_AIR: struct.pack("<hlh", round(sim.ias), round(sim.indicated_alt()), round(sim.vs)),
                     ID_AOA: struct.pack("<hhhh", 4, 0, 0, 0),
-                    ID_OAT: struct.pack("<hBBBBBB", round(oat * 10), 0, 0, 0, 0, 0, 0),
+                    ID_OAT: struct.pack("<hBhBBB", round(oat * 10), 0, round(tas * 10), 0, 0, 0),
                     ID_RAW: struct.pack("<hbhhB", round(static_pa / 10), round(oat), round(diff_pa),
                                         sim.qnh_inhg100, 0 if sim.qnh_heard else QNH_NOT_SET),
                     HEARTBEAT_BASE + MODULE_AIR: heartbeat(MODULE_AIR, now - sim.start),
