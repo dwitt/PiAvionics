@@ -95,7 +95,7 @@
 #include "NavData.h"				// the Pi EFIS's active waypoint (HsiPage.ino)
 #include "EngineTypes.h"			// types for the engine pages (EngineData.ino, EngineDisplay.ino)		// the rotary encoder (Adafruit seesaw encoder on the STEMMA QT port)
 
-#define VERSION "1.0.175"
+#define VERSION "1.0.176"
 
 /*****************************************************************************
  * The board: the Waveshare ESP32-S3-LCD-2.8C with this on, the Qualia
@@ -2184,15 +2184,22 @@ void drawBankArc() {
 		for (int side = -1; side <= 1; side += 2) {
 			float a = side * bank;
 			float sa = sinf(a), ca = cosf(a);
+			// a triangle with its point and base at these distances from the centre
+			int16_t px, py, ax, ay, bx, by;
+			auto place = [&](float point, float base, float half) {
+				rollToScreen(point * sa, -point * ca, px, py);
+				rollToScreen(base * sa + half * ca, -base * ca + half * sa, ax, ay);
+				rollToScreen(base * sa - half * ca, -base * ca - half * sa, bx, by);
+			};
 			// the point on the arc, and the base's two corners outside it
 			float outer = BANK_ARC_RADIUS + STANDARD_RATE_HEIGHT;
-			int16_t px, py, ax, ay, bx, by;
-			rollToScreen(BANK_ARC_RADIUS * sa, -BANK_ARC_RADIUS * ca, px, py);
-			rollToScreen(outer * sa + STANDARD_RATE_HALF * ca, -outer * ca + STANDARD_RATE_HALF * sa, ax, ay);
-			rollToScreen(outer * sa - STANDARD_RATE_HALF * ca, -outer * ca - STANDARD_RATE_HALF * sa, bx, by);
+			place(BANK_ARC_RADIUS, outer, STANDARD_RATE_HALF);
 			if (!inTapeArea(px, py) && !inTapeArea(ax, ay) && !inTapeArea(bx, by)) {
+				// the black one, then the green 1 pixel inside it (as the roll pointer: an outline drawn over a filled
+				// triangle does not meet its slanted sides, and leaves a fringe of dots)
+				canvas->fillTriangle(px, py, ax, ay, bx, by, black);
+				place(BANK_ARC_RADIUS + 2.2f, outer - 1, STANDARD_RATE_HALF - 1.6f);
 				canvas->fillTriangle(px, py, ax, ay, bx, by, green);
-				canvas->drawTriangle(px, py, ax, ay, bx, by, black);	// a 1 pixel black edge
 			}
 		}
 	}
