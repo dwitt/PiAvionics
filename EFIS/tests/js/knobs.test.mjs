@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 
-export const VERSION = '1.1.5';
+export const VERSION = '1.1.6';
 
 globalThis.location = { search: '' };
 registerHooks({
@@ -45,7 +45,7 @@ class Hand {
     push(ms = 200) { this.button = true; this.wait(ms); this.button = false; this.step(); }
 }
 
-const ITEMS = ['qnh', 'hdg', 'source', 'alt', 'bright', 'pitch'];       // the round display's order
+const ITEMS = ['qnh', 'bright', 'hdg', 'pitch', 'source', 'alt'];       // clockwise, as on the page (without the Menu button)
 const app = { screen: { height: 100 }, stage: { addChild() {} } };
 
 function upperWith(...items) {
@@ -69,7 +69,7 @@ function lower() {
     return { hdg, knob, seen, hand: new Hand(knob) };
 }
 
-test('upper knob: it rests on the QNH, selected, and a turn there only moves the selection, in the round display\'s order', () => {
+test('upper knob: it rests on the QNH, selected, and a turn there only moves the selection, in the order registered', () => {
     const { items, hand } = upper();
     assert.equal(items.qnh.state, 'selected');
     for (const name of [...ITEMS.slice(1), 'qnh']) {
@@ -78,7 +78,7 @@ test('upper knob: it rests on the QNH, selected, and a turn there only moves the
         assert.equal(items[name].state, 'selected');
     }
     hand.turn(-1);
-    assert.equal(items.pitch.state, 'selected');
+    assert.equal(items.alt.state, 'selected');
     assert.ok(ITEMS.every((n) => items[n].value === 0));
 });
 
@@ -95,7 +95,7 @@ test('upper knob: a push always goes between selecting and changing the same ite
         assert.equal(items[name].value, 2, name);
         hand.turn(1);
     }
-    hand.turn(3); hand.push(); hand.turn(1);
+    hand.turn(-1); hand.push(); hand.turn(1);
     hand.wait(9500);
     assert.equal(items.alt.state, 'edit');
     hand.wait(700);
@@ -230,7 +230,7 @@ test('upper knob not answering: the lower one works its items, and changes nothi
     top.push(); top.turn(2);                        // changing the QNH
     top.ok = false; step();
     hand.now = top.now;
-    hand.turn(1);
+    hand.turn(2);
     assert.deepEqual([items.qnh.value, items.qnh.state, items.hdg.state], [2, '-', 'selected']);
     hand.push(); hand.turn(4);
     assert.deepEqual([items.hdg.value, hdg.value], [4, 0]);
@@ -253,7 +253,7 @@ test('both knobs not answering: what was being changed is left', () => {
     const { input, items, hand: top } = upper();
     const { knob, hand } = lower();
     top.ok = false; top.step(); knob.standIn = input; hand.now = top.now;
-    hand.turn(1); hand.push(); hand.turn(1);
+    hand.turn(2); hand.push(); hand.turn(1);
     hand.ok = false; hand.position += 9;
     hand.wait(10200);
     assert.deepEqual([items.hdg.value, items.hdg.state, items.qnh.state], [1, '-', 'selected']);

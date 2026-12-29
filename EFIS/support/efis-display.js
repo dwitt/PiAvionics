@@ -71,7 +71,7 @@ import { DisplaySettings, fetchSaved } from './displaySettings.mjs';
 
 // ----------------------------------------------------------------------------
 
-const VERSION = "0.8.84";
+const VERSION = "0.8.85";
 
 // The engine settings the displays share (aircraft_settings.py)
 const ENGINE_GROUPS = ['engine_speed', 'oil_pressure', 'oil_temperature', 'oil_pressure_points', 'oil_temperature_points', 'cylinders', 'electrical', 'times', 'units', 'fuel'];
@@ -1074,16 +1074,17 @@ function setup() {
     // New speeds from the round display (speeds_can.py)
     settingsNotice = new SettingsNotice(app, x / 2, y / 2 + 60);
 
-    // The upper knob's items, in the round display's order. It rests on the QNH
+    // The upper knob's items, clockwise round the flight display from the QNH at the lower right, where it rests: a turn
+    // clockwise moves the selection clockwise. The round display has the same order, with its time where the Menu is here
     userInput.registerCallback(qnhDisplay);
+    userInput.registerCallback(softButtons);              // the Menu button: a push opens it
+    userInput.registerCallback(brightness);
     // (the heading bug only while the lower knob cannot set it: the engine page is showing, or a knob has failed)
     userInput.registerCallback(headingBugItem.handle(),
         () => engineShown || dataObject.knob_ok === false || dataObject.qnh_knob_ok === false);
+    userInput.registerCallback(pitchOffset);              // the aircraft symbol's pitch offset
     userInput.registerCallback(altitudeDisplay);
     userInput.registerCallback(selectedAltitudeDisplay);  // the altitude bug (was the tape and its pop-up box)
-    userInput.registerCallback(brightness);
-    userInput.registerCallback(pitchOffset);              // the aircraft symbol's pitch offset
-    userInput.registerCallback(softButtons);              // the Menu button: a push opens it (one click back from the QNH)
 
     app.ticker.add(delta => DisplayUpdateLoop(delta));
 }

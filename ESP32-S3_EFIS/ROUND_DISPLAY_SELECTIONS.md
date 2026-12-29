@@ -68,6 +68,10 @@ Agreed with it (2026-12-24):
 
 Turn to pick an item, push to edit it, turn to change it, push to finish. After 10 seconds untouched it goes back to QNH.
 
+Turning order since 1.0.174 (David, 2026-12-29), clockwise round the screen: QNH, time, brightness, heading bug, pitch offset, altitude
+box, altitude bug. Anticlockwise is the reverse. The Pi's upper knob is the same (page 0.8.85), with its Menu button where the time is
+here, and the heading bug only when it is in the list. The numbers and places in the table below are from before that.
+
 | No. | Item | Turning changes it by | Hold 1 second while editing | Suggestion | David |
 |---|---|---|---|---|---|
 | 2 | QNH | 0.01 inHg | Sets it from the GPS altitude, on the ground | Keep | |

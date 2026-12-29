@@ -61,14 +61,16 @@
 #define MAX_CLICKS_PER_FRAME	20		// more than this between two frames is a bad read
 #define BAD_BUTTON_MS			500		// button reads failing this long: the knob is gone, the button counts as let go
 
-// The ring of items, the brightness and the pitch offset last as on the Pi
-// EFIS. The Qualia's backlight can only be switched on or off, so it has no
-// brightness item.
-const KnobItem KNOB_RING[] = { ITEM_QNH, ITEM_HEADING_BUG, ITEM_ALTITUDE_BOX, ITEM_ALTITUDE_BUG, ITEM_TIME,
+// The ring of items, clockwise round the screen from the QNH at the lower
+// right, so a turn clockwise moves the selection clockwise (the pitch offset, in
+// the middle, on the way from the left side to the right). The Pi EFIS has the
+// same order, with its Menu button where the time is here. The Qualia's
+// backlight can only be switched on or off, so it has no brightness item.
+const KnobItem KNOB_RING[] = { ITEM_QNH, ITEM_TIME,
 #ifdef BOARD_WAVESHARE_2_8C
 	ITEM_BRIGHTNESS,
 #endif
-	ITEM_PITCH_OFFSET };
+	ITEM_HEADING_BUG, ITEM_PITCH_OFFSET, ITEM_ALTITUDE_BOX, ITEM_ALTITUDE_BUG };
 const int KNOB_RING_SIZE = sizeof(KNOB_RING) / sizeof(KNOB_RING[0]);
 
 // The ring of the screen shown: the HSI's is only the heading bug

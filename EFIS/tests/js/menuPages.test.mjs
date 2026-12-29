@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 
-export const VERSION = '1.0.2';
+export const VERSION = '1.0.3';
 
 globalThis.location = { search: '' };
 globalThis.window = { addEventListener() {} };
@@ -69,7 +69,7 @@ function page() {
     return { app, sent, speeds, units, orientation, aircraft, display, menu, input, qnh, button, hand, at, shown, tags: () => tags };
 }
 
-test('the Menu button is one click back from the QNH, and a push opens the menu', () => {
+test('the Menu button is chosen from the QNH with a click, and a push opens the menu', () => {
     const p = page();
     p.hand.turn(-1);
     assert.deepEqual([p.qnh.state, p.button._selected.visible, menuPages.showing], ['-', true, null]);
