@@ -368,8 +368,10 @@ void drawStripGauge(int x0, int x1, int y, const GaugeScale &scale, bool has, bo
 		return;
 	}
 	int xv = xOf(value);
-	canvas->fillTriangle(xv, y - 1, xv - 9, y - 17, xv + 9, y - 17, rgb565(levelPointer(level)));
-	canvas->drawTriangle(xv, y - 1, xv - 9, y - 17, xv + 9, y - 17, rgb565(OUTLINE_COLOUR));
+	// The pointer's black edge is a larger triangle under it: drawn as an outline over it, the slanted sides did not
+	// meet the fill's and left a fringe of dots
+	canvas->fillTriangle(xv, y - 1, xv - 9, y - 17, xv + 9, y - 17, rgb565(OUTLINE_COLOUR));
+	canvas->fillTriangle(xv, y - 2, xv - 7, y - 16, xv + 7, y - 16, rgb565(levelPointer(level)));
 	if (!flashedOff) {
 		textRightAt(&FreeSansBold18pt7b, valueRight, baseline, text, rgb565(levelDigits(level)));
 	}
