@@ -31,8 +31,9 @@
  *****************************************************************************/
 
 #define HSI_RADIUS			238		// where the ticks start, just inside the edge of the display
-#define HSI_MAJOR_TICK		14		// every 10 degrees
-#define HSI_MINOR_TICK		8		// every 5 degrees
+#define HSI_MAJOR_TICK		16		// every 10 degrees, white, 3 wide (as the Pi's)
+#define HSI_MINOR_TICK		10		// every 5 degrees, a darker grey, 2 wide (as the Pi's)
+#define HSI_MINOR_COLOUR	0x999999
 #define HSI_LABEL_RADIUS	208		// the middle of the numbers and letters
 #define HSI_LABEL_SCALE		0.8f	// of the 18 point fonts they are drawn from
 #define HSI_ARROW_HALF_WIDTH	10	// the arrow at the top edge, pointing down at the heading
@@ -41,16 +42,20 @@
 #define HSI_BUG_DEPTH		18
 #define HSI_BUG_NOTCH		12		// how deep the V is, and half its opening: the arrow fits in it with a black gap
 #define HSI_BOX_TOP			74		// the heading box (HDG_BOX_HEIGHT, HDG_BOX_HALF_WIDTH)
-#define HSI_VALUE_OFFSET	88		// the values' middles, left and right of the middle of the display: inside the needles' heads (David)
-#define HSI_UPPER_Y			150
-#define HSI_LOWER_Y			322
+// The four boxes of values stand around the ring, all the same distance from it: any further out and the lower
+// two would cover the needles' heads (David)
+#define HSI_VALUE_SIDE		50		// from the middle of the display to their inner sides
+#define HSI_VALUE_ABOVE		65		// and to the bottom of the upper two and the top of the lower two
+#define HSI_VALUE_HEIGHT	45
+#define HSI_BOX_EDGE		0x666666	// the grey edges of these and of the heading box, 2 pixels, as the Pi's
+#define HSI_BOX_CORNER		8
 #define HSI_SCALE_Y			338		// the CDI's scale
-#define HSI_FIX_Y			HSI_UPPER_Y		// the GPS fix, between the ground speed and the track (David)
+#define HSI_FIX_Y			150		// the GPS fix, between the ground speed and the track (David)
 #define HSI_WARNINGS_TOP	350		// the first warning, under the CDI's scale; the others go under it (David)
 #define HSI_BUG_NUMBER_TOP	110		// the heading bug's number, under the heading box
 #define HSI_BUG_NUMBER_HEIGHT	26
 #define HSI_BUG_NUMBER_HALF	32
-#define HSI_CDI_RADIUS		80		// the needle's middle is inside this, its head and tail outside
+#define HSI_CDI_RADIUS		80		// the ring: the needle's middle is inside this, its head and tail outside
 #define HSI_NEEDLE_TIP		190		// its head and its tail end inside the numbers, as the Pi's (David)
 #define HSI_NEEDLE_WIDTH	5
 #define HSI_BEARING_COLOUR	0x00FFFF	// as the Pi's
@@ -87,6 +92,26 @@ static inline void blendPixel(uint16_t &pixel, uint16_t colour, int cover) {
 	pixel = (r + (((colour >> 11) - r) * cover) / 32) << 11
 		| (g + ((((colour >> 5) & 0x3F) - g) * cover) / 32) << 5
 		| (b + (((colour & 0x1F) - b) * cover) / 32);
+}
+
+// A circle, "width" thick
+void drawSmoothCircle(float x0, float y0, float radius, float width, uint16_t colour) {
+	const float outer = radius + width / 2 + 0.5f, inner = max(0.0f, radius - width / 2 - 0.5f);
+	const int top = max(0, (int)ceilf(y0 - outer)), bottom = min(SCREEN_SIZE - 1, (int)floorf(y0 + outer));
+	for (int y = top; y <= bottom; y++) {
+		uint16_t *row = canvas->getFramebuffer() + y * SCREEN_SIZE;
+		const float up = (y - y0) * (y - y0);
+		const float from = up < inner * inner ? sqrtf(inner * inner - up) : 0, to = sqrtf(max(0.0f, outer * outer - up));
+		auto dots = [&](int left, int right) {
+			for (int x = max(0, left); x <= min(SCREEN_SIZE - 1, right); x++) {
+				const float distance = fabsf(sqrtf((x - x0) * (x - x0) + up) - radius);
+				blendPixel(row[x], colour, min(1.0f, width / 2 + 0.5f - distance) * 32);
+			}
+		};
+		const int leftEnd = floorf(x0 - from);
+		dots(ceilf(x0 - to), leftEnd);
+		dots(max(leftEnd + 1, (int)ceilf(x0 + from)), floorf(x0 + to));
+	}
 }
 
 // A straight line with square ends
@@ -164,12 +189,13 @@ uint16_t dimmed(uint32_t colour, float part) {
 }
 
 void drawCompassRose(float brightness) {
-	const uint16_t white = dimmed(LINE_COLOUR, brightness), grey = dimmed(TAPE_TICK_COLOUR, brightness);
+	const uint16_t white = dimmed(LINE_COLOUR, brightness), grey = dimmed(TAPE_TICK_COLOUR, brightness), minor = dimmed(HSI_MINOR_COLOUR, brightness);
 	for (int degrees = 0; degrees < 360; degrees += 5) {
 		const float a = (degrees - heading) * DEG_TO_RAD, s = sinf(a), c = cosf(a);
 		const bool major = degrees % 10 == 0;
 		const float inner = HSI_RADIUS - (major ? HSI_MAJOR_TICK : HSI_MINOR_TICK);
-		drawSmoothLine(CENTRE_X + inner * s, CENTRE_Y - inner * c, CENTRE_X + HSI_RADIUS * s, CENTRE_Y - HSI_RADIUS * c, 2, major ? white : grey);
+		drawSmoothLine(CENTRE_X + inner * s, CENTRE_Y - inner * c, CENTRE_X + HSI_RADIUS * s, CENTRE_Y - HSI_RADIUS * c,
+			major ? 3 : 2, major ? white : minor);
 		if (degrees % 30 == 0) {
 			drawTurnedLabel(hsiLabels[degrees / 30], CENTRE_X + HSI_LABEL_RADIUS * s, CENTRE_Y - HSI_LABEL_RADIUS * c, s, c,
 				degrees % 90 == 0 ? white : grey);
@@ -266,11 +292,10 @@ void drawHsiNeedle(float brightness, int part) {
 		line(0, -HSI_CDI_RADIUS - 5, -HSI_NEEDLE_TIP);
 		return;
 	}
-	canvas->drawCircle(CENTRE_X, CENTRE_Y, HSI_CDI_RADIUS, grey);
+	drawSmoothCircle(CENTRE_X, CENTRE_Y, HSI_CDI_RADIUS, 2, grey);
 	for (int dot = -2; dot <= 2; dot++) {
 		if (dot == 0) continue;							// (the aircraft)
-		canvas->drawCircle(f.x(dot * HSI_CDI_DOT, 0), f.y(dot * HSI_CDI_DOT, 0), 5, grey);
-		canvas->drawCircle(f.x(dot * HSI_CDI_DOT, 0), f.y(dot * HSI_CDI_DOT, 0), 4, grey);
+		drawSmoothCircle(CENTRE_X + dot * HSI_CDI_DOT * f.c, CENTRE_Y + dot * HSI_CDI_DOT * f.s, 4.5f, 2, grey);
 	}
 	const float x = navData.deflection() * 2 * HSI_CDI_DOT, corner = fabsf(x) + HSI_NEEDLE_WIDTH / 2.0f, inside = HSI_CDI_RADIUS - 2;
 	const float half = min((float)HSI_CDI_BAR, sqrtf(inside * inside - corner * corner));
@@ -305,33 +330,49 @@ void directionText(char *text, size_t size, float degrees, bool known) {
 	else snprintf(text, size, "---");
 }
 
-// The black behind a block of values, which covers the compass and the needles
+// The black behind a block of values, which covers the compass and the needles, with rounded corners
 void clearHsiBlock(int x, int y, int width, int height) {
-	canvas->fillRect(x, y, width, height, rgb565(OUTLINE_COLOUR));
+	const int corner = min(HSI_BOX_CORNER, height / 2);
+	canvas->fillRoundRect(x, y, width, height, corner, rgb565(OUTLINE_COLOUR));
 #ifdef HSI_BLOCKS_TEST
-	canvas->drawRect(x, y, width, height, rgb565(CAUTION_COLOUR));
+	canvas->drawRoundRect(x, y, width, height, corner, rgb565(CAUTION_COLOUR));
 #endif
 }
 
-// A small label over a value, on black (the red X and the needles pass behind it). The black is always wide enough for
+// One of the four boxes around the ring: side -1 left, 1 right; row -1 upper, 1 lower. Gives its left and top
+void drawHsiBox(int side, int row, int width, int &left, int &top) {
+	left = side < 0 ? CENTRE_X - HSI_VALUE_SIDE - width + 1 : CENTRE_X + HSI_VALUE_SIDE;
+	top = row < 0 ? CENTRE_Y - HSI_VALUE_ABOVE - HSI_VALUE_HEIGHT + 1 : CENTRE_Y + HSI_VALUE_ABOVE;
+	clearHsiBlock(left, top, width, HSI_VALUE_HEIGHT);
+#ifndef HSI_BLOCKS_TEST
+	for (int i = 0; i < 2; i++) {
+		canvas->drawRoundRect(left + i, top + i, width - 2 * i, HSI_VALUE_HEIGHT - 2 * i, HSI_BOX_CORNER - i, rgb565(HSI_BOX_EDGE));
+	}
+#endif
+}
+
+// A small label over a value, in a box (the red X and the needles pass behind it). The box is always wide enough for
 // "widest", so that it does not change with the value
-void drawHsiValue(int x, int y, const char *label, const char *value, const char *widest, const char *unit, bool degree) {
+void drawHsiValue(int side, int row, const char *label, const char *value, const char *widest, const char *unit, bool degree) {
 	const uint16_t magenta = rgb565(GPS_TEXT_COLOUR);
 	const int valueWidth = textAdvance(&FreeSans14pt7b, value);
 	const int unitWidth = degree ? 8 : textAdvance(&FreeSans7pt7b, unit) + 3;
-	const int left = x - (valueWidth + unitWidth) / 2, baseline = y + 15;
-	const int boxWidth = max(valueWidth, textAdvance(&FreeSans14pt7b, widest)) + unitWidth + 10;
-	clearHsiBlock(x - boxWidth / 2, y - 22, boxWidth, 42);
-	textMidAt(&FreeSans7pt7b, x, y - 14, label, rgb565(TAPE_TEXT_COLOUR));
+	const int boxWidth = max(valueWidth, textAdvance(&FreeSans14pt7b, widest)) + unitWidth + 12;
+	int boxLeft, top;
+	drawHsiBox(side, row, boxWidth, boxLeft, top);
+	const int x = boxLeft + boxWidth / 2, left = x - (valueWidth + unitWidth) / 2, baseline = top + 38;
+	textMidAt(&FreeSans7pt7b, x, top + 9, label, rgb565(TAPE_TEXT_COLOUR));
 	textAt(&FreeSans14pt7b, left, baseline, value, magenta);
 	if (degree && value[0] != '-') degreeAt(left + valueWidth + 4, baseline - 17, magenta);
 	if (!degree) textAt(&FreeSans7pt7b, left + valueWidth + 3, baseline, unit, magenta);
 }
 
-void drawHsiWind(int x, int y) {
+void drawHsiWind(int side, int row) {
 	const uint16_t white = rgb565(LINE_COLOUR);
 	char text[8];
-	clearHsiBlock(x - 43, y - 22, 88, 44);
+	int left, top;
+	drawHsiBox(side, row, 88, left, top);
+	const int x = left + 44, y = top + 22;
 	const int knots = lroundf(wind.speed);
 	const bool blowing = wind.known && knots >= 1;		// the direction of a calm wind means nothing
 	directionText(text, sizeof(text), wind.from, blowing);
@@ -340,8 +381,8 @@ void drawHsiWind(int x, int y) {
 	if (blowing) degreeAt(textLeft + textAdvance(&FreeSans12pt7b, text) + 4, y - 16, white);
 	if (wind.known) snprintf(text, sizeof(text), "%d", knots);
 	else snprintf(text, sizeof(text), "--");
-	textAt(&FreeSans12pt7b, textLeft, y + 20, text, white);
-	textAt(&FreeSans7pt7b, textLeft + textAdvance(&FreeSans12pt7b, text) + 3, y + 20, "KT", white);
+	textAt(&FreeSans12pt7b, textLeft, y + 18, text, white);
+	textAt(&FreeSans7pt7b, textLeft + textAdvance(&FreeSans12pt7b, text) + 3, y + 18, "KT", white);
 	if (blowing) {
 		const float a = (wind.from + 180 - heading) * DEG_TO_RAD, s = sinf(a), c = cosf(a);
 		const float ax = x - 27, ay = y;
@@ -369,7 +410,6 @@ void drawHsiBugNumber() {
  * Draw the HSI into the canvas, back to front
  *****************************************************************************/
 void drawHsiPage() {
-	const uint16_t white = rgb565(LINE_COLOUR);
 	char text[8];
 	canvas->fillScreen(rgb565(OUTLINE_COLOUR));
 
@@ -393,28 +433,30 @@ void drawHsiPage() {
 	}
 
 	// The heading
-	const int half = HDG_BOX_HALF_WIDTH, bottom = HSI_BOX_TOP + HDG_BOX_HEIGHT;
+	const int half = HDG_BOX_HALF_WIDTH;
 	canvas->fillRect(CENTRE_X - half, HSI_BOX_TOP, 2 * half + 1, HDG_BOX_HEIGHT + 1, rgb565(POINTER_BOX_COLOUR));
-	canvas->drawRect(CENTRE_X - half, HSI_BOX_TOP, 2 * half + 1, bottom - HSI_BOX_TOP + 1, white);
+	for (int i = 0; i < 2; i++) {
+		canvas->drawRect(CENTRE_X - half + i, HSI_BOX_TOP + i, 2 * (half - i) + 1, HDG_BOX_HEIGHT + 1 - 2 * i, rgb565(HSI_BOX_EDGE));
+	}
 	drawHeadingNumber(HSI_BOX_TOP, headingStatus.show, dimmed(LINE_COLOUR, brightness));
 
 	if (valid.gps) snprintf(text, sizeof(text), "%d", (int)lroundf(groundSpeed));
 	else snprintf(text, sizeof(text), "---");
-	drawHsiValue(CENTRE_X - HSI_VALUE_OFFSET, HSI_UPPER_Y, "GS", text, "888", "KT", false);
+	drawHsiValue(-1, -1, "GS", text, "888", "KT", false);
 	if (navigating) {
 		directionText(text, sizeof(text), navData.course, true);
-		drawHsiValue(CENTRE_X + HSI_VALUE_OFFSET, HSI_UPPER_Y, "DTK", text, "888", "", true);
+		drawHsiValue(1, -1, "DTK", text, "888", "", true);
 		snprintf(text, sizeof(text), "%.*f", navData.distance < 99.95f ? 1 : 0, navData.distance);
-		drawHsiValue(CENTRE_X - HSI_VALUE_OFFSET, HSI_LOWER_Y, navData.waypoint, text, "99.9", "NM", false);
+		drawHsiValue(-1, 1, navData.waypoint, text, "99.9", "NM", false);
 		char scale[16];
 		snprintf(scale, sizeof(scale), "CDI %.2f NM", navData.fullScale);
 		clearHsiBlock(CENTRE_X - 44, HSI_SCALE_Y - 8, 88, 16);
 		textMidAt(&FreeSans7pt7b, CENTRE_X, HSI_SCALE_Y, scale, rgb565(TAPE_TEXT_COLOUR));
 	} else {
 		directionText(text, sizeof(text), track, trackValid());
-		drawHsiValue(CENTRE_X + HSI_VALUE_OFFSET, HSI_UPPER_Y, "TRK", text, "888", "", true);
+		drawHsiValue(1, -1, "TRK", text, "888", "", true);
 	}
-	drawHsiWind(CENTRE_X + HSI_VALUE_OFFSET, HSI_LOWER_Y);
+	drawHsiWind(1, 1);
 	if (headingStatus.show && !headingStatus.flag) {
 		if (navigating) drawHsiNeedle(brightness, 1);
 		drawHsiAircraft();
