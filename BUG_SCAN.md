@@ -729,6 +729,11 @@ tools and the calibration scripts' screens were only skimmed.
   - **Decided 2026-12-26 (David, not started):** measure a page erase on the board first (picture and lost CAN frames). Under about 0.1 s: leave it. Longer: back to David with options.
   - 2026-12-26: nothing changed in the code yet, it needs the display on the bench first.
   - **Measured 2026-12-30 (Waveshare, a test build of 1.0.180, 434 saves of 7 bytes, 10 a second for a minute, under a name of their own):** a normal save takes 4.6 ms (longest 5.3); one in 40 clears a page and takes 25.4 ms at the longest, with the picture feed held up for up to 16 ms, about one refresh. No CAN frames lost, but the bench bus was light (about 45 frames a second). 18 feed slips: 10 at the 11 long saves, 8 at other times during the test. David saw glitches on the screen. Under the 0.1 s agreed for leaving it; David to confirm, having seen them.
+  - **On hold 2026-12-30 (David), nothing changed in the code.** He saw the picture jump every few seconds, which fits the long saves (every 5.5 s in the test); at one save a minute that is about once in 40 engine minutes. The save is the engine hours (`engTimes`, EngineData.ino). Ideas, none decided:
+    - The hours on David's I2C EEPROM (Adafruit 5146, 24LC32, 4 KB, address 0x50) on the knob's I2C wires: saving there does not stop the processor. To find first: where it can be mounted on the back of the instrument, and whether the encoder board's second socket is free. Two copies with a check on each. FRAM (Adafruit 1895) would do the same.
+    - No hours saved in flight while the Pi is heard (it keeps the same hours, every 0.1 h), only when the engine stops; every 6 minutes without the Pi. Never relying on another round display.
+    - A larger settings area: the board has 16 MB of flash and the layout uses 4.
+    - The tail logger (PLAN 23) keeping the times as one more device (SETTINGS.md 7.7), with its own FRAM; it would then have to send, not only listen.
 
 - [x] **71. Logger: a full or failing card gets a new empty file every 3 s**
   - Where: `ESP32-S3_EFIS/BackupEFIS/CanLogger.ino:239` and `:123`
