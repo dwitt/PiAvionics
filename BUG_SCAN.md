@@ -710,7 +710,7 @@ tools and the calibration scripts' screens were only skimmed.
 
 ## I. Round display, other
 
-- [ ] **69. Cache write-back holds interrupts off (a lead for the one feed slip at each start)**
+- [x] **69. Cache write-back holds interrupts off (a lead for the one feed slip at each start)**
   - Where: `ESP32-S3_EFIS/BackupEFIS/BackupEFIS.ino:1496` (every frame) and `:1472` (three times at start)
   - What: the whole 460 KB picture is written back in one go with interrupts held off on the display's core. Held longer than about 0.5 ms it refills a strip late; longer than about 0.9 ms it loses an interrupt, which is the feed slip. The reviewer thinks the call may no longer be needed.
   - Sure: Possible. The hold-off time is not measured.
@@ -718,6 +718,7 @@ tools and the calibration scripts' screens were only skimmed.
   - **Other display (compared 2026-12-25):** nothing comparable on the Pi.
   - **Decided 2026-12-26 (David, not started):** try it without the call in `swapBuffers()`: `fillBounceBuffer()` reads the picture through the same cache, so the write-back looks unneeded. Compare the slip count, the frame rate and the picture (bench camera) before and after; back in if it does not help. The three at start can stay.
   - 2026-12-26: nothing changed in the code yet, it needs the display on the bench first.
+  - **Measured 2026-12-30, closed, no change (Waveshare, a measuring build of 1.0.180, five starts):** the call in `swapBuffers()` takes 0.15 ms on average and 0.36 ms at the longest (590 pictures), under the 0.5 ms that would matter, and taking it out would gain under 1 % of a 43 ms picture. The three at start take 0.5 ms each. Slips go by the build: 0 in all five starts of the measuring build, 2 in all five of 1.0.180, always in the first seconds and no more after 30 minutes. When exactly, and why, is not known (the measuring build had none to time). They do not show: since 1.0.153 the rows decide which half is filled.
 
 - [ ] **70. Flash saves from the drawing loop can hold up the picture feed**
   - Where: `ESP32-S3_EFIS/BackupEFIS/BackupEFIS.ino:2336`, `EngineData.ino:206`
@@ -957,7 +958,7 @@ flight) and the clock needs GPS 1.0.13.
 - [ ] 36: read the CAN `timeouts` and `skipped` counts after a long run.
 - [ ] 48: round display: NOT SAVED with a write made to fail, and that the next try works (test build).
 - [x] 51, 2026-12-26: Pi with the engine page: 30 fps (the cap), 0 slow frames in 10 s, antialias on for the PFD (read by David).
-- [ ] 69: round display with and without the cache write-back in `swapBuffers()`: slip count, frame rate, picture.
+- [x] 69 (2026-12-30: measured instead, the call is short, left in): round display with and without the cache write-back in `swapBuffers()`: slip count, frame rate, picture.
 - [ ] 70: round display: time of a flash page erase, the picture and lost CAN frames.
 - [ ] 71: round display: a full card, if one is easily made.
 - [x] 73, 2026-12-26: both hung on purpose, both come back by themselves. Round display (3 times): first picture 6.9 s after the hang
