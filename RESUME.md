@@ -48,7 +48,9 @@ Tell Claude: "Read RESUME.md and carry on."
 - **Open question for David:** direct turn on QNH with the first-click guard, or keep push-to-edit (he chose
   push-to-edit on 2026-11-14 when one knob did everything).
 - **Before finalizing the bezel:** soak test two seesaws on the software I2C bus with the real cable length (several
-  hours, log bad reads and dropouts). Only one device has been on that bus so far. Asked whether he has a spare board.
+  hours, log bad reads and dropouts). 2026-12-30: both knobs on the bench, 49 hours
+  since the Pi's start (2026-12-28 12:18): no dropouts, slow reads or lost knobs in the log, and David saw no fault. To
+  confirm: whether the bench cables are as long as the real ones.
 - **USB-C notes:** Pi is the host, so 56k pull-ups to 5 V on CC1 and CC2 (not 5.1k pull-downs); tie A6-B6 and A7-B7;
   D+/D- twisted pair; ESD protection at the connector; polyfuse or current-limit switch on 5 V. Log to internal
   storage and use the port to copy off (a stick left in the panel is a snag and vibration risk).
