@@ -728,6 +728,7 @@ tools and the calibration scripts' screens were only skimmed.
   - **Other display (compared 2026-12-25):** the Pi does every file write in a thread, so neither the page nor the CAN loop waits for it. A failed write is logged and not tried again.
   - **Decided 2026-12-26 (David, not started):** measure a page erase on the board first (picture and lost CAN frames). Under about 0.1 s: leave it. Longer: back to David with options.
   - 2026-12-26: nothing changed in the code yet, it needs the display on the bench first.
+  - **Measured 2026-12-30 (Waveshare, a test build of 1.0.180, 434 saves of 7 bytes, 10 a second for a minute, under a name of their own):** a normal save takes 4.6 ms (longest 5.3); one in 40 clears a page and takes 25.4 ms at the longest, with the picture feed held up for up to 16 ms, about one refresh. No CAN frames lost, but the bench bus was light (about 45 frames a second). 18 feed slips: 10 at the 11 long saves, 8 at other times during the test. David saw glitches on the screen. Under the 0.1 s agreed for leaving it; David to confirm, having seen them.
 
 - [x] **71. Logger: a full or failing card gets a new empty file every 3 s**
   - Where: `ESP32-S3_EFIS/BackupEFIS/CanLogger.ino:239` and `:123`
