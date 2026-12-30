@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 
-export const VERSION = '1.0.2';
+export const VERSION = '1.0.3';
 
 globalThis.location = { search: '' };
 registerHooks({
@@ -60,6 +60,30 @@ test('the heading bug the same', () => {
     d._bugValue = 90;
     d.callback(false, true, 2);
     assert.equal(d._bugValue, 91);
+});
+
+test('while a sync is held the altitude box shows the altitude to be set, and the target and its alerter stay', () => {
+    const d = altitudeBug(2449, true);
+    delete d.showTarget;
+    Object.assign(d, { valueText: { style: {} }, alertStage: 'near', alertFlashUntil: 5 });
+    for (const [target, text] of [[null, '----'], [3000, '3000']]) {
+        d.target = target;
+        d.showSync(true);
+        assert.equal(d.valueText.text, '2400');
+        d.updateAlert(null, 0.3);               // (the alert's own flash waits)
+        assert.equal(d.valueText.alpha, 1);
+        d.validity.altitude = false;            // no altitude: letting go would set nothing
+        d.showSync(true);
+        assert.equal(d.valueText.text, text);
+        d.validity.altitude = true;
+        d.showSync(false);                      // held too long
+        d.updateAlert(null, 0.3);
+        assert.deepEqual([d.valueText.text, d.valueText.alpha], [text, 0]);
+        assert.deepEqual([d.target, d.alertStage, d.alertFlashUntil], [target, 'near', 5]);
+    }
+    d.showSync(false);
+    assert.equal(d.sync(), true);
+    assert.deepEqual([d.target, d.valueText.text, d.alertStage], [2400, '2400', null]);
 });
 
 test('while a sync is held the heading bug box shows the present heading, and then the bug again', () => {

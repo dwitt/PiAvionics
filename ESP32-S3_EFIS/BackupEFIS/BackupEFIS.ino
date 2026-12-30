@@ -95,7 +95,7 @@
 #include "NavData.h"				// the Pi EFIS's active waypoint (HsiPage.ino)
 #include "EngineTypes.h"			// types for the engine pages (EngineData.ino, EngineDisplay.ino)		// the rotary encoder (Adafruit seesaw encoder on the STEMMA QT port)
 
-#define VERSION "1.0.178"
+#define VERSION "1.0.179"
 
 /*****************************************************************************
  * The board: the Waveshare ESP32-S3-LCD-2.8C with this on, the Qualia
@@ -3025,10 +3025,10 @@ void drawQnhBox() {
 	int unitsLeft = right - unitsWidth + 1;
 
 	char text[8];
-	snprintf(text, sizeof(text), "%.2f", qnh);
+	snprintf(text, sizeof(text), "%.2f", syncShown(ITEM_QNH) ? groundQnhFromGps() / 100.0 : qnh);
 	// Not set since power-up: 29.92 flashing once a second (as the Pi EFIS),
 	// until a push to edit it, which also sets it (qnhService()); a long press
-	// held: flashing quickly; amber when the AIR module uses a different QNH
+	// held: the QNH it will be set to, flashing quickly; amber when the AIR module uses a different QNH
 	if ((!qnhIsSet && !qnhEditing() && millis() % 1000 >= 500) || valueFlashedOff(ITEM_QNH)) {
 		text[0] = 0;
 	}
@@ -3926,11 +3926,12 @@ void drawBugBoxes() {
 	int symbolLeft;
 
 	// Selected altitude, top right, with a small altitude bug (notch on the left)
-	snprintf(text, sizeof(text), "%d", (int)lroundf(altitudeBug));
-	if (!altitudeBugSet) {
+	const bool altitudeHeld = syncShown(ITEM_ALTITUDE_BUG);	// a long press is held: the altitude it will be set to
+	snprintf(text, sizeof(text), "%d", altitudeHeld ? altitudeToSync() : (int)lroundf(altitudeBug));
+	if (!altitudeBugSet && !altitudeHeld) {
 		snprintf(text, sizeof(text), "----");		// not set yet
 	}
-	if (valueFlashedOff(ITEM_ALTITUDE_BUG) || altitudeAlertFlashedOff()) {
+	if (valueFlashedOff(ITEM_ALTITUDE_BUG) || (!altitudeHeld && altitudeAlertFlashedOff())) {
 		text[0] = 0;								// a long press is held, or the altitude alert: the value flashes
 	}
 	// amber when the altitude has left the band round the bug (altitude alerting)
@@ -3948,13 +3949,13 @@ void drawBugBoxes() {
 	drawEdgeBoxFilled(true, QNH_BOX_TOP, QNH_BOX_HEIGHT, right, fillColourFor(ITEM_HEADING_BUG),
 		outlineColourFor(ITEM_HEADING_BUG), outlineWidthFor(ITEM_HEADING_BUG));
 	const int left = CENTRE_X - rowHalfWidth[QNH_BOX_TOP + QNH_BOX_HEIGHT / 2] + 4;	// the visible part
-	const bool syncShown = headingSyncShown();				// a long press is held: the heading it will be set to
-	int whole = (int)lroundf(syncShown ? heading : headingBug) % 360;
+	const bool headingHeld = syncShown(ITEM_HEADING_BUG);	// a long press is held: the heading it will be set to
+	int whole = (int)lroundf(headingHeld ? heading : headingBug) % 360;
 	if (whole == 0) {
 		whole = 360;
 	}
 	snprintf(text, sizeof(text), "%03d", whole);
-	if (!headingBugSet && !syncShown) {
+	if (!headingBugSet && !headingHeld) {
 		snprintf(text, sizeof(text), "---");		// not set yet
 	}
 	if (valueFlashedOff(ITEM_HEADING_BUG)) {
@@ -3971,7 +3972,7 @@ void drawBugBoxes() {
 	const int degreeSpace = 6;
 	symbolLeft = valueAndSymbolRight(text, right - 5, 2 * headingSymbolHalf + 1, y, degreeSpace);
 	int degreeX = symbolLeft - BUG_SYMBOL_GAP - degreeSpace + 3;
-	if ((headingBugSet || syncShown) && text[0] != 0) {
+	if ((headingBugSet || headingHeld) && text[0] != 0) {
 		canvas->drawCircle(degreeX, y - 6, 2, cyan);
 	}
 	drawDownBug(symbolLeft + headingSymbolHalf, y - headingSymbolHeight / 2, y + headingSymbolHeight / 2,

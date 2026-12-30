@@ -400,8 +400,8 @@ void drawHsiBugNumber() {
 	clearHsiBlock(CENTRE_X - HSI_BUG_NUMBER_HALF, HSI_BUG_NUMBER_TOP, 2 * HSI_BUG_NUMBER_HALF + 1, HSI_BUG_NUMBER_HEIGHT);
 	if (valueFlashedOff(ITEM_HEADING_BUG)) return;		// (it flashes while a long press is held)
 	char text[4];
-	const bool syncShown = headingSyncShown(), known = headingBugSet || syncShown;	// (the heading it will be set to)
-	directionText(text, sizeof(text), syncShown ? heading : headingBug, known);
+	const bool held = syncShown(ITEM_HEADING_BUG), known = headingBugSet || held;	// (the heading it will be set to)
+	directionText(text, sizeof(text), held ? heading : headingBug, known);
 	const int width = textAdvance(&FreeSans12pt7b, text), left = CENTRE_X - (width + (known ? 8 : 0)) / 2;
 	textAt(&FreeSans12pt7b, left, y + 8, text, cyan);
 	if (known) degreeAt(left + width + 3, y - 6, cyan);

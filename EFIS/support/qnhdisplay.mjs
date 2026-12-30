@@ -3,7 +3,7 @@
 import { DisplayRectangle } from './displayRectangle.mjs';
 import { FAILURE_LOOK } from './failureLook.mjs';
 
-export const VERSION = '1.1.5';
+export const VERSION = '1.1.6';
 
 // QNH range limits in inHg × 100 format (2800 = 28.00 inHg, 3100 = 31.00 inHg)
 const QNH_MIN_INHG_X_100 = 2800;
@@ -45,6 +45,7 @@ export class QNHDisplay extends DisplayRectangle {
         // QNH that makes the altitude read the GPS altitude, set by the page each frame while a sync is
         // allowed (on the ground with a good 3D fix), otherwise null. Used by sync().
         this.syncTarget = null;
+        this.syncShown = false;     // a sync is held: the box shows syncTarget
         // The 29.92 of power-up (not set) flashes until a knob is on it (touched). Left at 29.92, that is then the
         // QNH the pilot wants: accepted, which the page tells the server.
         this.notSet = false;
@@ -67,7 +68,7 @@ export class QNHDisplay extends DisplayRectangle {
     /**
      * Long press on the knob while the QNH is being changed (userInput): set the QNH so the altitude matches the GPS altitude,
      * as setting field elevation. Only on the ground: the page leaves syncTarget null otherwise, and then the
-     * long press does nothing. The value flashes while the knob is held.
+     * long press does nothing. The value it will be set to flashes while the knob is held.
      */
     sync() {
         if (!this.canSync()) return false;
@@ -78,6 +79,19 @@ export class QNHDisplay extends DisplayRectangle {
     /** True when a long press can sync (on the ground with a good 3D fix). */
     canSync() {
         return this.syncTarget !== null && this.syncTarget !== undefined;
+    }
+
+    /** While a sync is held (knobReader.mjs) the box shows the QNH that letting go sets, then the QNH again. */
+    showSync(on) {
+        this.syncShown = on;
+        this.showValue();
+    }
+
+    /** Show the value in the box. */
+    showValue() {
+        const shown = (this.syncShown && this.canSync()) ? this.syncTarget : this.my_value;
+        // Divide by 100 to convert from inHg × 100 to inHg for display (shows 2 decimal places)
+        this.valueText.text = this.QNHFormat.format(Math.floor(shown)/100);
     }
 
     /** The text that flashes while a sync is held (userInput). */
@@ -103,8 +117,7 @@ export class QNHDisplay extends DisplayRectangle {
             const newValue = this.my_value + encoderDelta;
             this.my_value = Math.max(QNH_MIN_INHG_X_100, Math.min(QNH_MAX_INHG_X_100, newValue));
             this.lastEncoderValue = value;
-            // Divide by 100 to convert from inHg × 100 to inHg for display (shows 2 decimal places)
-            this.valueText.text = this.QNHFormat.format(Math.floor(this.my_value)/100);
+            this.showValue();
         }
     }
 
@@ -129,8 +142,7 @@ export class QNHDisplay extends DisplayRectangle {
         // new_value is expected to be in inHg × 100 format
         // Clamp value between 2800 (28.00 inHg) and 3100 (31.00 inHg)
         this.my_value = Math.max(QNH_MIN_INHG_X_100, Math.min(QNH_MAX_INHG_X_100, new_value));
-        // Divide by 100 to convert from inHg × 100 to inHg for display (shows 2 decimal places)
-        this.valueText.text = this.QNHFormat.format(Math.floor(this.my_value)/100);
+        this.showValue();
     }
 
     get value() {

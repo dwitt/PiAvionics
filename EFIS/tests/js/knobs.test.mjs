@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 
-export const VERSION = '1.1.7';
+export const VERSION = '1.1.8';
 
 globalThis.location = { search: '' };
 registerHooks({
@@ -171,6 +171,28 @@ test('29.92 of power-up: selected it still flashes; a push stops it, and walking
     qnh.setStatus(false, false, 0.6);       // the server has it
     assert.equal(qnh.accepted, false);
     assert.equal(flashing(), true);         // the server lost it (a restart): it flashes again
+});
+
+test('the QNH shows the value it will be set to while a long press is held; held past 3 s it is the old one again', async () => {
+    const { qnh, hand } = await box();
+    qnh.setStatus(false, false, 0);
+    qnh.value = 3010;
+    hand.push();
+    qnh.syncTarget = 2925;
+    hand.button = true;
+    hand.wait(1200);
+    assert.deepEqual([qnh.valueText.text, qnh.value], ['29.25', 3010]);
+    qnh.syncTarget = 2926; hand.step();         // (it follows the GPS altitude)
+    assert.equal(qnh.valueText.text, '29.26');
+    qnh.syncTarget = null; hand.step();         // no GPS any more
+    assert.equal(qnh.valueText.text, '30.10');
+    qnh.syncTarget = 2925;
+    hand.wait(2200);
+    assert.deepEqual([qnh.valueText.text, qnh.value], ['30.10', 3010]);
+    hand.button = false; hand.step();
+    assert.equal(qnh.value, 3010);
+    hand.push(1500);
+    assert.deepEqual([qnh.valueText.text, qnh.value], ['29.25', 2925]);
 });
 
 test('29.92 of power-up: a push again accepts it', async () => {

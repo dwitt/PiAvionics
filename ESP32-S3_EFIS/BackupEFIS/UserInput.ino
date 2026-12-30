@@ -17,8 +17,8 @@
  *    - Long press: held LONG_PRESS_MS while editing an item that can sync,
  *      its value flashes; let go before LONG_HOLD_MS and it syncs (the
  *      altitude bug to the current altitude, the heading bug to the current
- *      heading, ...) and editing carries on. The heading bug's number shows
- *      the heading it will be set to while it flashes.
+ *      heading, ...) and editing carries on. The QNH and the two bugs show
+ *      the value they will be set to while they flash.
  *    - Hold: held LONG_HOLD_MS, nothing is synced and RELEASE TO CHANGE
  *      SCREENS shows; letting go then goes to the next screen: the EFIS, the HSI (HsiPage.ino), the engine pages (EngineDisplay.ino) and, on
  *      the ground only, the settings (Settings.ino). (On the Pi EFIS nothing
@@ -153,6 +153,11 @@ bool canSync(KnobItem item) {
 	}
 }
 
+// What a long press sets the altitude bug to: the altitude rounded to 100 feet, held to the bug's range
+int altitudeToSync() {
+	return constrain(lroundf(altitude / 100) * 100, -1000L, 12500L);
+}
+
 // The long press, let go: set the item from the aircraft
 void syncItem(KnobItem item) {
 	switch (item) {
@@ -164,7 +169,7 @@ void syncItem(KnobItem item) {
 			headingBugSet = true;
 			break;
 		case ITEM_ALTITUDE_BUG:
-			altitudeBug = constrain(lroundf(altitude / 100) * 100, -1000L, 12500L);
+			altitudeBug = altitudeToSync();
 			altitudeBugSet = true;
 			resetAltitudeAlert();
 			break;
@@ -515,9 +520,9 @@ bool valueFlashedOff(KnobItem item) {
 	return syncPending && item == knobItem && (millis() % SYNC_FLASH_PERIOD_MS) >= SYNC_FLASH_PERIOD_MS / 2;
 }
 
-// True while a long press on the heading bug is held: its number is then the heading that letting go sets
-bool headingSyncShown() {
-	return syncPending && knobItem == ITEM_HEADING_BUG && valid.heading;
+// True while a long press on this item is held: its number is then the value that letting go sets
+bool syncShown(KnobItem item) {
+	return syncPending && item == knobItem && canSync(item);
 }
 
 #ifdef DEBUG

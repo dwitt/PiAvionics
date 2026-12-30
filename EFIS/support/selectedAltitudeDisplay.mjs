@@ -1,6 +1,6 @@
 'use strict';
 
-export const VERSION = '1.0.7';
+export const VERSION = '1.0.8';
 
 import { Graphics } from './pixi.mjs';
 import { DisplayRectangle } from './displayRectangle.mjs';
@@ -101,10 +101,22 @@ export class SelectedAltitudeDisplay extends DisplayRectangle {
 
     /** Show the target in the box and on the tape (dashes and no bug until it is set). */
     showTarget() {
-        this.valueText.text = (this.target === null) ? "----" : String(this.target);
+        this.showValue();
         this.ribbon.bugValue = this.target;
         this.alertStage = null;         // a new target resets the alerter
         this.alertFlashUntil = 0;
+    }
+
+    /** Show the number in the box: the target, or while a sync is held the altitude that letting go sets. */
+    showValue() {
+        const shown = (this.syncShown ? this.syncAltitude() : null) ?? this.target;
+        this.valueText.text = (shown === null) ? "----" : String(shown);
+    }
+
+    /** A sync is held, or not any more (knobReader.mjs). Only the number: the target and its alerter stay as they are. */
+    showSync(on) {
+        this.syncShown = on;
+        this.showValue();
     }
 
     /**
@@ -142,7 +154,7 @@ export class SelectedAltitudeDisplay extends DisplayRectangle {
             this.valueText.style.fill = colour;
             this.alertColour = colour;
         }
-        const flashing = nowSeconds < this.alertFlashUntil;
+        const flashing = nowSeconds < this.alertFlashUntil && !this.syncShown;     // (a held sync has its own flash)
         this.valueText.alpha = (!flashing || Math.floor(nowSeconds / (ALERT_FLASH_PERIOD / 2)) % 2 === 0) ? 1 : 0;
     }
 
@@ -170,11 +182,18 @@ export class SelectedAltitudeDisplay extends DisplayRectangle {
      * Returns false when the altitude is not known.
      */
     sync() {
-        const altitude = this.ribbon.currentValue;
-        if (!this.validity.altitude || altitude === undefined || altitude === null) return false;
-        this.target = Math.max(MIN_VALUE, Math.min(MAX_VALUE, Math.round(altitude / 100) * 100));
+        const altitude = this.syncAltitude();
+        if (altitude === null) return false;
+        this.target = altitude;
         this.showTarget();
         return true;
+    }
+
+    /** The target that sync() sets, null when the altitude is not known. */
+    syncAltitude() {
+        const altitude = this.ribbon.currentValue;
+        if (!this.validity.altitude || altitude === undefined || altitude === null) return null;
+        return Math.max(MIN_VALUE, Math.min(MAX_VALUE, Math.round(altitude / 100) * 100));
     }
 
     /** The text that flashes while a sync is held (userInput). */
