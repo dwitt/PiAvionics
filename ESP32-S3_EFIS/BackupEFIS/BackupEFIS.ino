@@ -25,7 +25,7 @@
  *    - slip/skid trapezoid under the roll pointer
  *    - yellow aircraft symbol (two L shaped wings and a dot, as the Pi EFIS)
  *
- * Engine pages (1.0.90): a hold of the knob (3 s) switches between the EFIS
+ * Engine pages (1.0.90): a hold of the knob (4 s) switches between the EFIS
  * and a backup for the Blaze EMS-2 engine monitor, from the RDAC frames on
  * the same CAN bus (EngineData.ino, EngineDisplay.ino; the design is in
  * ESP32-S3_EFIS/EngineDisplayProposal). The EFIS alone is kept at the git tag
@@ -95,7 +95,7 @@
 #include "NavData.h"				// the Pi EFIS's active waypoint (HsiPage.ino)
 #include "EngineTypes.h"			// types for the engine pages (EngineData.ino, EngineDisplay.ino)		// the rotary encoder (Adafruit seesaw encoder on the STEMMA QT port)
 
-#define VERSION "1.0.179"
+#define VERSION "1.0.180"
 
 /*****************************************************************************
  * The board: the Waveshare ESP32-S3-LCD-2.8C with this on, the Qualia

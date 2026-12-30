@@ -1648,7 +1648,7 @@ void setHoursKnob(int event, int clicks) {
 	} else if (event == BUTTON_PUSH && hoursBack) {
 		showScreen(MODE_TIMES);
 	}
-	if (event == BUTTON_LONG_RELEASE || event == BUTTON_HOLD) hoursHeld = false;
+	if (event == BUTTON_LONG_RELEASE) hoursHeld = false;
 }
 
 void drawSetHours() {

@@ -15,11 +15,13 @@
  *      so a turn by mistake only moves the selection: the QNH can only be
  *      changed with a push and a turn.
  *    - Long press: held LONG_PRESS_MS while editing an item that can sync,
- *      its value flashes; let go before LONG_HOLD_MS and it syncs (the
+ *      its value flashes; let go before TOO_LONG_MS and it syncs (the
  *      altitude bug to the current altitude, the heading bug to the current
  *      heading, ...) and editing carries on. The QNH and the two bugs show
  *      the value they will be set to while they flash.
- *    - Hold: held LONG_HOLD_MS, nothing is synced and RELEASE TO CHANGE
+ *    - Held TOO_LONG_MS: nothing is synced, the old value is back, and letting
+ *      go does nothing: the way out (David, 2026-12-30).
+ *    - Hold: held CHANGE_SCREEN_MS, RELEASE TO CHANGE
  *      SCREENS shows; letting go then goes to the next screen: the EFIS, the HSI (HsiPage.ino), the engine pages (EngineDisplay.ino) and, on
  *      the ground only, the settings (Settings.ino). (On the Pi EFIS nothing
  *      happens: it has no screens to change.)
@@ -55,7 +57,8 @@
 #define HOME_TIMEOUT_MS			10000	// back to the QNH, selected, after this long untouched
 #define HSI_NUMBER_MS			3000	// on the HSI, the heading bug's number goes after this long untouched
 #define LONG_PRESS_MS			1000	// held this long while editing: the value flashes, let go to sync
-#define LONG_HOLD_MS			3000	// held this long: nothing is synced, let go for the next screen
+#define TOO_LONG_MS				3000	// held this long: nothing is synced, and letting go does nothing
+#define CHANGE_SCREEN_MS		4000	// held this long: let go for the next screen
 #define FULL_HOLD_MS			6000	// held this long: full brightness (as the Pi EFIS)
 #define IN_FLIGHT_KT			30		// above this airspeed or ground speed no settings (the IMU's rule for a compass save)
 #define SYNC_FLASH_PERIOD_MS	250		// one on/off cycle of the flash while a long press is held
@@ -88,7 +91,7 @@ static bool buttonDown = false;
 static bool knobDown = false;				// the knob's own button at its last good read
 static uint32_t knobButtonRead = 0;			// millis() of that read
 static uint32_t pressStart = 0;
-static int holdStage = 3;					// 0 pressed, 1 past LONG_PRESS_MS, 2 past LONG_HOLD_MS, 3 past FULL_HOLD_MS
+static int holdStage = 4;					// 0 pressed, 1 past LONG_PRESS_MS, 2 TOO_LONG_MS, 3 CHANGE_SCREEN_MS, 4 FULL_HOLD_MS
 static uint32_t lastActivity = 0;			// millis() of the last turn or push
 
 // From the Mac (DEBUG): clicks waiting to be used, and the button
@@ -184,9 +187,10 @@ void syncItem(KnobItem item) {
 /*****************************************************************************
  * What the button did this frame, from whether it is down now: a push (let
  * go before LONG_PRESS_MS), the start of a long press (held LONG_PRESS_MS),
- * a long press let go (before LONG_HOLD_MS), a hold (LONG_HOLD_MS), a hold
- * let go (before FULL_HOLD_MS), or a hold still held at FULL_HOLD_MS (letting
- * go after it does nothing).
+ * a long press let go (before TOO_LONG_MS), a press held too long for that
+ * (TOO_LONG_MS; let go before CHANGE_SCREEN_MS it does nothing), a hold let go
+ * (before FULL_HOLD_MS), or a hold still held at FULL_HOLD_MS (letting go after
+ * it does nothing).
  *****************************************************************************/
 int buttonEvent(bool pressed, uint32_t now) {
 	int event = BUTTON_NONE;
@@ -198,7 +202,7 @@ int buttonEvent(bool pressed, uint32_t now) {
 			pressStart = now;
 			holdStage = 0;
 		} else {
-			const ButtonEvent released[] = { BUTTON_PUSH, BUTTON_LONG_RELEASE, BUTTON_HOLD_RELEASE, BUTTON_NONE };
+			const ButtonEvent released[] = { BUTTON_PUSH, BUTTON_LONG_RELEASE, BUTTON_NONE, BUTTON_HOLD_RELEASE, BUTTON_NONE };
 			event = released[holdStage];
 		}
 	}
@@ -206,12 +210,15 @@ int buttonEvent(bool pressed, uint32_t now) {
 		holdStage = 1;
 		event = BUTTON_LONG_START;
 	}
-	if (pressed && holdStage == 1 && now - pressStart >= LONG_HOLD_MS) {
+	if (pressed && holdStage == 1 && now - pressStart >= TOO_LONG_MS) {
 		holdStage = 2;
-		event = BUTTON_HOLD;
+		event = BUTTON_TOO_LONG;
 	}
-	if (pressed && holdStage == 2 && now - pressStart >= FULL_HOLD_MS) {
-		holdStage = 3;
+	if (pressed && holdStage == 2 && now - pressStart >= CHANGE_SCREEN_MS) {
+		holdStage = 3;						// (drawHoldMessage())
+	}
+	if (pressed && holdStage == 3 && now - pressStart >= FULL_HOLD_MS) {
+		holdStage = 4;
 		event = BUTTON_FULL_HOLD;
 	}
 	return event;
@@ -282,7 +289,7 @@ void nextScreen() {
 
 // Held long enough to change screens, and not yet let go: say so
 void drawHoldMessage() {
-	if (!buttonDown || holdStage != 2) {
+	if (!buttonDown || holdStage != 3) {
 		return;
 	}
 	const int halfWidth = 122, top = 270, height = 60;
@@ -378,11 +385,10 @@ void readKnob() {
 	}
 
 	// The holds are the same on every screen
-	if (event == BUTTON_HOLD) {
-		if (displayMode == MODE_ENGINE) {
-			engineKnob(event, 0);
-		}
-		syncPending = false;
+	if (event == BUTTON_TOO_LONG) {
+		// nothing that waits for the letting go is done, on any screen
+		syncPending = engineLongPending = false;
+		differHeld = engineDifferHeld = hoursHeld = false;
 		return;
 	}
 	if (event == BUTTON_HOLD_RELEASE) {

@@ -1179,7 +1179,7 @@ void engineAlertArrived() {
  *          action: start or end lean mode (cylinders), choose a timer to reset
  *          or stop choosing (timers)
  *    long press, let go: start lean mode again, or reset the chosen timer
- *    (the hold, 3 s, switches back to the EFIS: done in readKnob())
+ *    (the hold, 4 s, switches back to the EFIS: done in readKnob())
  *****************************************************************************/
 void engineKnob(int event, int clicks) {
 	// The alert list open: a turn or a push only closes it
@@ -1241,9 +1241,6 @@ void engineKnob(int event, int clicks) {
 				timerChoosing = !timerChoosing;
 				timerChoice = TIMER_FLIGHT;
 			}
-			break;
-		case BUTTON_HOLD:
-			engineLongPending = false;
 			break;
 		default:
 			break;

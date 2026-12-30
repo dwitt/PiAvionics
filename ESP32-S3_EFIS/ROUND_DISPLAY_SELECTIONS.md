@@ -12,7 +12,8 @@ David, 2026-12-24: the knob and the button must work the same way on the Pi and 
 | Turn | Choose the next one: an item, a page or a line. While changing something, change its value |
 | Push | Go into the one chosen, or finish |
 | Hold 1 second, let go | Set or reset the thing being changed. Nothing if nothing is being changed |
-| Hold 3 seconds, let go | Next screen. RELEASE TO CHANGE SCREENS shows from 3 seconds until you let go |
+| Hold 3 seconds, let go | Nothing: the way out, the old value is back (David, 2026-12-30, BackupEFIS 1.0.180) |
+| Hold 4 seconds, let go | Next screen. RELEASE TO CHANGE SCREENS shows from 4 seconds until you let go. It was 3 seconds until 1.0.180, so 3 seconds in the older notes below is now 4 |
 | Keep holding, 6 seconds | The message goes, and full brightness (no. 31). The screen stays the same, and letting go does nothing |
 
 The screen changes when the knob is let go, not at 3 seconds (David, 2026-12-24, BackupEFIS 1.0.136). Before, a 6 second hold went to

@@ -7,7 +7,7 @@ import { EnginePages, MAIN, CYLINDERS, TIMERS } from '../../support/enginePages.
 import { LowerKnob } from '../../support/lowerKnob.mjs';
 import { useUnits } from '../../support/units.mjs';
 
-export const VERSION = '1.0.1';
+export const VERSION = '1.0.2';
 useUnits({ temperature: 'C', oil_pressure: 'psi', manifold_pressure: 'inHg' });
 const SETTINGS = { lean_rise: 5, lean_drop: 8.5 };
 
@@ -71,6 +71,8 @@ test('timers: held 3 s, a knob that stops answering, or 10 s alone reset nothing
     const b = bench();
     b.turn(2); b.push();
     b.push(3300);
+    assert.deepEqual([b.resets.length, b.view.flashOff], [0, false]);
+    b.push(4300);
     assert.deepEqual([b.resets.length, b.view.flashOff], [0, false]);
     b.button = true; b.step(); b.wait(1200);
     b.ok = false; b.step(); b.ok = true; b.button = false; b.step();

@@ -1,6 +1,6 @@
 'use strict';
 
-export const VERSION = '1.0.2';
+export const VERSION = '1.0.3';
 
 import { KnobReader, SyncFlash } from './knobReader.mjs';
 
@@ -14,11 +14,11 @@ const HIGHLIGHT_MS = 4000;      // the heading bug stays highlighted (live) this
  *           until HIGHLIGHT_MS after the last one. A long press sets it to the present heading: the value flashes while
  *           the knob is held, the cue to let go. A push does nothing.
  *   Engine: its pages (enginePages.mjs).
- *   Both:   held 3 s, onHoldMessage(true) says that letting go changes between the two (onChangeScreen), as the round
+ *   Both:   held 3 s, a long press does nothing any more; held 4 s, onHoldMessage(true) says that letting go changes between the two (onChangeScreen), as the round
  *           display's hold. Held on to 6 s the message goes and onLongHold runs (the page sets full brightness).
  *
  * While the upper knob is not answering (standIn is set) this one works the flight display's items in its place. The
- * holds of 3 s and 6 s stay the same.
+ * holds of 3, 4 and 6 s stay the same.
  */
 export class LowerKnob {
 
@@ -35,7 +35,7 @@ export class LowerKnob {
         this.enginePages = null;        // set by the page: the engine's pages (enginePages.mjs)
         this.engineShown = false;       // set by the page: the engine page is showing, not the HSI
         this.standIn = null;            // set by the page: the upper knob's UserInput while that knob is not answering
-        this.changing = false;          // held 3 s: letting go changes the screen
+        this.changing = false;          // held 4 s: letting go changes the screen
         this.live = false;              // highlighted: a turn moves the heading bug
         this.value = 0;                 // the encoder value given to the heading bug
         this.lastActivity = 0;
@@ -60,7 +60,7 @@ export class LowerKnob {
             ({ clicks, event } = this.reader.read(position, button, now));
         }
 
-        if (event === 'tooLong') {
+        if (event === 'change') {
             this.setChanging(true);
         } else if (event === 'hold' || event === 'forgotten') {
             this.setChanging(false);

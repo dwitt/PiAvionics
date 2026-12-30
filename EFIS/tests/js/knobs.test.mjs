@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 
-export const VERSION = '1.1.8';
+export const VERSION = '1.1.9';
 
 globalThis.location = { search: '' };
 registerHooks({
@@ -241,13 +241,18 @@ test('both knobs: the heading bug shows its new value only while a long press is
     }
 });
 
-test('lower knob: held 3 s, letting go changes the screen; held on to 6 s it is full brightness and does not', () => {
+test('lower knob: held 3 s, letting go does nothing; held 4 s, it changes the screen; held on to 6 s it is full brightness and does not', () => {
     const { hdg, seen, hand } = lower();
     for (const engine of [false, true]) {
         hand.knob.engineShown = engine;
         Object.assign(seen, { full: 0, changed: 0 });
         hand.button = true;
-        hand.wait(3200);
+        hand.wait(3900);
+        assert.deepEqual(seen, { full: 0, changed: 0, message: false });
+        hand.button = false; hand.step();
+        assert.deepEqual(seen, { full: 0, changed: 0, message: false });
+        hand.button = true;
+        hand.wait(4200);
         assert.deepEqual(seen, { full: 0, changed: 0, message: true });
         hand.button = false; hand.step();
         assert.deepEqual(seen, { full: 0, changed: 1, message: false });
@@ -281,6 +286,8 @@ test('upper knob not answering: the lower one works its items, and changes nothi
     hand.push(1500);
     assert.equal(items.hdg.synced, 1);
     hand.push(3500);
+    assert.deepEqual([seen.changed, items.hdg.synced], [0, 1]);
+    hand.push(4500);
     assert.equal(seen.changed, 1);
     hand.push(6500);
     assert.deepEqual([items.bright.state, seen.full], ['edit', 0]);
@@ -321,7 +328,7 @@ test('the heading bug on both knobs: it follows the turns of either, never jumps
 });
 
 test('a push that is not heard of for 0.5 s is forgotten: no push, no sync, no change of screen, no full brightness', () => {
-    for (const gap of [1000, 3500, 6500]) {
+    for (const gap of [1000, 3500, 4500, 6500]) {
         for (const lost of ['null', 'dead']) {
             const a = upper(), b = lower();
             let full = 0;

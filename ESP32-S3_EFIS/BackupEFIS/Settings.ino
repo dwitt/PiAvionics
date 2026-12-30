@@ -98,7 +98,7 @@ void drawSettings() {
 			textAt(&FreeSans12pt7b, CENTRE_X + SETTINGS_HALF_WIDTH - 14 - textAdvance(&FreeSans12pt7b, "DIFFER"), y + 8, "DIFFER", rgb565(CAUTION_COLOUR));
 		}
 	}
-	textMidAt(&FreeSans7pt7b, CENTRE_X, 402, "HOLD THE KNOB 3 S FOR THE EFIS", grey);
+	textMidAt(&FreeSans7pt7b, CENTRE_X, 402, "HOLD THE KNOB 4 S FOR THE EFIS", grey);
 }
 
 // The outline of a line that is chosen, or being changed (as the EFIS's boxes)

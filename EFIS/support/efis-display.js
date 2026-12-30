@@ -71,7 +71,7 @@ import { DisplaySettings, fetchSaved } from './displaySettings.mjs';
 
 // ----------------------------------------------------------------------------
 
-const VERSION = "0.8.87";
+const VERSION = "0.8.88";
 
 // The engine settings the displays share (aircraft_settings.py)
 const ENGINE_GROUPS = ['engine_speed', 'oil_pressure', 'oil_temperature', 'oil_pressure_points', 'oil_temperature_points', 'cylinders', 'electrical', 'times', 'units', 'fuel'];
@@ -390,7 +390,7 @@ function showLowerDisplay() {
     if (engineShown) routeOverlay.hide();
 }
 
-// Change between the two: the Menu's "Lower Display" row, and the lower knob held 3 s
+// Change between the two: the Menu's "Lower Display" row, and the lower knob held 4 s
 function changeLowerDisplay() {
     engineShown = !engineShown;
     enginePages.toMain();

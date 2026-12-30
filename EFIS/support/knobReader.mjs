@@ -1,13 +1,14 @@
 'use strict';
 
-export const VERSION = '1.0.4';
+export const VERSION = '1.0.5';
 
 // A change of more than this many clicks in one update (the page gets about 20 a second) cannot be a hand on the
 // knob: it is a bad encoder read (the server re-baselines after 5 far-off reads). It is taken as a new starting
 // point, so the item being edited does not jump (a jump once took the QNH to its 28.00 limit, 2026-11-14).
 const MAX_CLICKS_PER_UPDATE = 20;
 const LONG_PRESS_MS = 1000;
-const TOO_LONG_MS = 3000;          // a long press ends here: nothing is synced (the round display changes screen here)
+const TOO_LONG_MS = 3000;          // a long press ends here: nothing is synced, and letting go does nothing
+const CHANGE_MS = 4000;            // letting go changes the screen (as the round display)
 const LONG_HOLD_MS = 6000;         // full brightness (as the round display)
 const SYNC_FLASH_PERIOD_MS = 250;   // one on/off cycle of the flash while a long press is held
 
@@ -27,7 +28,7 @@ export class KnobReader {
         this.lastButton = false;
         this.waiting = false;       // the press under way was forgotten: nothing until the button is seen released
         this.pressStart = 0;        // when the button went down
-        this.holdStage = 3;         // 0 pressed, 1 past LONG_PRESS_MS, 2 past TOO_LONG_MS, 3 past LONG_HOLD_MS (or not pressed)
+        this.holdStage = 4;         // 0 pressed, 1 past LONG_PRESS_MS, 2 TOO_LONG_MS, 3 CHANGE_MS, 4 LONG_HOLD_MS (or not pressed)
     }
 
     /**
@@ -43,7 +44,7 @@ export class KnobReader {
     forget() {
         if (this.lastButton) this.waiting = true;
         this.lastButton = false;
-        this.holdStage = 3;
+        this.holdStage = 4;
     }
 
     /**
@@ -55,6 +56,7 @@ export class KnobReader {
      *     'down'         just pushed
      *     'long'         held LONG_PRESS_MS (still held)
      *     'tooLong'      held TOO_LONG_MS (still held)
+     *     'change'       held CHANGE_MS (still held)
      *     'hold'         held LONG_HOLD_MS (still held)
      *     'press'        let go before LONG_PRESS_MS
      *     'longRelease'  let go between LONG_PRESS_MS and TOO_LONG_MS
@@ -95,8 +97,8 @@ export class KnobReader {
                 this.holdStage = 0;
                 result.event = 'down';
             } else {
-                result.event = ['press', 'longRelease', 'holdRelease', 'holdRelease'][this.holdStage];
-                this.holdStage = 3;
+                result.event = ['press', 'longRelease', 'holdRelease', 'holdRelease', 'holdRelease'][this.holdStage];
+                this.holdStage = 4;
             }
         } else if (button && this.holdStage === 0 && now - this.pressStart >= LONG_PRESS_MS) {
             this.holdStage = 1;
@@ -104,8 +106,11 @@ export class KnobReader {
         } else if (button && this.holdStage === 1 && now - this.pressStart >= TOO_LONG_MS) {
             this.holdStage = 2;
             result.event = 'tooLong';
-        } else if (button && this.holdStage === 2 && now - this.pressStart >= LONG_HOLD_MS) {
+        } else if (button && this.holdStage === 2 && now - this.pressStart >= CHANGE_MS) {
             this.holdStage = 3;
+            result.event = 'change';
+        } else if (button && this.holdStage === 3 && now - this.pressStart >= LONG_HOLD_MS) {
+            this.holdStage = 4;
             result.event = 'hold';
         }
         return result;

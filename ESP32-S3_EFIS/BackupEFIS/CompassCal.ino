@@ -42,7 +42,7 @@
  * the ball says which it uses now.
  *
  * The knob on the ball: a turn turns it to see the other side (it comes back
- * after a few seconds). A press of 1 to 3 s does nothing, so a hold let go too
+ * after a few seconds). A press of 1 to 4 s does nothing, so a hold let go too
  * soon never loses anything. Readings count only while this page is shown.
  *****************************************************************************/
 

@@ -39,9 +39,9 @@ enum ButtonEvent {
 	BUTTON_NONE,
 	BUTTON_PUSH,			// let go before LONG_PRESS_MS
 	BUTTON_LONG_START,		// held LONG_PRESS_MS (still held)
-	BUTTON_LONG_RELEASE,	// let go between LONG_PRESS_MS and LONG_HOLD_MS
-	BUTTON_HOLD,			// held LONG_HOLD_MS (still held)
-	BUTTON_HOLD_RELEASE,	// let go between LONG_HOLD_MS and FULL_HOLD_MS: the next screen
+	BUTTON_LONG_RELEASE,	// let go between LONG_PRESS_MS and TOO_LONG_MS
+	BUTTON_TOO_LONG,		// held TOO_LONG_MS (still held): what a long press does is not done
+	BUTTON_HOLD_RELEASE,	// let go between CHANGE_SCREEN_MS and FULL_HOLD_MS: the next screen
 	BUTTON_FULL_HOLD		// held FULL_HOLD_MS (letting go after it does nothing): full brightness
 };
 
