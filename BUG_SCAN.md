@@ -501,6 +501,7 @@ tools and the calibration scripts' screens were only skimmed.
   - **Pi half done 2026-12-26 (not loaded):** display_settings 1.0.1, tested with a change during the write. The round display's half is still to do.
   - **Built 2026-12-26 (not loaded), waiting for David's look at the pictures:** round display 1.0.158 (NOT SAVED), also for the engine hours. Still to test on the bench with a write made to fail.
   - **Accepted by David 2026-12-26** from the pictures. Not loaded.
+  - **Bench check passed 2026-12-31** (round display, a test build of 1.0.180 with the first three saves made to fail, David at the knob): V-SPEEDS changed by 1 kt, NOT SAVED shown, tried again at 10, 20 and 30 s, the fourth try saved it. The Pi had the new speed throughout. Put back the same way.
 
 - [x] **49. Pi: settings saves have a moment with no settings file**
   - Where: `EFIS/aircraft_settings.py:633`, `EFIS/display_settings.py:102`
@@ -962,7 +963,7 @@ flight) and the clock needs GPS 1.0.13.
 - [x] 15: the clock counts on with the GPS silenced (`!N`, nothing to unplug). Round display: yes, David watched it 2026-12-26.
   The Pi's server: yes, 75 s without GPS time (0x66), the minute sent to its page went on. Feather display: yes, David watched it.
 - [ ] 36: read the CAN `timeouts` and `skipped` counts after a long run.
-- [ ] 48: round display: NOT SAVED with a write made to fail, and that the next try works (test build).
+- [x] 48 (passed 2026-12-31): round display: NOT SAVED with a write made to fail, and that the next try works (test build).
 - [x] 51, 2026-12-26: Pi with the engine page: 30 fps (the cap), 0 slow frames in 10 s, antialias on for the PFD (read by David).
 - [x] 69 (2026-12-30: measured instead, the call is short, left in): round display with and without the cache write-back in `swapBuffers()`: slip count, frame rate, picture.
 - [ ] 70: round display: time of a flash page erase, the picture and lost CAN frames.
