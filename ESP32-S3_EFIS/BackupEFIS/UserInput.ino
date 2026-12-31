@@ -55,7 +55,7 @@
  *****************************************************************************/
 
 #define HOME_TIMEOUT_MS			10000	// back to the QNH, selected, after this long untouched
-#define HSI_NUMBER_MS			3000	// on the HSI, the heading bug's number goes after this long untouched
+#define HSI_NUMBER_MS			4000	// on the HSI, the heading bug's number goes after this long untouched (as on the Pi, lowerKnob.mjs)
 #define LONG_PRESS_MS			1000	// held this long while editing: the value flashes, let go to sync
 #define TOO_LONG_MS				3000	// held this long: nothing is synced, and letting go does nothing
 #define CHANGE_SCREEN_MS		4000	// held this long: let go for the next screen
