@@ -616,7 +616,7 @@ tools and the calibration scripts' screens were only skimmed.
   - **Decided 2026-12-26 (not started):** the start and peak are taken from that cylinder's first good reading. A cylinder that comes back after its peak is not marked. Test in the simulation with a probe that has no reading at the start.
   - **Fixed 2026-12-26 (not loaded):** Round 1.0.155. Tried on the Mac with a probe that comes good after lean mode started.
 
-- [ ] **60. Low and high limits set very close together latch a caution**
+- [x] ~~**60. Low and high limits set very close together latch a caution**~~ (left as it is)
   - Where: `ESP32-S3_EFIS/BackupEFIS/EngineData.ino:665`, `EFIS/engine_data.py:221`
   - What: if a low and a high limit of one value are closer than twice the dead band (volts 13.9 and 14.0 is allowed), a caution once raised stays until the value is missing. The same on both displays.
   - Sure: Reported. Not reachable with sensible limits.
@@ -821,7 +821,7 @@ tools and the calibration scripts' screens were only skimmed.
   - **Decided 2026-12-26 (David, not started):** read the values back after the write and print "Wrote calibration" only if they match.
   - **Fixed 2026-12-26 (not loaded):** `Sensor_Calibration_EEPROM.cpp` reads back what it wrote (library 0.1.1). Both calibration sketches build; not run on a board.
 
-- [ ] **81. GPS position has about 1 m resolution on the bus**
+- [x] ~~**81. GPS position has about 1 m resolution on the bus**~~ (left as it is)
   - Where: `Sensors/GPS_Module/GPS_Module.ino:626`
   - What: the position goes through a 32-bit float before it is packed, so it is good to about 1 m, not the 0.1 m the format could carry. Sender and readers agree. A note only.
   - Sure: Reported.
@@ -854,26 +854,26 @@ way each should go so the two match. How sure: Reported, unless it says Checked.
   - **Built 2026-12-26 (not loaded), waiting for David's look at the pictures:** headingIndicator 1.0.15.
   - **Accepted by David 2026-12-26** from the pictures. Not loaded.
 
-- [ ] **85. Vertical speed: a pointer on the Pi, a number on the round display**
+- [x] ~~**85. Vertical speed: a pointer on the Pi, a number on the round display**~~ (left as it is)
   - What: the Pi has the pointer and no number; the round display has the number (0 within 10 ft/min) and no pointer. See items 12 and 20.
   - **Decided 2026-12-26 (David):** left as it is, with items 12 and 20.
 
-- [ ] **86. Heading tape labels**
+- [x] ~~**86. Heading tape labels**~~ (left as it is)
   - Where: `EFIS/support/headingIndicator.mjs`, `ESP32-S3_EFIS/BackupEFIS/BackupEFIS.ino:3047`
   - What: the round display labels N, 3, 6, E and so on every 30 degrees; the Pi labels 000, 010 and so on every 10 degrees. North as 360 or 000 is in item 63.
   - **Decided 2026-12-26 (David):** left as it is; each suits its width.
 
-- [ ] **87. EGT and CHT limit steps**
+- [x] ~~**87. EGT and CHT limit steps**~~ (left as it is)
   - Where: `ESP32-S3_EFIS/BackupEFIS/EngineSettings.ino:218`, `EFIS/support/engineCylinderPages.mjs:24`
   - What: the round display steps the EGT limits by 10 F (5 C) and the CHT limits by 5 F (2 C). The Pi takes any whole degree, so a limit typed on the Pi can be one the round display cannot set.
   - **Decided 2026-12-26 (David):** left as it is: typed on the Pi, turned on the round display, which shows and uses any value set on the Pi.
 
-- [ ] **88. The highest EGT and CHT marks are cleared differently**
+- [x] ~~**88. The highest EGT and CHT marks are cleared differently**~~ (left as it is)
   - Where: `ESP32-S3_EFIS/BackupEFIS/EngineDisplay.ino:1215`, `EFIS/engine_data.py:273`
   - What: the round display's THIS FLIGHT reset clears them, on that display only. The Pi clears them only when its server starts or a probe changes. The white marks can differ between the two.
   - **Decided 2026-12-26 (David):** left as it is; both start again at power-up.
 
-- [ ] **89. Custom sender resistance steps**
+- [x] ~~**89. Custom sender resistance steps**~~ (left as it is)
   - Where: `ESP32-S3_EFIS/BackupEFIS/EngineSettings.ino:1043`, `EFIS/support/engineOilPages.mjs:60`
   - What: the round display steps by 0.1 ohm up to 100 ohm and by 1 ohm above (up from 99.9 gives 100.9). The Pi steps by 0.1 ohm over the whole range.
   - **Decided 2026-12-26 (David):** left as it is, as item 87.
@@ -891,17 +891,17 @@ way each should go so the two match. How sure: Reported, unless it says Checked.
   - **Decided 2026-12-26 (not started):** the round display's two tests go, with item 27 and in the same way. The Pi's own-ID test can stay: there is only one Pi.
   - **Fixed 2026-12-26 (not loaded):** With item 27.
 
-- [ ] **92. When a knob counts as lost**
+- [x] ~~**92. When a knob counts as lost**~~ (left as it is)
   - Where: `ESP32-S3_EFIS/BackupEFIS/UserInput.ino:56`, `EFIS/aio_server.py:153` and `:1930`
   - What: the round display goes by time (0.5 s without a good read). The Pi goes by count (3 failed reads), and a read slower than 0.2 s still counts as an answer. See item 23.
   - **Decided 2026-12-26 (David):** nothing more than item 23.
 
-- [ ] **93. The Pi page holds its own QNH and bugs for 1.5 s**
+- [x] ~~**93. The Pi page holds its own QNH and bugs for 1.5 s**~~ (left as it is)
   - Where: `EFIS/support/efis-display.js:112`, `EFIS/support/sharedBug.mjs:5`; both have the 0.5 s hold in `EFIS/live_values.py:27` and `ESP32-S3_EFIS/BackupEFIS/LiveValues.h:32`
   - What: the 1.5 s holds are on the Pi only. See item 28.
   - **Decided 2026-12-26 (David):** left as it is; the page has to wait for its server's answer.
 
-- [ ] **94. Brightness at power-up**
+- [x] ~~**94. Brightness at power-up**~~ (left as it is)
   - Where: `ESP32-S3_EFIS/BackupEFIS/BackupEFIS.ino:902`, `EFIS/support/efis-display.js:1296`
   - What: the round display always starts at 100 %. A reloaded Pi page takes the brightness its server remembers; whether that lasts through a power cycle was not checked.
   - **Decided 2026-12-26 (David):** left as it is. Checked: both start at 100 % at power-up.
@@ -912,22 +912,23 @@ way each should go so the two match. How sure: Reported, unless it says Checked.
   - **Decided 2026-12-26 (David, not started):** the round display checks the first byte too, as the Pi. It sends no heartbeat of its own (item 73 restarts a stopped display).
   - **Fixed 2026-12-26 (not loaded):** round display 1.0.158.
 
-- [ ] **96. Settings sharing: differences outside the rule**
+- [x] ~~**96. Settings sharing: differences outside the rule**~~ (left as it is)
   - Where: `EFIS/speeds_can.py:264`, `ESP32-S3_EFIS/BackupEFIS/Speeds.ino:114`; `EFIS/settings_share.py:183`, `ESP32-S3_EFIS/BackupEFIS/SettingsShare.h:208`; `EFIS/aio_server.py:350`
   - What: a copy saved before the versions were added loads as 1/1 on the Pi and 0/0 on the round display, so the Pi's old copy wins without a word. The round display sends one group's data per pass, the Pi every group asked for. The Pi keeps settings frames in a queue of 128 and drops the oldest without a word.
   - **Decided 2026-12-26 (David):** left as it is; it only concerns settings saved before 2026-12-24.
 
-- [ ] **97. A knob click and a bus frame in the same moment**
+- [x] ~~**97. A knob click and a bus frame in the same moment**~~ (left as it is)
   - Where: `ESP32-S3_EFIS/BackupEFIS/Speeds.ino:225`, `EFIS/aio_server.py:855` and `:1447`
   - What: the round display notes its own change before each frame it hears, so the higher value wins. The Pi hears first and skips its own change if one was taken, so the other's wins.
   - Sure: Possible (worked out from the order of the code, not seen).
   - **Decided 2026-12-26 (David):** left as it is; at worst one click on the Pi is lost.
 
-- [ ] **98. How often values are saved**
+- [x] ~~**98. How often values are saved**~~ (left as it is)
   - Where: `ESP32-S3_EFIS/BackupEFIS/BackupEFIS.ino:889` and `:403`, `EFIS/engine_times.py:32`, `EFIS/aio_server.py:205`
   - What: engine hours every 60 s of running on the round display, every 360 s on the Pi (to spare the SD card). Pitch offset 2 s after the last change on the round display (two keys), 3 s on the Pi (one file write).
   - Sure: Checked (the engine hours).
   - **Decided 2026-12-26 (David):** left as it is; the higher count wins.
+  - 2026-12-30: how often the round display saves the engine hours is being looked at again under item 70 (on hold).
 
 - [x] **99. An unused constant on the round display**
   - Where: `ESP32-S3_EFIS/BackupEFIS/BackupEFIS.ino:817`
